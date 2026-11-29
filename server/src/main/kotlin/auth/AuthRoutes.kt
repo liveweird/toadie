@@ -3,6 +3,7 @@ package ch.nokillswit.auth
 import ch.nokillswit.audit.audit
 import ch.nokillswit.authz.TooManyRequestsException
 import ch.nokillswit.authz.UnauthorizedException
+import ch.nokillswit.conformance.ConformanceConfigKey
 import ch.nokillswit.infra.mail.mailAppUrl
 import ch.nokillswit.infra.mail.mailer
 import ch.nokillswit.plugins.JwtConfig
@@ -43,6 +44,7 @@ private const val MFA_RATE_LIMIT = "mfa"
 internal const val SSO_RATE_LIMIT = "sso"
 internal const val INTEGRATION_RATE_LIMIT = "integration"
 internal const val TELEMETRY_RATE_LIMIT = "telemetry"
+internal const val CONFORMANCE_ATTEST_RATE_LIMIT = "conformance-attest"
 
 private const val DEFAULT_REFRESH_LIMIT_PER_MINUTE = 30
 private const val TELEMETRY_REQUESTS_PER_MINUTE = 30
@@ -217,6 +219,9 @@ fun Application.configureAuthRoutes() {
     // drives many sign-ins from one host).
     val ssoLimit = if (developmentMode) 1000 else SSO_PRODUCTION_REQUESTS_PER_MINUTE
 
+    // The conformance attestation bucket's ceiling, validated at boot by `configureConformance` (which runs before this module).
+    val attestationLimit = attributes[ConformanceConfigKey].attestationsPerMinute
+
     // Throttle login to blunt password brute-forcing, and refresh to blunt token abuse: a token
     // bucket per client host.
     install(RateLimit) {
@@ -257,6 +262,15 @@ fun Application.configureAuthRoutes() {
         // host fallback is unreachable there and only keeps a mis-mounted bucket from throwing.
         register(RateLimitName(TELEMETRY_RATE_LIMIT)) {
             rateLimiter(limit = TELEMETRY_REQUESTS_PER_MINUTE, refillPeriod = 60.seconds)
+            requestKey { call ->
+                call.principal<JWTPrincipal>()?.payload?.getClaim("userId")?.asLong()?.let { "user:$it" } ?: call.request.origin.remoteHost
+            }
+        }
+        // The conformance attestation write (conformance/ConformanceRoutes.kt), `conformance.attestationsPerMinute` (default 30) PER USER:
+        // mounted INSIDE `authenticate`, so the verified principal's userId is the key (the telemetry bucket's rule). It lives here because
+        // Ktor allows the RateLimit plugin to be installed only once, so the conformance routes module runs AFTER this one.
+        register(RateLimitName(CONFORMANCE_ATTEST_RATE_LIMIT)) {
+            rateLimiter(limit = attestationLimit, refillPeriod = 60.seconds)
             requestKey { call ->
                 call.principal<JWTPrincipal>()?.payload?.getClaim("userId")?.asLong()?.let { "user:$it" } ?: call.request.origin.remoteHost
             }

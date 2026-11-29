@@ -128,6 +128,43 @@ object TestConformance {
         }[ConformanceService.Results.id].value
     }
 
+    /** One stored result row's raw columns. */
+    data class ResultRow(
+        val id: UInt,
+        val source: String,
+        val verdict: String,
+        val checkedAt: Long,
+        val evidenceUrl: String?,
+        val note: String?,
+        val reporterId: UInt,
+        val reporterName: String,
+        val createdAt: Long,
+    )
+
+    /** Every result of every record of the rule (closed records too), oldest id first. */
+    suspend fun resultRows(ruleKey: String): List<ResultRow> = suspendTransaction(sharedDatabaseForTests()) {
+        val id = ruleId(ruleKey) ?: return@suspendTransaction emptyList()
+        val records = ConformanceService.Records
+        val results = ConformanceService.Results
+        (results innerJoin records).selectAll().where { records.ruleId eq id }.orderBy(results.id)
+            .map {
+                ResultRow(
+                    it[results.id].value, it[results.resultSource], it[results.verdict], it[results.checkedAt], it[results.evidenceUrl],
+                    it[results.note], it[results.reporterId].value, it[results.reporterName], it[results.createdAt],
+                )
+            }
+            .toList()
+    }
+
+    /** Closes the entity's open record of the rule at [leftAt], the way the reconciler does when the entity leaves scope. */
+    suspend fun closeRecord(ruleKey: String, entityId: UInt, leftAt: Long = 2_000L) {
+        val id = checkNotNull(ruleId(ruleKey)) { "rule $ruleKey was never pushed" }
+        suspendTransaction(sharedDatabaseForTests()) {
+            val t = ConformanceService.Records
+            t.update({ (t.ruleId eq id) and (t.entityId eq entityId) and t.leftAt.isNull() }) { it[this.leftAt] = leftAt }
+        }
+    }
+
     /** (entity id, left_at) of every record of the rule, closed ones included. */
     suspend fun records(ruleKey: String): List<Pair<UInt, Long?>> = suspendTransaction(sharedDatabaseForTests()) {
         val id = ruleId(ruleKey) ?: return@suspendTransaction emptyList()

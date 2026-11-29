@@ -2725,6 +2725,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/entities/{id}/conformance/{key}/attestations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+                /** @description The rule's key — Hammurabi's ADR key. */
+                key: components["parameters"]["ConformanceRuleKey"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List an entity's attestations against a rule
+         * @description Any authenticated user. The attestations of the entity's CURRENT record of the rule, newest first (`checkedAt` descending,
+         *     `id` descending as the tiebreaker), each with its required `note`, the optional `evidenceUrl` and the attesting person's
+         *     display name as it was when they attested. An earlier membership's attestations (the entity left the rule's scope and came
+         *     back) belong to a closed record and are not listed. A rule that is not `ACTIVE`, or an entity outside its scope, has no
+         *     current record and answers an empty page. `404` for an unknown or soft-deleted entity, a key that was never pushed, and any
+         *     request while conformance is not enabled. A pure read: no audit event.
+         *
+         *     Sortable fields: `checkedAt`, `id`. Defaults to `-checkedAt,-id`.
+         */
+        get: operations["listEntityConformanceAttestations"];
+        put?: never;
+        /**
+         * Attest an entity against a MANUAL rule
+         * @description Any authenticated user (Toadie's shared-workspace rule); the user is recorded by id and by display name at this moment. A
+         *     person's review of the entity against a MANUAL rule: `verdict` is `PASS` or `FAIL` (`ERROR` is a `400`), `note` is required
+         *     (1-2000 characters after trimming, plain multi-line text), `evidenceUrl` is optional (an absolute `https` URL of at most 2000
+         *     characters without credentials; it is stored and shown, never fetched). `checkedAt` is the server's clock, never the client's.
+         *     The attestation becomes the record's newest result: the next review is due its rule's cadence after this UTC day.
+         *
+         *     Order of answers (canonical list: `.claude/docs/conformance.md` "The attestation write"): a malformed `{id}` is a `400` even
+         *     signed out; then `401`; `429` from the per-user bucket; `404` while conformance is not enabled; `400` (the path key, then the
+         *     content type, the 64 KiB cap as a `413`, and the body); `404` for an unknown or
+         *     soft-deleted entity, then for a key that was never pushed; `409` for a rule that is not `ACTIVE`, an entity that is not in the
+         *     rule's scope, and a rule whose mode is `AUTOMATED` (only the runner reports an automated rule's results). Success is a `201`
+         *     whose `Location` is the attestations collection (there is no member read). Audited as `conformance.attested` (never the note
+         *     or the URL). There is no idempotency key: a repeat is a second attestation. The body is read through a 64 KiB cap (`413` beyond it) and must be `application/json`.
+         *     The caller is throttled per user (`429`, `Retry-After`); the history read is not.
+         */
+        post: operations["createEntityConformanceAttestation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/entities/{id}/sync": {
         parameters: {
             query?: never;
@@ -4891,6 +4939,40 @@ export interface components {
             /**
              * Format: int64
              * @description Row count after filters, before pagination.
+             */
+            total: number;
+        };
+        ConformanceAttestationRequest: {
+            /** @enum {string} */
+            verdict: "PASS" | "FAIL";
+            /** @description The reviewer's required note: plain multi-line text, trimmed. */
+            note: string;
+            /** @description An absolute ASCII `https` URL of the evidence, without credentials (an internationalised host in punycode). Stored and shown IN FULL to every signed-in Toadie user and to Hammurabi, never fetched: never put a secret in it (a pre-signed link, a token). Absent when there is none. */
+            evidenceUrl?: string;
+        };
+        ConformanceAttestation: {
+            /** Format: int64 */
+            id: number;
+            /** @enum {string} */
+            verdict: "PASS" | "FAIL";
+            /**
+             * Format: int64
+             * @description Epoch millis the attestation was written (the server's clock).
+             */
+            checkedAt: number;
+            note: string;
+            /** @description The evidence link as written; shown in full to every signed-in user and to Hammurabi. */
+            evidenceUrl: string | null;
+            /** @description The attesting person's display name as it was when they attested. */
+            reporter: string;
+        };
+        ConformanceAttestationPage: {
+            items: components["schemas"]["ConformanceAttestation"][];
+            page: number;
+            pageSize: number;
+            /**
+             * Format: int64
+             * @description Row count of the current record's attestations, before pagination.
              */
             total: number;
         };
@@ -8898,6 +8980,93 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    listEntityConformanceAttestations: {
+        parameters: {
+            query?: {
+                /** @description 1-based page index. Defaults to 1. */
+                page?: components["parameters"]["Page"];
+                /** @description Rows per page. Defaults to 20, maximum 100. */
+                pageSize?: components["parameters"]["PageSize"];
+                /**
+                 * @description Sort spec. Format: `field` (ascending) or `-field` (descending). Multiple fields are
+                 *     comma-separated, leftmost wins: `sort=-updatedAt,name`. The endpoint declares its
+                 *     sortable-field whitelist; unknown fields are rejected with `400`. `id` ascending is
+                 *     always appended as a deterministic tiebreaker.
+                 */
+                sort?: components["parameters"]["Sort"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+                /** @description The rule's key — Hammurabi's ADR key. */
+                key: components["parameters"]["ConformanceRuleKey"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The record's attestations, newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConformanceAttestationPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    createEntityConformanceAttestation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+                /** @description The rule's key — Hammurabi's ADR key. */
+                key: components["parameters"]["ConformanceRuleKey"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConformanceAttestationRequest"];
+            };
+        };
+        responses: {
+            /** @description The stored attestation */
+            201: {
+                headers: {
+                    /** @description The attestations collection of this entity and rule */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConformanceAttestation"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            /** @description The caller's attestation bucket (`conformance.attestationsPerMinute`, 30 per minute by default, per user) is empty. Every POST of the caller counts, a refused one included; the bucket answers right after authentication, before the disabled `404` and the `400`s. */
+            429: {
+                headers: {
+                    /** @description Whole seconds until the bucket refills. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
             500: components["responses"]["InternalServerError"];
         };
     };

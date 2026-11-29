@@ -166,7 +166,7 @@ suspend fun ConformanceService.entityRecords(entityId: UInt, paging: PageRequest
             }
             .toList()
         val manual = open.filter { it.rule.mode == ConformanceMode.MANUAL && it.rule.status == ACTIVE_STATUS }.map { it.recordId }
-        val heads = if (manual.isEmpty()) emptyMap() else latestAttestationHeads(stored.id inList manual)
+        val heads = if (manual.isEmpty()) emptyMap() else latestHeadsOf(manual)
         val derived = open
             .map { row ->
                 val head = heads[row.recordId]

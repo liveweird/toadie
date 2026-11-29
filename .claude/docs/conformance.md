@@ -6,7 +6,7 @@ through a machine surface under `/integration/conformance/v1`; Toadie evaluates 
 and keeps a *record* per entity that is in scope. Phase 1 ("Applicability", 2.39.0) is the rule mirror, the scope preview,
 the reconciler that keeps the records, the status derivation and the summary and records reads; the `/api/v1` reads for the SPA
 ("The people reads"). Phase 2 ("Manual", 2.40.0, in progress) adds the results table (V53), the MANUAL status with its review clock
-and `dueOn`, and the attestation write; the runner's results, the waivers and the overrides arrive in later releases. The shared design is the `ADR-CONFORMANCE-DESIGN.md` of the repository root (untracked, owned by the maintainer); this
+and `dueOn`, the attestation write and its history read; the runner's results, the waivers and the overrides arrive in later releases. The shared design is the `ADR-CONFORMANCE-DESIGN.md` of the repository root (untracked, owned by the maintainer); this
 page is the canonical home of what Toadie actually does. The wire shapes are pinned by the fixtures under
 `server/src/test/resources/conformance-contract/v1/` (`ConformanceContractFixturesTest`).
 
@@ -18,7 +18,8 @@ paths do not exist — the integration catch-all answers `404`; `CONFORMANCE_ENA
 WARN saying the conformance routes are inactive. `conformance.*` is validated on EVERY boot, enabled or not
 (`ConformanceConfig.kt`): `reconcileIntervalSeconds` 60..86400 (default 900, `CONFORMANCE_RECONCILE_INTERVAL_SECONDS`) and
 `maxScope` 1..10000 (default 5000, `CONFORMANCE_MAX_SCOPE`; the reconciler's cap) and `maxRules` 1..10000 (default 1000,
-`CONFORMANCE_MAX_RULES`; see "The mirror").
+`CONFORMANCE_MAX_RULES`; see "The mirror") and `attestationsPerMinute` 1..600 (default 30, `CONFORMANCE_ATTESTATIONS_PER_MINUTE`; the per-user
+ceiling on the attestation write, see "The attestation write").
 
 ## Keys
 
@@ -167,11 +168,11 @@ scalar columns only: the rule's, never its `document`, and the join of `conforma
   the attesting person's name as it was at attest time) or `null` until one exists; `dueOn` is a `YYYY-MM-DD` UTC date string on a MANUAL row
   (it was typed as an integer in 2.39.0, where it was always `null`, so no client could have depended on it); `freshUntil` and `waiver` stay
   `null`. The rows are pinned by the fixtures `records-page` (AUTOMATED) and `records-page-manual` (MANUAL, T-CR-3).
-- **The latest result:** `latestAttestationHeads` (`ConformanceResults.kt`) is the ONE place that selects it, for every MANUAL rule's open
-  records and no other: `SELECT DISTINCT ON (record_id) record_id, id, verdict, checked_at FROM conformance_results JOIN conformance_records
-  WHERE source = 'ATTESTATION' AND <open records> ORDER BY record_id, checked_at DESC, id DESC`, in the SAME repeatable-read snapshot as the
-  rule and its records and outside the ledger (small tuples, at most `maxScope`). Newest means greatest `checked_at`, the greater id
-  breaking a tie; a result of another `source` is ignored. The evidence URL (up to 2000 characters) and the reporter name are loaded by
+- **The latest result:** `newestAttestationSql` (`ConformanceResults.kt`; callers `latestHeadsOfOpenRecords` and `latestHeadsOf`) is the ONE place that
+  selects it, for every MANUAL rule's open records and no other: for each record, an index-ordered top-1 of its `ATTESTATION` rows with a known
+  verdict (`CROSS JOIN LATERAL (… ORDER BY checked_at DESC, id DESC LIMIT 1)`, so O(records) whatever the number of results; the full text is in "The
+  attestation write"), in the SAME repeatable-read snapshot as the rule and its records and outside the ledger (small tuples, at most `maxScope`).
+  Newest means greatest `checked_at`, the greater id breaking a tie; a result of another `source` is ignored. The evidence URL (up to 2000 characters) and the reporter name are loaded by
   `latestDetails`, by result id, for the page's rows only; `note` and `document` are never selected. The summary needs only the heads. The
   runner's phase changes this one predicate (and ranks an `ERROR` behind an older PASS/FAIL), nothing else.
 
@@ -205,6 +206,67 @@ Section 6.10's read half: `/api/v1`, any authenticated user (bare `call.caller()
 - **Errors report:** the Port-world Errors report (`GET /api/v1/entities/errors`) gains `rules` and `checkedRules`: one report-only row per non-deleted rule
   whose `scopeHealth` is set (`ConformanceErrors.kt`, REST only, never narrowed by the filters), passed the flag by the route so a health left behind by a
   later-disabled feature is never reported. Non-compliance is NOT a row (decision D4).
+
+## The attestation write
+
+Section 6.10's write half: a person's review of an entity against a MANUAL rule, plus its history read
+(`conformance/ConformanceAttestation.kt`, `ConformanceResults.kt`, `ConformanceRoutes.kt`), declared under tag `conformance`
+(`createEntityConformanceAttestation`, `listEntityConformanceAttestations`).
+
+- **Applies when:** adding or changing a way a person (never a key) writes a result, or anything that reads or writes `conformance_results` on a
+  person's behalf.
+- **Requirement:** `POST /api/v1/entities/{id}/conformance/{key}/attestations` `{verdict, note, evidenceUrl?}` is open to ANY authenticated user (design
+  decision D2: the shared-workspace rule; the user is recorded, never gated). **The answers, in this order and no other** (this list is the ONE home
+  of the order; `authorization.md` and `list-endpoints.md` link here):
+  1. `400` for a malformed `{id}` (non-numeric, overflowing, negative) — even signed out: the resource decode and the pre-routing negative-id
+     interceptor run before authentication (the P1 caveat of `authorization.md`);
+  2. `401`;
+  3. `429` — the per-user bucket (below), before everything that follows;
+  4. `404 Conformance is not enabled`;
+  5. `400` for the path key's grammar, then the body: a content type other than `application/json` (checked first), then a body larger than
+     64 KiB, which is a `413` while it streams (the integration routes' cap, `receiveBoundedBody`), then malformed JSON, an unknown or missing member, a verdict other than `PASS`/`FAIL`
+     (`ERROR` included), a missing or blank `note`, a `note` over 2000 characters after the trim, with a control character other than line breaks and
+     tabs, or with a bidirectional control (U+202A-U+202E, U+2066-U+2069), an `evidenceUrl` that is not an absolute ASCII `https` URL of at most 2000
+     characters without credentials (empty userinfo, an oversized port and a blank value included; the length is checked before the URL is parsed;
+     an internationalised host must be written in punycode);
+  6. `404` for an unknown or soft-deleted entity (its blueprint soft-deleted included), then for a key never pushed;
+  7. `409` for a rule that is not `ACTIVE`, then an entity not in the rule's scope (no OPEN record), then a rule whose effective mode is `AUTOMATED`
+     (the rule's own mode until overrides are honoured);
+  8. `201` with `Location` = the attestations collection (there is no member read) and `{id, verdict, checkedAt, note, evidenceUrl, reporter}`.
+
+  **The bucket** (H): `conformance.attestationsPerMinute` (1..600, default 30, `CONFORMANCE_ATTESTATIONS_PER_MINUTE`, validated on every boot) is a
+  Ktor `RateLimit` token bucket named `conformance-attest`, registered in `auth/AuthRoutes.kt` beside the others (the plugin installs once) and
+  mounted on the POST ONLY, inside `authenticate`, keyed by the verified `userId` claim — never the address. A route interceptor runs before its
+  handler, so the bucket answers right after the `401` and before the disabled `404` and the `400`s: every POST of the caller counts, a refused
+  one included, which also bounds a flood of malformed requests, and a disabled deployment throttles too (harmless). Over the limit: `429`, a
+  `Retry-After` of 1..60 seconds and the repo's usual problem body. The module therefore runs after `configureAuthRoutes` (`application.yaml`, the
+  telemetry routes' precedent). The history GET is never limited.
+
+  The bounds are `sanitizeAttestation`, enforced by the route AND the service (`attest` re-runs it BEFORE taking the lock, so an invalid body never
+  waits for it), and the evidence URL goes through the package's one `requireWebUrl` (also the rule `url`'s check). `checkedAt` is the feature clock at
+  the write (never client-supplied), `reporter` the user's `users.name` read in the SAME transaction as a snapshot, the row stores `reporter_id`
+  beside it. `resolveRecord` (a sealed `RecordResolution`) does the 404/409 reads inside `lockingTransaction(LOCK_CONFORMANCE_RULES)`, so a push, a
+  withdrawal or the reconciler's close that committed before the write is seen exactly; entity liveness is the direct join of `entityRecords`, never
+  `EntityService.exists` (a second transaction). A refused write stores nothing and is not audited; a repeat is a second attestation (no
+  idempotency key, API-IDEM-001 is a registered gap). Success is audited as `conformance.attested` (`observability.md`).
+  **The newest result stays O(records)** — `newestAttestationSql` is an index-ordered top-1 PER RECORD (`CROSS JOIN LATERAL … ORDER BY checked_at
+  DESC, id DESC LIMIT 1` over V53's index, bound parameters, raw SQL because the DSL has no `LATERAL`), never a `DISTINCT ON` that reads every
+  result: however many attestations a record holds, the summary, records and entity reads probe the index once per record.
+  **The history** `GET …/attestations` is the page envelope over the entity's CURRENT record's `ATTESTATION` rows (a closed earlier record's stay with
+  it, a runner row is not listed), SQL-paged in one repeatable-read snapshot with the resolution; sortable `checkedAt` and `id`, default
+  `-checkedAt,-id` (`list-endpoints.md` "Sub-collections"). It answers the same `404`s as the write (disabled, unknown entity, never-pushed rule), `400`
+  for the key grammar, and lists the open record's attestations WHATEVER the rule's mode now is — a rule amended to AUTOMATED keeps them (kept, ignored by
+  the status, counted again if the rule returns to MANUAL); only a rule that is not `ACTIVE` or an entity out of scope has no current record and
+  answers an EMPTY page, never a `409`. It is the one read that returns the `note` (the status reads never select it).
+- **Reference:** `persistence.md` (the cooperating-writer protocol, never a second transaction), `observability.md` (`conformance.attested`),
+  `authorization.md`, `list-endpoints.md`, `security.md` ("Stored evidence URLs").
+- **Enforcement:** `ConformanceAttestationValidationTest` (each bound, the URL matrix), `ConformanceAttestationTest` (the ladder in order with nothing
+  stored, the row and the name snapshot, the audit without the note or the URL, history paging and sort, the disabled `404`s, credentials that are not
+  an access token, the body cap, the in-process S3 loop through the real routes), `ConformanceAttestationRateLimitTest` (the bucket),
+  `ConformanceAttestationConcurrencyTest` (the held rule lock: the write is observed waiting, a record closed meanwhile is the not-in-scope `409`
+  with no row; an invalid body never waits), `ConformanceLatestHeadTest` (5000 results, the plan shape), `ConformanceConfigTest`, `NegativeIdTest`,
+  `ConformanceRoutesTest` (disabled list), `AnonymousAccessTest` (the `401` sweep), `AuditCatalogTest`.
+- **Exception:** none. Attestations of a record that is no longer open are not writable and not listed (a BACKLOG item).
 
 ## The SPA
 
@@ -264,5 +326,5 @@ are on `persistence.md`'s hard-delete exceptions list with their justification t
 
 ## Configuration summary
 
-`CONFORMANCE_ENABLED` (false), `CONFORMANCE_RECONCILE_INTERVAL_SECONDS` (900), `CONFORMANCE_MAX_SCOPE` (5000), `CONFORMANCE_MAX_RULES` (1000); `docker-compose.yaml`
-passes `CONFORMANCE_ENABLED` (default false), `k8s/app-deployment.yaml` reads the four keys as optional `toadie-config` ConfigMap entries and `.github/workflows/e2e.yml` turns the flag on for `e2e/tests/conformance.spec.ts` (`testing.md` "Conformance e2e"). `CONFORMANCE_REPOSITORY_PROPERTY` arrives with the runner surface that needs it.
+`CONFORMANCE_ENABLED` (false), `CONFORMANCE_RECONCILE_INTERVAL_SECONDS` (900), `CONFORMANCE_MAX_SCOPE` (5000), `CONFORMANCE_MAX_RULES` (1000), `CONFORMANCE_ATTESTATIONS_PER_MINUTE` (30); `docker-compose.yaml`
+passes `CONFORMANCE_ENABLED` (default false), `k8s/app-deployment.yaml` reads the five keys as optional `toadie-config` ConfigMap entries and `.github/workflows/e2e.yml` turns the flag on for `e2e/tests/conformance.spec.ts` (`testing.md` "Conformance e2e"). `CONFORMANCE_REPOSITORY_PROPERTY` arrives with the runner surface that needs it.

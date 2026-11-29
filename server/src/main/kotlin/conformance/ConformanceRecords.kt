@@ -112,9 +112,9 @@ fun parseStatusFilter(raw: String?): ConformanceStatus? {
  * join selects identity columns only, so it is not a content read and takes no ledger reservation; the rows are bounded by
  * `conformance.maxScope`. Null = the key was never pushed. A rule that is not ACTIVE has no current records (every one is closed).
  *
- * A MANUAL rule's records also carry the head of their newest attestation (one `DISTINCT ON` read, small tuples only, in the same
- * snapshot); an AUTOMATED rule never reads results here. [detailsFor] picks the records whose evidence URL and reporter the caller will
- * show (a page), and their details are loaded in this same transaction.
+ * A MANUAL rule's records also carry the head of their newest attestation (one index-ordered top-1 per record, small tuples only, in the
+ * same snapshot); an AUTOMATED rule never reads results here. [detailsFor] picks the records whose evidence URL and reporter the caller
+ * will show (a page), and their details are loaded in this same transaction.
  */
 private suspend fun ConformanceService.currentView(
     key: String,
@@ -150,7 +150,7 @@ private suspend fun ConformanceService.currentView(
                 }
                 .toList()
             val heads = if (ruleFacts.mode == ConformanceMode.MANUAL) {
-                latestAttestationHeads((stored.ruleId eq ruleId) and stored.leftAt.isNull())
+                latestHeadsOfOpenRecords(ruleId)
             } else {
                 emptyMap()
             }

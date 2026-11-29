@@ -3,6 +3,7 @@ package ch.nokillswit
 import ch.nokillswit.blueprints.BlueprintRequest
 import ch.nokillswit.blueprints.SyncBlueprintRequest
 import ch.nokillswit.catalog.SyncCatalogFileRequest
+import ch.nokillswit.conformance.AttestationRequest
 import ch.nokillswit.entities.EntityRequest
 import ch.nokillswit.entities.SyncEntityRequest
 import ch.nokillswit.plugins.ProblemDetail
@@ -46,6 +47,8 @@ class NegativeIdTest {
         assertNegative400(client.get("/api/v1/entities/-1/sync"))
         assertNegative400(client.get("/api/v1/entities/-1/events"))
         assertNegative400(client.get("/api/v1/entities/-1/conformance"))
+        assertNegative400(client.get("/api/v1/entities/-1/conformance/ADR-0042/attestations"))
+        assertNegative400(client.postJson("/api/v1/entities/-1/conformance/ADR-0042/attestations", AttestationRequest("PASS", "n")))
         assertNegative400(
             client.postJson(
                 "/api/v1/entities/-1/sync",

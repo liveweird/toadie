@@ -57,6 +57,8 @@ time and never stored, so there is no SQL `ORDER BY` to push down; `inMemoryPage
 contract (worst status first, then identifier), so `sort` is not offered and any value is a `400`. The `status` filter takes the six current statuses
 (unknown value or `CLOSED` is a `400`) and `team` matches the primary team case-insensitively. The sibling `…/summary` is a single document, not a list.
 
+**An entity's attestations (2.40.0).** `GET /api/v1/entities/{id}/conformance/{key}/attestations` is the "Sub-collections" shape — a standard SQL-paged list, sortable `checkedAt` and `id`, default `-checkedAt,-id`; its refusals and empty-page rule live in `.claude/docs/conformance.md` "The attestation write".
+
 **Conformance rule list and an entity's conformance (2.39.0).** `GET /api/v1/conformance/rules` is the standard SQL-paged list over `conformance_rules`
 (`applyPaging`, count and rows plus the page's per-rule record counts in ONE repeatable-read transaction; deleted rules excluded; it never selects the
 `document` column): sortable `key`, `name`, `status`, `lastReconciledAt` (and `id`, the always-appended tiebreaker), default `key` ascending, no filters.

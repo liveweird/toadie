@@ -95,6 +95,7 @@ class ConformanceRoutesTest {
         "/api/v1/conformance/rules/ADR-0001/summary",
         "/api/v1/conformance/rules/ADR-0001/records",
         "/api/v1/entities/1/conformance",
+        "/api/v1/entities/1/conformance/ADR-0001/attestations",
     )
 
     @Test

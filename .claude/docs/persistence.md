@@ -865,7 +865,9 @@ ids), `entered_at`, `left_at` (null = open), `team TEXT` (the effective team lis
 table is a MIRROR whose soft delete is Hammurabi's own `deleted` flag (a `WITHDRAWN` push), kept and never removed; the records table
 is append-only membership HISTORY closed by `left_at` and never deleted, so a re-entering entity's earlier record survives — neither
 has a `marked_as_deleted`. **The conformance writer lock:** every write to `conformance_rules` (a push, and each rule's membership
-write in the reconciler) runs under `lockingTransaction(database, "LOCK TABLE conformance_rules IN SHARE ROW EXCLUSIVE MODE")`. It does
+write in the reconciler) AND, since 2.40.0, each attestation write (`ConformanceService.attest`, which inserts one `conformance_results` row and writes
+`conformance_rules` not at all, but resolves entity, rule and open record INSIDE the lock so its three `409` verdicts are exact against a concurrent
+push, withdrawal or reconciler close — the first lock a conformance writer takes, so no cycle exists) runs under `lockingTransaction(database, "LOCK TABLE conformance_rules IN SHARE ROW EXCLUSIVE MODE")`. It does
 NOT join the blueprints-before-entities protocol: conformance never writes `blueprints` or `entities`, and a scope is evaluated over a
 committed snapshot OUTSIDE any transaction. The query check that precedes a push runs before the lock, never inside it. The checksum
 is pinned in `MigrationChecksumTest`.

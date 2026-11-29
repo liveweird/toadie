@@ -1,12 +1,18 @@
 package ch.nokillswit.conformance
 
+import ch.nokillswit.audit.audit
+import ch.nokillswit.authz.ConflictException
 import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.authz.caller
 import ch.nokillswit.authz.orNotFound
+import ch.nokillswit.auth.CONFORMANCE_ATTEST_RATE_LIMIT
+import ch.nokillswit.integration.receiveBoundedBody
+import ch.nokillswit.integration.requireJsonContentType
 import ch.nokillswit.infra.paging.SortField
 import ch.nokillswit.infra.paging.optionalString
 import ch.nokillswit.infra.paging.parsePaging
 import ch.nokillswit.infra.paging.singleValue
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.resources.Resource
 import io.ktor.server.application.Application
@@ -14,9 +20,17 @@ import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.call
 import io.ktor.server.auth.authenticate
 import io.ktor.server.resources.get
+import io.ktor.server.resources.href
+import io.ktor.server.resources.post
+import io.ktor.server.plugins.BadRequestException
+import io.ktor.server.plugins.ratelimit.RateLimitName
+import io.ktor.server.plugins.ratelimit.rateLimit
+import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.routing.routing
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 
 @Serializable
 @Resource("/api/v1/conformance")
@@ -50,7 +64,12 @@ class ConformanceRoute {
  */
 @Serializable
 @Resource("/api/v1/entities/{id}/conformance")
-class EntityConformanceRoute(val id: UInt)
+class EntityConformanceRoute(val id: UInt) {
+    /** A person's attestations of the entity against a MANUAL rule (2.40.0): the history read and the write share the path. */
+    @Serializable
+    @Resource("{key}/attestations")
+    class Attestations(val parent: EntityConformanceRoute, val key: String)
+}
 
 /** `GET /api/v1/conformance/status`. */
 @Serializable
@@ -58,7 +77,42 @@ data class ConformanceStatusResponse(val enabled: Boolean)
 
 private const val NOT_ENABLED = "Conformance is not enabled"
 
-/** The people's reads of the conformance feature (`.claude/docs/conformance.md` "The people reads", section 6.10, read half). */
+/** An attestation is a verdict, a note of 2000 characters and a URL of 2000: 64 KiB is generous, and a bigger body is a `413`. */
+private const val MAX_ATTESTATION_BODY_BYTES = 64L * 1024
+
+/**
+ * Reads the attestation body through the integration routes' streaming cap (`receiveBoundedBody`: an oversized body is a `413` while it
+ * streams, never buffered whole), requires a JSON content type and decodes it; anything undecodable is the clean `400`.
+ */
+private suspend fun ApplicationCall.receiveAttestation(): AttestationRequest {
+    requireJsonContentType()
+    val raw = receiveBoundedBody(MAX_ATTESTATION_BODY_BYTES)
+    return try {
+        Json.decodeFromString(AttestationRequest.serializer(), raw)
+    } catch (_: SerializationException) {
+        throw BadRequestException("Request body is missing or not valid JSON")
+    }
+}
+
+/** The history's order (the sub-collection rule of `list-endpoints.md`): newest first, the id breaking a tie. */
+private val ATTESTATION_DEFAULT_SORT = listOf(SortField("checkedAt", descending = true), SortField("id", descending = true))
+
+/** The done value, or the refusal's status: 404 for an unknown entity or rule, 409 for the three states of the request. */
+private fun <T> RecordOutcome<T>.orRefused(): T = when (this) {
+    is RecordOutcome.Done -> value
+    is RecordOutcome.Refused -> when (reason) {
+        RecordRefusal.UNKNOWN_ENTITY -> throw NotFoundException("Entity not found")
+        RecordRefusal.UNKNOWN_RULE -> throw NotFoundException("Rule not found")
+        RecordRefusal.RULE_NOT_ACTIVE -> throw ConflictException("The rule is not active")
+        RecordRefusal.NOT_IN_SCOPE -> throw ConflictException("The entity is not in the rule's scope")
+        RecordRefusal.MODE_MISMATCH -> throw ConflictException("The rule is not manual: only the runner reports its results")
+    }
+}
+
+/**
+ * The people's routes of the conformance feature (`.claude/docs/conformance.md` "The people reads" and "The attestation write",
+ * section 6.10): the reads, and the one write — a person's attestation of a MANUAL rule.
+ */
 fun Application.configureConformanceRoutes() {
     val config = attributes[ConformanceConfigKey]
     val service = attributes[ConformanceServiceKey]
@@ -105,6 +159,40 @@ fun Application.configureConformanceRoutes() {
                 val status = parseStatusFilter(parameters.singleValue("status"))
                 val team = parameters.optionalString("team")
                 call.respond(HttpStatusCode.OK, service.records(route.parent.key, status, team, paging).orNotFound("Rule"))
+            }
+            get<EntityConformanceRoute.Attestations> { route ->
+                call.caller()
+                call.requireEnabled()
+                requireRuleKey(route.key, "path key")
+                val paging = call.parsePaging(sortable = CONFORMANCE_ATTESTATION_SORT_FIELDS, defaultSort = ATTESTATION_DEFAULT_SORT)
+                call.respond(HttpStatusCode.OK, service.attestations(route.parent.id, route.key, paging).orRefused())
+            }
+            // The one write, behind the per-user attestation bucket (auth/AuthRoutes.kt, `conformance.attestationsPerMinute`): the bucket
+            // is a route interceptor, so it runs AFTER `authenticate` (a 401 still comes first) and BEFORE this handler — a throttled
+            // caller gets the 429 before the disabled 404, the path or body 400s or any database read, and every POST counts, refused
+            // ones too. Order of answers after it: the disabled 404, 400 (path, then body), 404 (entity, then rule), 409 (rule not
+            // ACTIVE, entity not in scope, rule AUTOMATED) — the service resolves the last verdicts under the writer lock.
+            rateLimit(RateLimitName(CONFORMANCE_ATTEST_RATE_LIMIT)) {
+                post<EntityConformanceRoute.Attestations> { route ->
+                    val caller = call.caller()
+                    call.requireEnabled()
+                    requireRuleKey(route.key, "path key")
+                    val request = sanitizeAttestation(call.receiveAttestation())
+                    val attestation = service.attest(route.parent.id, route.key, request, caller.userId).orRefused()
+                    // Never the note or the URL: a boolean says whether evidence was attached.
+                    audit(
+                        "conformance.attested",
+                        "byUserId" to caller.userId.toLong(),
+                        "key" to route.key,
+                        "entityId" to route.parent.id.toLong(),
+                        "attestationId" to attestation.id,
+                        "verdict" to attestation.verdict,
+                        "evidence" to (attestation.evidenceUrl != null),
+                    )
+                    // No member GET exists: the Location is the collection the new row is listed in.
+                    call.response.header(HttpHeaders.Location, call.application.href(route))
+                    call.respond(HttpStatusCode.Created, attestation)
+                }
             }
             get<EntityConformanceRoute> { route ->
                 call.caller()

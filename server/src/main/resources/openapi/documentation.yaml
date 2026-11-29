@@ -54,7 +54,7 @@ tags:
   - name: integration-clients
     description: Administrator-managed technical clients (API keys) for the separate integration surface — the read-only GraphQL API and the MCP endpoint.
   - name: conformance
-    description: ADR conformance, people's reads — the rule mirror, a rule's summary and records, an entity's records across rules, and the feature flag (2.39.0). Disabled deployments answer `404` except `getConformanceStatus`.
+    description: ADR conformance, the people's routes — the rule mirror, a rule's summary and records, an entity's records across rules, the feature flag (2.39.0), and a person's attestation of a MANUAL rule with its history (2.40.0). Disabled deployments answer `404` except `getConformanceStatus`.
   - name: conformance-integration
     description: ADR conformance, machine surface — Hammurabi pushes rules and previews scope queries with an integration key of scope `rules` (2.39.0).
   - name: telemetry
@@ -3653,6 +3653,92 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/entities/{id}/conformance/{key}/attestations:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+      - $ref: '#/components/parameters/ConformanceRuleKey'
+    get:
+      tags: [conformance]
+      operationId: listEntityConformanceAttestations
+      summary: List an entity's attestations against a rule
+      description: |
+        Any authenticated user. The attestations of the entity's CURRENT record of the rule, newest first (`checkedAt` descending,
+        `id` descending as the tiebreaker), each with its required `note`, the optional `evidenceUrl` and the attesting person's
+        display name as it was when they attested. An earlier membership's attestations (the entity left the rule's scope and came
+        back) belong to a closed record and are not listed. A rule that is not `ACTIVE`, or an entity outside its scope, has no
+        current record and answers an empty page. `404` for an unknown or soft-deleted entity, a key that was never pushed, and any
+        request while conformance is not enabled. A pure read: no audit event.
+
+        Sortable fields: `checkedAt`, `id`. Defaults to `-checkedAt,-id`.
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Sort'
+      responses:
+        '200':
+          description: The record's attestations, newest first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConformanceAttestationPage'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    post:
+      tags: [conformance]
+      operationId: createEntityConformanceAttestation
+      summary: Attest an entity against a MANUAL rule
+      description: |
+        Any authenticated user (Toadie's shared-workspace rule); the user is recorded by id and by display name at this moment. A
+        person's review of the entity against a MANUAL rule: `verdict` is `PASS` or `FAIL` (`ERROR` is a `400`), `note` is required
+        (1-2000 characters after trimming, plain multi-line text), `evidenceUrl` is optional (an absolute `https` URL of at most 2000
+        characters without credentials; it is stored and shown, never fetched). `checkedAt` is the server's clock, never the client's.
+        The attestation becomes the record's newest result: the next review is due its rule's cadence after this UTC day.
+
+        Order of answers (canonical list: `.claude/docs/conformance.md` "The attestation write"): a malformed `{id}` is a `400` even
+        signed out; then `401`; `429` from the per-user bucket; `404` while conformance is not enabled; `400` (the path key, then the
+        content type, the 64 KiB cap as a `413`, and the body); `404` for an unknown or
+        soft-deleted entity, then for a key that was never pushed; `409` for a rule that is not `ACTIVE`, an entity that is not in the
+        rule's scope, and a rule whose mode is `AUTOMATED` (only the runner reports an automated rule's results). Success is a `201`
+        whose `Location` is the attestations collection (there is no member read). Audited as `conformance.attested` (never the note
+        or the URL). There is no idempotency key: a repeat is a second attestation. The body is read through a 64 KiB cap (`413` beyond it) and must be `application/json`.
+        The caller is throttled per user (`429`, `Retry-After`); the history read is not.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConformanceAttestationRequest'
+      responses:
+        '201':
+          description: The stored attestation
+          headers:
+            Location:
+              schema: { type: string }
+              description: The attestations collection of this entity and rule
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConformanceAttestation'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '429':
+          description: >-
+            The caller's attestation bucket (`conformance.attestationsPerMinute`, 30 per minute by default, per user) is empty. Every POST of
+            the caller counts, a refused one included; the bucket answers right after authentication, before the disabled `404` and the `400`s.
+          headers:
+            Retry-After:
+              schema: { type: integer, minimum: 1, maximum: 60 }
+              description: Whole seconds until the bucket refills.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetail' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/entities/{id}/sync:
@@ -7899,6 +7985,45 @@ components:
           format: int64
           minimum: 0
           description: Row count after filters, before pagination.
+
+    ConformanceAttestationRequest:
+      type: object
+      required: [verdict, note]
+      properties:
+        verdict: { type: string, enum: [PASS, FAIL] }
+        note: { type: string, minLength: 1, maxLength: 2000, description: "The reviewer's required note: plain multi-line text, trimmed." }
+        evidenceUrl:
+          type: string
+          maxLength: 2000
+          description: >-
+            An absolute ASCII `https` URL of the evidence, without credentials (an internationalised host in punycode). Stored and shown IN FULL to
+            every signed-in Toadie user and to Hammurabi, never fetched: never put a secret in it (a pre-signed link, a token). Absent when there is none.
+
+    ConformanceAttestation:
+      type: object
+      required: [id, verdict, checkedAt, note, evidenceUrl, reporter]
+      properties:
+        id: { type: integer, format: int64 }
+        verdict: { type: string, enum: [PASS, FAIL] }
+        checkedAt: { type: integer, format: int64, description: Epoch millis the attestation was written (the server's clock). }
+        note: { type: string }
+        evidenceUrl: { type: string, nullable: true, description: The evidence link as written; shown in full to every signed-in user and to Hammurabi. }
+        reporter: { type: string, description: The attesting person's display name as it was when they attested. }
+
+    ConformanceAttestationPage:
+      type: object
+      required: [items, page, pageSize, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ConformanceAttestation' }
+        page: { type: integer, minimum: 1 }
+        pageSize: { type: integer, minimum: 1, maximum: 100 }
+        total:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Row count of the current record's attestations, before pagination.
 
     RuleErrorRow:
       type: object

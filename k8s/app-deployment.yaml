@@ -81,8 +81,8 @@ spec:
             # ADR conformance (2.39.0, `.claude/docs/conformance.md`) is opt-in and ships off; it needs
             # INTEGRATION_ENABLED="true" too (the machine routes live in the integration module).
             # Every key is optional: a missing ConfigMap/key keeps the server's default. Set
-            # CONFORMANCE_ENABLED="true" in toadie-config and restart to enable; the other three
-            # tune the reconciler (interval in seconds, scope-size cap, rule-count cap).
+            # CONFORMANCE_ENABLED="true" in toadie-config and restart to enable; the other four
+            # tune the reconciler (interval in seconds, scope-size cap, rule-count cap) and the per-user attestation rate (per minute).
             - name: CONFORMANCE_ENABLED
               valueFrom:
                 configMapKeyRef:
@@ -106,6 +106,12 @@ spec:
                 configMapKeyRef:
                   name: toadie-config
                   key: CONFORMANCE_MAX_RULES
+                  optional: true
+            - name: CONFORMANCE_ATTESTATIONS_PER_MINUTE
+              valueFrom:
+                configMapKeyRef:
+                  name: toadie-config
+                  key: CONFORMANCE_ATTESTATIONS_PER_MINUTE
                   optional: true
             # Single sign-on (OIDC, Okta) is opt-in and ships off. Every key is optional: a missing
             # ConfigMap/key keeps SSO disabled (the server's default). To enable, set SSO_ENABLED="true"

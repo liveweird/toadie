@@ -63,11 +63,14 @@ promotes it. A finished item is removed, not ticked.
   telemetry Workspace section and decide on retention (newest N per entity, or an age prune) only
   once there is data.
 
-- [new] **Review conformance_results growth and retention, and an attestation rate limit.** 2.40.0
-  keeps `conformance_results` forever (append-only evidence, like `entity_events`) and any signed-in
-  user may attest with no per-user rate limit and no per-record cap. Watch the table in the
-  telemetry Workspace section and decide on retention (newest N per record, or an age prune) and on
-  a per-user attestation allowance only once there is data.
+- [new] **Review conformance_results growth and retention.** 2.40.0 keeps `conformance_results`
+  forever (append-only evidence, like `entity_events`) with no per-record cap; the attestation write
+  is throttled per user (`conformance.attestationsPerMinute`, 30 by default) but the table still only
+  grows. Watch "conformance_results" in the telemetry Workspace section and decide on retention
+  (newest N per record, or an age prune) only once there is data. Related: every attestation waits
+  for the `conformance_rules` writer lock holding a pooled connection, so attests queued behind a
+  long reconciler write each pin one connection; revisit if reconciliation of a large scope gets slow
+  (a shorter lock, or a bounded queue for the write).
 
 - [new] **An MCP `get_entity_history` tool.** 2.37.0 serves entity history over REST only
   (`GET /api/v1/entities/{id}/events`); the MCP catalogue is a fixed ten tools. Add a read-scope tool

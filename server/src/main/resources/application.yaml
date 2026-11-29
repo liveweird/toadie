@@ -35,7 +35,8 @@ ktor:
       # the database group; the pressure seams it samples are read at ApplicationStarted, after every module has published them.
       - ch.nokillswit.telemetry.TelemetryKt.configureTelemetry
       # ADR conformance (`.claude/docs/conformance.md`): validates conformance.* on every boot and publishes it for the integration module
-      # below, which registers the machine routes only when enabled; reads nothing else, so any place before integration works.
+      # below, which registers the machine routes only when enabled, and for configureAuthRoutes, which reads ConformanceConfigKey for the
+      # attestation bucket's ceiling: so it must stay before both. It reads nothing else.
       - ch.nokillswit.conformance.ConformanceKt.configureConformance
       # Health endpoints (/healthz liveness, /readyz readiness) — the readiness handler reads the
       # dictionary service from attributes, so after the infrastructure group; a real route, so
@@ -54,7 +55,6 @@ ktor:
       - ch.nokillswit.entities.EntityRoutesKt.configureEntityRoutes
       - ch.nokillswit.entityquery.SavedEntityQueryRoutesKt.configureSavedEntityQueryRoutes
       - ch.nokillswit.conversion.ConversionMappingRoutesKt.configureConversionMappingRoutes
-      - ch.nokillswit.conformance.ConformanceRoutesKt.configureConformanceRoutes
       - ch.nokillswit.auth.AuthRoutesKt.configureAuthRoutes
       - ch.nokillswit.auth.PasswordResetRoutesKt.configurePasswordResetRoutes
       # OIDC sign-in (`.claude/docs/security.md` "SSO login (OIDC)"): after configureAuthRoutes, which installs the RateLimit plugin and
@@ -63,6 +63,9 @@ ktor:
       # The ADMIN telemetry reads (`.claude/docs/observability.md` "Telemetry"): after configureAuthRoutes, which installs the
       # RateLimit plugin and registers the per-user `telemetry` bucket the routes mount; the pressure seams are read per request.
       - ch.nokillswit.telemetry.TelemetryRoutesKt.configureTelemetryRoutes
+      # The conformance people's routes (`.claude/docs/conformance.md`): after configureAuthRoutes for the same reason — the attestation POST
+      # mounts the per-user `conformance-attest` bucket registered there.
+      - ch.nokillswit.conformance.ConformanceRoutesKt.configureConformanceRoutes
       # — catch-all router
       - ch.nokillswit.integration.IntegrationClientRoutesKt.configureIntegrationClientRoutes
       - ch.nokillswit.integration.IntegrationKt.configureIntegration
@@ -288,6 +291,9 @@ conformance:
   # The most rule rows the mirror may hold (1..10000); a push of a NEW key beyond it is a 400. The stored documents are also capped in total
   # (64 MiB, a constant), which an update of an existing key is checked against too.
   maxRules: "$CONFORMANCE_MAX_RULES:1000"
+  # The most attestations ONE user may write per minute (1..600): a per-user token bucket on POST /api/v1/entities/{id}/conformance/{key}/attestations
+  # (429 + Retry-After beyond it). The history read is never limited.
+  attestationsPerMinute: "$CONFORMANCE_ATTESTATIONS_PER_MINUTE:30"
 
 # OIDC single sign-on (auth/sso/, `.claude/docs/security.md` "SSO login (OIDC)"): authorization code + PKCE S256, confidential client.
 # OFF by default — the flow routes are not registered and GET /api/v1/login/options answers {"sso":null}. When enabled the app REFUSES to

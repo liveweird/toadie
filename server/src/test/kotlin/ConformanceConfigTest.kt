@@ -26,6 +26,7 @@ class ConformanceConfigTest {
         assertEquals(900, config.reconcileIntervalSeconds)
         assertEquals(5000, config.maxScope)
         assertEquals(1000, config.maxRules)
+        assertEquals(30, config.attestationsPerMinute)
     }
 
     @Test
@@ -36,6 +37,8 @@ class ConformanceConfigTest {
         assertEquals(10_000, parsed("conformance.maxScope" to "10000").maxScope)
         assertEquals(1, parsed("conformance.maxRules" to "1").maxRules)
         assertEquals(10_000, parsed("conformance.maxRules" to "10000").maxRules)
+        assertEquals(1, parsed("conformance.attestationsPerMinute" to "1").attestationsPerMinute)
+        assertEquals(600, parsed("conformance.attestationsPerMinute" to "600").attestationsPerMinute)
         for (spelling in listOf("true", "TRUE", "True")) assertTrue(parsed("conformance.enabled" to spelling).enabled, spelling)
     }
 
@@ -45,6 +48,7 @@ class ConformanceConfigTest {
             "conformance.reconcileIntervalSeconds" to listOf("59", "86401", "0", "-1", "abc", ""),
             "conformance.maxScope" to listOf("0", "10001", "-5", "abc", ""),
             "conformance.maxRules" to listOf("0", "10001", "-5", "abc", ""),
+            "conformance.attestationsPerMinute" to listOf("0", "601", "-5", "abc", ""),
             "conformance.enabled" to listOf("yes", "1", "", "TRUE "),
         )
         for ((key, values) in bad) {
@@ -61,6 +65,7 @@ class ConformanceConfigTest {
             "conformance.reconcileIntervalSeconds" to "10",
             "conformance.maxScope" to "0",
             "conformance.maxRules" to "0",
+            "conformance.attestationsPerMinute" to "0",
             "conformance.enabled" to "maybe",
         ).forEach { (key, value) ->
             testApplication {
