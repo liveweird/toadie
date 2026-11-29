@@ -1,0 +1,20 @@
+{
+  "key": "ADR-0042",
+  "adrId": 42,
+  "revision": 7,
+  "name": "Constructor injection in Quarkus services",
+  "status": "ACTIVE",
+  "url": "https://hammurabi.example.com/adrs/42",
+  "supersededBy": null,
+  "scope": { "query": "MATCH (s:service) WHERE 'java' IN s.languages AND 'quarkus' IN s.frameworks RETURN s" },
+  "enforcement": {
+    "mode": "AUTOMATED",
+    "automated": { "checkId": "archunit-constructor-injection", "freshnessDays": 7 },
+    "manual": null,
+    "complyBy": "2027-03-31"
+  },
+  "overrides": [
+    { "entity": { "blueprint": "service", "identifier": "legacy-billing" },
+      "mode": "MANUAL", "manual": { "cadenceDays": 90, "instructions": "Check the DI configuration by hand; ArchUnit cannot load this module." } }
+  ]
+}

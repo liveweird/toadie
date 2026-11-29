@@ -1,0 +1,2 @@
+{ "items": [ { "rule": "ADR-0042", "entity": { "id": 311, "blueprint": "service", "identifier": "payments-api", "repository": "https://github.com/acme/payments-api" },
+               "reason": "STALE" } ] }

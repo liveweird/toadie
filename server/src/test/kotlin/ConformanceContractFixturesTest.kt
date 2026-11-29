@@ -1,0 +1,52 @@
+package ch.nokillswit
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+
+/** The `conformance/v1` contract fixtures, copied verbatim from the shared design's section 6.11. */
+internal val CONFORMANCE_FIXTURES = listOf(
+    "preview-request", "preview-response", "rule", "rule-response", "waivers",
+    "summary", "records-page", "due", "results-request", "results-response",
+)
+
+/** One contract fixture as a JSON object; the later conformance tests send and compare these. */
+internal fun conformanceFixture(name: String): JsonObject {
+    val resource = assertNotNull(
+        object {}.javaClass.getResource("/conformance-contract/v1/$name.json"),
+        "missing contract fixture $name.json",
+    )
+    return Json.parseToJsonElement(resource.readText()).jsonObject
+}
+
+/**
+ * Pins the fixture set itself: every file the contract names exists and parses, no stray file joins
+ * the directory unnoticed, and the fixtures agree with each other where they share a value. A fixture
+ * change is a contract change and goes to the user first.
+ */
+class ConformanceContractFixturesTest {
+    @Test
+    fun `every contract fixture exists and is a JSON object`() {
+        CONFORMANCE_FIXTURES.forEach { conformanceFixture(it) }
+    }
+
+    @Test
+    fun `the fixture directory holds exactly the contract's files`() {
+        val dir = File(assertNotNull(object {}.javaClass.getResource("/conformance-contract/v1")).toURI())
+        val present = dir.listFiles().orEmpty().map { it.name }.sorted()
+        assertEquals(CONFORMANCE_FIXTURES.map { "$it.json" }.sorted(), present)
+    }
+
+    @Test
+    fun `the rule push and its answer name the same key and revision`() {
+        val rule = conformanceFixture("rule")
+        val answer = conformanceFixture("rule-response")
+        assertEquals(rule.getValue("key").jsonPrimitive.content, answer.getValue("key").jsonPrimitive.content)
+        assertEquals(rule.getValue("revision").jsonPrimitive.content, answer.getValue("revision").jsonPrimitive.content)
+    }
+}
