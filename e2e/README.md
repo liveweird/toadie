@@ -644,6 +644,13 @@ the same commit** — this list is the coverage map, the scenario file is the de
   reload (server-side per user), and Expand all undoes it; a throwaway user's Manual layout mode drags a node, separately acknowledges the mode-only
   and exact position-bearing saves, then verifies the position survives a reload; Reset + Auto
   restore the pristine layout document before the user is deleted.
+- [`conformance.spec.ts`](scenarios/conformance.md) — ADR conformance (2.39.0): a throwaway blueprint
+  with an in-scope and an out-of-scope entity and a `rules`-scope integration client; the scope
+  preview counts the one in-scope entity, two pushed rules (one with a future comply-by, one
+  without) reconcile (a bounded poll on `lastReconciledAt`), the in-scope entity's editor lists both
+  in its Rules section as Adopting and Unknown while the other shows the empty state, and the
+  Conformance page lists them and drills into one; rules are withdrawn and the client revoked in a
+  `finally`. Skips locally without `CONFORMANCE_ENABLED`; fails in CI (the workflow sets it).
 - [`integration-clients.spec.ts`](scenarios/integration-clients.md) — an administrator creates an
   integration client with the **Write** scope and captures its one-time API key, with full
   key/reveal/copy access on a narrow screen; the key reads the paged blueprint

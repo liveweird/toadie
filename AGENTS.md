@@ -25,7 +25,9 @@ curated registries, Errors/live checks, hierarchy/graph views, saved filter lens
 import/export and dry run, repository-source synchronization, and per-file history. Port includes
 blueprints, entities, system teams/users, direct/inherited ownership, computed properties,
 parallel named hierarchies, JSON import/export and dry run, entity graph/hierarchy views, a
-bounded entity query language, saved queries, and query-generating canvas actions.
+bounded entity query language, saved queries, and query-generating canvas actions; behind `CONFORMANCE_ENABLED`
+(off by default) it also mirrors Hammurabi's ADR rules, reconciles their scope into per-entity records and
+shows them (`.claude/docs/conformance.md`).
 
 Toadie deliberately mirrors [Lettuce](https://github.com/liveweird/lettuce) for shared capabilities.
 When adding a capability Lettuce already has (encryption at rest, notifications…), inspect and

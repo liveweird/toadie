@@ -52,7 +52,12 @@ jobs:
       # Own the stack outside Playwright so failed setup still gets logs and cleanup. The SSO
       # overlay (e2e/compose.sso.yaml) adds the stub identity provider and turns SSO on; every
       # compose call below carries the same -f pair so the stub is started, logged and removed.
+      # CONFORMANCE_ENABLED turns ADR conformance on (docker-compose.yaml passes it through), so
+      # the conformance journey runs instead of skipping; its routes ride the integration module,
+      # which the compose file already enables.
       - name: Start isolated stack
+        env:
+          CONFORMANCE_ENABLED: "true"
         run: docker compose -p toadie-ci -f docker-compose.yaml -f e2e/compose.sso.yaml up -d --build
 
       - name: Wait for the API, mail catcher and stub identity provider

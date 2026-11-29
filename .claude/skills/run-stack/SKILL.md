@@ -41,6 +41,16 @@ in `.claude/docs/integration-api.md`). Reapplying `k8s/` preserves the opt-in. R
 share PostgreSQL within each deployment; separate Compose and Kubernetes volumes do not share
 sample data automatically.
 
+## ADR conformance opt-in
+
+ADR conformance (`.claude/docs/conformance.md`) is off everywhere by default and needs the machine API too.
+Compose: `CONFORMANCE_ENABLED=true docker compose up --build` (the compose file already enables
+`INTEGRATION_ENABLED` and passes the flag through; the e2e workflow does exactly this). Kubernetes: add
+`CONFORMANCE_ENABLED: "true"` to the `toadie-config` ConfigMap next to `INTEGRATION_ENABLED: "true"` and restart
+the app; `CONFORMANCE_RECONCILE_INTERVAL_SECONDS`, `CONFORMANCE_MAX_SCOPE` and `CONFORMANCE_MAX_RULES` are
+optional keys of the same ConfigMap. Hammurabi's key is an Integration-clients key with the **Rules** scope.
+For a throwaway local check use a separate compose project (`-p`, its own ports) — never the long-lived one.
+
 ## Enable Okta SSO
 
 SSO is opt-in (`SSO_ENABLED`, default `false`) and adds a "Sign in with Okta" button above the password

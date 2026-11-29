@@ -227,4 +227,4 @@ are on `persistence.md`'s hard-delete exceptions list with their justification t
 ## Configuration summary
 
 `CONFORMANCE_ENABLED` (false), `CONFORMANCE_RECONCILE_INTERVAL_SECONDS` (900), `CONFORMANCE_MAX_SCOPE` (5000), `CONFORMANCE_MAX_RULES` (1000); `docker-compose.yaml`
-passes `CONFORMANCE_ENABLED` (default false). `CONFORMANCE_REPOSITORY_PROPERTY` arrives with the runner surface that needs it.
+passes `CONFORMANCE_ENABLED` (default false), `k8s/app-deployment.yaml` reads the four keys as optional `toadie-config` ConfigMap entries and `.github/workflows/e2e.yml` turns the flag on for `e2e/tests/conformance.spec.ts` (`testing.md` "Conformance e2e"). `CONFORMANCE_REPOSITORY_PROPERTY` arrives with the runner surface that needs it.

@@ -443,6 +443,26 @@ describe("deployment and verification safety defaults", () => {
     expect(composeSource).not.toContain("SSO_");
   });
 
+  it("keeps ADR conformance opt-in: every k8s key is an optional ConfigMap ref, compose defaults it off, and the e2e stack turns it on", () => {
+    const env = parse(appDeploymentSource).spec.template.spec.containers[0].env;
+    const conformance = env.filter((entry) => entry.name.startsWith("CONFORMANCE_"));
+    expect(conformance.map((entry) => entry.name).sort()).toEqual([
+      "CONFORMANCE_ENABLED",
+      "CONFORMANCE_MAX_RULES",
+      "CONFORMANCE_MAX_SCOPE",
+      "CONFORMANCE_RECONCILE_INTERVAL_SECONDS",
+    ]);
+    for (const entry of conformance) {
+      const ref = entry.valueFrom.configMapKeyRef;
+      expect(ref.optional, entry.name).toBe(true);
+      expect(ref.key).toBe(entry.name);
+      expect(ref.name).toBe("toadie-config");
+    }
+    expect(parse(composeSource).services.app.environment.CONFORMANCE_ENABLED).toBe("${CONFORMANCE_ENABLED:-false}");
+    const start = parse(e2eSource).jobs.e2e.steps.find((step) => step.name === "Start isolated stack");
+    expect(start.env.CONFORMANCE_ENABLED).toBe("true");
+  });
+
   it("gives the compose app service a container healthcheck", () => {
     const compose = parse(composeSource);
     expect(compose.services.app.healthcheck).toBeTruthy();

@@ -78,6 +78,35 @@ spec:
                   name: toadie-config
                   key: INTEGRATION_ENABLED
                   optional: true
+            # ADR conformance (2.39.0, `.claude/docs/conformance.md`) is opt-in and ships off; it needs
+            # INTEGRATION_ENABLED="true" too (the machine routes live in the integration module).
+            # Every key is optional: a missing ConfigMap/key keeps the server's default. Set
+            # CONFORMANCE_ENABLED="true" in toadie-config and restart to enable; the other three
+            # tune the reconciler (interval in seconds, scope-size cap, rule-count cap).
+            - name: CONFORMANCE_ENABLED
+              valueFrom:
+                configMapKeyRef:
+                  name: toadie-config
+                  key: CONFORMANCE_ENABLED
+                  optional: true
+            - name: CONFORMANCE_RECONCILE_INTERVAL_SECONDS
+              valueFrom:
+                configMapKeyRef:
+                  name: toadie-config
+                  key: CONFORMANCE_RECONCILE_INTERVAL_SECONDS
+                  optional: true
+            - name: CONFORMANCE_MAX_SCOPE
+              valueFrom:
+                configMapKeyRef:
+                  name: toadie-config
+                  key: CONFORMANCE_MAX_SCOPE
+                  optional: true
+            - name: CONFORMANCE_MAX_RULES
+              valueFrom:
+                configMapKeyRef:
+                  name: toadie-config
+                  key: CONFORMANCE_MAX_RULES
+                  optional: true
             # Single sign-on (OIDC, Okta) is opt-in and ships off. Every key is optional: a missing
             # ConfigMap/key keeps SSO disabled (the server's default). To enable, set SSO_ENABLED="true"
             # plus SSO_ISSUER, SSO_CLIENT_ID and SSO_REDIRECT_URI in `toadie-config` (SSO_SCOPES,
