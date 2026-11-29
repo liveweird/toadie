@@ -12,6 +12,7 @@ describe("telemetryNames", () => {
     expect(workspaceGroupName("future_group", t)).toBe("future_group");
     expect(workspaceTableName("catalog_file_events", t)).toBe("File history events");
     expect(workspaceTableName("entity_events", t)).toBe("Entity history events");
+    expect(workspaceTableName("conformance_results", t)).toBe("Conformance results");
     expect(workspaceTableName("future_table", t)).toBe("future_table");
   });
 

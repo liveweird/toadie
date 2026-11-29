@@ -12,6 +12,7 @@ import {
 } from "../api/conformance";
 import { ApiError } from "../api/http";
 import AdrLink from "../components/AdrLink";
+import ConformanceReviewCell from "../components/ConformanceReviewCell";
 import ConformanceStatusBadge from "../components/ConformanceStatusBadge";
 import DataTable from "../components/DataTable";
 import EmptyState from "../components/EmptyState";
@@ -26,7 +27,7 @@ import { editEntityPath } from "../utils/entityLinks";
 import { formatDateTime, relativeTimeAgo } from "../utils/relativeTime";
 import { loadErrorMessage } from "../utils/saveError";
 
-const RECORD_COLUMN_COUNT = 5;
+const RECORD_COLUMN_COUNT = 6;
 const INITIAL_PAGE_SIZE = 20;
 
 /**
@@ -34,7 +35,9 @@ const INITIAL_PAGE_SIZE = 20;
  * token, scope health, mode, comply-by, successor), the summary (the six status counts, the
  * undetermined count and a per-team breakdown) and the paged records of the entities currently
  * in its scope, filterable by status and team. Read-only; every string from the rule (name, url,
- * team names) is rendered as text through React, the url only as an anchor's href.
+ * team names) is rendered as text through React, the url only as an anchor's href. The Review
+ * column (2.40.0) shows a MANUAL record's newest attestation and due text; attesting itself
+ * happens in the entity editor, never here.
  */
 export default function ConformanceRule() {
   const { key = "" } = useParams<{ key: string }>();
@@ -264,7 +267,7 @@ function ConformanceRuleView({ ruleKey: key }: { ruleKey: string }) {
           </Alert>
         )}
 
-        <Table.ScrollContainer minWidth={760}>
+        <Table.ScrollContainer minWidth={960}>
           <DataTable label={t("conformance.records.title")}>
             <Table.Thead>
               <Table.Tr>
@@ -272,6 +275,7 @@ function ConformanceRuleView({ ruleKey: key }: { ruleKey: string }) {
                 <Table.Th>{t("conformance.records.column.blueprint")}</Table.Th>
                 <Table.Th>{t("conformance.records.column.team")}</Table.Th>
                 <Table.Th>{t("conformance.column.status")}</Table.Th>
+                <Table.Th>{t("conformance.column.review")}</Table.Th>
                 <Table.Th>{t("conformance.records.column.entered")}</Table.Th>
               </Table.Tr>
             </Table.Thead>
@@ -305,6 +309,9 @@ function ConformanceRuleView({ ruleKey: key }: { ruleKey: string }) {
                     </Table.Td>
                     <Table.Td>
                       <ConformanceStatusBadge status={record.status} />
+                    </Table.Td>
+                    <Table.Td>
+                      <ConformanceReviewCell latest={record.latest} dueOn={record.dueOn} status={record.status} />
                     </Table.Td>
                     <Table.Td>
                       <Text size="sm" title={formatDateTime(record.enteredAt, i18n.language)}>

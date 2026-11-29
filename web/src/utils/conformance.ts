@@ -22,7 +22,7 @@ export const STATUS_LABEL_KEYS: Record<ConformanceRecordStatus, ParseKeys> = {
   STALE: "conformance.status.STALE",
 };
 
-/** The app-wide colour vocabulary: teal = fine, red = failing, orange = needs attention, blue = on its way, gray = not known. */
+/** The app-wide colour vocabulary: teal = fine, red = failing, orange = needs attention, blue = on its way, gray = not known (violet = exempt). */
 export const STATUS_COLORS: Record<ConformanceRecordStatus, string> = {
   COMPLIANT: "teal",
   NON_COMPLIANT: "red",
@@ -61,4 +61,66 @@ export function isHttpUrl(value: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * The host of an evidence link, only for an absolute `https` address without credentials — otherwise null (nothing to
+ * link to). The raw text must itself start `https://`: `new URL` also accepts `https:foo`, whose host the browser would
+ * not use (as an `href` it is a relative link).
+ */
+export function httpsHost(value: string): string | null {
+  if (!/^https:\/\//i.test(value)) return null;
+  try {
+    const { protocol, username, password, host } = new URL(value);
+    return protocol === "https:" && username === "" && password === "" && host !== "" ? host : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The evidence-link bounds the server enforces (`ConformanceAttestation.kt`): https, no credentials, plain ASCII, at most 2000 characters. */
+const EVIDENCE_URL_MAX = 2000;
+export function isEvidenceUrl(value: string): boolean {
+  return value.length <= EVIDENCE_URL_MAX && /^[\x21-\x7e]+$/.test(value) && httpsHost(value) !== null;
+}
+
+/** The note bound the server enforces (after trimming). */
+export const NOTE_MAX = 2000;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Whole UTC calendar days from today to a review's `dueOn` (`YYYY-MM-DD`): 0 on the due day itself, negative once
+ * it has passed. Both sides are UTC dates, so the answer does not depend on the viewer's time zone and flips at
+ * 00:00 UTC exactly when the server turns the record STALE. `null` for a value that is not a real date.
+ */
+export function daysUntilDue(dueOn: string, now = Date.now()): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dueOn);
+  if (!match) return null;
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const due = new Date(Date.UTC(year, month - 1, day));
+  if (due.getUTCFullYear() !== year || due.getUTCMonth() !== month - 1 || due.getUTCDate() !== day) return null;
+  const today = Math.floor(now / DAY_MS) * DAY_MS;
+  return Math.round((due.getTime() - today) / DAY_MS);
+}
+
+/**
+ * The review-due line of a MANUAL row, chosen by the status FIRST so the chip and the text never contradict each
+ * other: STALE is always "overdue" (with the day count once the UTC date shows it), and any other status reads
+ * "due today" / "due in N days" — a viewer's clock that runs ahead cannot turn a COMPLIANT row overdue. `null` when
+ * there is nothing to say (an AUTOMATED row has no `dueOn`; an EXEMPT one is not reviewed).
+ */
+export function reviewDue(
+  status: ConformanceRecordStatus,
+  dueOn: string | null,
+  t: TFunction,
+  now = Date.now(),
+): { text: string; overdue: boolean } | null {
+  if (dueOn === null || status === "EXEMPT") return null;
+  const days = daysUntilDue(dueOn, now);
+  if (days === null) return null;
+  if (status === "STALE") {
+    return { text: days < 0 ? t("conformance.review.overdue", { count: -days }) : t("conformance.review.overdueNoCount"), overdue: true };
+  }
+  return { text: days <= 0 ? t("conformance.review.dueToday") : t("conformance.review.due", { count: days }), overdue: false };
 }

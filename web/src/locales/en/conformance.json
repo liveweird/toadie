@@ -20,7 +20,8 @@
     "status": "Status",
     "scopeHealth": "Scope health",
     "lastReconciled": "Last reconciled",
-    "records": "Entities"
+    "records": "Entities",
+    "review": "Review"
   },
   "status": {
     "COMPLIANT": "Compliant",
@@ -85,6 +86,65 @@
     "column": {
       "rule": "Rule",
       "adr": "ADR"
+    }
+  },
+  "review": {
+    "never": "Not reviewed yet",
+    "verdict": {
+      "PASS": "Passed",
+      "FAIL": "Failed"
+    },
+    "byLine": "by {{reporter}}, {{when}}",
+    "evidence": "Evidence ({{host}})",
+    "evidenceAria": "Evidence ({{host}}), opens in a new tab",
+    "due_one": "Review due in {{count}} day",
+    "due_other": "Review due in {{count}} days",
+    "dueToday": "Review due today",
+    "overdue_one": "Review overdue by {{count}} day",
+    "overdue_other": "Review overdue by {{count}} days",
+    "overdueNoCount": "Review overdue"
+  },
+  "attest": {
+    "button": "Attest",
+    "title": "Attest {{key}}",
+    "submit": "Submit review",
+    "toast": "Review recorded",
+    "instructions": "Review instructions",
+    "instructionsFailed": "The rule's instructions could not be loaded. You can still record your review.",
+    "noInstructions": "This rule has no instructions.",
+    "verdict": {
+      "label": "Verdict",
+      "PASS": "Passes — the entity meets the rule",
+      "FAIL": "Fails — the entity does not meet the rule",
+      "required": "Choose a verdict."
+    },
+    "note": {
+      "label": "Note",
+      "counter": "What you checked and found, as plain text. {{used}} / {{max}} characters.",
+      "required": "Write a note.",
+      "tooLong": "The note is limited to {{max}} characters.",
+      "live": "{{used}} / {{max}} characters"
+    },
+    "evidence": {
+      "label": "Evidence link (optional)",
+      "hint": "Visible to everyone who can read this entity and to Hammurabi — never paste a link that contains a secret or token.",
+      "invalid": "Enter a plain https address without a user name or password (up to 2000 ASCII characters)."
+    },
+    "history": {
+      "title": "Earlier reviews",
+      "empty": "No earlier reviews.",
+      "loadFailed": "Earlier reviews could not be loaded.",
+      "more_one": "…and {{count}} more review",
+      "more_other": "…and {{count}} more reviews"
+    },
+    "error": {
+      "invalid": "The review was not accepted. Check the note (plain text, no hidden direction characters) and that the evidence link is a plain https address.",
+      "notFound": "This entity or rule no longer exists, so the review cannot be recorded.",
+      "conflict": "This rule can no longer be attested for this entity: it is not active, the entity has left its scope, or it is checked automatically. Close this dialog to see the current state.",
+      "tooLarge": "The review is too large to send. Shorten the note.",
+      "tooManyRequests": "Too many attestations — wait a moment and try again.",
+      "failedStatus": "The review could not be recorded (status {{status}}).",
+      "failed": "The review could not be recorded. Check your connection and try again."
     }
   }
 }
