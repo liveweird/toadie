@@ -2,16 +2,22 @@ package ch.nokillswit
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 
-/** The `conformance/v1` contract fixtures, copied verbatim from the shared design's section 6.11. */
+/**
+ * The `conformance/v1` contract fixtures: the shared design's section 6.11 examples copied verbatim, plus
+ * `rule-deleted` (change request H-CR-1 — `rule` as the soft-delete push: WITHDRAWN, `deleted: true`, revision 8).
+ */
 internal val CONFORMANCE_FIXTURES = listOf(
-    "preview-request", "preview-response", "rule", "rule-response", "waivers",
+    "preview-request", "preview-response", "rule", "rule-deleted", "rule-response", "waivers",
     "summary", "records-page", "due", "results-request", "results-response",
 )
 
@@ -48,5 +54,17 @@ class ConformanceContractFixturesTest {
         val answer = conformanceFixture("rule-response")
         assertEquals(rule.getValue("key").jsonPrimitive.content, answer.getValue("key").jsonPrimitive.content)
         assertEquals(rule.getValue("revision").jsonPrimitive.content, answer.getValue("revision").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `the soft-delete push is the rule document withdrawn, flagged deleted and one revision later`() {
+        val rule = conformanceFixture("rule")
+        val deleted = conformanceFixture("rule-deleted")
+        assertNull(rule["deleted"], "rule.json stays without deleted (H-CR-1)")
+        assertEquals("WITHDRAWN", deleted.getValue("status").jsonPrimitive.content)
+        assertEquals(true, deleted.getValue("deleted").jsonPrimitive.boolean)
+        assertEquals(rule.getValue("revision").jsonPrimitive.int + 1, deleted.getValue("revision").jsonPrimitive.int)
+        val unchanged = setOf("revision", "status", "deleted")
+        assertEquals(rule.filterKeys { it !in unchanged }, deleted.filterKeys { it !in unchanged })
     }
 }
