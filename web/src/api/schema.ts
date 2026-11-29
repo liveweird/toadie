@@ -17,7 +17,9 @@ export interface paths {
          *     integration surface: the read-only GraphQL API at `/integration/graphql` (whose own
          *     contract is the committed SDL, not this document) and, since 2.15.0, the MCP endpoint
          *     `POST /integration/mcp`. A key's immutable `scope` (`read` or `write`) decides whether
-         *     the MCP entity write tools are available; GraphQL is read-only for every scope. ADMIN only, reads included. Uses the standard page envelope, ordered by id
+         *     the MCP entity write tools are available; GraphQL is read-only for every scope. Since 2.39.0 a
+         *     `rules` key (Hammurabi's) may call only the machine conformance surface and a `report` key only
+         *     the runner surface of a later release: neither may use GraphQL or MCP. ADMIN only, reads included. Uses the standard page envelope, ordered by id
          *     ascending by default (only `id` is sortable; `-id` reverses the order). Revoked clients stay listed (`revoked: true`) as the audit
          *     trail; keys themselves are never returned (only the one-time create response carries
          *     the plaintext key). Every client also owns its own service account (never listed under
@@ -2272,7 +2274,7 @@ export interface paths {
          * @description Any authenticated user; no admin gate. The `catalog/Errors.kt` Errors report's Port-world
          *     twin (2.5.0): a workspace-wide sweep over the ACTIVE entity/blueprint/saved-query
          *     registries, unpaged, never audited (the same rule as `GET …/files/errors`,
-         *     `POST …/entities/query/check`, and export). Six finding classes, one report:
+         *     `POST …/entities/query/check`, and export). Seven finding classes, one report:
          *
          *     1. **Stale entities** — the same 19 `EntityFindingCode` values every strict save already
          *        enforces (`Entity.findings`), re-evaluated against each entity's blueprint's CURRENT
@@ -2334,6 +2336,11 @@ export interface paths {
          *        a blueprint or registry edit) and/or report-only `drift`, the SAME lists
          *        `GET …/conversion-mappings` answers for it. Workspace-wide: never narrowed by
          *        `blueprint`/`q`/`team`.
+         *     7. **Conformance rule scope health** (2.39.0) — `rules`: one row per non-deleted ADR rule
+         *        whose scope carries a health code (`SCOPE_INVALID`, `SCOPE_EMPTY`, `SCOPE_TOO_LARGE`,
+         *        `SCOPE_DROPPED`, `SCOPE_EVALUATION_FAILED`). Report-only, workspace-wide (never narrowed
+         *        by the filters) and present only while conformance is enabled (`rules` is `[]` and
+         *        `checkedRules` `0` otherwise); non-compliance is never a row.
          *
          *     Filter semantics (REPORTED vs SHOWN, the catalog Errors report's own asymmetry):
          *     `blueprint` (any-of, case-insensitive, unknown identifiers ignored — an all-unknown list
@@ -2345,7 +2352,7 @@ export interface paths {
          *     by any of the three filters — only by the caller's own visibility.
          *
          *     Rows with zero findings/diagnostics are omitted; `checkedEntities`/`checkedBlueprints`/
-         *     `checkedSavedQueries`/`checkedMappings` count everything considered, findings or not. Since 2.4.0 the
+         *     `checkedSavedQueries`/`checkedMappings`/`checkedRules` count everything considered, findings or not. Since 2.4.0 the
          *     combined shown-plus-lookup-target row set is checked against the process-wide entity read
          *     memory budget before any document is decoded (`.claude/docs/security.md` "Entity read
          *     memory budget"), the same as the plain graph: a workspace too large on its own answers
@@ -2691,6 +2698,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/entities/{id}/conformance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List an entity's conformance records
+         * @description Any authenticated user. The rules the entity is CURRENTLY in scope of, each with the rule's `key`, `name` and `url`, the
+         *     entity's derived `status` against it and the rule's `mode`, worst status first (`NON_COMPLIANT`, `STALE`, `UNKNOWN`,
+         *     `ADOPTING`, `EXEMPT`, `COMPLIANT`) and then by rule key, in the standard page envelope. `latest` is always `null` in this
+         *     release. There is no `sort` parameter (any value is a `400`). A missing or soft-deleted entity is a `404`, and so is
+         *     any request while conformance is not enabled. A pure read: no audit event.
+         */
+        get: operations["listEntityConformance"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/entities/{id}/sync": {
         parameters: {
             query?: never;
@@ -2811,6 +2844,255 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/conformance/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether ADR conformance is enabled
+         * @description Any authenticated user. The SPA's probe for the `CONFORMANCE_ENABLED` flag: it shows the Conformance navigation and the
+         *     entity editor's Rules section only when `enabled` is `true`. Answers `{enabled: false}` — not a `404` — while the
+         *     feature is off. A pure read: no audit event.
+         */
+        get: operations["getConformanceStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/conformance/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the conformance rules
+         * @description Any authenticated user. The mirror of Hammurabi's rules (a rule pushed as deleted is excluded) in the standard page envelope,
+         *     each with its health and the number of CURRENT records (open records of live entities; `0` unless the rule is `ACTIVE`).
+         *     The list never reads the rule document. A pure read: no audit event. `404` while conformance is not enabled.
+         *
+         *     - Sortable fields: `key`, `name`, `status`, `lastReconciledAt`, `id`. Default sort is `key` ascending; `id` ascending is
+         *       always appended as a deterministic tiebreaker.
+         */
+        get: operations["listConformanceRules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/conformance/rules/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The rule's key — Hammurabi's ADR key. */
+                key: components["parameters"]["ConformanceRuleKey"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a stored rule
+         * @description Any authenticated user. Exactly what `getConformanceRule` of the machine surface answers (the same service call and schema): the
+         *     stored rule document — `deleted` always present — plus `scopeHealth` and `lastReconciledAt`. A rule pushed as deleted is
+         *     still readable. `404` if the key was never pushed, or while conformance is not enabled.
+         */
+        get: operations["getConformanceRuleForPeople"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/conformance/rules/{key}/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The rule's key — Hammurabi's ADR key. */
+                key: components["parameters"]["ConformanceRuleKey"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A rule's conformance summary
+         * @description Any authenticated user. Exactly what `getConformanceRuleSummary` of the machine surface answers (the same service call and
+         *     schema). `404` if the key was never pushed, or while conformance is not enabled.
+         */
+        get: operations["getConformanceRuleSummaryForPeople"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/conformance/rules/{key}/records": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The rule's key — Hammurabi's ADR key. */
+                key: components["parameters"]["ConformanceRuleKey"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A rule's current records
+         * @description Any authenticated user. Exactly what `listConformanceRuleRecords` of the machine surface answers (the same service call and
+         *     schemas): one page of the rule's CURRENT records, worst status first, then by identifier; there is no `sort` parameter (any
+         *     value is a `400`). `404` if the key was never pushed, or while conformance is not enabled.
+         */
+        get: operations["listConformanceRuleRecordsForPeople"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/integration/conformance/v1/scope/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check and preview a rule's scope query
+         * @description Scope `rules`. Evaluates `query` over the whole active entity workspace and counts what it
+         *     selects: the total, per blueprint, per PRIMARY team (the first effective team value; `null` =
+         *     unowned), a sample, and the number of undetermined entities (entities of the blueprints the
+         *     first `MATCH` labels that are NOT in scope and leave unset at least one property the `WHERE`
+         *     reads). A query that fails validation or its evaluation budget (`DEADLINE_EXCEEDED`,
+         *     `BINDING_LIMIT`, `WORKSPACE_TOO_LARGE`) is still a `200`: `diagnostics` carries the
+         *     `QueryDiagnostic` list, every count is `0` and `sample` is `[]`. Contention (no free query permit,
+         *     or other reads holding the read ledger) is a plain `429`. Nothing is stored, audited or logged,
+         *     query text included. The key's scope is checked after authentication and before the body is read,
+         *     so a key of another scope gets `403` whatever it sends.
+         */
+        post: operations["previewConformanceScope"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/integration/conformance/v1/rules/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The rule's key — Hammurabi's ADR key. */
+                key: components["parameters"]["ConformanceRuleKey"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a stored rule
+         * @description Scope `rules`. The stored rule document — `deleted` always present, `false` included — plus
+         *     `scopeHealth` and `lastReconciledAt`. A rule pushed as deleted is still readable (it is the
+         *     mirror of Hammurabi's soft delete). `404` if the key was never pushed, or when the conformance
+         *     surface is not enabled.
+         */
+        get: operations["getConformanceRule"];
+        /**
+         * Push a rule
+         * @description Scope `rules`. Stores Hammurabi's whole rule document, last-writer-wins on `revision`: a
+         *     `revision` at or below the stored one changes nothing and answers `applied: false` with the
+         *     STORED revision, so a retry is safe. `status` is a token (`^[A-Z][A-Z0-9_]{0,31}$`), not a closed
+         *     enum: only `ACTIVE` enforces, any other status closes every open record. `deleted` is optional
+         *     (absent = `false`); `true` is accepted only with status `WITHDRAWN` (else `400`) and is handled
+         *     like any `WITHDRAWN` push. A scope query that fails validation is NOT a `400`: it is stored, the
+         *     answer carries `scopeHealth: SCOPE_INVALID` and the previous membership is kept. Every push,
+         *     applied or not, is audited as `conformance.rule_pushed`. The mirror is capped (`conformance.maxRules` rows, 1000 by default,
+         *     and 64 MiB of stored documents in total): a push that would create a new key past the row cap, or take the total past the byte
+         *     cap, is a `400` naming the cap. Reconciliation is asynchronous: an applied push wakes the reconciler for this rule and the
+         *     `200` never waits for it. A push that amends an ACTIVE rule's `scope.query` (or reactivates the rule) resets
+         *     `lastReconciledAt` to `null` and the undetermined count to 0 and clears a stale `scopeHealth` other than `SCOPE_INVALID`,
+         *     so a read never reports the previous scope's reconciliation.
+         */
+        put: operations["pushConformanceRule"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/integration/conformance/v1/rules/{key}/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The rule's key — Hammurabi's ADR key. */
+                key: components["parameters"]["ConformanceRuleKey"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A rule's conformance summary
+         * @description Scope `rules`. The rule's CURRENT records (the open ones of live entities; none unless the rule is
+         *     `ACTIVE`) counted by derived status and by PRIMARY team (the first effective team value; `null` =
+         *     unowned), plus the reconciler's figures: `scopeHealth`, `lastReconciledAt` (null = never reconciled
+         *     since the scope was last amended) and `undetermined`. `byStatus` always carries all six statuses;
+         *     `byTeam` omits zero counts, in its entries' `byStatus` too. In this release every current record is
+         *     `ADOPTING` (until `complyBy`, inclusive) or `UNKNOWN`: results and waivers arrive later. `404` if the key was
+         *     never pushed.
+         */
+        get: operations["getConformanceRuleSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/integration/conformance/v1/rules/{key}/records": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The rule's key — Hammurabi's ADR key. */
+                key: components["parameters"]["ConformanceRuleKey"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A rule's current records
+         * @description Scope `rules`. One page of the rule's CURRENT records in the standard page envelope, worst status
+         *     first (`NON_COMPLIANT`, `STALE`, `UNKNOWN`, `ADOPTING`, `EXEMPT`, `COMPLIANT`), then by identifier.
+         *     The order is fixed: there is no `sort` parameter (any value is a `400`). `status` and `team` narrow
+         *     the list (`team` matches the PRIMARY team, case-insensitively); an unknown `status` is a `400`.
+         *     `latest`, `freshUntil`, `dueOn` and `waiver` are always present and `null` in this release;
+         *     `mode` is the rule's (per-entity overrides are not honoured yet). `404` if the key was never pushed.
+         */
+        get: operations["listConformanceRuleRecords"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2819,11 +3101,11 @@ export interface components {
             /** @description Single-line display label for the client (trimmed; control characters rejected; blank rejected). */
             name: string;
             /**
-             * @description `read` grants the GraphQL API and the MCP read tools; `write` additionally grants the MCP entity write tools. Immutable — rotate by creating a new client.
+             * @description `read` grants the GraphQL API and the MCP read tools; `write` additionally grants the MCP entity write tools; `rules` grants only the machine conformance surface (`/integration/conformance/v1`, Hammurabi's key); `report` is a conformance runner's key (its surface arrives in a later release; the SPA does not offer it yet). Immutable — rotate by creating a new client.
              * @default read
              * @enum {string}
              */
-            scope: "read" | "write";
+            scope: "read" | "write" | "rules" | "report";
         };
         IntegrationClientResponse: {
             /** Format: int32 */
@@ -2842,10 +3124,10 @@ export interface components {
             /** Format: int64 */
             revokedAt?: number | null;
             /**
-             * @description `read` grants the GraphQL API and the MCP read tools; `write` additionally grants the MCP entity write tools. Immutable.
+             * @description `read` grants the GraphQL API and the MCP read tools; `write` additionally grants the MCP entity write tools; `rules` and `report` grant only the conformance surfaces. Immutable.
              * @enum {string}
              */
-            scope: "read" | "write";
+            scope: "read" | "write" | "rules" | "report";
         };
         IntegrationClientCreateResponse: {
             client: components["schemas"]["IntegrationClientResponse"];
@@ -4549,12 +4831,84 @@ export interface components {
             findings: components["schemas"]["MappingFinding"][];
             drift: components["schemas"]["MappingDrift"][];
         };
+        ConformanceStatus: {
+            /** @description Whether `CONFORMANCE_ENABLED` is on. */
+            enabled: boolean;
+        };
+        ConformanceRuleListItem: {
+            key: string;
+            name: string;
+            /** @description Hammurabi's status token; only `ACTIVE` enforces. */
+            status: string;
+            url: string;
+            supersededBy: string | null;
+            /** @description `SCOPE_INVALID`, `SCOPE_EMPTY`, `SCOPE_TOO_LARGE`, `SCOPE_DROPPED`, `SCOPE_EVALUATION_FAILED`; null = healthy. */
+            scopeHealth: string | null;
+            /**
+             * Format: int64
+             * @description Epoch millis of the last reconciliation; null = not reconciled since the scope was last amended.
+             */
+            lastReconciledAt: number | null;
+            /** @description The rule's CURRENT records: open ones of live entities. */
+            recordCount: number;
+        };
+        ConformanceRuleListPage: {
+            items: components["schemas"]["ConformanceRuleListItem"][];
+            page: number;
+            pageSize: number;
+            /**
+             * Format: int64
+             * @description Row count after filters, before pagination.
+             */
+            total: number;
+        };
+        EntityConformanceRow: {
+            /** @description The rule's key. */
+            key: string;
+            name: string;
+            /** @description The ADR's address in Hammurabi. */
+            url: string;
+            status: components["schemas"]["ConformanceRecordStatus"];
+            /**
+             * @description The rule's mode (per-entity overrides are not honoured yet).
+             * @enum {string}
+             */
+            mode: "AUTOMATED" | "MANUAL";
+            /** @description The newest result or attestation. Always null in this release. */
+            latest: Record<string, never> | null;
+        };
+        EntityConformancePage: {
+            items: components["schemas"]["EntityConformanceRow"][];
+            page: number;
+            pageSize: number;
+            /**
+             * Format: int64
+             * @description Row count after filters, before pagination.
+             */
+            total: number;
+        };
+        /** @description One ADR conformance rule flagged by `getEntityErrors`: its scope carries a health code. Report-only; a rule whose entities are non-compliant is not a row (that lives on the Conformance page). */
+        RuleErrorRow: {
+            key: string;
+            name: string;
+            status: string;
+            url: string;
+            /** @description `SCOPE_INVALID`, `SCOPE_EMPTY`, `SCOPE_TOO_LARGE`, `SCOPE_DROPPED` or `SCOPE_EVALUATION_FAILED`. */
+            scopeHealth: string;
+            /**
+             * Format: int64
+             * @description Epoch millis of the last reconciliation; absent = not reconciled since the scope was last amended (this report omits null members).
+             */
+            lastReconciledAt?: number;
+        };
         /** @description The Port-world Errors report (2.5.0) — see `getEntityErrors` for the full class/code rule table. Rows with zero findings/diagnostics are omitted from every array. */
         EntityErrorsReport: {
             entities: components["schemas"]["EntityErrorRow"][];
             blueprints: components["schemas"]["BlueprintErrorRow"][];
             savedQueries: components["schemas"]["SavedQueryErrorRow"][];
             mappings: components["schemas"]["MappingErrorRow"][];
+            /** @description ADR conformance rules whose scope carries a health code (2.39.0). Always empty while conformance is not enabled. */
+            rules: components["schemas"]["RuleErrorRow"][];
             /**
              * Format: int32
              * @description Every SHOWN entity considered, findings or not.
@@ -4575,6 +4929,11 @@ export interface components {
              * @description Every active conversion mapping considered, findings or not.
              */
             checkedMappings: number;
+            /**
+             * Format: int32
+             * @description Every non-deleted conformance rule considered, healthy or not; 0 while conformance is not enabled.
+             */
+            checkedRules: number;
         };
         TelemetryCurrent: {
             /**
@@ -4971,6 +5330,227 @@ export interface components {
             /** @description URI reference of the specific occurrence (the request path). */
             instance?: string;
         };
+        /** @enum {string} */
+        ConformanceMode: "AUTOMATED" | "MANUAL";
+        /** @description An entity named by identity — `blueprint` + `identifier`, matched case-insensitively like `findByIdentity`. */
+        ConformanceEntityRef: {
+            blueprint: string;
+            identifier: string;
+        };
+        ConformanceAutomated: {
+            /** @description The name runners report results under. */
+            checkId: string;
+            /** @description A result older than this is stale. */
+            freshnessDays: number;
+        };
+        ConformanceManual: {
+            cadenceDays: number;
+            /** @description Markdown — what the reviewer checks. Blank is accepted. */
+            instructions: string;
+        };
+        /** @description `mode` decides which of `automated` and `manual` is non-null (the other is `null` or absent); a mismatch is a `400`. */
+        ConformanceEnforcement: {
+            mode: components["schemas"]["ConformanceMode"];
+            automated?: components["schemas"]["ConformanceAutomated"] | null;
+            manual?: components["schemas"]["ConformanceManual"] | null;
+            /** @description Until this date (inclusive) a record that is not passing shows ADOPTING. Absent = null. */
+            complyBy?: string | null;
+        };
+        /** @description Changes one asset's enforcement mode (`repository` is not allowed here). */
+        ConformanceOverride: {
+            entity: components["schemas"]["ConformanceEntityRef"];
+            mode: components["schemas"]["ConformanceMode"];
+            automated?: components["schemas"]["ConformanceAutomated"] | null;
+            manual?: components["schemas"]["ConformanceManual"] | null;
+        };
+        ConformanceScopeQuery: {
+            /** @description Entity query text, stored as text inside the rule — never a reference to a saved query. */
+            query: string;
+        };
+        ConformanceRulePush: {
+            /** @description Must equal the path key. */
+            key: string;
+            /** Format: int64 */
+            adrId: number;
+            /**
+             * Format: int64
+             * @description Hammurabi's per-rule revision; last-writer-wins.
+             */
+            revision: number;
+            /** @description Single line. */
+            name: string;
+            /** @description A token, not a closed enum. Only `ACTIVE` enforces; anything else closes every record. */
+            status: string;
+            /**
+             * @description Hammurabi's soft delete. `true` only with status `WITHDRAWN`.
+             * @default false
+             */
+            deleted: boolean;
+            /** @description Absolute http(s) URL of the ADR, no credentials. */
+            url: string;
+            /** @description The successor's key (any status, never the rule's own key). Shown as a link; records do not move. */
+            supersededBy?: string | null;
+            scope: components["schemas"]["ConformanceScopeQuery"];
+            enforcement: components["schemas"]["ConformanceEnforcement"];
+            overrides?: components["schemas"]["ConformanceOverride"][];
+        };
+        ConformancePushResult: {
+            key: string;
+            /**
+             * Format: int64
+             * @description The STORED revision — the pushed one when applied, the newer stored one when not.
+             */
+            revision: number;
+            /** @description false = the stored revision was already at or above the pushed one and nothing changed. */
+            applied: boolean;
+            /** @description The rule's scope health after this push (`SCOPE_INVALID` when an ACTIVE rule's query no longer validates), `null` when healthy. Other codes (`SCOPE_EMPTY`, `SCOPE_TOO_LARGE`, `SCOPE_DROPPED`, `SCOPE_EVALUATION_FAILED`) are set by reconciliation. */
+            scopeHealth: string | null;
+        };
+        ConformanceRule: {
+            key: string;
+            /** Format: int64 */
+            adrId: number;
+            /** Format: int64 */
+            revision: number;
+            name: string;
+            status: string;
+            deleted: boolean;
+            url: string;
+            supersededBy: string | null;
+            scope: components["schemas"]["ConformanceScopeQuery"];
+            enforcement: components["schemas"]["ConformanceEnforcement"];
+            overrides: components["schemas"]["ConformanceOverride"][];
+            scopeHealth: string | null;
+            /**
+             * Format: int64
+             * @description Epoch millis of the last reconciliation; null = never reconciled.
+             */
+            lastReconciledAt: number | null;
+        };
+        ConformanceScopePreviewRequest: {
+            /** @description Entity query text. A query over 2000 characters, or one that fails validation, is answered in `diagnostics`. */
+            query: string;
+            /** @default 20 */
+            sampleSize: number;
+        };
+        ConformanceScopePreview: {
+            /** @description Non-empty when the query failed validation or its budget; then every count is 0 and `sample` is empty. */
+            diagnostics: components["schemas"]["QueryDiagnostic"][];
+            total: number;
+            byBlueprint: {
+                blueprint: string;
+                count: number;
+            }[];
+            /** @description One bucket per PRIMARY team (the first effective team value); `team` null = unowned. */
+            byTeam: {
+                team: string | null;
+                count: number;
+            }[];
+            undetermined: number;
+            sample: {
+                /** Format: int64 */
+                id: number;
+                blueprint: string;
+                identifier: string;
+                title: string;
+                team: string | null;
+            }[];
+            /**
+             * Format: int64
+             * @description Epoch millis.
+             */
+            evaluatedAt: number;
+        };
+        /**
+         * @description A record's derived status (never stored). `CLOSED` is history only and never appears in a current view.
+         * @enum {string}
+         */
+        ConformanceRecordStatus: "COMPLIANT" | "NON_COMPLIANT" | "ADOPTING" | "EXEMPT" | "UNKNOWN" | "STALE";
+        ConformanceRuleSummary: {
+            key: string;
+            /** Format: int64 */
+            revision: number;
+            /** @description `SCOPE_INVALID`, `SCOPE_EMPTY`, `SCOPE_TOO_LARGE`, `SCOPE_DROPPED`, `SCOPE_EVALUATION_FAILED`; null = healthy. */
+            scopeHealth: string | null;
+            /**
+             * Format: int64
+             * @description Epoch millis of the last reconciliation; null = not reconciled since the scope was last amended.
+             */
+            lastReconciledAt: number | null;
+            /** @description The rule's current records. */
+            total: number;
+            /** @description Always carries all six statuses. */
+            byStatus: {
+                COMPLIANT: number;
+                NON_COMPLIANT: number;
+                ADOPTING: number;
+                EXEMPT: number;
+                UNKNOWN: number;
+                STALE: number;
+            };
+            /** @description One entry per PRIMARY team with at least one record, the biggest first; `team` null = unowned. */
+            byTeam: {
+                team: string | null;
+                total: number;
+                /** @description Only the statuses with a non-zero count. */
+                byStatus: {
+                    COMPLIANT?: number;
+                    NON_COMPLIANT?: number;
+                    ADOPTING?: number;
+                    EXEMPT?: number;
+                    UNKNOWN?: number;
+                    STALE?: number;
+                };
+            }[];
+            /** @description Entities of the blueprints the scope query labels that are not in scope and leave a property it reads unset (a count only). */
+            undetermined: number;
+        };
+        ConformanceRecord: {
+            entity: {
+                /** Format: int64 */
+                id: number;
+                blueprint: string;
+                identifier: string;
+                title: string;
+                /** @description The entity's PRIMARY team (the first effective value); null = unowned. */
+                team: string | null;
+            };
+            status: components["schemas"]["ConformanceRecordStatus"];
+            /**
+             * @description The rule's mode (per-entity overrides are not honoured yet).
+             * @enum {string}
+             */
+            mode: "AUTOMATED" | "MANUAL";
+            /**
+             * Format: int64
+             * @description Epoch millis the entity entered the rule's scope.
+             */
+            enteredAt: number;
+            /** @description The newest result or attestation. Always null in this release. */
+            latest: Record<string, never> | null;
+            /**
+             * Format: int64
+             * @description Always null in this release.
+             */
+            freshUntil: number | null;
+            /**
+             * Format: int64
+             * @description Always null in this release.
+             */
+            dueOn: number | null;
+            /** @description The entity's approved waiver. Always null in this release. */
+            waiver: Record<string, never> | null;
+        };
+        ConformanceRecordPage: {
+            items: components["schemas"]["ConformanceRecord"][];
+            page: number;
+            pageSize: number;
+            /**
+             * Format: int64
+             * @description Row count after filters, before pagination.
+             */
+            total: number;
+        };
     };
     responses: {
         /** @description Malformed request */
@@ -5021,6 +5601,44 @@ export interface components {
         /** @description Throttled — either the per-IP rate-limit bucket is exhausted (generic detail), on /login the per-account lockout is active (account-specific detail), a whole-workspace read found no room in the read memory budget, or, on a telemetry read (`/api/v1/telemetry/**`), the per-USER telemetry bucket is exhausted. All carry a ProblemDetail body. */
         TooManyRequests: {
             headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["ProblemDetail"];
+            };
+        };
+        /** @description Authentication and the per-client allowance did not finish within the five-second integration deadline, or (the body-taking conformance operations) the request body was not fully received and decoded within it. */
+        RequestTimeout: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["ProblemDetail"];
+            };
+        };
+        /** @description The scope preview's request body exceeds this route's own 256 KiB limit (a query is at most 2000 characters). */
+        ConformancePreviewTooLarge: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["ProblemDetail"];
+            };
+        };
+        /** @description The rule document exceeds this route's own 4 MiB limit. */
+        ConformanceRuleTooLarge: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["ProblemDetail"];
+            };
+        };
+        /** @description Throttled — the per-IP bucket, the per-key allowance (120 requests a minute per key), the integration admission limit (four concurrent requests) or, on the preview, contention for the query permits or the read memory budget. The per-key refusal carries `Retry-After`. */
+        IntegrationTooManyRequests: {
+            headers: {
+                /** @description Whole seconds until the key's allowance window reopens (per-key refusals only). */
+                "Retry-After"?: number;
                 [name: string]: unknown;
             };
             content: {
@@ -5092,6 +5710,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @description The rule's key — Hammurabi's ADR key. */
+        ConformanceRuleKey: string;
         ResourceId: number;
         /** @description 1-based page index. Defaults to 1. */
         Page: number;
@@ -8223,6 +8843,37 @@ export interface operations {
             500: components["responses"]["InternalServerError"];
         };
     };
+    listEntityConformance: {
+        parameters: {
+            query?: {
+                /** @description 1-based page index. Defaults to 1. */
+                page?: components["parameters"]["Page"];
+                /** @description Rows per page. Defaults to 20, maximum 100. */
+                pageSize?: components["parameters"]["PageSize"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The entity's records across rules */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntityConformancePage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
     getEntitySyncState: {
         parameters: {
             query?: never;
@@ -8329,6 +8980,320 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    getConformanceStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The flag */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConformanceStatus"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    listConformanceRules: {
+        parameters: {
+            query?: {
+                /** @description 1-based page index. Defaults to 1. */
+                page?: components["parameters"]["Page"];
+                /** @description Rows per page. Defaults to 20, maximum 100. */
+                pageSize?: components["parameters"]["PageSize"];
+                /**
+                 * @description Sort spec. Format: `field` (ascending) or `-field` (descending). Multiple fields are
+                 *     comma-separated, leftmost wins: `sort=-updatedAt,name`. The endpoint declares its
+                 *     sortable-field whitelist; unknown fields are rejected with `400`. `id` ascending is
+                 *     always appended as a deterministic tiebreaker.
+                 */
+                sort?: components["parameters"]["Sort"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of rules */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConformanceRuleListPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    getConformanceRuleForPeople: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The rule's key — Hammurabi's ADR key. */
+                key: components["parameters"]["ConformanceRuleKey"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The stored rule */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConformanceRule"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    getConformanceRuleSummaryForPeople: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The rule's key — Hammurabi's ADR key. */
+                key: components["parameters"]["ConformanceRuleKey"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The summary */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConformanceRuleSummary"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    listConformanceRuleRecordsForPeople: {
+        parameters: {
+            query?: {
+                /** @description Only records of this derived status. */
+                status?: components["schemas"]["ConformanceRecordStatus"];
+                /** @description Only records whose PRIMARY team equals this value (case-insensitive). */
+                team?: string;
+                /** @description 1-based page index. Defaults to 1. */
+                page?: components["parameters"]["Page"];
+                /** @description Rows per page. Defaults to 20, maximum 100. */
+                pageSize?: components["parameters"]["PageSize"];
+            };
+            header?: never;
+            path: {
+                /** @description The rule's key — Hammurabi's ADR key. */
+                key: components["parameters"]["ConformanceRuleKey"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of records */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConformanceRecordPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    previewConformanceScope: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConformanceScopePreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description The preview (also for a query that fails validation; see `diagnostics`) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConformanceScopePreview"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            413: components["responses"]["ConformancePreviewTooLarge"];
+            429: components["responses"]["IntegrationTooManyRequests"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    getConformanceRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The rule's key — Hammurabi's ADR key. */
+                key: components["parameters"]["ConformanceRuleKey"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The stored rule */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConformanceRule"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            429: components["responses"]["IntegrationTooManyRequests"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    pushConformanceRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The rule's key — Hammurabi's ADR key. */
+                key: components["parameters"]["ConformanceRuleKey"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConformanceRulePush"];
+            };
+        };
+        responses: {
+            /** @description The push outcome */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConformancePushResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            413: components["responses"]["ConformanceRuleTooLarge"];
+            429: components["responses"]["IntegrationTooManyRequests"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    getConformanceRuleSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The rule's key — Hammurabi's ADR key. */
+                key: components["parameters"]["ConformanceRuleKey"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The summary */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConformanceRuleSummary"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            429: components["responses"]["IntegrationTooManyRequests"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    listConformanceRuleRecords: {
+        parameters: {
+            query?: {
+                /** @description Only records of this derived status. */
+                status?: components["schemas"]["ConformanceRecordStatus"];
+                /** @description Only records whose PRIMARY team equals this value (case-insensitive). */
+                team?: string;
+                /** @description 1-based page index. Defaults to 1. */
+                page?: components["parameters"]["Page"];
+                /** @description Rows per page. Defaults to 20, maximum 100. */
+                pageSize?: components["parameters"]["PageSize"];
+            };
+            header?: never;
+            path: {
+                /** @description The rule's key — Hammurabi's ADR key. */
+                key: components["parameters"]["ConformanceRuleKey"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of records */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConformanceRecordPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            429: components["responses"]["IntegrationTooManyRequests"];
             500: components["responses"]["InternalServerError"];
         };
     };

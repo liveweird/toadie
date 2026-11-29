@@ -426,6 +426,16 @@ the same visibility rule as `GET /api/v1/entity-queries` — against the CURRENT
 codes above can appear this way; the report never evaluates a query, so `DEADLINE_EXCEEDED`,
 `BINDING_LIMIT`, and `WORKSPACE_TOO_LARGE` never do.
 
+## Conformance scope queries (2.39.0)
+
+The same engine evaluates an ADR conformance rule's scope (`.claude/docs/conformance.md`): `entities/EntityScopeRead.kt`'s
+`withScopeWorkspace` reads the whole active workspace ONCE (one permit, one ledger reservation, one repeatable-read snapshot) and
+`evaluateScope` runs any number of validated queries over it on the `entity-query` pool, each under a FRESH budget (a rule never inherits
+what the previous rule spent). Two callers: the scope PREVIEW (one query, refusals answered as `diagnostics`) and the reconciler
+(`conformance/ConformanceReconciler.kt`, every ACTIVE rule per cycle: an invalid query or a missed budget changes the rule's health and never
+its membership). A rule's members are the entities its `RETURN` binds, with their EFFECTIVE team values (the first one is the primary team);
+no new syntax or diagnostic code exists for it.
+
 ## Canvas actions (v2.2.0)
 
 Four client-side template generators produce queries from a clicked node or row. The Entity graph's `onNodeContextMenu` and the Entity hierarchy's `RowActionsMenu` both surface them under "Query": **Expand 1/2/3** (`expandQuery(node, hops)` where hops ∈ 1..3 — `MATCH (n:L {$identifier: 'x'}) OPTIONAL MATCH (n)-[*1..H]-(m) RETURN n, m`), **Ancestors** (`ancestorsQuery(node, hierarchyId)` — `MATCH (n:L {$identifier: 'x'}) OPTIONAL MATCH (n)-[:HIER*1..10]->(a) RETURN n, a` using the canvas's SELECTED hierarchy id) and **Descendants** (`descendantsQuery(node, hierarchyId)` — `MATCH (n:L {$identifier: 'x'}) OPTIONAL MATCH (n)<-[:HIER*1..10]-(d) RETURN n, d`), and **Owned by this team** (`ownedByQuery(teamIdentifier)` on `_team` nodes only — `MATCH (t:_team {$identifier: 'x'}) OPTIONAL MATCH (e)-[:$team]->(t) RETURN t, e`). Every template preserves the anchor in the returned set — `OPTIONAL MATCH` keeps it shown even when nothing extends — and uses the hop ceiling (the Expand's explicit range, Ancestors/Descendants' 10 hardcoded). Calling `useEntityQuery().runText(text)` lands the generated text in the shared bar (both draft AND applied) and runs it at once; saving stores nothing, and the editor sees it as a draft drifted from a picked saved query if one is active. Pure client-side: `web/src/utils/queryTemplates.ts`.

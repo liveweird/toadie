@@ -7,14 +7,20 @@ import kotlinx.serialization.Serializable
 
 /**
  * A key's scope (2.15.0): `read` grants the GraphQL API and the MCP read tools; `write`
- * additionally grants the MCP entity write tools. Immutable once created — rotate by creating
- * a new client. Every client, regardless of scope, is paired with its own service account
- * (V41) so an entity write made through the MCP endpoint carries an ordinary `created_by`.
+ * additionally grants the MCP entity write tools. 2.39.0 adds `rules` (Hammurabi's key: the
+ * `/integration/conformance/v1` rule surface and nothing else) and `report` (a runner's key, the
+ * results surface of a later phase; stored and mintable by the API, not offered by the SPA yet).
+ * Immutable once created — rotate by creating a new client. Every client, regardless of scope, is
+ * paired with its own service account (V41) so an entity write made through the MCP endpoint, or
+ * a rule pushed through the conformance surface, carries an ordinary user id.
+ * `.claude/docs/integration-api.md` holds the scope-by-surface matrix.
  */
 @Serializable
 enum class IntegrationScope {
     @SerialName("read") READ,
     @SerialName("write") WRITE,
+    @SerialName("rules") RULES,
+    @SerialName("report") REPORT,
 }
 
 @Serializable

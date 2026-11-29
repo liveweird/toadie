@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { ParseKeys } from "i18next";
 import { Navigate } from "react-router-dom";
 import { Alert, Badge, Button, Group, Menu, Modal, Paper, Select, Stack, Table, Text, TextInput } from "@mantine/core";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -16,6 +17,7 @@ import {
 import { ownsCurrentSession, sessionBoundary } from "../api/http";
 import { isAdmin } from "../api/session";
 import { subscribeAuthLifecycle } from "../auth";
+import { useConformanceEnabled } from "../hooks/useConformanceEnabled";
 import EmptyState from "../components/EmptyState";
 import PageHeader from "../components/PageHeader";
 import PaginationBar from "../components/PaginationBar";
@@ -28,6 +30,18 @@ import { loadErrorMessage, saveErrorMessage } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
 
 const MAX_NAME = 100;
+
+/**
+ * One label and colour per stored scope — literal keys (`unusedKeys.test.ts`), and a record over
+ * the whole scope union so a fifth scope cannot compile without its own entry (a key of an
+ * unlisted scope must never read as "Read").
+ */
+const SCOPE_BADGES: Record<IntegrationScope, { label: ParseKeys; color: string }> = {
+  read: { label: "integration.scopeRead", color: "gray" },
+  write: { label: "integration.scopeWrite", color: "violet" },
+  rules: { label: "integration.scopeRules", color: "indigo" },
+  report: { label: "integration.scopeReport", color: "cyan" },
+};
 const COLUMN_COUNT = 6;
 
 export default function IntegrationClients() {
@@ -44,6 +58,7 @@ export default function IntegrationClients() {
   const [revokeError, setRevokeError] = useState<string | null>(null);
   const [revoking, setRevoking] = useState(false);
   const admin = isAdmin();
+  const conformanceEnabled = useConformanceEnabled(admin);
 
   useEffect(() => subscribeAuthLifecycle(() => {
     // The one-time key and every pending form/modal belong to the login family that created
@@ -158,6 +173,9 @@ export default function IntegrationClients() {
               data={[
                 { value: "read", label: t("integration.scopeRead") },
                 { value: "write", label: t("integration.scopeWrite") },
+                // `rules` (Hammurabi's key) only while ADR conformance is on; `report` (a conformance
+                // runner's key) is storable but admits nothing yet, so it is never offered.
+                ...(conformanceEnabled ? [{ value: "rules", label: t("integration.scopeRules") }] : []),
               ]}
               value={scope}
               onChange={(value) => setScope((value as IntegrationScope | null) ?? "read")}
@@ -226,9 +244,7 @@ export default function IntegrationClients() {
                     </Badge>
                   </Table.Td>
                   <Table.Td>
-                    <Badge variant="light" color={client.scope === "write" ? "violet" : "gray"} size="sm">
-                      {t(client.scope === "write" ? "integration.scopeWrite" : "integration.scopeRead")}
-                    </Badge>
+                    <ScopeBadge scope={client.scope} />
                   </Table.Td>
                   <Table.Td>
                     <Text size="sm">{client.createdByName}</Text>
@@ -301,5 +317,16 @@ export default function IntegrationClients() {
         </Stack>
       </Modal>
     </Stack>
+  );
+}
+
+/** The Scope column badge. A scope this build does not know (a newer server) shows its raw text in a neutral badge rather than crashing the page. */
+function ScopeBadge({ scope }: { scope: string }) {
+  const { t } = useTranslation();
+  const known = Object.hasOwn(SCOPE_BADGES, scope) ? SCOPE_BADGES[scope as IntegrationScope] : undefined;
+  return (
+    <Badge variant="light" color={known?.color ?? "gray"} size="sm">
+      {known ? t(known.label) : scope}
+    </Badge>
   );
 }

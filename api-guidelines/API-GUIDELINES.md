@@ -92,8 +92,11 @@ members and per-resource `*Page` schema exist.
 
 ### API-RES-001 — Resource-based paths under the version prefix `[both]`
 **MUST** name paths after resources, all under the version prefix (API-VER-001):
-a collection is `/api/v1/plural`, a single item is `/api/v1/plural/{id}`.
-**Check (spectral):** every path starts `/api/v<major>/`.
+a collection is `/api/v1/plural`, a single item is `/api/v1/plural/{id}`. The one exception is
+the machine conformance surface, which lives under `/integration/conformance/v1/`: it is called by
+a peer service with an integration API key, not by the SPA, and sits beside the other
+`/integration/*` machine APIs while keeping this document's resource and version rules.
+**Check (spectral):** every path starts `/api/v<major>/` or `/integration/conformance/v<major>/`.
 
 ### API-RES-002 — Collections are plural, kebab-case `[spectral]`
 **MUST** name collections as plural nouns; multi-word names use `kebab-case`
@@ -144,10 +147,11 @@ read and unmodifiable by every write.
 
 ### API-VER-001 — Major version in the URL path `[both]`
 **MUST** carry the API's **major** version as the leading path segment pair `/api/v<major>/`
-(currently `/api/v1/`) on every route. **MUST NOT** version via query parameters or
-media-type parameters. Minor, backward-compatible evolution happens **within** the prefix
+(currently `/api/v1/`) on every route; the machine conformance surface carries its own
+`/integration/conformance/v<major>/` pair, versioned independently of the SPA's API.
+**MUST NOT** version via query parameters or media-type parameters. Minor, backward-compatible evolution happens **within** the prefix
 (API-VER-002); a new prefix (`/api/v2/`) appears only with a breaking change.
-**Check (spectral):** every path matches `^/api/v\d+/`. **Check (review):** in-prefix changes
+**Check (spectral):** every path matches `^/(api|integration/conformance)/v\d+/`. **Check (review):** in-prefix changes
 are additive only.
 **Why:** visible in every URL, log line, and curl; trivially routable; one version + one
 first-party client makes header negotiation pure overhead.

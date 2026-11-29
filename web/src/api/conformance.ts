@@ -1,0 +1,53 @@
+// ADR conformance API (2.39.0) — Hammurabi pushes rules through the machine surface; the SPA only
+// READS them through the `/api/v1/conformance` twins and an entity's own records. Thin wrappers:
+// transport in ./http, types from ./schema. Every call but `status` answers a typed 404 while the
+// feature is off (`.claude/docs/conformance.md` "The people reads").
+
+import { buildQuery, jsonRequest } from "./http";
+import type { components, paths } from "./schema";
+
+export type ConformanceStatus = components["schemas"]["ConformanceStatus"];
+export type ConformanceRecordStatus = components["schemas"]["ConformanceRecordStatus"];
+export type ConformanceRuleListPage = components["schemas"]["ConformanceRuleListPage"];
+export type ConformanceRuleListItem = components["schemas"]["ConformanceRuleListItem"];
+export type ConformanceRule = components["schemas"]["ConformanceRule"];
+export type ConformanceRuleSummary = components["schemas"]["ConformanceRuleSummary"];
+export type ConformanceRecordPage = components["schemas"]["ConformanceRecordPage"];
+export type ConformanceRecord = ConformanceRecordPage["items"][number];
+export type EntityConformancePage = components["schemas"]["EntityConformancePage"];
+export type EntityConformanceRow = EntityConformancePage["items"][number];
+export type ConformanceRulesQuery = NonNullable<paths["/api/v1/conformance/rules"]["get"]["parameters"]["query"]>;
+
+const BASE = "/api/v1/conformance";
+const ruleBase = (key: string) => `${BASE}/rules/${encodeURIComponent(key)}`;
+
+export async function getConformanceStatus(): Promise<ConformanceStatus> {
+  return jsonRequest<ConformanceStatus>(`${BASE}/status`);
+}
+
+export async function listConformanceRules(query: ConformanceRulesQuery): Promise<ConformanceRuleListPage> {
+  return jsonRequest<ConformanceRuleListPage>(`${BASE}/rules?${buildQuery(query)}`);
+}
+
+export async function getConformanceRule(key: string): Promise<ConformanceRule> {
+  return jsonRequest<ConformanceRule>(ruleBase(key));
+}
+
+export async function getConformanceSummary(key: string): Promise<ConformanceRuleSummary> {
+  return jsonRequest<ConformanceRuleSummary>(`${ruleBase(key)}/summary`);
+}
+
+export type ConformanceRecordsQuery = {
+  status?: ConformanceRecordStatus;
+  team?: string;
+  page: number;
+  pageSize: number;
+};
+
+export async function listConformanceRecords(key: string, query: ConformanceRecordsQuery): Promise<ConformanceRecordPage> {
+  return jsonRequest<ConformanceRecordPage>(`${ruleBase(key)}/records?${buildQuery(query)}`);
+}
+
+export async function listEntityConformance(entityId: number, page: number, pageSize: number): Promise<EntityConformancePage> {
+  return jsonRequest<EntityConformancePage>(`/api/v1/entities/${entityId}/conformance?${buildQuery({ page, pageSize })}`);
+}

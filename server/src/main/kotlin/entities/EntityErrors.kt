@@ -6,6 +6,8 @@ import ch.nokillswit.blueprints.CalculationPropertyDefinition
 import ch.nokillswit.blueprints.MirrorPropertyDefinition
 import ch.nokillswit.catalog.CatalogRegistryReader
 import ch.nokillswit.catalog.RegistrySnapshot
+import ch.nokillswit.conformance.RuleErrorRow
+import ch.nokillswit.conformance.loadStoredRuleHealth
 import ch.nokillswit.conversion.MappingErrorRow
 import ch.nokillswit.conversion.StoredMapping
 import ch.nokillswit.conversion.loadStoredMappings
@@ -82,6 +84,12 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
  *    report-only drift, recomputed by the same pure validator the registry's reads use. Workspace-wide,
  *    never narrowed by the filters, REST report only (the ontology-only shape omits them).
  *
+ * 7. **Conformance rule scope health** (2.39.0, `conformance/ConformanceErrors.kt`) — one row per non-deleted ADR rule whose
+ *    scope carries a health code (`SCOPE_INVALID`, `SCOPE_EMPTY`, `SCOPE_TOO_LARGE`, `SCOPE_DROPPED`, `SCOPE_EVALUATION_FAILED`),
+ *    report-only like [SOURCE_MISSING]. Workspace-wide, never narrowed by the filters, REST report only, and read ONLY while
+ *    `conformance.enabled` (the route passes the flag), so a stale code left by a later-disabled feature is never reported.
+ *    Non-compliance is not a row (decision D4).
+ *
  * Blueprint rows exist because classes 2 and 3 are properties of the BLUEPRINT's definition, not
  * of any one entity — one broken mirror path affects every entity of that blueprint alike, so
  * reporting it once (on the blueprint) rather than once per entity is both cheaper and more
@@ -130,9 +138,10 @@ data class SavedQueryErrorRow(
 
 /**
  * Rows with zero findings/diagnostics are omitted from every list — a clean workspace answers
- * four empty arrays. [mappings] are the stored conversion mappings carrying blocking
+ * five empty arrays. [mappings] are the stored conversion mappings carrying blocking
  * findings and/or drift, workspace-wide: like saved queries they are never narrowed by the
- * `blueprint`/`q`/`team` filters.
+ * `blueprint`/`q`/`team` filters. [rules] are the conformance rules whose scope carries a health code
+ * (2.39.0), workspace-wide too, present only while conformance is enabled.
  */
 @Serializable
 data class EntityErrorsReport(
@@ -140,10 +149,12 @@ data class EntityErrorsReport(
     val blueprints: List<BlueprintErrorRow> = emptyList(),
     val savedQueries: List<SavedQueryErrorRow> = emptyList(),
     val mappings: List<MappingErrorRow> = emptyList(),
+    val rules: List<RuleErrorRow> = emptyList(),
     val checkedEntities: Int,
     val checkedBlueprints: Int,
     val checkedSavedQueries: Int,
     val checkedMappings: Int = 0,
+    val checkedRules: Int = 0,
 )
 
 // ---------------------------------------------------------------------------------------------
@@ -196,6 +207,10 @@ internal data class EntityErrorSubjects(
     /** The stored conversion mappings and the registry snapshot they are judged against (empty/null for the ontology-only report). */
     val mappings: List<StoredMapping> = emptyList(),
     val registry: RegistrySnapshot? = null,
+    /** The conformance rules whose scope is unhealthy (empty while conformance is off or for the ontology-only report). */
+    val rules: List<RuleErrorRow> = emptyList(),
+    /** Every non-deleted conformance rule considered, healthy or not. */
+    val checkedRules: Int = 0,
 )
 
 /**
@@ -311,8 +326,8 @@ internal suspend fun EntityService.shownScope(
  * phase-5 posture), with [JqEvaluator.calculationVerdict] as `check` — never
  * [JqEvaluator.evaluateBounded], so this endpoint never touches the jq worker pool.
  */
-suspend fun EntityService.errors(filter: EntityGraphFilter, callerId: UInt): EntityErrorsReport =
-    readErrorReport(filter, callerId).first
+suspend fun EntityService.errors(filter: EntityGraphFilter, callerId: UInt, conformanceEnabled: Boolean = false): EntityErrorsReport =
+    readErrorReport(filter, callerId, conformanceEnabled = conformanceEnabled).first
 
 /**
  * Ontology-only findings: machine clients never read or validate users' saved queries.
@@ -349,6 +364,7 @@ private suspend fun EntityService.readErrorReport(
     filter: EntityGraphFilter,
     callerId: UInt?,
     budget: OntologyReadBudget? = null,
+    conformanceEnabled: Boolean = false,
 ): Pair<EntityErrorsReport, Long> {
     readLedger.open().use { reservation ->
         try {
@@ -377,8 +393,11 @@ private suspend fun EntityService.readErrorReport(
                 // Conversion mappings ride the REST report only: machine clients get the ontology-only shape.
                 val mappings = if (callerId == null) emptyList() else loadStoredMappings()
                 val registry = if (callerId == null) null else CatalogRegistryReader(Json).loadSnapshot()
+                // Conformance rule health: REST only, and only while the feature is on (a stale code from a disabled one stays unreported).
+                val ruleHealth = if (callerId == null || !conformanceEnabled) null else loadStoredRuleHealth()
                 EntityErrorSubjects(
                     entitySubjects, blueprintCandidates, definitionsByIdentifier, savedQueries, querySchema, mappings, registry,
+                    ruleHealth?.rows.orEmpty(), ruleHealth?.checked ?: 0,
                 ) to revision
             }
             return entityErrorsReport(subjects, budget, jq::calculationVerdict) to revision
@@ -782,9 +801,11 @@ internal fun entityErrorsReport(
         blueprints = blueprintRows,
         savedQueries = savedQueryRows,
         mappings = mappingRows,
+        rules = subjects.rules,
         checkedEntities = subjects.entities.size,
         checkedBlueprints = subjects.blueprintCandidates.size,
         checkedSavedQueries = subjects.savedQueries.size,
         checkedMappings = subjects.mappings.size,
+        checkedRules = subjects.checkedRules,
     )
 }

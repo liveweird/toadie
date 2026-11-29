@@ -1,0 +1,151 @@
+package ch.nokillswit.conformance
+
+import ch.nokillswit.blueprints.BlueprintService
+import ch.nokillswit.entities.EntityService
+import ch.nokillswit.infra.db.ontologyReadTransaction
+import ch.nokillswit.infra.paging.PageRequest
+import ch.nokillswit.infra.paging.PageResponse
+import ch.nokillswit.infra.paging.applyPaging
+import ch.nokillswit.infra.paging.inMemoryPage
+import ch.nokillswit.infra.paging.toPage
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.singleOrNull
+import kotlinx.coroutines.flow.toList
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+import org.jetbrains.exposed.v1.core.Column
+import org.jetbrains.exposed.v1.core.and
+import org.jetbrains.exposed.v1.core.count
+import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.inList
+import org.jetbrains.exposed.v1.core.isNull
+import org.jetbrains.exposed.v1.r2dbc.select
+import org.jetbrains.exposed.v1.r2dbc.selectAll
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+
+/**
+ * The SPA-only reads of the conformance feature (`.claude/docs/conformance.md` "The people reads", section 6.10): the rule list and an
+ * entity's records across rules. The per-rule reads (6.4, 6.6, 6.7) are the integration surface's own service calls, shared as they are.
+ */
+
+/** One row of `GET /api/v1/conformance/rules`: the rule's head plus how many records are CURRENT for it (open, live entities). */
+@Serializable
+data class ConformanceRuleListItem(
+    val key: String,
+    val name: String,
+    val status: String,
+    val url: String,
+    val supersededBy: String?,
+    val scopeHealth: String?,
+    val lastReconciledAt: Long?,
+    val recordCount: Int,
+)
+
+/**
+ * One row of `GET /api/v1/entities/{id}/conformance`: a rule the entity is currently in scope of, with the entity's derived status
+ * against it. `latest` is always `null` until results and attestations exist.
+ */
+@Serializable
+data class EntityConformanceRow(
+    val key: String,
+    val name: String,
+    val url: String,
+    val status: String,
+    val mode: String,
+    val latest: JsonObject?,
+)
+
+private val RULE_SORTABLE_COLUMNS: Map<String, Column<*>> = mapOf(
+    "id" to ConformanceService.Rules.id,
+    "key" to ConformanceService.Rules.key,
+    "name" to ConformanceService.Rules.name,
+    "status" to ConformanceService.Rules.status,
+    "lastReconciledAt" to ConformanceService.Rules.lastReconciledAt,
+)
+
+/** The rule list's sortable whitelist, the one `parsePaging` validates against (default `key` ascending, `id` the tiebreaker). */
+val CONFORMANCE_RULE_SORT_FIELDS: Set<String> = RULE_SORTABLE_COLUMNS.keys
+
+/**
+ * `GET /api/v1/conformance/rules`: the standard paged list over the mirror, deleted rules excluded. One repeatable-read snapshot holds
+ * the page's count, its rows and the per-rule record counts. No row selects `document` (it can be megabytes and a list never needs it),
+ * and the record count is one grouped read over identity columns for the page's rule ids only.
+ */
+suspend fun ConformanceService.listRules(paging: PageRequest): PageResponse<ConformanceRuleListItem> {
+    val rules = ConformanceService.Rules
+    val live = rules.deleted eq false
+    return ontologyReadTransaction(database) {
+        val total = rules.selectAll().where { live }.count()
+        val rows = rules.select(
+            rules.id, rules.key, rules.name, rules.status, rules.url, rules.supersededBy, rules.scopeHealth, rules.lastReconciledAt,
+        ).where { live }.applyPaging(paging, RULE_SORTABLE_COLUMNS).toList()
+        val counts = currentRecordCounts(rows.map { it[rules.id].value })
+        paging.toPage(
+            rows.map {
+                ConformanceRuleListItem(
+                    key = it[rules.key],
+                    name = it[rules.name],
+                    status = it[rules.status],
+                    url = it[rules.url],
+                    supersededBy = it[rules.supersededBy],
+                    scopeHealth = it[rules.scopeHealth],
+                    lastReconciledAt = it[rules.lastReconciledAt],
+                    recordCount = counts[it[rules.id].value] ?: 0,
+                )
+            },
+            total,
+        )
+    }
+}
+
+/** The CURRENT records (open, of live entities) of each of [ruleIds], zero counts absent. Runs inside the caller's transaction. */
+private suspend fun currentRecordCounts(ruleIds: List<UInt>): Map<UInt, Int> {
+    if (ruleIds.isEmpty()) return emptyMap()
+    val stored = ConformanceService.Records
+    val entities = EntityService.Entities
+    val blueprints = BlueprintService.Blueprints
+    val perRule = stored.id.count()
+    return (stored innerJoin entities innerJoin blueprints)
+        .select(stored.ruleId, perRule)
+        .where {
+            (stored.ruleId inList ruleIds) and stored.leftAt.isNull() and
+                (entities.markedAsDeleted eq false) and (blueprints.markedAsDeleted eq false)
+        }
+        .groupBy(stored.ruleId)
+        .toList()
+        .associate { it[stored.ruleId].value to it[perRule].toInt() }
+}
+
+/**
+ * `GET /api/v1/entities/{id}/conformance`: the rules the entity is CURRENTLY in scope of, worst status first and then by rule key, in
+ * the standard page envelope (every rule at most once, bounded by `conformance.maxRules`, so the page is cut in memory). The status is
+ * derived per row exactly as the rule's own records list derives it ([conformanceStatus]). Null = the entity does not exist or is
+ * soft-deleted (a `404`). Reads scalar columns only and takes no ledger reservation, like [records].
+ */
+suspend fun ConformanceService.entityRecords(entityId: UInt, paging: PageRequest): PageResponse<EntityConformanceRow>? {
+    val today = Instant.ofEpochMilli(clock()).atZone(ZoneOffset.UTC).toLocalDate()
+    val stored = ConformanceService.Records
+    val rules = ConformanceService.Rules
+    val entities = EntityService.Entities
+    val blueprints = BlueprintService.Blueprints
+    return ontologyReadTransaction(database) {
+        (entities innerJoin blueprints).select(entities.id)
+            .where { (entities.id eq entityId) and (entities.markedAsDeleted eq false) and (blueprints.markedAsDeleted eq false) }
+            .singleOrNull() ?: return@ontologyReadTransaction null
+        val rows = (stored innerJoin rules)
+            .select(rules.key, rules.name, rules.url, rules.status, rules.mode, rules.complyBy)
+            .where { (stored.entityId eq entityId) and stored.leftAt.isNull() and (rules.deleted eq false) }
+            .map {
+                val status = conformanceStatus(null, it[rules.status], it[rules.complyBy]?.let(LocalDate::parse), today)
+                status to EntityConformanceRow(it[rules.key], it[rules.name], it[rules.url], status.name, it[rules.mode], latest = null)
+            }
+            .toList()
+            .filter { (status, _) -> status != ConformanceStatus.CLOSED }
+            .sortedWith(compareBy({ it.first.ordinal }, { it.second.key }))
+            .map { it.second }
+        val (items, total) = inMemoryPage(rows, paging.page, paging.pageSize)
+        paging.toPage(items, total)
+    }
+}

@@ -5,6 +5,7 @@ import {
   DEFAULT_WORLD,
   homeOf,
   isWorld,
+  type NavFeature,
   sectionsFor,
   worldOf,
 } from "./navigation";
@@ -41,6 +42,30 @@ describe("sectionsFor", () => {
     ]);
     const dictionaries = sections.find((s) => s.label === "appShell.section.portDictionaries");
     expect(dictionaries?.items.map((l) => l.to)).toContain("/hierarchies");
+  });
+
+  describe("feature-tagged leaves", () => {
+    const conformance = new Set<NavFeature>(["conformance"]);
+    const portPaths = (features?: ReadonlySet<NavFeature>) =>
+      sectionsFor("port", false, features).flatMap((s) => s.items.map((l) => l.to));
+
+    test("the Conformance leaf is hidden by default and when the feature is off", () => {
+      expect(portPaths()).not.toContain("/ontology/conformance");
+      expect(portPaths(new Set())).not.toContain("/ontology/conformance");
+    });
+
+    test("an enabled feature shows it in the Port Ontology section, right after Errors", () => {
+      const dataModel = sectionsFor("port", false, conformance).find((s) => s.label === "appShell.section.dataModel");
+      const paths = dataModel?.items.map((l) => l.to) ?? [];
+      expect(paths[paths.indexOf("/ontology/errors") + 1]).toBe("/ontology/conformance");
+    });
+
+    test("the Backstage world and the admin leaves are unaffected either way", () => {
+      const backstage = (features?: ReadonlySet<NavFeature>) =>
+        sectionsFor("backstage", true, features).flatMap((s) => s.items.map((l) => l.to));
+      expect(backstage(conformance)).toEqual(backstage());
+      expect(backstage(conformance)).toContain("/users");
+    });
   });
 
   test("an admin session gets the Administration section in BOTH worlds", () => {
@@ -100,6 +125,8 @@ describe("worldOf", () => {
       "/entities/new",
       "/ontology/import",
       "/ontology/errors",
+      "/ontology/conformance",
+      "/ontology/conformance/ADR-0042",
       "/blueprints/4/edit",
     ]) {
       expect(worldOf(path)).toBe("port");

@@ -1,0 +1,9 @@
+{
+  "diagnostics": [],
+  "total": 140,
+  "byBlueprint": [ { "blueprint": "service", "count": 140 } ],
+  "byTeam": [ { "team": "payments", "count": 12 }, { "team": null, "count": 3 } ],
+  "undetermined": 9,
+  "sample": [ { "id": 311, "blueprint": "service", "identifier": "payments-api", "title": "Payments API", "team": "payments" } ],
+  "evaluatedAt": 1795996800000
+}

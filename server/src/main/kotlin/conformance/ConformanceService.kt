@@ -1,0 +1,279 @@
+package ch.nokillswit.conformance
+
+import ch.nokillswit.entities.EntityService
+import ch.nokillswit.entities.ScopeAttempt
+import ch.nokillswit.entities.ScopeMember
+import ch.nokillswit.entities.checkQuery
+import ch.nokillswit.entities.evaluateScopeText
+import ch.nokillswit.entityquery.QueryDiagnostic
+import ch.nokillswit.infra.db.lockingTransaction
+import ch.nokillswit.users.UserService
+import io.ktor.server.plugins.BadRequestException
+import io.ktor.util.AttributeKey
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.singleOrNull
+import kotlinx.serialization.json.Json
+import org.jetbrains.exposed.v1.core.CustomFunction
+import org.jetbrains.exposed.v1.core.Expression
+import org.jetbrains.exposed.v1.core.LongColumnType
+import org.jetbrains.exposed.v1.core.ResultRow
+import org.jetbrains.exposed.v1.core.and
+import org.jetbrains.exposed.v1.core.dao.id.UIntIdTable
+import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.isNull
+import org.jetbrains.exposed.v1.core.neq
+import org.jetbrains.exposed.v1.core.sum
+import org.jetbrains.exposed.v1.r2dbc.select
+import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabase
+import org.jetbrains.exposed.v1.r2dbc.insert
+import org.jetbrains.exposed.v1.r2dbc.selectAll
+import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
+import org.jetbrains.exposed.v1.r2dbc.update
+
+val ConformanceServiceKey = AttributeKey<ConformanceService>("ConformanceService")
+
+/** The scope-health code a rule whose ACTIVE query no longer validates is stored with (`.claude/docs/conformance.md`). */
+internal const val SCOPE_INVALID = "SCOPE_INVALID"
+
+/** The most rule rows the mirror holds unless configured otherwise (`conformance.maxRules`). */
+internal const val DEFAULT_MAX_RULES = 1000
+
+/** The most bytes the stored rule documents may total across every row: a thousand multi-MiB rules must not be able to fill the disk. */
+internal const val MAX_RULE_DOCUMENT_BYTES = 64L * 1024 * 1024
+
+private fun octetLength(column: Expression<*>): CustomFunction<Long?> = CustomFunction("octet_length", LongColumnType(), column)
+
+internal const val LOCK_CONFORMANCE_RULES = "LOCK TABLE conformance_rules IN SHARE ROW EXCLUSIVE MODE"
+
+/** The stored head of a rule: what [ConformanceService.pushRule] orders a push against. */
+internal class StoredRuleHead(val revision: Long, val scopeHealth: String?)
+
+/** [ConformanceService.pushRule]'s outcome: the STORED revision and scope health, and whether this push changed them. */
+class PushResult(val key: String, val revision: Long, val applied: Boolean, val scopeHealth: String?)
+
+/**
+ * The mirror of Hammurabi's rules and the membership history of the entities in each rule's scope
+ * (`.claude/docs/conformance.md`, V52). The mirror is last-writer-wins on `revision`; only an `ACTIVE`
+ * rule enforces, and any other status closes every open record. Nothing here writes `entities`, so no
+ * entity history event is minted and the blueprints→entities lock protocol is not joined: the one writer
+ * lock is `LOCK TABLE conformance_rules` ([lockingTransaction]), taken by a push and (a later slice) by
+ * each rule's membership write, and a rule's scope is evaluated over a committed snapshot outside any
+ * transaction (`entities/EntityScopeRead.kt`).
+ */
+class ConformanceService(
+    internal val database: R2dbcDatabase,
+    private val entities: EntityService,
+    internal val clock: () -> Long = System::currentTimeMillis,
+    /** `conformance.maxRules`: a push of a NEW key beyond it is a 400. A test seam beside the config. */
+    private val maxRules: Int = DEFAULT_MAX_RULES,
+    /** The total stored-document cap — a test seam. */
+    private val maxDocumentBytes: Long = MAX_RULE_DOCUMENT_BYTES,
+) {
+    object Rules : UIntIdTable("conformance_rules") {
+        val key = varchar("key", length = 40)
+        val adrId = long("adr_id")
+        val revision = long("revision")
+        val name = varchar("name", length = 300)
+        val status = varchar("status", length = 32)
+        val deleted = bool("deleted").default(false)
+        val url = varchar("url", length = 2048)
+        val supersededBy = varchar("superseded_by", length = 40).nullable()
+        val scopeQuery = text("scope_query")
+        val mode = varchar("mode", length = 10)
+        val complyBy = varchar("comply_by", length = 10).nullable()
+
+        // The scope/enforcement/overrides as one JSON text (ConformanceRuleBody): TEXT, not JSONB, like every
+        // stored document here (the Exposed setup has no JSONB support).
+        val document = text("document")
+        val scopeHealth = varchar("scope_health", length = 30).nullable()
+        val undeterminedCount = integer("undetermined_count").default(0)
+        val lastReconciledAt = long("last_reconciled_at").nullable()
+        val pushedBy = reference("pushed_by", UserService.Users)
+        val createdAt = long("created_at")
+        val updatedAt = long("updated_at")
+    }
+
+    object Records : UIntIdTable("conformance_records") {
+        val ruleId = reference("rule_id", Rules)
+        val entityId = reference("entity_id", EntityService.Entities)
+        val enteredAt = long("entered_at")
+        val leftAt = long("left_at").nullable()
+
+        // The entity's effective team list as JSON text, refreshed by the reconciler while the record is open.
+        val team = text("team").default("[]")
+    }
+
+    private val json = Json
+
+    /**
+     * Applies one pushed rule (section 6.4): `revision` at or below the stored one changes nothing and answers
+     * the STORED revision; otherwise every column is written. A non-`ACTIVE` status closes every open record
+     * and clears the scope health; an `ACTIVE` rule whose query no longer validates stores `SCOPE_INVALID` and
+     * keeps its records. The query is checked BEFORE the lock (never a transaction inside the locked write), and
+     * a push already known stale skips the check.
+     */
+    suspend fun pushRule(pathKey: String, push: ConformanceRulePush, pushedBy: UInt): PushResult {
+        val rule = sanitizeRulePush(pathKey, push)
+        readHead(rule.key)?.takeIf { rule.revision <= it.revision }?.let { return it.unchanged(rule.key) }
+        val health = if (rule.status == ACTIVE_STATUS && entities.checkQuery(rule.scope.query).isNotEmpty()) SCOPE_INVALID else null
+        return lockingTransaction(database, LOCK_CONFORMANCE_RULES) {
+            val existing = Rules.select(Rules.id, Rules.revision, Rules.scopeHealth, Rules.scopeQuery, Rules.status)
+                .where { Rules.key eq rule.key }.singleOrNull()
+            val head = existing?.let { StoredRuleHead(it[Rules.revision], it[Rules.scopeHealth]) }
+            if (head != null && rule.revision <= head.revision) return@lockingTransaction head.unchanged(rule.key)
+            requireRoomFor(rule, isNew = existing == null)
+            val now = clock()
+            val amend = existing?.let { ScopeAmendment.of(it, rule, health) } ?: ScopeAmendment(health, resetsReconciliation = false)
+            val ruleId = if (existing == null) {
+                Rules.insert { writeRule(it, rule, amend, pushedBy, now); it[createdAt] = now }[Rules.id].value
+            } else {
+                val id = existing[Rules.id].value
+                Rules.update({ Rules.id eq id }) { writeRule(it, rule, amend, pushedBy, now) }
+                id
+            }
+            if (rule.status != ACTIVE_STATUS) {
+                Records.update({ (Records.ruleId eq ruleId) and Records.leftAt.isNull() }) { it[leftAt] = now }
+            }
+            PushResult(rule.key, rule.revision, applied = true, scopeHealth = amend.health)
+        }
+    }
+
+    /**
+     * What an applied push stores of the reconciler's figures. A non-ACTIVE push clears the health. An ACTIVE push whose query no longer
+     * validates stores `SCOPE_INVALID`. Otherwise the previous health stays unless this push amends the scope (the query changed, or the
+     * rule is being reactivated — its records were all closed): then the previous scope's health and reconciliation are stale, so the
+     * health is cleared and `last_reconciled_at`/`undetermined_count` reset until the reconciler has looked at the new scope. A stored
+     * `SCOPE_INVALID` never survives a push whose query validates.
+     */
+    private class ScopeAmendment(val health: String?, val resetsReconciliation: Boolean) {
+        companion object {
+            fun of(existing: ResultRow, rule: ConformanceRulePush, queryHealth: String?): ScopeAmendment {
+                if (rule.status != ACTIVE_STATUS) return ScopeAmendment(null, resetsReconciliation = false)
+                val amended = existing[Rules.scopeQuery] != rule.scope.query || existing[Rules.status] != ACTIVE_STATUS
+                if (queryHealth != null) return ScopeAmendment(queryHealth, resetsReconciliation = amended)
+                val kept = existing[Rules.scopeHealth]?.takeUnless { amended || it == SCOPE_INVALID }
+                return ScopeAmendment(kept, resetsReconciliation = amended)
+            }
+        }
+    }
+
+    /**
+     * The mirror's two caps, checked under the table lock so concurrent pushes cannot jointly pass them: at most [maxRules] rows (a NEW key
+     * only — an update never adds a row) and at most [maxDocumentBytes] of stored documents in total (this rule's new document
+     * replacing its own old one). Either miss is a `400` naming the cap.
+     */
+    private suspend fun requireRoomFor(rule: ConformanceRulePush, isNew: Boolean) {
+        if (isNew && Rules.selectAll().count() >= maxRules) {
+            throw BadRequestException("The conformance rule registry is full ($maxRules rules)")
+        }
+        val total = octetLength(Rules.document).sum()
+        val others = Rules.select(total).where { Rules.key neq rule.key }.map { it[total] }.singleOrNull() ?: 0L
+        if (others + documentOf(rule).toByteArray().size > maxDocumentBytes) {
+            throw BadRequestException("The stored conformance rule documents would exceed $maxDocumentBytes bytes in total")
+        }
+    }
+
+    private fun documentOf(rule: ConformanceRulePush): String =
+        json.encodeToString(ConformanceRuleBody.serializer(), ConformanceRuleBody(rule.scope, rule.enforcement, rule.overrides))
+
+    private fun writeRule(
+        statement: org.jetbrains.exposed.v1.core.statements.UpdateBuilder<*>,
+        rule: ConformanceRulePush,
+        amend: ScopeAmendment,
+        pushedBy: UInt,
+        now: Long,
+    ) {
+        statement[Rules.key] = rule.key
+        statement[Rules.adrId] = rule.adrId
+        statement[Rules.revision] = rule.revision
+        statement[Rules.name] = rule.name
+        statement[Rules.status] = rule.status
+        statement[Rules.deleted] = rule.deleted
+        statement[Rules.url] = rule.url
+        statement[Rules.supersededBy] = rule.supersededBy
+        statement[Rules.scopeQuery] = rule.scope.query
+        statement[Rules.mode] = rule.enforcement.mode.name
+        statement[Rules.complyBy] = rule.enforcement.complyBy
+        statement[Rules.document] = documentOf(rule)
+        statement[Rules.scopeHealth] = amend.health
+        if (rule.status != ACTIVE_STATUS || amend.resetsReconciliation) statement[Rules.undeterminedCount] = 0
+        if (amend.resetsReconciliation) statement[Rules.lastReconciledAt] = null
+        statement[Rules.pushedBy] = pushedBy
+        statement[Rules.updatedAt] = now
+    }
+
+    private suspend fun readHead(key: String): StoredRuleHead? = suspendTransaction(database) {
+        // The head only: `document` can be megabytes and an unbudgeted content read must not ride a stale-push check.
+        Rules.select(Rules.revision, Rules.scopeHealth).where { Rules.key eq key }.singleOrNull()
+            ?.let { StoredRuleHead(it[Rules.revision], it[Rules.scopeHealth]) }
+    }
+
+    private fun StoredRuleHead.unchanged(key: String) = PushResult(key, revision, applied = false, scopeHealth = scopeHealth)
+
+    /** The stored rule — deleted rules included, with `deleted` always present — or null when the key was never pushed. */
+    suspend fun readRule(key: String): ConformanceRuleResponse? {
+        requireRuleKey(key, "path key")
+        return suspendTransaction(database) {
+            Rules.selectAll().where { Rules.key eq key }.singleOrNull()?.let { row ->
+                val body = json.decodeFromString(ConformanceRuleBody.serializer(), row[Rules.document])
+                ConformanceRuleResponse(
+                    key = row[Rules.key],
+                    adrId = row[Rules.adrId],
+                    revision = row[Rules.revision],
+                    name = row[Rules.name],
+                    status = row[Rules.status],
+                    deleted = row[Rules.deleted],
+                    url = row[Rules.url],
+                    supersededBy = row[Rules.supersededBy],
+                    scope = body.scope,
+                    enforcement = body.enforcement,
+                    overrides = body.overrides,
+                    scopeHealth = row[Rules.scopeHealth],
+                    lastReconciledAt = row[Rules.lastReconciledAt],
+                )
+            }
+        }
+    }
+
+    /**
+     * Section 6.3: evaluates [request]'s query over the whole active workspace and counts what it selects. Stores,
+     * audits and logs nothing. A refused query (syntax, validation, budget, a workspace too large on its own) is a
+     * `200` carrying its diagnostics and zero counts; contention is a `429`.
+     */
+    suspend fun previewScope(request: ScopePreviewRequest): ScopePreviewResponse {
+        requirePreviewRequest(request)
+        return when (val attempt = entities.evaluateScopeText(request.query)) {
+            is ScopeAttempt.Refused -> emptyPreview(attempt.diagnostics)
+            is ScopeAttempt.Evaluated -> {
+                val members = attempt.evaluation.members.sortedWith(compareBy({ it.blueprint }, { it.identifier }))
+                ScopePreviewResponse(
+                    diagnostics = emptyList(),
+                    total = members.size,
+                    byBlueprint = members.groupingBy { it.blueprint }.eachCount().toSortedMap()
+                        .map { ScopeBlueprintCount(it.key, it.value) },
+                    byTeam = byTeam(members),
+                    undetermined = attempt.evaluation.undetermined,
+                    sample = members.take(request.sampleSize).map {
+                        ScopeSampleEntity(it.id.toLong(), it.blueprint, it.identifier, it.title, it.team.firstOrNull())
+                    },
+                    evaluatedAt = clock(),
+                )
+            }
+        }
+    }
+
+    private fun emptyPreview(diagnostics: List<QueryDiagnostic>) = ScopePreviewResponse(
+        diagnostics = diagnostics,
+        total = 0,
+        byBlueprint = emptyList(),
+        byTeam = emptyList(),
+        undetermined = 0,
+        sample = emptyList(),
+        evaluatedAt = clock(),
+    )
+
+    /** One bucket per PRIMARY team (the first effective value; none = `null`), the biggest first, the unowned last on a tie. */
+    private fun byTeam(members: List<ScopeMember>): List<ScopeTeamCount> =
+        members.groupingBy { it.team.firstOrNull() }.eachCount().map { ScopeTeamCount(it.key, it.value) }
+            .sortedWith(compareByDescending<ScopeTeamCount> { it.count }.thenBy(nullsLast()) { it.team })
+}

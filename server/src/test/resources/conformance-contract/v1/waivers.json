@@ -1,0 +1,8 @@
+{
+  "revision": 12,
+  "waivers": [
+    { "waiverId": 5, "entity": { "blueprint": "service", "identifier": "legacy-billing" },
+      "until": "2027-06-30", "reason": "Replaced by billing-v2 in Q2", "approvedBy": "Ada Lovelace",
+      "url": "https://hammurabi.example.com/adrs/42/waivers/5" }
+  ]
+}

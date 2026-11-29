@@ -52,6 +52,7 @@ class AuditCatalogTest {
         "authz.",
         "integration.",
         "integration_client.",
+        "conformance.",
     )
 
     private fun codeEvents(): Set<String> {

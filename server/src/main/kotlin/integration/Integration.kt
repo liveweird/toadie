@@ -4,12 +4,17 @@ import ch.nokillswit.audit.audit
 import ch.nokillswit.auth.INTEGRATION_RATE_LIMIT
 import ch.nokillswit.authz.TooManyRequestsException
 import ch.nokillswit.authz.UnauthorizedException
+import ch.nokillswit.authz.ForbiddenException
 import ch.nokillswit.blueprints.BlueprintServiceKey
+import ch.nokillswit.conformance.ConformanceConfigKey
+import ch.nokillswit.conformance.ConformanceReconcilerKey
+import ch.nokillswit.conformance.ConformanceServiceKey
 import ch.nokillswit.entities.EntityServiceKey
 import ch.nokillswit.plugins.respondProblem
 import graphql.ExecutionInput
 import graphql.GraphQL
 import graphql.GraphQLContext
+import io.ktor.http.BadContentTypeFormatException
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -69,19 +74,26 @@ fun Application.configureIntegration() {
     }
     val executor = IntegrationExecutor()
     monitor.subscribe(ApplicationStopped) { executor.close() }
+    val conformance = if (attributes[ConformanceConfigKey].enabled) attributes[ConformanceServiceKey] else null
+    // The conformance request deadline is a test seam like the permits above (never set in application.yaml; development mode only).
+    val conformanceTimeoutMillis = environment.config.propertyOrNull("conformance.requestTimeoutMillis")?.getString()?.toLong()
+        ?.takeIf { developmentMode }?.also { require(it >= 0) { "conformance.requestTimeoutMillis must not be negative" } }
+        ?: CONFORMANCE_REQUEST_TIMEOUT_MILLIS
 
     routing {
         // The per-IP bucket (registered in configureAuthRoutes, where the plugin is installed)
         // fronts every integration route; authentication then precedes admission on each of them.
         rateLimit(RateLimitName(INTEGRATION_RATE_LIMIT)) {
             get("/integration/graphql/schema") {
-                call.authenticateIntegration(clients, limits) ?: return@get
+                val principal = call.authenticateIntegration(clients, limits) ?: return@get
+                call.requireIntegrationScope(principal, GRAPHQL_SURFACE, *READ_SCOPES)
                 withAdmission(limits) {
                     call.respondText(sdl, ContentType.Text.Plain)
                 }
             }
             post("/integration/graphql") {
                 val principal = call.authenticateIntegration(clients, limits) ?: return@post
+                call.requireIntegrationScope(principal, GRAPHQL_SURFACE, *READ_SCOPES)
                 withAdmission(limits) {
                     call.respondIntegrationGraphQL(principal, retainedLedger, executor, graphQL)
                 }
@@ -91,19 +103,55 @@ fun Application.configureIntegration() {
                 replayMcpPreReadBody()
                 post {
                     val principal = call.authenticateIntegration(clients, limits) ?: return@post
+                    call.requireIntegrationScope(principal, MCP_SURFACE, *READ_SCOPES)
                     withAdmission(limits) {
                         call.respondIntegrationMcp(principal, limits, retainedLedger, services)
                     }
+                }
+            }
+            // The machine conformance surface (2.39.0): absent — the catch-all 404 — unless CONFORMANCE_ENABLED.
+            conformance?.let {
+                // Looked up per request: the reconciler is created at ApplicationStarted, after this module registered its routes.
+                conformanceIntegrationRoutes(clients, limits, it, conformanceTimeoutMillis) { key ->
+                    this@configureIntegration.attributes.getOrNull(ConformanceReconcilerKey)?.requestReconcile(key)
                 }
             }
         }
     }
 }
 
+private const val GRAPHQL_SURFACE = "graphql"
+private const val MCP_SURFACE = "mcp"
+
+/** The scopes that may use the GraphQL API and the MCP endpoint; `rules` and `report` keys never see them (`integration-api.md`). */
+private val READ_SCOPES = arrayOf(IntegrationScope.READ, IntegrationScope.WRITE)
+
+/**
+ * The route-level scope gate: a key whose scope is not in [allowed] is refused with a `403` and an
+ * `integration.scope_denied` audit event (surface + the key's scope, never a credential). Runs AFTER
+ * authentication and BEFORE the admission permit and any body read, so a refused key neither takes a
+ * permit nor has its body parsed (403 precedes 400).
+ */
+internal fun ApplicationCall.requireIntegrationScope(
+    principal: IntegrationClientPrincipal,
+    surface: String,
+    vararg allowed: IntegrationScope,
+) {
+    if (principal.scope in allowed) return
+    audit(
+        "integration.scope_denied",
+        "clientId" to principal.clientId.toLong(),
+        "clientName" to principal.name,
+        "surface" to surface,
+        "scope" to principal.scope.name.lowercase(),
+    )
+    throw ForbiddenException("This key's scope does not allow the $surface surface")
+}
+
 /** Authentication and the per-client allowance under the five-second deadline, BEFORE any
  * admission permit is taken: an unauthenticated flood must never touch the shared semaphore.
  * Answers the 408 itself and returns null when the deadline passes. */
-private suspend fun ApplicationCall.authenticateIntegration(
+internal suspend fun ApplicationCall.authenticateIntegration(
     clients: IntegrationClientService,
     limits: IntegrationLimits,
 ): IntegrationClientPrincipal? {
@@ -142,9 +190,7 @@ private suspend fun ApplicationCall.respondIntegrationGraphQL(
 
 private suspend fun ApplicationCall.receiveGraphQLRequest(): GraphQLHttpRequest? =
     withTimeoutOrNull(EXECUTION_TIMEOUT_MILLIS) {
-        if (request.contentType().withoutParameters() != ContentType.Application.Json) {
-            throw BadRequestException("Content-Type must be application/json")
-        }
+        requireJsonContentType()
         val rawBody = receiveBoundedBody()
         validateGraphQLBodyStructure(rawBody)
         try {
@@ -202,15 +248,29 @@ private fun auditIntegrationRequest(
 
 private val integrationHttpJson = Json
 
-private suspend fun ApplicationCall.receiveBoundedBody(): String {
+/**
+ * `Content-Type` must be `application/json` (parameters ignored). A header that does not even parse as a media type is the same
+ * `400` — never the unhandled [BadContentTypeFormatException] (a logged 500 that would also echo the caller's header).
+ */
+internal fun ApplicationCall.requireJsonContentType() {
+    val json = try {
+        request.contentType().withoutParameters() == ContentType.Application.Json
+    } catch (_: BadContentTypeFormatException) {
+        false
+    }
+    if (!json) throw BadRequestException("Content-Type must be application/json")
+}
+
+/** Reads the request body as UTF-8 text, refusing (413) one that exceeds [limit] bytes while streaming it. */
+internal suspend fun ApplicationCall.receiveBoundedBody(limit: Long = MAX_INTEGRATION_BODY_BYTES): String {
     val channel = receiveChannel()
     val output = ByteArrayOutputStream()
     val buffer = ByteArray(8 * 1024)
     while (true) {
         val read = channel.readAvailable(buffer)
         if (read == -1) break
-        if (output.size().toLong() + read > MAX_INTEGRATION_BODY_BYTES) {
-            throw PayloadTooLargeException(MAX_INTEGRATION_BODY_BYTES)
+        if (output.size().toLong() + read > limit) {
+            throw PayloadTooLargeException(limit)
         }
         output.write(buffer, 0, read)
     }
@@ -268,6 +328,7 @@ internal suspend fun ApplicationCall.integrationCaller(
 internal fun ApplicationCall.requireRateAllowance(limits: IntegrationLimits, principal: IntegrationClientPrincipal) {
     if (!limits.allow(principal.clientId)) {
         audit("integration.rate_limited", "clientId" to principal.clientId.toLong(), "clientName" to principal.name)
+        response.headers.append(HttpHeaders.RetryAfter, limits.retryAfterSeconds(principal.clientId).toString())
         throw TooManyRequestsException("Integration client rate limit exceeded — retry later")
     }
 }

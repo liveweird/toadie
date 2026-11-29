@@ -34,6 +34,9 @@ ktor:
       # The in-app telemetry sampler (`.claude/docs/observability.md` "Telemetry"): reads DatabaseKey and ConnectionPoolKey, so after
       # the database group; the pressure seams it samples are read at ApplicationStarted, after every module has published them.
       - ch.nokillswit.telemetry.TelemetryKt.configureTelemetry
+      # ADR conformance (`.claude/docs/conformance.md`): validates conformance.* on every boot and publishes it for the integration module
+      # below, which registers the machine routes only when enabled; reads nothing else, so any place before integration works.
+      - ch.nokillswit.conformance.ConformanceKt.configureConformance
       # Health endpoints (/healthz liveness, /readyz readiness) — the readiness handler reads the
       # dictionary service from attributes, so after the infrastructure group; a real route, so
       # before the SPA catch-all below.
@@ -51,6 +54,7 @@ ktor:
       - ch.nokillswit.entities.EntityRoutesKt.configureEntityRoutes
       - ch.nokillswit.entityquery.SavedEntityQueryRoutesKt.configureSavedEntityQueryRoutes
       - ch.nokillswit.conversion.ConversionMappingRoutesKt.configureConversionMappingRoutes
+      - ch.nokillswit.conformance.ConformanceRoutesKt.configureConformanceRoutes
       - ch.nokillswit.auth.AuthRoutesKt.configureAuthRoutes
       - ch.nokillswit.auth.PasswordResetRoutesKt.configurePasswordResetRoutes
       # OIDC sign-in (`.claude/docs/security.md` "SSO login (OIDC)"): after configureAuthRoutes, which installs the RateLimit plugin and
@@ -270,6 +274,20 @@ telemetry:
 # Read-only Port integration API; admin key management remains available when disabled.
 integration:
   enabled: "$INTEGRATION_ENABLED:false"
+
+# ADR conformance (conformance/, `.claude/docs/conformance.md`): Hammurabi pushes rules through /integration/conformance/v1 (a key of scope
+# `rules`, so it needs INTEGRATION_ENABLED too) and Toadie records which entities each active rule's scope query selects. OFF by default: the
+# machine routes are not registered (a later slice adds the reconciler and the SPA reads). All values are validated on every boot,
+# enabled or not.
+conformance:
+  enabled: "$CONFORMANCE_ENABLED:false"
+  # How often the reconciler re-evaluates every active rule's scope (whole seconds, 60..86400).
+  reconcileIntervalSeconds: "$CONFORMANCE_RECONCILE_INTERVAL_SECONDS:900"
+  # The most entities one rule's scope may hold (1..10000); a larger scope is SCOPE_TOO_LARGE and keeps its previous membership.
+  maxScope: "$CONFORMANCE_MAX_SCOPE:5000"
+  # The most rule rows the mirror may hold (1..10000); a push of a NEW key beyond it is a 400. The stored documents are also capped in total
+  # (64 MiB, a constant), which an update of an existing key is checked against too.
+  maxRules: "$CONFORMANCE_MAX_RULES:1000"
 
 # OIDC single sign-on (auth/sso/, `.claude/docs/security.md` "SSO login (OIDC)"): authorization code + PKCE S256, confidential client.
 # OFF by default — the flow routes are not registered and GET /api/v1/login/options answers {"sso":null}. When enabled the app REFUSES to

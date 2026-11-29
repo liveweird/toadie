@@ -11,9 +11,11 @@ import {
   type EntityErrorRow,
   type EntityFinding,
   type MappingErrorRow,
+  type RuleErrorRow,
   type SavedQueryErrorRow,
 } from "../api/entities";
 import { getUserId, isAdmin } from "../api/session";
+import AdrLink from "../components/AdrLink";
 import BlueprintPills from "../components/BlueprintPills";
 import EmptyState from "../components/EmptyState";
 import EntityErrorsSummaryStrip from "../components/EntityErrorsSummaryStrip";
@@ -24,12 +26,15 @@ import TableLoadingRow from "../components/TableLoadingRow";
 import VirtualSpacerRow from "../components/VirtualSpacerRow";
 import VirtualTableFrame from "../components/VirtualTableFrame";
 import { useBlueprints } from "../hooks/useBlueprints";
+import { useConformanceEnabled } from "../hooks/useConformanceEnabled";
 import { useEntityGraphFilterState } from "../hooks/useEntityGraphFilterState";
 import { useEntityQuery } from "../hooks/useEntityQuery";
 import { useEntityQueryStoredState } from "../hooks/useEntityQueryStoredState";
 import { isStringArray, useStoredState } from "../hooks/useStoredState";
 import { useVirtualRows } from "../hooks/useVirtualRows";
 import { editBlueprintPath } from "../utils/blueprintLinks";
+import { scopeHealthText } from "../utils/conformance";
+import { conformanceRulePath } from "../utils/conformanceLinks";
 import { editConversionMappingPath } from "../utils/conversionLinks";
 import { classOfEntityCode, colorOfEntityClass, ENTITY_ERROR_CLASSES } from "../utils/entityErrorClasses";
 import { editEntityPath, entityGraphPath } from "../utils/entityLinks";
@@ -48,12 +53,13 @@ interface MeasureProps {
   index: number;
 }
 
-/** The row kinds, concatenated into ONE indexed list (entities, blueprints, saved queries, mappings) so it can be windowed. */
+/** The row kinds, concatenated into ONE indexed list (entities, blueprints, saved queries, mappings, rules) so it can be windowed. */
 type ErrorTableRow =
   | { type: "entity"; key: string; row: EntityErrorRow }
   | { type: "blueprint"; key: string; row: BlueprintErrorRow }
   | { type: "savedQuery"; key: string; row: SavedQueryErrorRow }
-  | { type: "mapping"; key: string; row: MappingErrorRow };
+  | { type: "mapping"; key: string; row: MappingErrorRow }
+  | { type: "rule"; key: string; row: RuleErrorRow };
 
 /**
  * The Port-world Errors report at /ontology/errors (v2.5.0) — `pages/Errors.tsx`'s twin one
@@ -65,8 +71,9 @@ type ErrorTableRow =
  * CURRENT active blueprints/hierarchies), and missing source references (2.9.1, report-only;
  * since 2.10.0 on either an ENTITY or a BLUEPRINT row — gray, an optional reference's absence
  * rather than a defect), and stored Backstage <-> Port conversion mappings that went
- * stale (blocking findings) or drifted from the registries (report-only drift), never narrowed
- * by the filters either. `blueprint`/`q`/`team` narrow which entity AND
+ * stale (blocking findings) or drifted from the registries (report-only drift), and (2.39.0, only
+ * while ADR conformance is on) ADR rules whose scope carries a health code, each linking to the
+ * rule's Conformance page — both never narrowed by the filters either. `blueprint`/`q`/`team` narrow which entity AND
  * blueprint rows are REPORTED — reference resolution stays workspace-wide, so narrowing never
  * manufactures a finding a wider view wouldn't also show (the catalog Errors report's own
  * REPORTED-vs-SHOWN asymmetry); saved queries are never narrowed by these filters. The
@@ -85,6 +92,8 @@ export default function EntityErrors() {
     isStringArray,
   );
   const query = useEntityQuery();
+  // Rule rows (and the chip beside them) exist only while the status probe says ADR conformance is on.
+  const conformanceEnabled = useConformanceEnabled();
   const [, setPickedQuery] = useEntityQueryStoredState<string | null>(
     "picked",
     null,
@@ -117,16 +126,19 @@ export default function EntityErrors() {
   const mappingRows = classFilter.has("mappings")
     ? (report?.mappings ?? []).filter((row) => row.findings.length + row.drift.length > 0)
     : [];
+  const ruleRows = conformanceEnabled && classFilter.has("rules") ? (report?.rules ?? []) : [];
   const shownErrors =
     entityRows.reduce((sum, row) => sum + row.findings.length, 0) +
     blueprintRows.reduce((sum, row) => sum + row.findings.length, 0) +
     savedQueryRows.reduce((sum, row) => sum + row.diagnostics.length, 0) +
-    mappingRows.reduce((sum, row) => sum + row.findings.length + row.drift.length, 0);
+    mappingRows.reduce((sum, row) => sum + row.findings.length + row.drift.length, 0) +
+    ruleRows.length;
   const tableRows: ErrorTableRow[] = [
     ...entityRows.map((row): ErrorTableRow => ({ type: "entity", key: `entity-${row.id}`, row })),
     ...blueprintRows.map((row): ErrorTableRow => ({ type: "blueprint", key: `blueprint-${row.id}`, row })),
     ...savedQueryRows.map((row): ErrorTableRow => ({ type: "savedQuery", key: `savedQuery-${row.id}`, row })),
     ...mappingRows.map((row): ErrorTableRow => ({ type: "mapping", key: `mapping-${row.id}`, row })),
+    ...ruleRows.map((row): ErrorTableRow => ({ type: "rule", key: `rule-${row.key}`, row })),
   ];
   const rowCount = tableRows.length;
   // Above the virtualization threshold only the rows in view are mounted (see useVirtualRows);
@@ -216,6 +228,8 @@ export default function EntityErrors() {
                       return <SavedQueryRow key={entry.key} row={entry.row} onOpenInGraph={openInGraph} {...measure} />;
                     case "mapping":
                       return <MappingRow key={entry.key} row={entry.row} {...measure} />;
+                    case "rule":
+                      return <RuleRow key={entry.key} row={entry.row} {...measure} />;
                   }
                 })}
                 {paddingBottom > 0 && <VirtualSpacerRow height={paddingBottom} colSpan={COLUMN_COUNT} />}
@@ -462,6 +476,46 @@ function MappingRow({ row, measureRef, index }: { row: MappingErrorRow } & Measu
             </Group>
           ))}
         </Stack>
+      </Table.Td>
+    </Table.Tr>
+  );
+}
+
+/**
+ * An ADR rule whose scope carries a health code (2.39.0, report-only, orange): the key links to
+ * the rule's Conformance page, the name sits in the blueprint column, and the finding is the
+ * localized code with its explanation and the link out to the ADR. The rule's own strings are
+ * rendered as plain text.
+ */
+function RuleRow({ row, measureRef, index }: { row: RuleErrorRow } & MeasureProps) {
+  const { t } = useTranslation();
+  const { label, explain } = scopeHealthText(row.scopeHealth, t);
+  return (
+    <Table.Tr ref={measureRef} data-index={measureRef ? index : undefined} aria-rowindex={measureRef ? index + 2 : undefined}>
+      <Table.Td style={{ verticalAlign: "top" }}>
+        <Group gap={6} wrap="nowrap">
+          <Anchor component={RouterLink} to={conformanceRulePath(row.key)} size="sm" ff="monospace">
+            {row.key}
+          </Anchor>
+          <Badge variant="outline" color="gray" size="sm">
+            {t("entityErrors.subject.rule")}
+          </Badge>
+        </Group>
+      </Table.Td>
+      <Table.Td style={{ verticalAlign: "top" }}>
+        <Text size="sm">{row.name}</Text>
+      </Table.Td>
+      <Table.Td style={{ verticalAlign: "top" }}>
+        <Text c="dimmed">—</Text>
+      </Table.Td>
+      <Table.Td>
+        <Group gap={6} wrap="nowrap" align="flex-start">
+          <Badge variant="light" size="xs" color="orange" style={{ flexShrink: 0 }}>
+            {label}
+          </Badge>
+          {explain && <Text size="xs">{explain}</Text>}
+          <AdrLink url={row.url} adrKey={row.key} />
+        </Group>
       </Table.Td>
     </Table.Tr>
   );

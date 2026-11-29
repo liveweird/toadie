@@ -849,6 +849,27 @@ current definition only, so a property that was document text under an EARLIER d
 first edit after its format was changed away from yaml/markdown/proto. A stored value that changed by more than ordering yet has no
 added/removed/from/to (a duplicate dropped from a list, a stale one-to-one `"a"` becoming `["a"]`) is named too. See "Entity mutations and product history" below.
 
+**V52 — ADR conformance (2.39.0).** Two new tables and one widened CHECK (`.claude/docs/conformance.md`). `integration_clients`'
+scope CHECK (PostgreSQL's auto-generated `integration_clients_scope_check`, verified against a real server — it is NOT named in V42) is
+dropped and re-added as `IN ('read', 'write', 'rules', 'report')`; V42's `ck_integration_clients_write_needs_service_user` already demands
+a service user for every non-read scope, so it covers both new values unchanged and no row is rewritten. `conformance_rules` is the
+mirror of Hammurabi's rules: `id SERIAL`, `key VARCHAR(40)` (unique, `uq_conformance_rules_key`), `adr_id`/`revision BIGINT`, `name`,
+`status VARCHAR(32)` (a token, no CHECK), `deleted BOOLEAN`, `url`, `superseded_by`, `scope_query TEXT`, `mode`, `comply_by`, the whole
+scope/enforcement/overrides as `document TEXT` (no JSONB in the Exposed setup), the reconciler's `scope_health`/`undetermined_count`/
+`last_reconciled_at`, `pushed_by BIGINT REFERENCES users(id) ON DELETE RESTRICT` (the key's service account, matching `users.id`'s
+`BIGSERIAL`) and the epoch-millis `created_at`/`updated_at`. `conformance_records` is the membership history: `rule_id INTEGER
+REFERENCES conformance_rules(id)` and `entity_id INTEGER REFERENCES entities(id)` (both `ON DELETE RESTRICT`, matching the `SERIAL`
+ids), `entered_at`, `left_at` (null = open), `team TEXT` (the effective team list as JSON), the partial unique
+`uq_conformance_records_open (rule_id, entity_id) WHERE left_at IS NULL` (one open record per pair; a re-entry inserts a NEW row) and
+`idx_conformance_records_entity_open (entity_id) WHERE left_at IS NULL`. **Both are on the hard-delete exceptions list:** the rules
+table is a MIRROR whose soft delete is Hammurabi's own `deleted` flag (a `WITHDRAWN` push), kept and never removed; the records table
+is append-only membership HISTORY closed by `left_at` and never deleted, so a re-entering entity's earlier record survives — neither
+has a `marked_as_deleted`. **The conformance writer lock:** every write to `conformance_rules` (a push, and each rule's membership
+write in the reconciler) runs under `lockingTransaction(database, "LOCK TABLE conformance_rules IN SHARE ROW EXCLUSIVE MODE")`. It does
+NOT join the blueprints-before-entities protocol: conformance never writes `blueprints` or `entities`, and a scope is evaluated over a
+committed snapshot OUTSIDE any transaction. The query check that precedes a push runs before the lock, never inside it. The checksum
+is pinned in `MigrationChecksumTest`.
+
 **V44 — blueprint tiers (2.18.0).** One additive column, `blueprints.tiers TEXT NOT NULL DEFAULT
 '{}'` — the `hierarchy_relations` (V34) idiom: a Toadie-only JSON object stored BESIDE the Port
 `definition`, never inside it (`{"blueprint":n,"properties":{..},"relations":{..}}`, see
@@ -885,7 +906,8 @@ concurrent blueprint or registry edit surfaces as a recomputed finding (like a s
 as a failed write. The registry is capped at 20 rows, so its reads (and the snapshots the validator
 needs) sit outside the whole-workspace read ledger. The Port Errors report reads the table directly
 inside its own read transaction (`conversion/MappingErrors.kt` `loadStoredMappings`, the
-`loadVisibleSavedQueries` idiom). The checksum is pinned in `MigrationChecksumTest`.
+`loadVisibleSavedQueries` idiom); since 2.39.0 it reads `conformance_rules`' scalar columns (never `document`; at most `conformance.maxRules` rows)
+the same way, only while conformance is enabled (`conformance/ConformanceErrors.kt` `loadStoredRuleHealth`). The checksum is pinned in `MigrationChecksumTest`.
 
 - `V33__seed_hierarchies` — seeds the new `HIERARCHY` dictionary (V7's table, a third `Dictionary`
   enum value) with the single value `composition` (position 0, the V8/V16 conflict idiom). NO
@@ -942,7 +964,7 @@ before touching the session and reject a stale epoch. Cleanup uses its own trans
 avoid reversing that lock order. Renewal updates only an existing live family and never
 shortens its expiry. No runtime DDL; prior migration checksums remain untouched.
 
-`users`, `catalog_files`, `dictionary_entries`, `labels`, `annotation_keys`, `tag_categories`, `entity_types`, `lenses`, `blueprints`, `entities`, `entity_queries`, and `conversion_mappings` (V45) are **soft-deleted** — rows are flagged, never physically removed; every future business entity follows the same convention (except V31's two system blueprints, schema not content). Only join/audit/detail tables (today: `password_reset_tokens` (V26, expiring single-use credentials), `auth_sessions` (V25, expiring login families deleted at logout and pruned on login; since V49 an SSO family also carries its raw ID token, which dies with the row), `revoked_tokens`, a pure token registry, `user_disabled_features`, a pure flag join whose PUT is a wholesale replace, `graph_layouts` (V19) and its V30 twin `entity_graph_layouts`, both pure per-user settings rows whose PUT is a wholesale replace, `catalog_file_events` (V23) and its entity twin `entity_events` (V51), the immutable audit trails themselves, `telemetry_processes`/`telemetry_samples` (V46 — regenerated, high-volume observations with no reader once old: raw samples after 7 days, hourly rollups after 90, processes unseen for 90 with their samples cascading; pruned inside the telemetry cluster transaction, a row exactly at its cutoff stays — "Telemetry (V46)" below), `ontology_revision` (V39, a single row forever UPDATEd in place — a pure counter, not a business entity, with nothing to soft-delete), and `integration_clients` (V36 — NOT a hard delete at all, but the one table outside the `marked_as_deleted` convention: a terminal `revoked_at` marks the row, which is kept for administrator inspection and can never be re-enabled — justified in "Integration identities (V36)" below) — none carry history worth keeping, or ARE the history) hard-delete — a new hard-delete table needs a documented justification, exactly like Lettuce's exceptions list. To add soft-delete to a new entity, follow the established pattern (reference implementations: `users/UserService.kt`, `catalog/CatalogFileService.kt` — the latter shows the full CRUD shape incl. the delete route):
+`users`, `catalog_files`, `dictionary_entries`, `labels`, `annotation_keys`, `tag_categories`, `entity_types`, `lenses`, `blueprints`, `entities`, `entity_queries`, and `conversion_mappings` (V45) are **soft-deleted** — rows are flagged, never physically removed; every future business entity follows the same convention (except V31's two system blueprints, schema not content). Only join/audit/detail tables (today: `password_reset_tokens` (V26, expiring single-use credentials), `auth_sessions` (V25, expiring login families deleted at logout and pruned on login; since V49 an SSO family also carries its raw ID token, which dies with the row), `revoked_tokens`, a pure token registry, `user_disabled_features`, a pure flag join whose PUT is a wholesale replace, `graph_layouts` (V19) and its V30 twin `entity_graph_layouts`, both pure per-user settings rows whose PUT is a wholesale replace, `catalog_file_events` (V23) and its entity twin `entity_events` (V51), the immutable audit trails themselves, `conformance_rules` (V52, the mirror of Hammurabi's rules — its soft delete is the pushed `deleted` flag, the row is kept) and `conformance_records` (V52, append-only membership history closed by `left_at`), `telemetry_processes`/`telemetry_samples` (V46 — regenerated, high-volume observations with no reader once old: raw samples after 7 days, hourly rollups after 90, processes unseen for 90 with their samples cascading; pruned inside the telemetry cluster transaction, a row exactly at its cutoff stays — "Telemetry (V46)" below), `ontology_revision` (V39, a single row forever UPDATEd in place — a pure counter, not a business entity, with nothing to soft-delete), and `integration_clients` (V36 — NOT a hard delete at all, but the one table outside the `marked_as_deleted` convention: a terminal `revoked_at` marks the row, which is kept for administrator inspection and can never be re-enabled — justified in "Integration identities (V36)" below) — none carry history worth keeping, or ARE the history) hard-delete — a new hard-delete table needs a documented justification, exactly like Lettuce's exceptions list. To add soft-delete to a new entity, follow the established pattern (reference implementations: `users/UserService.kt`, `catalog/CatalogFileService.kt` — the latter shows the full CRUD shape incl. the delete route):
 
 1. **Migration** — `marked_as_deleted BOOLEAN NOT NULL DEFAULT FALSE` in the CREATE (a retrofit adds the column plus `CREATE INDEX idx_<t>_marked_as_deleted ON <t>(marked_as_deleted);`).
 2. **Exposed table** — add `val markedAsDeleted = bool("marked_as_deleted").default(false)` and a private helper `fun active(): Op<Boolean> = <T>.markedAsDeleted eq false`.

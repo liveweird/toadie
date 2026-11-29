@@ -1,0 +1,90 @@
+{
+  "title": "Zgodność z ADR",
+  "intro": "Rekordy decyzji architektonicznych (ADR) przekazane przez Hammurabiego i liczba encji, których każdy z nich dotyczy. Tylko do odczytu: reguły przychodzą z Hammurabiego.",
+  "disabled": "Zgodność z ADR nie jest włączona w tym wdrożeniu.",
+  "checkFailed": "Nie udało się sprawdzić, czy zgodność z ADR jest włączona",
+  "checkFailedHint": "Sprawdzenie stanu nie powiodło się. Spróbuj ponownie za chwilę.",
+  "retry": "Spróbuj ponownie",
+  "loadFailed": "Nie udało się wczytać reguł zgodności",
+  "empty": "Brak reguł — Hammurabi nie przekazał jeszcze żadnego ADR.",
+  "healthy": "W porządku",
+  "unowned": "Bez właściciela",
+  "neverReconciled": "Jeszcze nie uzgodniono",
+  "openAdr": "Otwórz ADR",
+  "openAdrAria": "Otwórz {{key}} w nowej karcie",
+  "supersededBy": "Zastąpiony przez",
+  "backToList": "Wróć do reguł",
+  "column": {
+    "key": "Reguła",
+    "name": "Nazwa",
+    "status": "Status",
+    "scopeHealth": "Stan zakresu",
+    "lastReconciled": "Ostatnie uzgodnienie",
+    "records": "Encje"
+  },
+  "status": {
+    "COMPLIANT": "Zgodna",
+    "NON_COMPLIANT": "Niezgodna",
+    "ADOPTING": "Wdrażana",
+    "EXEMPT": "Zwolniona",
+    "UNKNOWN": "Nieznana",
+    "STALE": "Nieaktualna"
+  },
+  "mode": {
+    "AUTOMATED": "Automatyczny",
+    "MANUAL": "Przegląd ręczny"
+  },
+  "scopeHealth": {
+    "SCOPE_INVALID": "Nieprawidłowy zakres",
+    "SCOPE_EMPTY": "Pusty zakres",
+    "SCOPE_TOO_LARGE": "Zakres zbyt duży",
+    "SCOPE_DROPPED": "Zakres się skurczył",
+    "SCOPE_EVALUATION_FAILED": "Ocena nie powiodła się"
+  },
+  "scopeHealthExplain": {
+    "SCOPE_INVALID": "Zapytanie zakresu nie przechodzi już parsowania ani walidacji względem bieżących blueprintów — reguła zachowuje swoje encje do czasu poprawienia zapytania.",
+    "SCOPE_EMPTY": "Żadna encja nie należy do zakresu reguły — sprawdź zapytanie i blueprinty, które wskazuje.",
+    "SCOPE_TOO_LARGE": "Zakres obejmuje więcej encji niż limit uzgadniania, więc jego skład pozostaje bez zmian.",
+    "SCOPE_DROPPED": "Mniej niż połowa poprzednich encji nadal należy do zakresu — sprawdź, czy tak ma być.",
+    "SCOPE_EVALUATION_FAILED": "Zapytania zakresu nie udało się ocenić w czasie lub w pamięci — skład jest bez zmian; ponowna próba w kolejnym cyklu."
+  },
+  "rule": {
+    "notFound": "Nie przekazano reguły o tym kluczu.",
+    "mode": "Tryb",
+    "complyBy": "Zgodność do",
+    "noComplyBy": "Brak daty"
+  },
+  "summary": {
+    "title": "Podsumowanie",
+    "loadFailed": "Nie udało się wczytać podsumowania",
+    "total": "W zakresie",
+    "undetermined": "Nieokreślone",
+    "undeterminedHint": "Encje blueprintów wskazanych w zakresie, które nie należą do zakresu, bo nie ustawiono właściwości, którą zakres odczytuje.",
+    "byTeam": "Według zespołu"
+  },
+  "records": {
+    "title": "Encje w zakresie",
+    "loadFailed": "Nie udało się wczytać encji",
+    "empty": "Żadna encja nie należy do zakresu tej reguły.",
+    "filterStatus": "Status",
+    "anyStatus": "Dowolny status",
+    "filterTeam": "Zespół",
+    "anyTeam": "Dowolny zespół",
+    "noTeams": "Brak zespołów",
+    "column": {
+      "entity": "Encja",
+      "blueprint": "Blueprint",
+      "team": "Zespół",
+      "entered": "W zakresie od"
+    }
+  },
+  "entityRules": {
+    "title": "Reguły",
+    "empty": "Żadna reguła ADR nie dotyczy tej encji.",
+    "loadFailed": "Nie udało się wczytać reguł",
+    "column": {
+      "rule": "Reguła",
+      "adr": "ADR"
+    }
+  }
+}

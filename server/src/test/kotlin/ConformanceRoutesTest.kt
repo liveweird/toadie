@@ -1,0 +1,416 @@
+package ch.nokillswit
+
+import ch.nokillswit.blueprints.BlueprintRequest
+import ch.nokillswit.blueprints.BlueprintSchema
+import ch.nokillswit.blueprints.OwnershipDefinition
+import ch.nokillswit.blueprints.PropertyDefinition
+import ch.nokillswit.conformance.ConformanceOverrides
+import ch.nokillswit.conformance.ConformanceOverridesKey
+import ch.nokillswit.conformance.ConformanceReconcilerKey
+import ch.nokillswit.conformance.ConformanceRulePush
+import ch.nokillswit.entities.EntityRequest
+import ch.nokillswit.entities.EntityResponse
+import ch.nokillswit.integration.IntegrationScope
+import ch.nokillswit.plugins.ProblemDetail
+import ch.nokillswit.users.UserRole
+import io.ktor.client.call.body
+import io.ktor.client.request.delete
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.Application
+import io.ktor.server.testing.ApplicationTestBuilder
+import io.ktor.server.testing.testApplication
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import java.util.UUID
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * The `/api/v1` reads of the conformance feature (2.39.0, section 6.10): the feature flag probe, the rule list, the three per-rule
+ * twins of the integration reads and an entity's records across rules. Every route is registered whatever the flag says (the anonymous
+ * sweep walks them), so a signed-in caller of a disabled deployment gets a typed 404 and `/status` its `{enabled:false}`.
+ */
+class ConformanceRoutesTest {
+    private fun unique(prefix: String) = "$prefix-${UUID.randomUUID().toString().substring(0, 8)}"
+
+    private lateinit var app: Application
+
+    /** Enabled, with the reconciler's loop parked in its first-cycle delay: the only cycles are the ones a test calls. */
+    private suspend fun ApplicationTestBuilder.enabledApp(withIntegration: Boolean = false) {
+        configureApp(
+            "conformance.enabled" to "true",
+            "integration.enabled" to withIntegration.toString(),
+        )
+        application {
+            app = this
+            attributes.put(ConformanceOverridesKey, ConformanceOverrides(firstCycleDelayMillis = 3_600_000L))
+        }
+        startApplication()
+        TestRefTargets.ensure()
+    }
+
+    private suspend fun pusher(): UInt = TestUsers.seed(uniqueEmail("cf-routes-by"), "pw")
+
+    private suspend fun push(key: String, rule: ConformanceRulePush = conformanceRule(key)) =
+        TestConformance.service().pushRule(key, rule, pusher())
+
+    private suspend fun cycle(key: String) = app.attributes[ConformanceReconcilerKey].runCycle(setOf(key))
+
+    private fun blueprint(id: String) = BlueprintRequest(
+        identifier = id,
+        title = "T",
+        schema = BlueprintSchema(properties = mapOf("tier" to PropertyDefinition(type = "string"))),
+        ownership = OwnershipDefinition(type = "Direct"),
+    )
+
+    private fun entity(bp: String, id: String, tier: String = "x") = EntityRequest(
+        blueprint = bp,
+        identifier = id,
+        title = "Title $id",
+        properties = buildJsonObject { put("tier", tier) },
+    )
+
+    private suspend fun HttpResponse.json(): JsonObject = Json.parseToJsonElement(bodyAsText()).jsonObject
+
+    private fun totalOf(page: JsonObject): Long = page.getValue("total").jsonPrimitive.content.toLong()
+
+    private val ruleKeys = listOf(
+        "/api/v1/conformance/rules",
+        "/api/v1/conformance/rules/ADR-0001",
+        "/api/v1/conformance/rules/ADR-0001/summary",
+        "/api/v1/conformance/rules/ADR-0001/records",
+        "/api/v1/entities/1/conformance",
+    )
+
+    @Test
+    fun `while conformance is disabled every read but the status is a typed 404 and the status says so`() = testApplication {
+        usePostgresTestcontainer()
+        val client = seededClient("cf-routes-off", UserRole.USER)
+        ruleKeys.forEach { path ->
+            val response = client.get(path)
+            assertEquals(HttpStatusCode.NotFound, response.status, path)
+            assertEquals("Conformance is not enabled", response.body<ProblemDetail>().detail, path)
+        }
+        val status = client.get("/api/v1/conformance/status")
+        assertEquals(HttpStatusCode.OK, status.status)
+        assertEquals(JsonPrimitive(false), status.json()["enabled"])
+        // Signed out, all of them are the uniform 401, the status included.
+        (ruleKeys + "/api/v1/conformance/status").forEach {
+            assertEquals(HttpStatusCode.Unauthorized, jsonClient().get(it).status, it)
+        }
+    }
+
+    @Test
+    fun `the status says enabled once the feature is on`() = testApplication {
+        enabledApp()
+        val client = seededClient("cf-routes-on", UserRole.USER)
+        val status = client.get("/api/v1/conformance/status")
+        assertEquals(HttpStatusCode.OK, status.status)
+        assertEquals(setOf("enabled"), status.json().keys)
+        assertEquals(JsonPrimitive(true), status.json()["enabled"])
+    }
+
+    @Test
+    fun `the rule list pages and sorts, leaves deleted rules out and counts current records`() = testApplication {
+        enabledApp()
+        val admin = seededClient("cf-routes-list", UserRole.ADMIN)
+        val bp = unique("bp-cf-list")
+        val names = List(2) { unique("ent-cf-l$it") }
+        val keys = List(3) { uniqueRuleKey() }.sorted()
+        val deletedKey = uniqueRuleKey()
+        try {
+            admin.postJson("/api/v1/blueprints", blueprint(bp))
+            names.forEach { admin.postJson("/api/v1/entities", entity(bp, it)) }
+            push(keys[0], conformanceRule(keys[0], query = "MATCH (s:`$bp`) RETURN s"))
+            push(keys[1], conformanceRule(keys[1], query = "MATCH (s:`${bp}-gone`) RETURN s"))
+            push(keys[2], conformanceRule(keys[2], query = "MATCH (s:`$bp`) RETURN s"))
+            push(deletedKey, conformanceRule(deletedKey, status = "WITHDRAWN", deleted = true))
+            cycle(keys[0])
+            // keys[2] is reconciled while ACTIVE (two open records), then expired: its records close and no longer count.
+            cycle(keys[2])
+            assertEquals(2, TestConformance.openRecordCount(keys[2]))
+            push(keys[2], conformanceRule(keys[2], revision = 2, query = "MATCH (s:`$bp`) RETURN s", status = "EXPIRED"))
+            assertEquals(0, TestConformance.openRecordCount(keys[2]))
+            assertEquals(2, TestConformance.records(keys[2]).size, "closed records stay as history")
+
+            val everything = admin.get("/api/v1/conformance/rules?pageSize=100").json()
+            assertEquals(setOf("items", "page", "pageSize", "total"), everything.keys)
+            val rows = everything.getValue("items").jsonArray.map { it.jsonObject }
+            val mine = rows.filter { it.getValue("key").jsonPrimitive.content in keys + deletedKey }
+            assertEquals(
+                keys,
+                mine.map { it.getValue("key").jsonPrimitive.content },
+                "the default order is the key, and a deleted rule is left out",
+            )
+            mine.forEach {
+                assertEquals(
+                    setOf("key", "name", "status", "url", "supersededBy", "scopeHealth", "lastReconciledAt", "recordCount"),
+                    it.keys,
+                )
+                assertEquals(JsonNull, it["supersededBy"])
+            }
+            val byKey = mine.associateBy { it.getValue("key").jsonPrimitive.content }
+            assertEquals(2, byKey.getValue(keys[0]).getValue("recordCount").jsonPrimitive.int)
+            assertTrue(byKey.getValue(keys[0]).getValue("lastReconciledAt") != JsonNull)
+            assertEquals(JsonNull, byKey.getValue(keys[0])["scopeHealth"])
+            assertEquals(JsonPrimitive("SCOPE_INVALID"), byKey.getValue(keys[1])["scopeHealth"])
+            assertEquals(0, byKey.getValue(keys[1]).getValue("recordCount").jsonPrimitive.int)
+            assertEquals(JsonPrimitive("EXPIRED"), byKey.getValue(keys[2])["status"])
+            assertEquals(0, byKey.getValue(keys[2]).getValue("recordCount").jsonPrimitive.int)
+
+            // Sorting: descending key, by name (the rule names embed the key), and the whitelist.
+            val descending = admin.get("/api/v1/conformance/rules?pageSize=100&sort=-key").json().getValue("items").jsonArray
+                .map { it.jsonObject.getValue("key").jsonPrimitive.content }.filter { it in keys }
+            assertEquals(keys.reversed(), descending)
+            val byName = admin.get("/api/v1/conformance/rules?pageSize=100&sort=name").json().getValue("items").jsonArray
+                .map { it.jsonObject.getValue("key").jsonPrimitive.content }.filter { it in keys }
+            assertEquals(keys, byName)
+            assertEquals(HttpStatusCode.BadRequest, admin.get("/api/v1/conformance/rules?sort=document").status)
+            // Any authenticated user reads it: no admin gate.
+            val asUser = seededClient("cf-routes-list-usr", UserRole.USER).get("/api/v1/conformance/rules?pageSize=100")
+            assertEquals(HttpStatusCode.OK, asUser.status)
+            assertEquals(
+                totalOf(everything),
+                asUser.json().getValue("total").jsonPrimitive.content.toLong(),
+                "a plain USER sees the same list",
+            )
+
+            // Paging: the envelope, the total across pages, a page past the end.
+            val total = everything.getValue("total").jsonPrimitive.content.toLong()
+            val second = admin.get("/api/v1/conformance/rules?pageSize=1&page=2").json()
+            assertEquals(1, second.getValue("items").jsonArray.size)
+            assertEquals(total, second.getValue("total").jsonPrimitive.content.toLong())
+            assertEquals(1, second.getValue("pageSize").jsonPrimitive.int)
+            assertEquals(2, second.getValue("page").jsonPrimitive.int)
+            assertEquals(0, admin.get("/api/v1/conformance/rules?page=${total + 1}").json().getValue("items").jsonArray.size)
+            listOf("pageSize=101", "pageSize=0", "page=0").forEach {
+                assertEquals(HttpStatusCode.BadRequest, admin.get("/api/v1/conformance/rules?$it").status, it)
+            }
+        } finally {
+            TestConformance.purge(*keys.toTypedArray(), deletedKey)
+            TestEntities.remove(*names.toTypedArray())
+            TestBlueprints.remove(bp)
+        }
+    }
+
+    @Test
+    fun `the per-rule twins answer exactly what the integration routes answer, and are not audited`() = testApplication {
+        enabledApp(withIntegration = true)
+        val admin = seededClient("cf-routes-twin", UserRole.ADMIN)
+        // The people's side of every comparison is a plain USER: the reads have no admin gate.
+        val reader = seededClient("cf-routes-twin-usr", UserRole.USER)
+        val owner = TestUsers.seed(uniqueEmail("cf-routes-twin-key"), "pw")
+        val minted = TestIntegrationClients.service.create("cf-routes-${UUID.randomUUID()}", owner, IntegrationScope.RULES)
+        val machine = jsonClient()
+        val bp = unique("bp-cf-twin")
+        val names = List(3) { unique("ent-cf-t$it") }
+        val key = uniqueRuleKey()
+        try {
+            admin.postJson("/api/v1/blueprints", blueprint(bp))
+            names.forEach { admin.postJson("/api/v1/entities", entity(bp, it)) }
+            push(key, conformanceRule(key, query = "MATCH (s:`$bp`) RETURN s", complyBy = "2999-12-31"))
+            cycle(key)
+
+            suspend fun machineGet(suffix: String): HttpResponse =
+                machine.get("/integration/conformance/v1/rules/$suffix") { header(HttpHeaders.Authorization, "Bearer ${minted.apiKey}") }
+
+            suspend fun assertSame(suffix: String, expected: HttpStatusCode = HttpStatusCode.OK): JsonElement {
+                val theirs = machineGet(suffix)
+                val ours = reader.get("/api/v1/conformance/rules/$suffix")
+                assertEquals(expected, theirs.status, "machine $suffix")
+                assertEquals(expected, ours.status, "people $suffix")
+                if (expected == HttpStatusCode.OK) {
+                    assertEquals(Json.parseToJsonElement(theirs.bodyAsText()), Json.parseToJsonElement(ours.bodyAsText()), suffix)
+                } else {
+                    assertEquals(theirs.body<ProblemDetail>().detail, ours.body<ProblemDetail>().detail, suffix)
+                }
+                return Json.parseToJsonElement(ours.bodyAsText())
+            }
+
+            withAuditCapture { capture ->
+                val rule = assertSame(key).jsonObject
+                assertEquals(JsonPrimitive(key), rule["key"])
+                val summary = assertSame("$key/summary").jsonObject
+                assertEquals(3, summary.getValue("total").jsonPrimitive.int)
+                val page = assertSame("$key/records").jsonObject
+                assertEquals(3, page.getValue("total").jsonPrimitive.int)
+                assertSame("$key/records?status=ADOPTING&pageSize=2&page=2")
+                assertSame("$key/records?team=nobody")
+                assertSame("${uniqueRuleKey()}/summary", HttpStatusCode.NotFound)
+                assertSame("${uniqueRuleKey()}/records", HttpStatusCode.NotFound)
+                assertSame(uniqueRuleKey(), HttpStatusCode.NotFound)
+                assertSame("nope/summary", HttpStatusCode.BadRequest)
+                assertSame("$key/records?status=CLOSED", HttpStatusCode.BadRequest)
+                assertSame("$key/records?sort=identifier", HttpStatusCode.BadRequest)
+                assertTrue(capture.events.none { it.formattedMessage.contains("conformance") }, "reads are never audited")
+            }
+        } finally {
+            TestConformance.purge(key)
+            TestEntities.remove(*names.toTypedArray())
+            TestBlueprints.remove(bp)
+            TestIntegrationClients.service.revoke(minted.id)
+        }
+    }
+
+    @Test
+    fun `an entity lists the rules it is in scope of, worst status first, and nothing else`() = testApplication {
+        enabledApp()
+        val admin = seededClient("cf-routes-ent", UserRole.ADMIN)
+        val reader = seededClient("cf-routes-ent-usr", UserRole.USER)
+        val bp = unique("bp-cf-ent")
+        val inScope = unique("ent-cf-in")
+        val outOfScope = unique("ent-cf-out")
+        val adopting = uniqueRuleKey()
+        val unknown = uniqueRuleKey()
+        val closed = uniqueRuleKey()
+        val unrelated = uniqueRuleKey()
+        val keys = arrayOf(adopting, unknown, closed, unrelated)
+        try {
+            admin.postJson("/api/v1/blueprints", blueprint(bp))
+            val entityId = admin.postJson("/api/v1/entities", entity(bp, inScope)).body<EntityResponse>().id
+            val otherId = admin.postJson("/api/v1/entities", entity(bp, outOfScope)).body<EntityResponse>().id
+            val both = "MATCH (s:`$bp`) RETURN s"
+            push(adopting, conformanceRule(adopting, query = both, complyBy = "2999-12-31"))
+            push(unknown, conformanceRule(unknown, query = both, complyBy = "2000-01-01"))
+            push(closed, conformanceRule(closed, query = both))
+            push(unrelated, conformanceRule(unrelated, query = "MATCH (s:`$bp`) WHERE s.\$identifier = '$outOfScope' RETURN s"))
+            keys.forEach { cycle(it) }
+            push(closed, conformanceRule(closed, revision = 2, query = both, status = "EXPIRED"))
+
+            val page = reader.get("/api/v1/entities/$entityId/conformance").json()
+            assertEquals(setOf("items", "page", "pageSize", "total"), page.keys)
+            assertEquals(2, page.getValue("total").jsonPrimitive.int, "a closed rule's record is history, not current")
+            val rows = page.getValue("items").jsonArray.map { it.jsonObject }
+            assertEquals(listOf(unknown, adopting), rows.map { it.getValue("key").jsonPrimitive.content }, "UNKNOWN before ADOPTING")
+            assertEquals(listOf("UNKNOWN", "ADOPTING"), rows.map { it.getValue("status").jsonPrimitive.content })
+            rows.forEach {
+                assertEquals(setOf("key", "name", "url", "status", "mode", "latest"), it.keys)
+                assertEquals(JsonPrimitive("AUTOMATED"), it["mode"])
+                assertEquals(JsonNull, it["latest"])
+                assertEquals(JsonPrimitive("https://hammurabi.example.com/adrs/42"), it["url"])
+            }
+            assertEquals(JsonPrimitive("Rule $unknown"), rows.first()["name"])
+
+            val paged = reader.get("/api/v1/entities/$entityId/conformance?pageSize=1&page=2").json()
+            assertEquals(listOf(adopting), paged.getValue("items").jsonArray.map { it.jsonObject.getValue("key").jsonPrimitive.content })
+            assertEquals(2, paged.getValue("total").jsonPrimitive.int)
+
+            val other = reader.get("/api/v1/entities/$otherId/conformance").json()
+            assertEquals(
+                listOf(unrelated, unknown, adopting).sortedBy { it },
+                other.getValue("items").jsonArray.map { it.jsonObject.getValue("key").jsonPrimitive.content }.sortedBy { it },
+                "each entity sees its own records",
+            )
+            assertEquals(HttpStatusCode.BadRequest, reader.get("/api/v1/entities/$entityId/conformance?sort=key").status)
+
+            // An unknown entity and a soft-deleted one are the same 404.
+            assertEquals(HttpStatusCode.NotFound, reader.get("/api/v1/entities/${entityId + 100_000u}/conformance").status)
+            assertEquals(HttpStatusCode.NoContent, admin.delete("/api/v1/entities/$otherId").status)
+            assertEquals(HttpStatusCode.NotFound, reader.get("/api/v1/entities/$otherId/conformance").status)
+            assertEquals(HttpStatusCode.OK, reader.get("/api/v1/entities/$entityId/conformance").status)
+        } finally {
+            TestConformance.purge(*keys)
+            TestEntities.remove(inScope, outOfScope)
+            TestBlueprints.remove(bp)
+        }
+    }
+
+    @Test
+    fun `a record that left scope and came back counts once, closed history never shows`() = testApplication {
+        enabledApp()
+        val admin = seededClient("cf-routes-reenter", UserRole.ADMIN)
+        val reader = seededClient("cf-routes-reenter-usr", UserRole.USER)
+        val bp = unique("bp-cf-reenter")
+        val id = unique("ent-cf-reenter")
+        val key = uniqueRuleKey()
+        try {
+            admin.postJson("/api/v1/blueprints", blueprint(bp))
+            val entityId = admin.postJson("/api/v1/entities", entity(bp, id)).body<EntityResponse>().id
+            push(key, conformanceRule(key, query = "MATCH (s:`$bp`) WHERE s.tier = 'x' RETURN s"))
+
+            suspend fun recordCount(): Int = reader.get("/api/v1/conformance/rules?pageSize=100").json().getValue("items").jsonArray
+                .map { it.jsonObject }.single { it.getValue("key").jsonPrimitive.content == key }
+                .getValue("recordCount").jsonPrimitive.int
+
+            suspend fun rows(): JsonObject = reader.get("/api/v1/entities/$entityId/conformance").json()
+
+            cycle(key)
+            assertEquals(1, rows().getValue("total").jsonPrimitive.int)
+            // It leaves scope: its record closes, so neither view shows it.
+            assertEquals(HttpStatusCode.NoContent, admin.putJson("/api/v1/entities/$entityId", entity(bp, id, tier = "y")).status)
+            cycle(key)
+            assertEquals(0, rows().getValue("total").jsonPrimitive.int)
+            assertEquals(0, recordCount())
+            // It comes back: a NEW record opens beside the closed one.
+            assertEquals(HttpStatusCode.NoContent, admin.putJson("/api/v1/entities/$entityId", entity(bp, id, tier = "x")).status)
+            cycle(key)
+            assertEquals(2, TestConformance.records(key).size, "one closed record and one open one")
+            assertEquals(1, TestConformance.openRecordCount(key))
+            val page = rows()
+            assertEquals(1, page.getValue("total").jsonPrimitive.int, "the closed record is history, not a second row")
+            assertEquals(listOf(key), page.getValue("items").jsonArray.map { it.jsonObject.getValue("key").jsonPrimitive.content })
+            assertEquals(1, recordCount())
+            assertEquals(
+                1,
+                reader.get("/api/v1/conformance/rules/$key/records").json().getValue("total").jsonPrimitive.int,
+            )
+        } finally {
+            TestConformance.purge(key)
+            TestEntities.remove(id)
+            TestBlueprints.remove(bp)
+        }
+    }
+
+    @Test
+    fun `while disabled malformed query input still gets the typed 404, a malformed path segment its 400`() = testApplication {
+        usePostgresTestcontainer()
+        val client = seededClient("cf-routes-off-bad", UserRole.USER)
+        listOf(
+            "/api/v1/conformance/rules?pageSize=0",
+            "/api/v1/conformance/rules?sort=document",
+            "/api/v1/conformance/rules/ADR-0001/records?status=CLOSED",
+            "/api/v1/conformance/rules/nope/summary",
+            "/api/v1/entities/1/conformance?sort=x",
+        ).forEach { path ->
+            val response = client.get(path)
+            assertEquals(HttpStatusCode.NotFound, response.status, path)
+            assertEquals("Conformance is not enabled", response.body<ProblemDetail>().detail, path)
+        }
+        // The `{id}` path parameter is decoded before the route runs, so it is the one input that outranks the flag.
+        assertEquals(HttpStatusCode.BadRequest, client.get("/api/v1/entities/-1/conformance").status)
+    }
+
+    @Test
+    fun `an entity with no records answers an empty page, not a 404`() = testApplication {
+        enabledApp()
+        val admin = seededClient("cf-routes-none", UserRole.ADMIN)
+        val bp = unique("bp-cf-none")
+        val id = unique("ent-cf-none")
+        try {
+            admin.postJson("/api/v1/blueprints", blueprint(bp))
+            val entityId = admin.postJson("/api/v1/entities", entity(bp, id)).body<EntityResponse>().id
+            val page = admin.get("/api/v1/entities/$entityId/conformance").json()
+            assertEquals(0, page.getValue("total").jsonPrimitive.int)
+            assertEquals(0, page.getValue("items").jsonArray.size)
+            assertEquals(JsonPrimitive(1), page["page"])
+        } finally {
+            TestEntities.remove(id)
+            TestBlueprints.remove(bp)
+        }
+    }
+}

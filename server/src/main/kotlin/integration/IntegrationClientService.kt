@@ -39,9 +39,9 @@ data class IntegrationClientPrincipal(
 )
 
 /**
- * The `created_by` a `write`-scope client's entity writes are attributed to (the MCP write
- * tools, a later change). Every client carries one regardless of scope (see [IntegrationClientService.create]);
- * only `write` scope is expected to ever use it.
+ * The user a non-`read` client's writes are attributed to: a `write` key's MCP entity writes, a `rules` key's
+ * conformance pushes (`conformance_rules.pushed_by`). Every client carries one regardless of scope (see
+ * [IntegrationClientService.create]); only the scopes that write are expected to ever use it.
  */
 fun IntegrationClientPrincipal.writerId(): UInt =
     checkNotNull(serviceUserId) { "integration client $clientId has no paired service account" }

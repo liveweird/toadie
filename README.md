@@ -261,11 +261,23 @@ pages. Key administration is JWT-authenticated REST and remains available while 
 The same keys also authenticate the MCP endpoint `POST /integration/mcp` (since 2.15.0, stateless
 Streamable HTTP) for AI agents. Each key carries an immutable scope chosen at creation: `read`
 (GraphQL and the MCP read tools) or `write` (additionally the MCP entity write tools; blueprints
-are never writable, and GraphQL stays read-only). See the [MCP guide](sample-data/mcp/README.md).
+are never writable, and GraphQL stays read-only); a `rules` key (below) admits only the conformance surface. See the [MCP guide](sample-data/mcp/README.md).
 
 See the [integration reference](.claude/docs/integration-api.md),
 [GraphQL rules](api-guidelines/GRAPHQL-GUIDELINES.md), and
 [committed schema](server/src/main/resources/graphql/schema.graphqls) for the full contract.
+
+## ADR conformance (Hammurabi rules, off by default)
+
+Toadie can record which entities an architecture decision (ADR) applies to. **Hammurabi** (the ADR tool) pushes each
+ADR as a *rule* — a scope query in the entity query language plus an enforcement mode — to
+`/integration/conformance/v1` with an integration key of the **Rules** scope; Toadie previews a scope, mirrors the
+rule, and a background reconciler keeps one record per in-scope entity. The Port world gains a **Conformance** page
+(the rules, and a per-rule summary with the entities in scope), a read-only **Rules** section in the entity editor
+and scope-health rows on the Errors report. Phase 1 ("Applicability") shows only *Adopting* and *Unknown*;
+results, waivers and attestations come later. Set `CONFORMANCE_ENABLED=true` next to `INTEGRATION_ENABLED=true`
+(Compose passes the flag through; Kubernetes reads it, and the three tuning keys, from the optional `toadie-config`
+ConfigMap). The rules are in [the conformance reference](.claude/docs/conformance.md).
 
 ## Useful Gradle tasks
 

@@ -40,7 +40,9 @@ promotes it. A finished item is removed, not ticked.
   (login, refresh, password-reset, MFA, integration and SSO) and the per-user `telemetry` bucket
   (`TELEMETRY_RATE_LIMIT`, `auth/AuthRoutes.kt`); the jq quarantine set and compile cache
   (`entities/JqCalculation.kt`); the entity-query admission semaphore `querySlots`
-  (`entities/EntityService.kt`); the read ledger (`infra/concurrency/ReadLedger.kt`); and, in
+  (`entities/EntityService.kt`); the read ledger (`infra/concurrency/ReadLedger.kt`); the conformance reconciler's loop, pending-key set, conflated
+  wake-up channel and cycle mutex (`conformance/ConformanceReconciler.kt`, 2.39.0: with two replicas every instance would run its own cycle and
+  contend on the `conformance_rules` table lock, and a push would wake only the instance that served it); and, in
   `auth/sso/`, the SSO hand-off store (`SsoHandoffs`), seen-state set (`SsoSeenStates`) and the
   discovery/JWKS `StaleServingCache` copies (`SsoDiscovery`, `IdTokenVerifier`). Move or
   redesign those stores (`MfaChallenges`, `SsoHandoffs` and `SsoSeenStates` are thin policies
@@ -76,7 +78,22 @@ promotes it. A finished item is removed, not ticked.
   properties and relations; a stale stored key (an entity left behind by a blueprint edit) can only be
   cleared entity by entity in the editor.
 
+- [new] **An ADMIN reset for a conformance rule stuck on a high revision.** The rule mirror
+  (2.39.0) is last-writer-wins on Hammurabi's `revision`, with no ceiling and no reset. One push at a
+  huge revision, or a Hammurabi restored from backup reusing lower revisions, makes every later push
+  answer `applied: false`, which Hammurabi reads as delivered, while Toadie keeps the old rule. Today
+  only SQL repairs it; revoking the key does not. Decide an audited ADMIN reset (or drop) of one rule
+  key with its `/api/v1` twin, and whether Hammurabi needs a matching re-push. Found by the slice-1
+  security audit.
+
 ## Housekeeping
+
+- [new] **Check request decompression against the body limit.** `plugins/Http.kt` installs
+  `Compression` with Ktor's defaults: request bodies are decoded and `maxDecodedContentLength` is
+  unlimited. Unverified whether the 10 MiB `RequestBodyLimit` counts compressed or decoded bytes; if
+  compressed, a gzip body on any `call.receive` route (public login included) could expand far past
+  it. The integration readers count what they buffer and are unaffected. Lead from the 2026-11-29
+  conformance security audit, not reproduced.
 
 - [new] **Re-check the MCP transport facts on the first MCP Kotlin SDK bump.** The SDK is pinned
   at 0.15.0; `integration/Mcp.kt` relies on its stateless mode needing no `initialize`, on the

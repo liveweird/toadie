@@ -38,6 +38,7 @@ export default function EntityEditor({
   computedTeam = [],
   computed,
   actions,
+  rules,
   history,
 }: {
   title: string;
@@ -56,6 +57,9 @@ export default function EntityEditor({
   /** The whole-entity operations (2.9.0 — Sync from source) — absent on create, since a
    *  brand-new entity has no stored state to act on (the `CatalogFileEditor` `actions` idiom). */
   actions?: ReactNode;
+  /** The ADR rules the entity is in scope of (2.39.0) — edit-only and passed only while ADR
+   *  conformance is enabled; a full-width read-only section above the history. */
+  rules?: ReactNode;
   /** The entity's change history — edit-only like [actions] (a brand-new entity has none), in a
    *  full-width section under the two columns (the `CatalogFileEditor` `history` idiom). */
   history?: ReactNode;
@@ -127,6 +131,16 @@ export default function EntityEditor({
             <CodePreviewCard title={t("entities.preview")} label={t("entities.preview")} text={preview} />
           </Stack>
         </Grid.Col>
+        {rules && (
+          <Grid.Col span={12}>
+            <Paper withBorder p="lg" radius="md">
+              <Stack>
+                <Title order={3}>{t("conformance.entityRules.title")}</Title>
+                {rules}
+              </Stack>
+            </Paper>
+          </Grid.Col>
+        )}
         {history && (
           <Grid.Col span={12}>
             <Paper withBorder p="lg" radius="md">

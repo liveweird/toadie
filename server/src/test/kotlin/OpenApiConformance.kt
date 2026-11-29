@@ -30,7 +30,8 @@ import java.util.concurrent.ConcurrentHashMap
  *    an error (catches undocumented endpoints), but deliberately malformed payloads and missing
  *    bearer tokens — which many tests send to assert 400/401 behavior — are not flagged. The
  *    error *responses* those probes provoke are still validated against `ProblemDetail`.
- *  - Non-`/api/` paths (`/openapi`, the SPA) are skipped.
+ *  - Non-`/api/` paths (`/openapi`, the SPA, GraphQL, MCP) are skipped, except the machine conformance
+ *    surface `/integration/conformance/` (declared in the spec since 2.39.0, T-CR-1).
  *  - Mode switch: `-Dopenapi.conformance=fail|warn|off` (default `fail`; `warn` prints instead of
  *    throwing — for one-shot drift triage only).
  *
@@ -77,6 +78,9 @@ object OpenApiSpec {
     }
 }
 
+/** The machine conformance surface (2.39.0) is declared in the spec and validated like `/api/`; GraphQL and MCP stay outside it. */
+private const val CONFORMANCE_MACHINE_PREFIX = "/integration/conformance/"
+
 /**
  * Ktor client plugin validating every `/api/` request/response pair against [OpenApiSpec].
  * Installed once per test client via [toadieTestClientDefaults]. Throws [AssertionError] from
@@ -86,7 +90,7 @@ val OpenApiConformance = createClientPlugin("OpenApiConformance") {
     on(Send) { request ->
         val call = proceed(request)
         val path = call.request.url.encodedPath
-        if (!path.startsWith("/api/")) return@on call
+        if (!path.startsWith("/api/") && !path.startsWith(CONFORMANCE_MACHINE_PREFIX)) return@on call
 
         val saved = call.save() // buffer the body so the test can still read it after us
         val bodyText = saved.response.bodyAsText()

@@ -24,6 +24,7 @@ private const val MAX_CONCURRENT_REQUESTS = 4
 private const val CLIENT_REQUESTS_PER_MINUTE = 120
 private const val CLIENT_BUCKET_CAPACITY = 1_024
 private const val WINDOW_MILLIS = 60_000L
+private const val MILLIS_PER_SECOND = 1_000L
 internal const val MAX_RETAINED_GRAPHQL_HEAP_BYTES = 32L * 1024 * 1024
 
 /**
@@ -111,6 +112,18 @@ internal class IntegrationLimits(
         if (window.requests >= requestsPerMinute) return false
         window.requests += 1
         return true
+    }
+
+    /**
+     * Whole seconds (1..60) until [clientId]'s current allowance window reopens — the `Retry-After` of a per-key refusal
+     * (2.39.0). A client with no window (never admitted, or evicted) can retry at once.
+     */
+    @Synchronized
+    fun retryAfterSeconds(clientId: UInt): Int {
+        val window = buckets[clientId] ?: return 1
+        val remainingMillis = window.startedAt + WINDOW_MILLIS - nowMillis()
+        val seconds = ((remainingMillis + MILLIS_PER_SECOND - 1) / MILLIS_PER_SECOND).toInt()
+        return seconds.coerceIn(1, (WINDOW_MILLIS / MILLIS_PER_SECOND).toInt())
     }
 
     @Synchronized

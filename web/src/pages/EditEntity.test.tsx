@@ -4,7 +4,7 @@ import { screen, waitFor } from "@testing-library/react";
 import { Route, Routes } from "react-router-dom";
 import EditEntity from "./EditEntity";
 import { jsonResponse } from "../test/http";
-import { entityResponse, pageOf } from "../test/fixtures";
+import { entityConformanceRow, entityResponse, pageOf } from "../test/fixtures";
 import { renderWithProviders } from "../test/render";
 
 type FetchMock = ReturnType<typeof vi.fn>;
@@ -305,5 +305,57 @@ describe("EditEntity page", () => {
 
     expect(await screen.findByRole("heading", { name: "History" })).toBeInTheDocument();
     expect(await screen.findByText("Entity created.")).toBeInTheDocument();
+  });
+
+  describe("the Rules section (ADR conformance)", () => {
+    function serveRules(enabled: boolean, rules = pageOf([entityConformanceRow()])) {
+      mockFetch.mockImplementation((url: string) => {
+        if (url === "/api/v1/blueprints") return Promise.resolve(jsonResponse(200, { items: BLUEPRINTS }));
+        if (url === "/api/v1/entities/5") return Promise.resolve(jsonResponse(200, entityResponse()));
+        if (url === "/api/v1/conformance/status") return Promise.resolve(jsonResponse(200, { enabled }));
+        if (url === "/api/v1/entities/5/conformance?page=1&pageSize=10") return Promise.resolve(jsonResponse(200, rules));
+        if (url.startsWith("/api/v1/entities/5/events")) return Promise.resolve(jsonResponse(200, pageOf([])));
+        return Promise.resolve(jsonResponse(404, {}));
+      });
+    }
+
+    test("while conformance is enabled it lists the entity's rules above the History section", async () => {
+      serveRules(true);
+      renderEdit();
+
+      const heading = await screen.findByRole("heading", { name: "Rules" });
+      expect(await screen.findByRole("link", { name: "ADR-0042" })).toBeInTheDocument();
+      expect(screen.getByText("Adopting")).toBeInTheDocument();
+      const history = screen.getByRole("heading", { name: "History" });
+      expect(heading.compareDocumentPosition(history) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    test("an entity in no scope shows the empty note", async () => {
+      serveRules(true, pageOf([]));
+      renderEdit();
+      expect(await screen.findByText("No ADR rule applies to this entity.")).toBeInTheDocument();
+    });
+
+    test("while conformance is disabled the section is absent and its rows are never requested", async () => {
+      serveRules(false);
+      renderEdit();
+
+      expect(await screen.findByRole("heading", { name: "History" })).toBeInTheDocument();
+      await waitFor(() => expect(mockFetch).toHaveBeenCalledWith("/api/v1/conformance/status", expect.anything()));
+      expect(screen.queryByRole("heading", { name: "Rules" })).not.toBeInTheDocument();
+      expect(mockFetch).not.toHaveBeenCalledWith(expect.stringContaining("/conformance?"), expect.anything());
+    });
+
+    test("a failed status probe hides the section too", async () => {
+      mockFetch.mockImplementation((url: string) => {
+        if (url === "/api/v1/blueprints") return Promise.resolve(jsonResponse(200, { items: BLUEPRINTS }));
+        if (url === "/api/v1/entities/5") return Promise.resolve(jsonResponse(200, entityResponse()));
+        if (url.startsWith("/api/v1/entities/5/events")) return Promise.resolve(jsonResponse(200, pageOf([])));
+        return Promise.resolve(jsonResponse(500, { title: "x", status: 500 }));
+      });
+      renderEdit();
+      expect(await screen.findByRole("heading", { name: "History" })).toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "Rules" })).not.toBeInTheDocument();
+    });
   });
 });

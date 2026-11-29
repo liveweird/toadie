@@ -1,0 +1,51 @@
+package ch.nokillswit.conformance
+
+import ch.nokillswit.plugins.boundedIntProperty
+import io.ktor.server.config.ApplicationConfig
+import io.ktor.util.AttributeKey
+
+/** `conformance.reconcileIntervalSeconds` bounds (one minute .. one day). */
+internal const val MIN_RECONCILE_INTERVAL_SECONDS = 60
+internal const val MAX_RECONCILE_INTERVAL_SECONDS = 86_400
+
+/** `conformance.maxRules` bounds: the most rule rows the mirror may hold (a push of a NEW key beyond it is a 400). */
+internal const val MIN_MAX_RULES = 1
+internal const val MAX_MAX_RULES = 10_000
+
+/** `conformance.maxScope` bounds: the most entities one rule's scope may hold before it is `SCOPE_TOO_LARGE`. */
+internal const val MIN_MAX_SCOPE = 1
+internal const val MAX_MAX_SCOPE = 10_000
+
+/**
+ * The `conformance.*` block (`application.yaml`, `.claude/docs/conformance.md` "Configuration"). Read
+ * and validated on EVERY boot in every mode — a malformed value refuses startup naming its key even
+ * while `enabled` is false, the `telemetry.*` and `postgres.pool.*` idiom.
+ */
+data class ConformanceConfig(
+    val enabled: Boolean,
+    /** How often the reconciler re-evaluates every active rule's scope (60..86400). */
+    val reconcileIntervalSeconds: Int,
+    /** The most entities one rule's scope may hold (1..10000); more is `SCOPE_TOO_LARGE`, membership unchanged. */
+    val maxScope: Int,
+    /** The most rule rows the mirror holds (1..10000, default 1000). */
+    val maxRules: Int,
+)
+
+/** Published by `configureConformance` so the integration module reads the one validated flag, not the raw string. */
+val ConformanceConfigKey = AttributeKey<ConformanceConfig>("ConformanceConfig")
+
+fun readConformanceConfig(config: ApplicationConfig): ConformanceConfig {
+    val enabledKey = "conformance.enabled"
+    val rawEnabled = config.property(enabledKey).getString()
+    // true/false in any letter case (an operator's CONFORMANCE_ENABLED=True); anything else refuses boot.
+    val enabled = rawEnabled.lowercase().toBooleanStrictOrNull()
+    require(enabled != null) { "$enabledKey must be true or false (was \"$rawEnabled\")" }
+    return ConformanceConfig(
+        enabled = enabled,
+        reconcileIntervalSeconds = boundedIntProperty(
+            config, "conformance.reconcileIntervalSeconds", min = MIN_RECONCILE_INTERVAL_SECONDS, max = MAX_RECONCILE_INTERVAL_SECONDS,
+        ),
+        maxScope = boundedIntProperty(config, "conformance.maxScope", min = MIN_MAX_SCOPE, max = MAX_MAX_SCOPE),
+        maxRules = boundedIntProperty(config, "conformance.maxRules", min = MIN_MAX_RULES, max = MAX_MAX_RULES),
+    )
+}

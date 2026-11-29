@@ -315,6 +315,66 @@ class IntegrationClientTest {
     }
 
     @Test
+    fun `the rules and report scopes are stored, authenticate and need a service account like write`() = testApplication {
+        usePostgresTestcontainer()
+        val ownerId = TestUsers.seed(uniqueEmail("intc-rules"), "pw")
+        val service = TestIntegrationClients.service
+        for (scope in listOf(IntegrationScope.RULES, IntegrationScope.REPORT)) {
+            val created = service.create(uniqueName("intc-${scope.name.lowercase()}"), ownerId, scope)
+            val principal = assertNotNull(service.authenticate(created.apiKey))
+            assertEquals(scope, principal.scope)
+            assertEquals(created.serviceUserId, principal.writerId())
+            assertEquals(scope, assertNotNull(service.read(created.id)).scope)
+
+            // V42's CHECK still demands a service user for every scope but read.
+            val thrown = runCatching {
+                suspendTransaction(service.database) {
+                    IntegrationClientService.IntegrationClients.update({ IntegrationClientService.IntegrationClients.id eq created.id }) {
+                        it[serviceUserId] = null
+                    }
+                }
+            }.exceptionOrNull()
+            assertNotNull(thrown, "scope ${scope.name} without a service user must be refused")
+            service.revoke(created.id)
+        }
+    }
+
+    @Test
+    fun `V52 widened the scope CHECK to exactly the four scopes`() = testApplication {
+        usePostgresTestcontainer()
+        val ownerId = TestUsers.seed(uniqueEmail("intc-scopecheck"), "pw")
+        val created = TestIntegrationClients.service.create(uniqueName("intc-scopecheck"), ownerId, IntegrationScope.WRITE)
+        val thrown = runCatching {
+            suspendTransaction(TestIntegrationClients.service.database) {
+                IntegrationClientService.IntegrationClients.update({ IntegrationClientService.IntegrationClients.id eq created.id }) {
+                    it[scope] = "admin"
+                }
+            }
+        }.exceptionOrNull()
+        assertNotNull(thrown, "an unknown scope value must be refused")
+        assertTrue(
+            generateSequence(thrown) { it.cause }.any { it.message?.contains("integration_clients_scope_check") == true },
+            "expected integration_clients_scope_check in the cause chain, got: $thrown",
+        )
+        TestIntegrationClients.service.revoke(created.id)
+    }
+
+    @Test
+    fun `an admin can mint a rules-scope client through the registry endpoint`() = testApplication {
+        usePostgresTestcontainer()
+        val adminEmail = uniqueEmail("intc-rules-admin")
+        TestUsers.seed(adminEmail, "pw", name = "Rules Admin")
+        val admin = authedClient(adminEmail, "pw")
+        val created = admin.createClient(uniqueName("intc-rules-api"), IntegrationScope.RULES)
+        assertEquals(HttpStatusCode.Created, created.status)
+        val body = created.body<IntegrationClientCreateResponse>()
+        assertEquals(IntegrationScope.RULES, body.client.scope)
+        val fetched = admin.get("/api/v1/integration-clients/${body.client.id}").body<IntegrationClientResponse>()
+        assertEquals(IntegrationScope.RULES, fetched.scope)
+        admin.post("/api/v1/integration-clients/${body.client.id}/revoke")
+    }
+
+    @Test
     fun `authenticate resolves the client's scope and paired service account, and writerId matches`() = testApplication {
         usePostgresTestcontainer()
         val ownerId = TestUsers.seed(uniqueEmail("intc-writerid"), "pw")

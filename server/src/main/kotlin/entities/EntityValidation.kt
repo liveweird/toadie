@@ -41,7 +41,7 @@ typealias TargetExists = (blueprintIdentifier: String, entityIdentifier: String)
 // `'`, `\`) — see the plan's "Port's entity wire shape" section.
 private val ENTITY_IDENTIFIER_REGEX = Regex("[\\p{L}0-9@_.+:\\\\/='-]+")
 
-private fun requireEntityIdentifier(value: String, field: String) {
+internal fun requireEntityIdentifier(value: String, field: String) {
     val validPattern = value.length in 1..MAX_ENTITY_IDENTIFIER_LENGTH && ENTITY_IDENTIFIER_REGEX.matches(value)
     if (!validPattern || value == "." || value == "..") {
         throw BadRequestException("$field must be 1-$MAX_ENTITY_IDENTIFIER_LENGTH characters and not '.' or '..'")

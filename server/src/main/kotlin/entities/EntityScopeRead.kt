@@ -1,0 +1,157 @@
+package ch.nokillswit.entities
+
+import ch.nokillswit.authz.TooManyRequestsException
+import ch.nokillswit.entityquery.EntityQueryInvalidException
+import ch.nokillswit.entityquery.QueryBudgetExceeded
+import ch.nokillswit.entityquery.QueryDiagnostic
+import ch.nokillswit.entityquery.subjectReads
+import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
+import ch.nokillswit.infra.concurrency.throwReadBudgetHttp
+import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
+import ch.nokillswit.entityquery.Query
+import ch.nokillswit.entityquery.QueryBudget
+import ch.nokillswit.entityquery.QuerySchema
+import ch.nokillswit.entityquery.SubjectReads
+import ch.nokillswit.entityquery.VariableSlots
+import ch.nokillswit.entityquery.isNull
+import ch.nokillswit.infra.concurrency.ReadLedger
+import ch.nokillswit.infra.db.ontologyReadTransaction
+import org.jetbrains.exposed.v1.core.Op
+
+/**
+ * The whole-workspace read the conformance scope queries share (`.claude/docs/conformance.md`): one
+ * `entity-query` permit, one [ReadLedger] reservation and ONE repeatable-read snapshot of the active
+ * blueprints, hierarchies and every active entity row, handed to a caller who evaluates any number of
+ * scope queries over it ([evaluateScope]) OUTSIDE the transaction, on the `entity-query` pool — the
+ * `graph` read's discipline (`EntityGraphRead.kt`) with the workspace as the only shown set. The
+ * preview evaluates one query over it, the reconciler (a later slice) every active rule's.
+ */
+internal class ScopeWorkspace(val rows: List<WorkspaceRow>, val schema: QuerySchema) {
+    /** Rows by the evaluator's own identity — (blueprint identifier, entity identifier), byte-exact. */
+    val rowsByKey: Map<Pair<String, String>, WorkspaceRow> by lazy { rows.associateBy { it.blueprint to it.identifier } }
+}
+
+/**
+ * One entity in a scope, as plain values (never the row, so the decoded workspace is collectable once the
+ * read ends): its id and identity and its EFFECTIVE team values (the primary team first).
+ */
+internal class ScopeMember(val id: UInt, val blueprint: String, val identifier: String, val title: String, val team: List<String>)
+
+/** [evaluateScope]'s answer: the entities in scope and how many same-blueprint entities are undetermined. */
+internal class ScopeEvaluation(val members: List<ScopeMember>, val undetermined: Int)
+
+/**
+ * Runs [block] over the workspace snapshot while the permit and the ledger reservation are still held —
+ * both released when it ends. No free permit is a `429` before anything is read. A [background] caller's refusals are not counted in the
+ * telemetry pressure figures (they are not user-facing; the caller retries on its own schedule). A
+ * [ch.nokillswit.infra.concurrency.ReadBudgetExceeded] from the read or from the decode charges inside
+ * [block] propagates to the caller, which maps an own-request miss and contention differently.
+ */
+internal suspend fun <T> EntityService.withScopeWorkspace(background: Boolean = false, block: suspend (ScopeWorkspace) -> T): T {
+    if (!querySlots.tryAcquire()) {
+        // A background caller (the conformance reconciler) retries on its own schedule: its refusals are not user traffic, so they
+        // stay out of the pressure figures the telemetry panel shows (`queryRefusals` here, the ledger's `refusals` below).
+        if (!background) queryRefusals.incrementAndGet()
+        throw TooManyRequestsException("Too many entity queries are being evaluated — retry shortly")
+    }
+    try {
+        return readLedger.open(countRefusals = !background).use { reservation ->
+            block(ontologyReadTransaction(database) { loadScopeWorkspace(reservation) })
+        }
+    } finally {
+        querySlots.release()
+    }
+}
+
+private suspend fun EntityService.loadScopeWorkspace(reservation: ReadLedger.Reservation): ScopeWorkspace {
+    val active = loadActiveBlueprints()
+    val blueprintsByIdentifier = active.associateBy { it.identifier }
+    val graphBlueprints = active.associate {
+        it.identifier to GraphBlueprint(it.identifier, it.title, it.definition, it.hierarchyRelations, it.tiers)
+    }
+    val schema = QuerySchema(graphBlueprints, loadActiveHierarchies())
+    // Every row is decoded by a scope evaluation (the skeletons always, the properties of what a WHERE or the undetermined count reads),
+    // so each is admitted at the decoded-row ratio, not the lookup-target one: the estimate must stay conservative.
+    val readSet = loadReadSet(Op.FALSE, blueprintsByIdentifier.keys, blueprintsByIdentifier, reservation, ENTITY_TARGET_ROW_RATIO)
+    return ScopeWorkspace(readSet.rows, schema)
+}
+
+/**
+ * Evaluates one already validated scope query over [workspace] under a FRESH [QueryBudget] (a rule's
+ * budget is its own, never what the previous rule left), on the `entity-query` pool. A budget miss is a
+ * [ch.nokillswit.entityquery.QueryBudgetExceeded] for the caller to map ([budgetDiagnostic]). [reads]
+ * (null = none) additionally drives the undetermined count: rows of the blueprints [SubjectReads.labels]
+ * names that are NOT in scope and leave unset at least one property the query reads that their blueprint
+ * declares — unset is absent or JSON `null`.
+ */
+internal suspend fun EntityService.evaluateScope(
+    workspace: ScopeWorkspace,
+    query: Query,
+    slots: VariableSlots,
+    reads: SubjectReads?,
+): ScopeEvaluation {
+    val budget = QueryBudget(queryDeadlineMillis, nanoTime = queryClock)
+    val graphBlueprints = workspace.schema.blueprints
+    return evaluateOnQueryPool(workspace.rows, graphBlueprints, workspace.schema.hierarchies, query, slots, budget) { result ->
+        val members = result.rows.map { matched ->
+            budget.checkpoint()
+            val row = workspace.rowsByKey.getValue(matched.key)
+            ScopeMember(row.id, row.blueprint, row.identifier, row.title, matched.team)
+        }
+        val inScope = members.mapTo(HashSet()) { it.blueprint to it.identifier }
+        ScopeEvaluation(members, reads?.let { countUndetermined(workspace, it, inScope, budget) } ?: 0)
+    }
+}
+
+private suspend fun countUndetermined(
+    workspace: ScopeWorkspace,
+    reads: SubjectReads,
+    inScope: Set<Pair<String, String>>,
+    budget: QueryBudget,
+): Int {
+    val labels = reads.labels.mapTo(HashSet()) { it.lowercase() }
+    val readableByBlueprint = workspace.schema.blueprints.mapValues { (_, blueprint) ->
+        reads.keys.filterTo(HashSet()) { it in blueprint.definition.schema.properties }
+    }
+    var undetermined = 0
+    for (row in workspace.rows) {
+        if (row.blueprint.lowercase() !in labels || (row.blueprint to row.identifier) in inScope) continue
+        budget.checkpoint()
+        val readable = readableByBlueprint[row.blueprint].orEmpty()
+        if (readable.isEmpty()) continue
+        val properties = row.full().document.properties
+        if (readable.any { isNull(properties[it]) }) undetermined++
+    }
+    return undetermined
+}
+
+/** [evaluateScopeText]'s outcome: the evaluated scope, or the diagnostics that refused the query. */
+internal sealed interface ScopeAttempt {
+    class Evaluated(val evaluation: ScopeEvaluation) : ScopeAttempt
+
+    class Refused(val diagnostics: List<QueryDiagnostic>) : ScopeAttempt
+}
+
+/**
+ * The scope PREVIEW's whole read: parse and validate [text] against the current blueprints OUTSIDE any
+ * transaction and before any permit (a refused query costs none — `withParsedQuery`'s rule), then
+ * [withScopeWorkspace] and [evaluateScope]. A query that fails validation, misses its evaluation budget
+ * (`DEADLINE_EXCEEDED`, `BINDING_LIMIT`) or is a workspace too large for the read budget on its own is
+ * [ScopeAttempt.Refused] with ONE diagnostic each; contention (no free permit, or other reads holding the
+ * ledger) is the `429` of every query-shaped read, and cancellation propagates unchanged.
+ */
+internal suspend fun EntityService.evaluateScopeText(text: String): ScopeAttempt {
+    val schema = suspendTransaction(database) { loadQuerySchema() }
+    val (query, slots) = try {
+        requireValidEntityQuery(text, schema)
+    } catch (invalid: EntityQueryInvalidException) {
+        return ScopeAttempt.Refused(invalid.diagnostics)
+    }
+    return try {
+        ScopeAttempt.Evaluated(withScopeWorkspace { evaluateScope(it, query, slots, query.subjectReads()) })
+    } catch (cause: QueryBudgetExceeded) {
+        ScopeAttempt.Refused(listOf(budgetDiagnostic(cause.code)))
+    } catch (cause: ReadBudgetExceeded) {
+        if (cause.ownRequest) ScopeAttempt.Refused(listOf(workspaceTooLargeDiagnostic())) else throwReadBudgetHttp(cause, "entity")
+    }
+}

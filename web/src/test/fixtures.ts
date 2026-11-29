@@ -5,6 +5,13 @@
 
 import type { CatalogFileListItem, CatalogFileResponse } from "../api/catalogFiles";
 import type { Blueprint } from "../api/blueprints";
+import type {
+  ConformanceRecord,
+  ConformanceRule,
+  ConformanceRuleListItem,
+  ConformanceRuleSummary,
+  EntityConformanceRow,
+} from "../api/conformance";
 import type { ConversionMapping } from "../api/conversionMappings";
 import type { Entity, EntityErrorsReport } from "../api/entities";
 
@@ -93,10 +100,12 @@ export function entityErrorsReport(overrides: Partial<EntityErrorsReport> = {}):
     blueprints: [],
     savedQueries: [],
     mappings: [],
+    rules: [],
     checkedEntities: 0,
     checkedBlueprints: 0,
     checkedSavedQueries: 0,
     checkedMappings: 0,
+    checkedRules: 0,
     ...overrides,
   };
 }
@@ -145,5 +154,84 @@ export function catalogFileResponse(
     sourceUrl: null,
     lastSyncedAt: 0,
     ...rest,
+  };
+}
+
+/** A `ConformanceRuleListItem` — an ACTIVE, healthy ADR rule as the rules list answers it. */
+export function conformanceRuleListItem(overrides: Partial<ConformanceRuleListItem> = {}): ConformanceRuleListItem {
+  return {
+    key: "ADR-0042",
+    name: "Services expose a health endpoint",
+    status: "ACTIVE",
+    url: "https://hammurabi.example/adr/42",
+    supersededBy: null,
+    scopeHealth: null,
+    lastReconciledAt: EPOCH,
+    recordCount: 3,
+    ...overrides,
+  };
+}
+
+/** A full `ConformanceRule` — the drill-down header's `GET /conformance/rules/{key}` shape. */
+export function conformanceRule(overrides: Partial<ConformanceRule> = {}): ConformanceRule {
+  return {
+    key: "ADR-0042",
+    adrId: 42,
+    revision: 1,
+    name: "Services expose a health endpoint",
+    status: "ACTIVE",
+    deleted: false,
+    url: "https://hammurabi.example/adr/42",
+    supersededBy: null,
+    scope: { query: "MATCH (s:service) RETURN s" },
+    enforcement: { mode: "AUTOMATED", automated: { checkId: "health", freshnessDays: 30 }, manual: null, complyBy: null },
+    overrides: [],
+    scopeHealth: null,
+    lastReconciledAt: EPOCH,
+    ...overrides,
+  };
+}
+
+/** A `ConformanceRuleSummary` — two entities in scope (one adopting, one unknown), one team. */
+export function conformanceSummary(overrides: Partial<ConformanceRuleSummary> = {}): ConformanceRuleSummary {
+  return {
+    key: "ADR-0042",
+    revision: 1,
+    scopeHealth: null,
+    lastReconciledAt: EPOCH,
+    total: 2,
+    byStatus: { COMPLIANT: 0, NON_COMPLIANT: 0, ADOPTING: 1, EXEMPT: 0, UNKNOWN: 1, STALE: 0 },
+    byTeam: [{ team: "platform", total: 2, byStatus: { ADOPTING: 1, UNKNOWN: 1 } }],
+    undetermined: 0,
+    ...overrides,
+  };
+}
+
+/** A `ConformanceRecord` — an ADOPTING entity record; `entity` merges shallowly onto the defaults. */
+export function conformanceRecord(overrides: Partial<Omit<ConformanceRecord, "entity">> & { entity?: Partial<ConformanceRecord["entity"]> } = {}): ConformanceRecord {
+  const { entity, ...rest } = overrides;
+  return {
+    entity: { id: 5, blueprint: "service", identifier: "checkout", title: "Checkout", team: "platform", ...entity },
+    status: "ADOPTING",
+    mode: "AUTOMATED",
+    enteredAt: EPOCH,
+    latest: null,
+    freshUntil: null,
+    dueOn: null,
+    waiver: null,
+    ...rest,
+  };
+}
+
+/** An `EntityConformanceRow` — one rule an entity is in scope of, as the editor's Rules section lists it. */
+export function entityConformanceRow(overrides: Partial<EntityConformanceRow> = {}): EntityConformanceRow {
+  return {
+    key: "ADR-0042",
+    name: "Services expose a health endpoint",
+    url: "https://hammurabi.example/adr/42",
+    status: "ADOPTING",
+    mode: "AUTOMATED",
+    latest: null,
+    ...overrides,
   };
 }

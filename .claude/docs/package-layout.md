@@ -421,6 +421,28 @@ ch.nokillswit
 │                       IntegrationClientService/Routes manage revocable keys with an immutable
 │                       read/write scope and a paired service account (V36, V42) under ADMIN-only
 │                       `/api/v1/integration-clients`. See `.claude/docs/integration-api.md`.
+│                       Since 2.39.0 also the `rules`-scope conformance routes
+│                       (ConformanceIntegration.kt) and the route-level scope gate
+│                       (`requireIntegrationScope`).
+├── conformance/        ADR conformance (2.39.0, V52, `.claude/docs/conformance.md`) — the mirror of
+│                       Hammurabi's rules and the membership history of the entities in each rule's
+│                       scope. ConformanceRule.kt (wire DTOs), ConformanceRuleValidation.kt (every
+│                       push bound), ConformanceService.kt (the tables, `pushRule`, `readRule`,
+│                       `previewScope`), ConformanceReconciler.kt (the loop, `requestReconcile`, `runCycle`: one
+│                       workspace snapshot per cycle, one locked write per rule),
+│                       ConformanceStatus.kt (the pure status function), ConformanceRecords.kt (the
+│                       summary and records reads and their DTOs), ConformanceConfig.kt +
+│                       Conformance.kt (`conformance.*` validated every boot; the reconciler's
+│                       lifecycle and `ConformanceOverridesKey` test seam), ConformanceReads.kt (the rule
+│                       list and an entity's records), ConformanceRoutes.kt (the `/api/v1` reads: the
+│                       flag probe, the rule list, the three per-rule twins of the integration reads,
+│                       `GET /entities/{id}/conformance`), ConformanceErrors.kt (the Errors report's
+│                       rule-health rows). It reads `entities/` (the scope read,
+│                       `entities/EntityScopeRead.kt`); `entities/` imports from it only the Errors
+│                       report's rule-health read (`EntityErrors.kt`, the `conversion/MappingErrors.kt`
+│                       precedent) and the config flag (`EntityRoutes.kt`) — the entity's own conformance
+│                       route is a `@Resource` HERE, not a child of `EntitiesRoute`. The machine
+│                       routes are the integration module's. Later phases add results and waivers.
 ├── telemetry/          the in-app telemetry sampler (ported from Flow 1.17.0; V46) — the TOP layer, an
 │                       OBSERVER: it reaches `plugins/` and `infra/db` through attribute keys
 │                       (`MetricRegistryKey`, `DatabaseKey`, `ConnectionPoolKey`) and nothing outside it

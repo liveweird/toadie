@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 import type { EntityErrorsReport } from "../api/entities";
+import { useConformanceEnabled } from "../hooks/useConformanceEnabled";
 import { ENTITY_ERROR_CLASSES, countByEntityClass, type EntityErrorClass } from "../utils/entityErrorClasses";
 import ReportSummaryStrip from "./ReportSummaryStrip";
 
@@ -8,16 +9,18 @@ const EMPTY_REPORT: EntityErrorsReport = {
   blueprints: [],
   savedQueries: [],
   mappings: [],
+  rules: [],
   checkedEntities: 0,
   checkedBlueprints: 0,
   checkedSavedQueries: 0,
   checkedMappings: 0,
+  checkedRules: 0,
 };
 
 /**
  * The Port-world Errors report's summary strip (v2.5.0) — the `ErrorsSummaryStrip` shape over
  * the entity/blueprint/saved-query registries: three stat tiles (entities checked, blueprints
- * checked, errors shown) and the six class chips, rendered through the shared
+ * checked, errors shown) and the class chips (six, plus Rules while ADR conformance is on), rendered through the shared
  * `ReportSummaryStrip`. Class counts come from the UNFILTERED report; `shownErrors` is the
  * count AFTER the page's own class filter (the `ErrorsSummaryStrip` convention).
  */
@@ -34,6 +37,9 @@ export default function EntityErrorsSummaryStrip({
 }) {
   const { t } = useTranslation();
   const counts = countByEntityClass(report ?? EMPTY_REPORT);
+  // The Rules chip exists only while ADR conformance is on — the server sends no rule rows otherwise.
+  const conformanceEnabled = useConformanceEnabled();
+  const allClasses = ENTITY_ERROR_CLASSES.filter((entityClass) => entityClass !== "rules" || conformanceEnabled);
   return (
     <ReportSummaryStrip<EntityErrorClass>
       tiles={[
@@ -45,7 +51,7 @@ export default function EntityErrorsSummaryStrip({
           color: report ? (shownErrors > 0 ? "red" : "teal") : undefined,
         },
       ]}
-      allClasses={ENTITY_ERROR_CLASSES}
+      allClasses={allClasses}
       selectedClasses={selected}
       setClasses={setClasses}
       counts={counts}

@@ -65,7 +65,7 @@ describe("colorOfEntityClass", () => {
 });
 
 describe("countByEntityClass", () => {
-  test("classifies entity and blueprint findings, counts every saved-query diagnostic as queries and every mapping finding or drift as mappings", () => {
+  test("classifies entity and blueprint findings, counts every saved-query diagnostic as queries, every mapping finding or drift as mappings and every rule row as rules", () => {
     const report = entityErrorsReport({
       entities: [
         {
@@ -115,6 +115,10 @@ describe("countByEntityClass", () => {
           ],
         },
       ],
+      rules: [
+        { key: "ADR-0001", name: "n", status: "ACTIVE", url: "https://adr.example/1", scopeHealth: "SCOPE_EMPTY" },
+        { key: "ADR-0002", name: "n", status: "ACTIVE", url: "https://adr.example/2", scopeHealth: "SCOPE_INVALID" },
+      ],
     });
 
     expect(countByEntityClass(report)).toEqual({
@@ -124,6 +128,7 @@ describe("countByEntityClass", () => {
       queries: 2,
       source: 1,
       mappings: 3,
+      rules: 2,
     });
   });
 
@@ -135,6 +140,7 @@ describe("countByEntityClass", () => {
       queries: 0,
       source: 0,
       mappings: 0,
+      rules: 0,
     });
   });
 });

@@ -10,6 +10,7 @@ import { IconActivity, IconBox, IconFileImport, IconPlus, IconSearch } from "@ta
 import { listCatalogFiles } from "../api/catalogFiles";
 import { listEntities } from "../api/entities";
 import { isAdmin } from "../api/session";
+import { useNavFeatures } from "../hooks/useNavFeatures";
 import { setTelemetryPanelOpen, useTelemetryPanelOpen } from "../hooks/useTelemetryPanel";
 import { ACCOUNT_NAV, sectionsFor, type World } from "../utils/navigation";
 import { editCatalogFilePath, importCatalogFilesPath, newCatalogFilePath } from "../utils/catalogFileLinks";
@@ -49,6 +50,7 @@ export default function CommandPalette({ world }: { world: World }) {
   const [opened, setOpened] = useState(false);
   const [query, setQuery] = useState("");
   const telemetryOpen = useTelemetryPanelOpen();
+  const navFeatures = useNavFeatures();
   const [debounced] = useDebouncedValue(query.trim(), DEBOUNCE_MS);
   const searching = opened && debounced.length >= MIN_QUERY;
 
@@ -73,7 +75,7 @@ export default function CommandPalette({ world }: { world: World }) {
 
   const pages: SpotlightActionGroupData = {
     group: t("appShell.palette.groupPages"),
-    actions: [...sectionsFor(world, isAdmin()).flatMap((section) => section.items), ...ACCOUNT_NAV].map(
+    actions: [...sectionsFor(world, isAdmin(), navFeatures).flatMap((section) => section.items), ...ACCOUNT_NAV].map(
       (leaf) => {
         const Icon = leaf.icon;
         return {

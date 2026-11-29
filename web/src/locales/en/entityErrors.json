@@ -14,13 +14,15 @@
     "queries": "Saved queries",
     "computed": "Computed properties",
     "source": "Source",
-    "mappings": "Conversion mappings"
+    "mappings": "Conversion mappings",
+    "rules": "ADR rules"
   },
   "subject": {
     "entity": "Entity",
     "blueprint": "Blueprint",
     "savedQuery": "Saved query",
-    "mapping": "Mapping"
+    "mapping": "Mapping",
+    "rule": "Rule"
   },
   "yours": "Yours",
   "field": {
