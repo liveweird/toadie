@@ -45,6 +45,13 @@ private fun octetLength(column: Expression<*>): CustomFunction<Long?> = CustomFu
 
 internal const val LOCK_CONFORMANCE_RULES = "LOCK TABLE conformance_rules IN SHARE ROW EXCLUSIVE MODE"
 
+/**
+ * The mirror is full (CR-B): a push of a NEW key beyond `conformance.maxRules`, or one that would take the stored documents past
+ * [MAX_RULE_DOCUMENT_BYTES]. A [BadRequestException] with its own problem `type` (`urn:toadie:conformance-registry-full`, mapped in
+ * `plugins/ErrorHandling.kt`), so Hammurabi can tell a deployment alarm from a fault in the document it sent. [detail] names the cap.
+ */
+class ConformanceRegistryFullException(detail: String) : BadRequestException(detail)
+
 /** The stored head of a rule: what [ConformanceService.pushRule] orders a push against. */
 internal class StoredRuleHead(val revision: Long, val scopeHealth: String?)
 
@@ -82,6 +89,10 @@ class ConformanceService(
         val mode = varchar("mode", length = 10)
         val complyBy = varchar("comply_by", length = 10).nullable()
 
+        // A MANUAL rule's review cadence (V53), stored beside `document` because the status derivation needs it without decoding the
+        // document; null for an AUTOMATED rule (the database's CHECK pins that a MANUAL one has it).
+        val cadenceDays = integer("cadence_days").nullable()
+
         // The scope/enforcement/overrides as one JSON text (ConformanceRuleBody): TEXT, not JSONB, like every
         // stored document here (the Exposed setup has no JSONB support).
         val document = text("document")
@@ -101,6 +112,22 @@ class ConformanceService(
 
         // The entity's effective team list as JSON text, refreshed by the reconciler while the record is open.
         val team = text("team").default("[]")
+    }
+
+    /**
+     * The append-only evidence of a record (V53): one row per attestation, a later phase adds the runner's. Never updated or deleted.
+     * `reporterName` is a snapshot of the reporter's name at write time.
+     */
+    object Results : UIntIdTable("conformance_results") {
+        val recordId = reference("record_id", Records)
+        val resultSource = varchar("source", length = 12)
+        val verdict = varchar("verdict", length = 10)
+        val checkedAt = long("checked_at")
+        val evidenceUrl = varchar("evidence_url", length = 2000).nullable()
+        val note = varchar("note", length = 2000).nullable()
+        val reporterId = reference("reporter_id", UserService.Users)
+        val reporterName = varchar("reporter_name", length = 100)
+        val createdAt = long("created_at")
     }
 
     private val json = Json
@@ -164,12 +191,12 @@ class ConformanceService(
      */
     private suspend fun requireRoomFor(rule: ConformanceRulePush, isNew: Boolean) {
         if (isNew && Rules.selectAll().count() >= maxRules) {
-            throw BadRequestException("The conformance rule registry is full ($maxRules rules)")
+            throw ConformanceRegistryFullException("The conformance rule registry is full ($maxRules rules)")
         }
         val total = octetLength(Rules.document).sum()
         val others = Rules.select(total).where { Rules.key neq rule.key }.map { it[total] }.singleOrNull() ?: 0L
         if (others + documentOf(rule).toByteArray().size > maxDocumentBytes) {
-            throw BadRequestException("The stored conformance rule documents would exceed $maxDocumentBytes bytes in total")
+            throw ConformanceRegistryFullException("The stored conformance rule documents would exceed $maxDocumentBytes bytes in total")
         }
     }
 
@@ -194,6 +221,7 @@ class ConformanceService(
         statement[Rules.scopeQuery] = rule.scope.query
         statement[Rules.mode] = rule.enforcement.mode.name
         statement[Rules.complyBy] = rule.enforcement.complyBy
+        statement[Rules.cadenceDays] = rule.enforcement.manual?.cadenceDays
         statement[Rules.document] = documentOf(rule)
         statement[Rules.scopeHealth] = amend.health
         if (rule.status != ACTIVE_STATUS || amend.resetsReconciliation) statement[Rules.undeterminedCount] = 0

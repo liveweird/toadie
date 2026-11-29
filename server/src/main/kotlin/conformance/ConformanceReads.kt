@@ -12,7 +12,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.singleOrNull
 import kotlinx.coroutines.flow.toList
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonObject
 import org.jetbrains.exposed.v1.core.Column
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.count
@@ -21,9 +20,7 @@ import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.r2dbc.select
 import org.jetbrains.exposed.v1.r2dbc.selectAll
-import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneOffset
 
 /**
  * The SPA-only reads of the conformance feature (`.claude/docs/conformance.md` "The people reads", section 6.10): the rule list and an
@@ -45,7 +42,8 @@ data class ConformanceRuleListItem(
 
 /**
  * One row of `GET /api/v1/entities/{id}/conformance`: a rule the entity is currently in scope of, with the entity's derived status
- * against it. `latest` is always `null` until results and attestations exist.
+ * against it. `latest` is the newest attestation (null until one exists) and `dueOn` the next review's `YYYY-MM-DD` UTC date for a
+ * MANUAL rule (null otherwise).
  */
 @Serializable
 data class EntityConformanceRow(
@@ -54,7 +52,8 @@ data class EntityConformanceRow(
     val url: String,
     val status: String,
     val mode: String,
-    val latest: JsonObject?,
+    val latest: ConformanceLatest?,
+    val dueOn: String?,
 )
 
 private val RULE_SORTABLE_COLUMNS: Map<String, Column<*>> = mapOf(
@@ -118,14 +117,25 @@ private suspend fun currentRecordCounts(ruleIds: List<UInt>): Map<UInt, Int> {
         .associate { it[stored.ruleId].value to it[perRule].toInt() }
 }
 
+/** One of an entity's open records, before its status is derived. */
+private class EntityRecordRow(
+    val recordId: UInt,
+    val enteredAt: Long,
+    val rule: RuleFacts,
+    val key: String,
+    val name: String,
+    val url: String,
+)
+
 /**
  * `GET /api/v1/entities/{id}/conformance`: the rules the entity is CURRENTLY in scope of, worst status first and then by rule key, in
  * the standard page envelope (every rule at most once, bounded by `conformance.maxRules`, so the page is cut in memory). The status is
- * derived per row exactly as the rule's own records list derives it ([conformanceStatus]). Null = the entity does not exist or is
- * soft-deleted (a `404`). Reads scalar columns only and takes no ledger reservation, like [records].
+ * derived per row exactly as the rule's own records list derives it ([conformanceStatus]); a MANUAL row's newest attestation is read
+ * in the same snapshot (heads for every MANUAL record, evidence URL and reporter for the page's rows only). Null = the entity does not
+ * exist or is soft-deleted (a `404`). Reads scalar columns only and takes no ledger reservation, like [records].
  */
 suspend fun ConformanceService.entityRecords(entityId: UInt, paging: PageRequest): PageResponse<EntityConformanceRow>? {
-    val today = Instant.ofEpochMilli(clock()).atZone(ZoneOffset.UTC).toLocalDate()
+    val today = utcDate(clock())
     val stored = ConformanceService.Records
     val rules = ConformanceService.Rules
     val entities = EntityService.Entities
@@ -134,18 +144,51 @@ suspend fun ConformanceService.entityRecords(entityId: UInt, paging: PageRequest
         (entities innerJoin blueprints).select(entities.id)
             .where { (entities.id eq entityId) and (entities.markedAsDeleted eq false) and (blueprints.markedAsDeleted eq false) }
             .singleOrNull() ?: return@ontologyReadTransaction null
-        val rows = (stored innerJoin rules)
-            .select(rules.key, rules.name, rules.url, rules.status, rules.mode, rules.complyBy)
+        val open = (stored innerJoin rules)
+            .select(
+                stored.id, stored.enteredAt, rules.key, rules.name, rules.url, rules.status, rules.mode, rules.complyBy, rules.cadenceDays,
+            )
             .where { (stored.entityId eq entityId) and stored.leftAt.isNull() and (rules.deleted eq false) }
             .map {
-                val status = conformanceStatus(null, it[rules.status], it[rules.complyBy]?.let(LocalDate::parse), today)
-                status to EntityConformanceRow(it[rules.key], it[rules.name], it[rules.url], status.name, it[rules.mode], latest = null)
+                EntityRecordRow(
+                    recordId = it[stored.id].value,
+                    enteredAt = it[stored.enteredAt],
+                    rule = RuleFacts(
+                        status = it[rules.status],
+                        mode = ConformanceMode.valueOf(it[rules.mode]),
+                        complyBy = it[rules.complyBy]?.let(LocalDate::parse),
+                        cadenceDays = it[rules.cadenceDays],
+                    ),
+                    key = it[rules.key],
+                    name = it[rules.name],
+                    url = it[rules.url],
+                )
             }
             .toList()
-            .filter { (status, _) -> status != ConformanceStatus.CLOSED }
-            .sortedWith(compareBy({ it.first.ordinal }, { it.second.key }))
-            .map { it.second }
-        val (items, total) = inMemoryPage(rows, paging.page, paging.pageSize)
-        paging.toPage(items, total)
+        val manual = open.filter { it.rule.mode == ConformanceMode.MANUAL && it.rule.status == ACTIVE_STATUS }.map { it.recordId }
+        val heads = if (manual.isEmpty()) emptyMap() else latestHeadsOf(manual)
+        val derived = open
+            .map { row ->
+                val head = heads[row.recordId]
+                row to conformanceStatus(RecordFacts(leftAt = null, enteredAt = row.enteredAt), row.rule, head?.toLatestVerdict(), today)
+            }
+            .filter { (_, standing) -> standing.status != ConformanceStatus.CLOSED }
+            .sortedWith(compareBy({ it.second.status.ordinal }, { it.first.key }))
+        val (pageRows, total) = inMemoryPage(derived, paging.page, paging.pageSize)
+        val details = latestDetails(pageRows.mapNotNull { heads[it.first.recordId] })
+        paging.toPage(
+            pageRows.map { (row, standing) ->
+                EntityConformanceRow(
+                    key = row.key,
+                    name = row.name,
+                    url = row.url,
+                    status = standing.status.name,
+                    mode = row.rule.mode.name,
+                    latest = details[row.recordId],
+                    dueOn = standing.dueOn?.toString(),
+                )
+            },
+            total,
+        )
     }
 }

@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
+  createEntityConformanceAttestation,
   getConformanceRule,
   getConformanceStatus,
   getConformanceSummary,
   listConformanceRecords,
   listConformanceRules,
   listEntityConformance,
+  listEntityConformanceAttestations,
 } from "./conformance";
 import { jsonResponse } from "../test/http";
 
@@ -54,5 +56,30 @@ describe("conformance API", () => {
     const fetchMock = stub();
     await listEntityConformance(5, 2, 10);
     expect(fetchMock).toHaveBeenCalledWith("/api/v1/entities/5/conformance?page=2&pageSize=10", expect.any(Object));
+  });
+
+  test("an entity's attestation history is read from the rule's own path, the key encoded", async () => {
+    const fetchMock = stub();
+    await listEntityConformanceAttestations(5, "ADR-0042/../x", 1, 5);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/entities/5/conformance/ADR-0042%2F..%2Fx/attestations?page=1&pageSize=5",
+      expect.any(Object),
+    );
+  });
+
+  test("an attestation is POSTed as JSON to the same path and answers the stored row", async () => {
+    const stored = { id: 9, verdict: "PASS", checkedAt: 1, note: "ok", evidenceUrl: null, reporter: "Ada" };
+    const fetchMock = vi.fn(() => Promise.resolve(jsonResponse(201, stored)));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      createEntityConformanceAttestation(5, "ADR-0007", { verdict: "PASS", note: "ok", evidenceUrl: "https://e.example/x" }),
+    ).resolves.toEqual(stored);
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/v1/entities/5/conformance/ADR-0007/attestations");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body as string)).toEqual({ verdict: "PASS", note: "ok", evidenceUrl: "https://e.example/x" });
+    expect(new Headers(init.headers).get("Content-Type")).toBe("application/json");
   });
 });

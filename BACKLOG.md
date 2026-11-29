@@ -63,6 +63,15 @@ promotes it. A finished item is removed, not ticked.
   telemetry Workspace section and decide on retention (newest N per entity, or an age prune) only
   once there is data.
 
+- [new] **Review conformance_results growth and retention.** 2.40.0 keeps `conformance_results`
+  forever (append-only evidence, like `entity_events`) with no per-record cap; the attestation write
+  is throttled per user (`conformance.attestationsPerMinute`, 30 by default) but the table still only
+  grows. Watch "conformance_results" in the telemetry Workspace section and decide on retention
+  (newest N per record, or an age prune) only once there is data. Related: every attestation waits
+  for the `conformance_rules` writer lock holding a pooled connection, so attests queued behind a
+  long reconciler write each pin one connection; revisit if reconciliation of a large scope gets slow
+  (a shorter lock, or a bounded queue for the write).
+
 - [new] **An MCP `get_entity_history` tool.** 2.37.0 serves entity history over REST only
   (`GET /api/v1/entities/{id}/events`); the MCP catalogue is a fixed ten tools. Add a read-scope tool
   returning the same paged events when an agent needs to ask who changed what.
@@ -85,6 +94,19 @@ promotes it. A finished item is removed, not ticked.
   only SQL repairs it; revoking the key does not. Decide an audited ADMIN reset (or drop) of one rule
   key with its `/api/v1` twin, and whether Hammurabi needs a matching re-push. Found by the slice-1
   security audit.
+
+- [new] **Render rule instructions as hardened Markdown.** The Attest dialog (2.40.0) shows a MANUAL
+  rule's `instructions` as plain pre-wrapped text, because the text comes from another application
+  (design decision D7). Hammurabi authors them as Markdown, so headings, lists, links and images are
+  lost to the reviewer. Cross-application Markdown with links and images needs its own security
+  pass first: an allow-list renderer, no raw HTML, link and image targets (scheme, `rel`, no remote
+  image fetch) and a size bound, with tests and the CSP checked against it.
+- [new] **Make the attestations of closed records reachable.** An attestation stays with the record
+  it was written against. When an entity leaves a rule's scope and later re-enters, a new record opens
+  and the earlier reviews stay with the closed one; no API reads them and the dialog's "Earlier
+  reviews" list covers the current record only. Decide whether a read keyed by entity and rule across
+  records (with its `/api/v1` and machine-surface twins) is wanted, and what it shows for a record
+  closed by a deletion.
 
 ## Housekeeping
 

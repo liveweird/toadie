@@ -1,4 +1,4 @@
-# ADR conformance (Hammurabi rules, scope and records, 2.39.0)
+# ADR conformance (Hammurabi rules, scope, records and manual attestation, 2.39.0, 2.40.0)
 
 - **Spec**: [tests/conformance.spec.ts](../tests/conformance.spec.ts)
 - **Actors**: the seed administrator (`admin@toadie.local`) and one throwaway integration client of
@@ -6,10 +6,12 @@
 - **Owns** (exclusive server-side state): one throwaway blueprint `e2e-conf-…` (a string property
   "Zone") with two entities, one throwaway integration client, and two mirrored rules under
   unique `ADR-<nine digits>` keys — all created and removed (rules pushed as `WITHDRAWN` and
-  `deleted`, the client revoked) by the one scenario. Skips locally when the stack runs without
+  `deleted`, the client revoked) by the one scenario. The one attestation the journey records stays
+  with its (by then closed) record by design: attestations are append-only evidence and are never
+  deleted. Skips locally when the stack runs without
   `CONFORMANCE_ENABLED`; fails under `CI` (the workflow sets the flag), the `sso.spec.ts` idiom.
 
-## Scenario: pushed ADR rules reconcile into the in-scope entity's Rules section and the Conformance page
+## Scenario: pushed ADR rules reconcile into the Rules section and the Conformance page, and a manual rule is attested
 
 1. The admin signs in and probes `GET /api/v1/conformance/status`.
    - *Expected*: in CI it must be `{enabled: true}`; locally a disabled stack skips the test.
@@ -26,21 +28,37 @@
 6. The admin opens the in-scope entity's editor.
    - *Expected*: the **Rules** section lists both rules (key, name, mode) — the first with an
      **Adopting** chip, the second with an **Unknown** chip.
-7. The admin opens the out-of-scope entity's editor.
+7. In the manual rule's row the admin clicks **Attest** (the automated row has no such button),
+   waits for the **Attest ADR-…** dialog, chooses **Passes — the entity meets the rule**, types a
+   note and a unique `https` evidence link and submits (the `POST` is registered before the click).
+   - *Expected*: the instructions ("Look at it.") are shown; `201`; the dialog closes; the row's
+     chip reads **Compliant** (no longer Unknown); the evidence link carries the typed `href` and
+     `target="_blank"` and reads **Evidence (evidence.example.com)**; the due text matches
+     `Review due in N days` (never an exact N — a run may cross UTC midnight); the automated row
+     still has no button.
+8. The admin opens the out-of-scope entity's editor.
    - *Expected*: the Rules section shows **"No ADR rule applies to this entity."** and neither rule.
-8. The admin opens `/ontology/conformance`.
+9. The admin opens `/ontology/conformance`.
    - *Expected*: both rules are listed with their names.
-9. They open the first rule's page from its key.
+10. They open the first rule's page from its key.
    - *Expected*: the summary's **In scope** and **Adopting** tiles read 1; the records table
      holds the in-scope entity with an **Adopting** chip and not the out-of-scope one.
-10. In a `finally` (so a failed assertion leaves nothing behind) the journey pushes both rules
+11. They open the manual rule's page.
+    - *Expected*: the **Compliant** tile reads 1; the records table has a **Review** column and the
+      in-scope entity's row shows **Compliant** and the due text.
+12. In a `finally` (so a failed assertion leaves nothing behind) the journey pushes both rules
     again as `WITHDRAWN` with `deleted: true` at the next revision, revokes the client, then
     deletes both entities and the blueprint.
 
 ## Not covered here (and why)
 
+- **Stale, the earlier-reviews list, the attestation refusals (`404`/`409`/`400`/`413`/`429`) and
+  the S3 time travel** — the status derivation is pinned by the server suite
+  (`ConformanceManualStatusTest`, `ConformanceAttestationTest`), the dialog's states by its Vitest
+  suite; a STALE record needs a cadence to elapse, so it is checked by hand
+  (`.claude/docs/testing.md` "Conformance S3 time travel").
 - **Ordering, bounds, scope health codes, the reconciler's schedule and retries, the status
-  derivation, waivers/results (later phases) and every `403`/`404`/`400` of the machine surface** —
+  derivation, automated results/waivers (later phases) and every `403`/`404`/`400` of the machine surface** —
   pinned by the server suite (`ConformanceIntegrationTest`, `ConformanceReconcilerTest`,
   `ConformanceStatusTest`, `ConformanceRoutesTest`, …) against owned fixtures; the SPA's states
   (failed loads, the flag off, paging, filters) by the co-located Vitest suites. E2E sticks to the

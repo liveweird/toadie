@@ -47,7 +47,7 @@ ADR conformance (`.claude/docs/conformance.md`) is off everywhere by default and
 Compose: `CONFORMANCE_ENABLED=true docker compose up --build` (the compose file already enables
 `INTEGRATION_ENABLED` and passes the flag through; the e2e workflow does exactly this). Kubernetes: add
 `CONFORMANCE_ENABLED: "true"` to the `toadie-config` ConfigMap next to `INTEGRATION_ENABLED: "true"` and restart
-the app; `CONFORMANCE_RECONCILE_INTERVAL_SECONDS`, `CONFORMANCE_MAX_SCOPE` and `CONFORMANCE_MAX_RULES` are
+the app; `CONFORMANCE_RECONCILE_INTERVAL_SECONDS`, `CONFORMANCE_MAX_SCOPE`, `CONFORMANCE_MAX_RULES` and `CONFORMANCE_ATTESTATIONS_PER_MINUTE` are
 optional keys of the same ConfigMap. Hammurabi's key is an Integration-clients key with the **Rules** scope.
 For a throwaway local check use a separate compose project (`-p`, its own ports) — never the long-lived one.
 

@@ -39,7 +39,7 @@ private const val MIN_CADENCE_DAYS = 7
 private const val MAX_CADENCE_DAYS = 730
 private const val MAX_INSTRUCTIONS_LENGTH = 4000
 private const val MAX_OVERRIDES = 200
-private val URL_SCHEMES = setOf("http", "https")
+private val RULE_URL_SCHEMES = setOf("http", "https")
 
 internal const val DEFAULT_PREVIEW_SAMPLE_SIZE = 20
 private const val MAX_PREVIEW_SAMPLE_SIZE = 50
@@ -82,17 +82,43 @@ internal fun sanitizeRulePush(pathKey: String, push: ConformanceRulePush): Confo
     )
 }
 
-private fun requireRuleUrl(url: String) {
+private fun requireRuleUrl(url: String) = requireWebUrl(url, "url", RULE_URL_SCHEMES, MAX_RULE_URL_LENGTH, shownSchemes = "http(s)")
+
+private const val MAX_PORT = 65_535
+
+/**
+ * The one web-URL check of the package: an absolute URL of one of [schemes] with a host, no userinfo (an empty one included) and at most
+ * [maxLength] characters (with [asciiOnly], also a port within 0-65535); any miss is a `400` naming [field]. The length is checked BEFORE
+ * the URI is parsed, so an oversized value never reaches the parser. With [asciiOnly] every character must be ASCII (an evidence link: no
+ * bidirectional or invisible characters can hide in it, and an internationalised host must be written in punycode). The rule's `url`
+ * accepts `http` and `https` (2048 characters), an attestation's evidence link `https` only (2000, ASCII). [shownSchemes] is how the
+ * message names them. The URL is only ever stored and rendered, never fetched (`.claude/docs/security.md`).
+ */
+internal fun requireWebUrl(
+    url: String,
+    field: String,
+    schemes: Set<String>,
+    maxLength: Int,
+    shownSchemes: String,
+    asciiOnly: Boolean = false,
+) {
+    val refusal = {
+        val ascii = if (asciiOnly) " ASCII" else ""
+        val punycode = if (asciiOnly) " (write an internationalised host in punycode)" else ""
+        BadRequestException(
+            "$field must be an absolute $shownSchemes URL of at most $maxLength$ascii characters without credentials$punycode",
+        )
+    }
+    if (url.length > maxLength || (asciiOnly && !url.all { it.code in 0x21..0x7E })) throw refusal()
     val uri = try {
         URI(url)
     } catch (_: URISyntaxException) {
-        throw BadRequestException("url must be an absolute http(s) URL")
+        throw BadRequestException("$field must be an absolute $shownSchemes URL")
     }
-    val valid = url.length <= MAX_RULE_URL_LENGTH && uri.isAbsolute && uri.scheme.lowercase() in URL_SCHEMES &&
-        !uri.host.isNullOrBlank() && uri.rawUserInfo == null
-    if (!valid) {
-        throw BadRequestException("url must be an absolute http(s) URL of at most $MAX_RULE_URL_LENGTH characters without credentials")
-    }
+    // The port bound is the evidence link's alone (with asciiOnly): the rule `url` keeps the frozen conformance/v1 behaviour unchanged.
+    val valid = uri.isAbsolute && uri.scheme.lowercase() in schemes && !uri.host.isNullOrBlank() && uri.rawUserInfo == null &&
+        (!asciiOnly || uri.port <= MAX_PORT)
+    if (!valid) throw refusal()
 }
 
 private fun sanitizeEnforcement(enforcement: ConformanceEnforcement): ConformanceEnforcement {

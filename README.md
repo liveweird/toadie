@@ -274,9 +274,12 @@ ADR as a *rule* — a scope query in the entity query language plus an enforceme
 `/integration/conformance/v1` with an integration key of the **Rules** scope; Toadie previews a scope, mirrors the
 rule, and a background reconciler keeps one record per in-scope entity. The Port world gains a **Conformance** page
 (the rules, and a per-rule summary with the entities in scope), a read-only **Rules** section in the entity editor
-and scope-health rows on the Errors report. Phase 1 ("Applicability") shows only *Adopting* and *Unknown*;
-results, waivers and attestations come later. Set `CONFORMANCE_ENABLED=true` next to `INTEGRATION_ENABLED=true`
-(Compose passes the flag through; Kubernetes reads it, and the three tuning keys, from the optional `toadie-config`
+and scope-health rows on the Errors report. Phase 1 ("Applicability") shows *Adopting* and *Unknown*; since
+2.40.0 phase 2 ("Manual") adds **attestations** on MANUAL rules: in the entity's Rules section, **Attest** records a
+PASS or FAIL review with a note and an optional https evidence link, which drives *Compliant*, *Non-compliant* and
+*Stale* and the "review due in N days" text (any signed-in user; a per-user limit,
+`CONFORMANCE_ATTESTATIONS_PER_MINUTE`, default 30). Automated results and waivers come later. Set `CONFORMANCE_ENABLED=true` next to `INTEGRATION_ENABLED=true`
+(Compose passes the flag through; Kubernetes reads it, and the tuning keys, from the optional `toadie-config`
 ConfigMap). The rules are in [the conformance reference](.claude/docs/conformance.md).
 
 ## Useful Gradle tasks

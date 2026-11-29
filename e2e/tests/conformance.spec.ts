@@ -1,9 +1,10 @@
 import type { APIRequestContext } from "@playwright/test";
-import { expect, login, test, uniqueText } from "./helpers";
+import { expect, login, readyFormDialog, test, uniqueText, waitForApi } from "./helpers";
 
-// ADR conformance, phase 1 "Applicability" (2.39.0): Hammurabi pushes rules through the machine
+// ADR conformance, phase 1 "Applicability" (2.39.0) and phase 2 "Manual" (2.40.0): Hammurabi pushes rules through the machine
 // surface (`/integration/conformance/v1`, a `rules`-scope key); the reconciler turns each ACTIVE
-// rule's scope query into records; the SPA shows them. The stack must run with
+// rule's scope query into records; the SPA shows them; a person attests the MANUAL rule's record
+// from the entity's Rules section. The stack must run with
 // CONFORMANCE_ENABLED=true (and INTEGRATION_ENABLED=true); GET /api/v1/conformance/status says
 // whether it does. Locally the journey skips itself on a stack without it; under CI it FAILS
 // instead (the sso.spec.ts idiom), so a workflow that loses the flag cannot go green.
@@ -46,7 +47,7 @@ async function pushRule(request: APIRequestContext, apiKey: string, document: Ru
   expect(((await response.json()) as { applied: boolean }).applied).toBe(true);
 }
 
-test("pushed ADR rules reconcile into the in-scope entity's Rules section and the Conformance page", async ({
+test("pushed ADR rules reconcile into the Rules section and the Conformance page, and a manual rule is attested", async ({
   page,
   request,
 }) => {
@@ -197,6 +198,34 @@ test("pushed ADR rules reconcile into the in-scope entity's Rules section and th
     await expect(unknownRow.getByText("Unknown", { exact: true })).toBeVisible();
     await expect(unknownRow.getByText("Manual review", { exact: true })).toBeVisible();
 
+    // 4b. The AUTOMATED row offers no Attest button; the MANUAL one does. The admin attests it:
+    // the POST is registered BEFORE the click and its status asserted outside the predicate.
+    await expect(adoptingRow.getByRole("button")).toHaveCount(0);
+    const evidenceHost = "evidence.example.com";
+    const evidenceUrl = `https://${evidenceHost}/${uniqueText("review")}`;
+    const reviewNote = `Checked ${blueprintIdentifier} by hand`;
+    await unknownRow.getByRole("button", { name: `Attest ${unknownKey}` }).click();
+    const attestDialog = await readyFormDialog(page, `Attest ${unknownKey}`);
+    await expect(attestDialog.getByText("Look at it.", { exact: true })).toBeVisible();
+    await attestDialog.getByRole("radio", { name: "Passes — the entity meets the rule" }).check();
+    await attestDialog.getByRole("textbox", { name: /^Note/ }).fill(reviewNote);
+    await attestDialog.getByRole("textbox", { name: /^Evidence link/ }).fill(evidenceUrl);
+    const [attested] = await Promise.all([
+      waitForApi(page, { method: "POST", path: `/api/v1/entities/${inScopeId}/conformance/${unknownKey}/attestations` }),
+      attestDialog.getByRole("button", { name: "Submit review", exact: true }).click(),
+    ]);
+    expect(attested.status()).toBe(201);
+    await expect(attestDialog).toBeHidden();
+    await expect(unknownRow.getByText("Compliant", { exact: true })).toBeVisible();
+    await expect(unknownRow.getByText("Unknown", { exact: true })).toHaveCount(0);
+    const evidenceLink = unknownRow.getByRole("link", { name: `Evidence (${evidenceHost}), opens in a new tab` });
+    await expect(evidenceLink).toHaveAttribute("href", evidenceUrl);
+    await expect(evidenceLink).toHaveAttribute("target", "_blank");
+    await expect(evidenceLink).toHaveText(`Evidence (${evidenceHost})`);
+    // Never an exact N: a run may cross UTC midnight.
+    await expect(unknownRow.getByText(/Review due in \d+ days/)).toBeVisible();
+    await expect(adoptingRow.getByRole("button")).toHaveCount(0);
+
     // 5. The out-of-scope entity shows the empty state, not a table.
     await page.goto(`/entities/${outOfScopeId}/edit`);
     await expect(page.getByRole("heading", { name: "Rules", exact: true })).toBeVisible();
@@ -220,6 +249,15 @@ test("pushed ADR rules reconcile into the in-scope entity's Rules section and th
     await expect(record).toBeVisible();
     await expect(record.getByText("Adopting", { exact: true })).toBeVisible();
     await expect(page.getByRole("row").filter({ hasText: outOfScopeIdentifier })).toHaveCount(0);
+
+    // 8. The attested MANUAL rule's drill-down: the Compliant tile reads 1 and the records table
+    // has a Review column carrying the attestation.
+    await page.goto(`/ontology/conformance/${unknownKey}`);
+    await expect(page.locator('[data-tile="Compliant"]')).toContainText("1");
+    await expect(page.getByRole("columnheader", { name: "Review", exact: true })).toBeVisible();
+    const manualRecord = page.getByRole("row").filter({ hasText: inScopeIdentifier });
+    await expect(manualRecord.getByText("Compliant", { exact: true })).toBeVisible();
+    await expect(manualRecord.getByText(/Review due in \d+ days/)).toBeVisible();
   } finally {
     // Teardown: withdraw (soft delete) every rule that was pushed, THEN revoke the key that
     // pushes them, then the entities and the blueprint.

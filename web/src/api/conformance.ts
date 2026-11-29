@@ -1,5 +1,6 @@
 // ADR conformance API (2.39.0) — Hammurabi pushes rules through the machine surface; the SPA only
-// READS them through the `/api/v1/conformance` twins and an entity's own records. Thin wrappers:
+// READS them through the `/api/v1/conformance` twins and an entity's own records, plus (2.40.0) the
+// one write a person makes: an attestation against a MANUAL rule. Thin wrappers:
 // transport in ./http, types from ./schema. Every call but `status` answers a typed 404 while the
 // feature is off (`.claude/docs/conformance.md` "The people reads").
 
@@ -16,6 +17,10 @@ export type ConformanceRecordPage = components["schemas"]["ConformanceRecordPage
 export type ConformanceRecord = ConformanceRecordPage["items"][number];
 export type EntityConformancePage = components["schemas"]["EntityConformancePage"];
 export type EntityConformanceRow = EntityConformancePage["items"][number];
+export type ConformanceLatest = components["schemas"]["ConformanceLatest"];
+export type ConformanceAttestation = components["schemas"]["ConformanceAttestation"];
+export type ConformanceAttestationPage = components["schemas"]["ConformanceAttestationPage"];
+export type ConformanceAttestationRequest = components["schemas"]["ConformanceAttestationRequest"];
 export type ConformanceRulesQuery = NonNullable<paths["/api/v1/conformance/rules"]["get"]["parameters"]["query"]>;
 
 const BASE = "/api/v1/conformance";
@@ -50,4 +55,29 @@ export async function listConformanceRecords(key: string, query: ConformanceReco
 
 export async function listEntityConformance(entityId: number, page: number, pageSize: number): Promise<EntityConformancePage> {
   return jsonRequest<EntityConformancePage>(`/api/v1/entities/${entityId}/conformance?${buildQuery({ page, pageSize })}`);
+}
+
+const attestationsPath = (entityId: number, key: string) =>
+  `/api/v1/entities/${entityId}/conformance/${encodeURIComponent(key)}/attestations`;
+
+/** The entity's attestations against one rule, newest first — the current record's only. */
+export async function listEntityConformanceAttestations(
+  entityId: number,
+  key: string,
+  page: number,
+  pageSize: number,
+): Promise<ConformanceAttestationPage> {
+  return jsonRequest<ConformanceAttestationPage>(`${attestationsPath(entityId, key)}?${buildQuery({ page, pageSize })}`);
+}
+
+/** A person's review of an entity against a MANUAL rule (`201` with the stored attestation). */
+export async function createEntityConformanceAttestation(
+  entityId: number,
+  key: string,
+  body: ConformanceAttestationRequest,
+): Promise<ConformanceAttestation> {
+  return jsonRequest<ConformanceAttestation>(attestationsPath(entityId, key), {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
 }

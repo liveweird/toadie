@@ -6,6 +6,8 @@
 import type { CatalogFileListItem, CatalogFileResponse } from "../api/catalogFiles";
 import type { Blueprint } from "../api/blueprints";
 import type {
+  ConformanceAttestation,
+  ConformanceLatest,
   ConformanceRecord,
   ConformanceRule,
   ConformanceRuleListItem,
@@ -232,6 +234,17 @@ export function entityConformanceRow(overrides: Partial<EntityConformanceRow> = 
     status: "ADOPTING",
     mode: "AUTOMATED",
     latest: null,
+    dueOn: null,
     ...overrides,
   };
+}
+
+/** A `ConformanceLatest` — a passing attestation by Ada, no evidence link. */
+export function conformanceLatest(overrides: Partial<ConformanceLatest> = {}): ConformanceLatest {
+  return { verdict: "PASS", checkedAt: EPOCH, evidenceUrl: null, reporter: "Ada Reviewer", ...overrides };
+}
+
+/** A `ConformanceAttestation` — the history read's row (a `ConformanceLatest` plus its id and note). */
+export function conformanceAttestation(overrides: Partial<ConformanceAttestation> = {}): ConformanceAttestation {
+  return { id: 1, note: "Checked the runbook.", ...conformanceLatest(), ...overrides };
 }

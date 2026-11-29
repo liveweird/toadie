@@ -103,6 +103,8 @@ class ConformanceRuleValidationTest {
         ).forEach { assertRejected(valid().copy(url = it), fragment = "url") }
         sanitizeRulePush(key, valid().copy(url = "http://example.com/x"))
         sanitizeRulePush(key, valid().copy(url = "https://example.com/" + "a".repeat(2000)))
+        // The evidence link's port bound does not reach the rule url: conformance/v1 accepts what P1 accepted.
+        sanitizeRulePush(key, valid().copy(url = "https://example.com:70000/x"))
     }
 
     @Test

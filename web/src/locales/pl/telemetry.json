@@ -69,7 +69,8 @@
       "entities": "Encje",
       "conversion_mappings": "Mapowania konwersji",
       "lenses": "Soczewki",
-      "entity_queries": "Zapisane zapytania"
+      "entity_queries": "Zapisane zapytania",
+      "conformance_results": "Wyniki zgodności"
     }
   },
   "pressure": {

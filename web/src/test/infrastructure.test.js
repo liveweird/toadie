@@ -447,6 +447,7 @@ describe("deployment and verification safety defaults", () => {
     const env = parse(appDeploymentSource).spec.template.spec.containers[0].env;
     const conformance = env.filter((entry) => entry.name.startsWith("CONFORMANCE_"));
     expect(conformance.map((entry) => entry.name).sort()).toEqual([
+      "CONFORMANCE_ATTESTATIONS_PER_MINUTE",
       "CONFORMANCE_ENABLED",
       "CONFORMANCE_MAX_RULES",
       "CONFORMANCE_MAX_SCOPE",

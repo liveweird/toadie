@@ -1,0 +1,318 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { QueryClient } from "@tanstack/react-query";
+import ConformanceAttestModal from "./ConformanceAttestModal";
+import { conformanceAttestation, conformanceRule, pageOf } from "../test/fixtures";
+import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
+import { renderWithProviders, screen, waitFor, within } from "../test/render";
+
+const toast = vi.hoisted(() => vi.fn());
+vi.mock("../utils/toast", () => ({ showSuccessToast: toast }));
+
+const RULE = conformanceRule({
+  key: "ADR-0007",
+  enforcement: { mode: "MANUAL", automated: null, manual: { cadenceDays: 90, instructions: "Check the TLS config.\n\n* not markdown\n<b>x</b>" }, complyBy: null },
+});
+const ATTEST = "/api/v1/entities/5/conformance/ADR-0007/attestations";
+
+function setup(
+  overrides: { post?: MockRoute["respond"]; history?: unknown; rule?: MockRoute["respond"] } = {},
+) {
+  const posted: unknown[] = [];
+  const fetchMock = mockFetch([
+    {
+      method: "POST",
+      match: ATTEST,
+      respond: (url, init) => {
+        posted.push(JSON.parse(init?.body as string));
+        if (typeof overrides.post === "function") return overrides.post(url, init);
+        return jsonResponse(201, conformanceAttestation({ id: 9, note: "ok" }));
+      },
+    },
+    { match: ATTEST, respond: { status: 200, body: overrides.history ?? pageOf([]) } },
+    { match: "/api/v1/conformance/rules/ADR-0007", respond: overrides.rule ?? { status: 200, body: RULE } },
+  ]);
+  vi.stubGlobal("fetch", fetchMock);
+  const onClose = vi.fn();
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+  renderWithProviders(<ConformanceAttestModal entityId={5} ruleKey="ADR-0007" onClose={onClose} />, { queryClient });
+  return { posted, onClose, invalidate, fetchMock };
+}
+
+async function fill(user: ReturnType<typeof userEvent.setup>, opts: { verdict?: "Passes" | "Fails"; note?: string; evidence?: string }) {
+  if (opts.verdict) await user.click(screen.getByRole("radio", { name: new RegExp(`^${opts.verdict}`) }));
+  if (opts.note !== undefined) {
+    await user.click(screen.getByRole("textbox", { name: /Note/ }));
+    await user.paste(opts.note);
+  }
+  if (opts.evidence !== undefined) {
+    await user.click(screen.getByRole("textbox", { name: /Evidence link/ }));
+    await user.paste(opts.evidence);
+  }
+}
+
+const submit = (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByRole("button", { name: "Submit review" }));
+
+describe("ConformanceAttestModal", () => {
+  beforeEach(() => {
+    localStorage.setItem("toadie.auth.token", "fake-token");
+    toast.mockClear();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  test("is titled with the key and shows the instructions as plain pre-wrapped text", async () => {
+    setup();
+    expect(await screen.findByRole("dialog", { name: "Attest ADR-0007" })).toBeInTheDocument();
+    const region = await screen.findByRole("region", { name: "Review instructions" });
+    const text = within(region).getByText(/Check the TLS config/);
+    expect(text.textContent).toBe("Check the TLS config.\n\n* not markdown\n<b>x</b>");
+    expect(text).toHaveStyle({ whiteSpace: "pre-wrap" });
+    expect(region.querySelector("b, ul, li")).toBeNull();
+  });
+
+  test("the verdict has no default, and the evidence hint warns about secrets", async () => {
+    setup();
+    await screen.findByRole("region", { name: "Review instructions" });
+    for (const radio of screen.getAllByRole("radio")) expect(radio).not.toBeChecked();
+    expect(
+      screen.getByText("Visible to everyone who can read this entity and to Hammurabi — never paste a link that contains a secret or token."),
+    ).toBeInTheDocument();
+  });
+
+  test("an empty submit names each missing field and sends nothing", async () => {
+    const user = userEvent.setup();
+    const { posted } = setup();
+    await submit(user);
+    expect(await screen.findByText("Choose a verdict.")).toBeInTheDocument();
+    expect(screen.getByText("Write a note.")).toBeInTheDocument();
+    expect(posted).toEqual([]);
+  });
+
+  test("the counter follows the trimmed note, and a note past 2000 characters is refused before sending", async () => {
+    const user = userEvent.setup();
+    const { posted } = setup();
+    await fill(user, { verdict: "Passes", note: "  abc  " });
+    expect(screen.getByText(/3 \/ 2000 characters/)).toBeInTheDocument();
+    await user.clear(screen.getByRole("textbox", { name: /Note/ }));
+    await user.click(screen.getByRole("textbox", { name: /Note/ }));
+    await user.paste("x".repeat(2001));
+    await submit(user);
+    expect(await screen.findByText("The note is limited to 2000 characters.")).toBeInTheDocument();
+    expect(posted).toEqual([]);
+  });
+
+  test.each(["http://a.example/x", "https://u:p@a.example/x", "ftp://a.example", "https://a.example/zażółć"])(
+    "an evidence link that is not a plain https address (%s) is refused before sending",
+    async (evidence) => {
+      const user = userEvent.setup();
+      const { posted } = setup();
+      await fill(user, { verdict: "Passes", note: "ok", evidence });
+      await submit(user);
+      expect(await screen.findByText(/Enter a plain https address/)).toBeInTheDocument();
+      expect(posted).toEqual([]);
+    },
+  );
+
+  test("a valid review is POSTed trimmed, toasts, closes and refreshes exactly the entity's conformance data and the rule's reads", async () => {
+    const user = userEvent.setup();
+    const { posted, onClose, invalidate } = setup();
+    await fill(user, { verdict: "Fails", note: "  Found plain HTTP.  ", evidence: " https://ev.example/a " });
+    await submit(user);
+
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(posted).toEqual([{ verdict: "FAIL", note: "Found plain HTTP.", evidenceUrl: "https://ev.example/a" }]);
+    expect(toast).toHaveBeenCalledWith("Review recorded");
+    const keys = invalidate.mock.calls.map((call) => (call[0] as { queryKey: unknown[] }).queryKey);
+    expect(keys).toEqual([
+      ["entities", "conformance", 5],
+      ["conformance", "summary", "ADR-0007"],
+      ["conformance", "records", "ADR-0007"],
+    ]);
+  });
+
+  test("a review without an evidence link omits the member", async () => {
+    const user = userEvent.setup();
+    const { posted, onClose } = setup();
+    await fill(user, { verdict: "Passes", note: "ok" });
+    await submit(user);
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(posted).toEqual([{ verdict: "PASS", note: "ok" }]);
+  });
+
+  test("the earlier reviews are listed newest first, with the rest as a count", async () => {
+    setup({
+      history: pageOf(
+        [
+          conformanceAttestation({ id: 3, verdict: "FAIL", reporter: "Grace Hopper", note: "second look\nfailed" }),
+          conformanceAttestation({ id: 2, reporter: "Ada Reviewer", note: "first look" }),
+        ],
+        { total: 7 },
+      ),
+    });
+    const list = await screen.findByRole("list", { name: "Earlier reviews" });
+    const items = within(list).getAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("Failed");
+    expect(items[0]).toHaveTextContent("Grace Hopper");
+    expect(items[1]).toHaveTextContent("first look");
+    expect(items[2]).toHaveTextContent("…and 5 more reviews");
+  });
+
+  test("no earlier review reads as the empty note", async () => {
+    setup();
+    expect(await screen.findByText("No earlier reviews.")).toBeInTheDocument();
+  });
+
+  test("a failed instructions load does not block the review", async () => {
+    const user = userEvent.setup();
+    const { onClose } = setup({ rule: { status: 500, body: { title: "x", status: 500 } } });
+    expect(await screen.findByText(/instructions could not be loaded/)).toBeInTheDocument();
+    await fill(user, { verdict: "Passes", note: "ok" });
+    await submit(user);
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
+  test.each([
+    [400, /The review was not accepted/],
+    [404, /no longer exists/],
+    [409, /can no longer be attested/],
+    [413, /too large to send/],
+    [429, /Too many attestations — wait a moment/],
+    [500, /could not be recorded \(status 500\)/],
+  ])("a %i answer stays inline in the open dialog, with no toast and no close", async (status, message) => {
+    const user = userEvent.setup();
+    const { onClose } = setup({ post: () => jsonResponse(status, { title: "x", status }) });
+    await fill(user, { verdict: "Passes", note: "ok" });
+    await submit(user);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(screen.getByRole("dialog", { name: "Attest ADR-0007" })).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(toast).not.toHaveBeenCalled();
+    // The refusal still refreshes what the editor shows (the row may be gone or its status moved).
+  });
+
+  test("a refused review still refreshes", async () => {
+    const user = userEvent.setup();
+    const { invalidate } = setup({ post: () => jsonResponse(409, { title: "x", status: 409 }) });
+    await fill(user, { verdict: "Passes", note: "ok" });
+    await submit(user);
+    await screen.findByRole("alert");
+    await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(3));
+  });
+
+  test("a network failure reads as the generic failure", async () => {
+    const user = userEvent.setup();
+    setup({
+      post: () => {
+        throw new TypeError("Failed to fetch");
+      },
+    });
+    await fill(user, { verdict: "Passes", note: "ok" });
+    await submit(user);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Check your connection");
+  });
+
+  test("closing is ignored while the review is being saved", async () => {
+    const user = userEvent.setup();
+    let release: (response: Response) => void = () => {};
+    const pending = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    const { onClose } = setup({ post: () => pending });
+    await fill(user, { verdict: "Passes", note: "ok" });
+    await submit(user);
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled());
+    await user.keyboard("{Escape}");
+    expect(onClose).not.toHaveBeenCalled();
+
+    release(jsonResponse(201, conformanceAttestation()));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  test("Cancel closes an idle dialog", async () => {
+    const user = userEvent.setup();
+    const { onClose } = setup();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  test("over the limit is an error as soon as it happens, not only on submit", async () => {
+    const user = userEvent.setup();
+    setup();
+    await fill(user, { note: "x".repeat(2001) });
+    expect(await screen.findByText("The note is limited to 2000 characters.")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: /Note/ })).toBeInvalid();
+    await user.keyboard("{Backspace}");
+    await waitFor(() => expect(screen.queryByText("The note is limited to 2000 characters.")).not.toBeInTheDocument());
+  });
+
+  test("the counter is a polite live region that speaks only close to the limit", async () => {
+    const user = userEvent.setup();
+    setup();
+    const live = () => document.querySelector('[aria-live="polite"]') as HTMLElement;
+    await fill(user, { note: "x".repeat(1799) });
+    expect(live().textContent).toBe("");
+    await user.keyboard("y");
+    expect(live().textContent).toBe("1800 / 2000 characters");
+    await user.keyboard("{Backspace}");
+    expect(live().textContent).toBe("");
+  });
+
+  test("a failed validation moves focus to the first invalid field, in reading order", async () => {
+    const user = userEvent.setup();
+    setup();
+    await submit(user);
+    expect(screen.getByRole("radio", { name: /^Passes/ })).toHaveFocus();
+    await user.click(screen.getByRole("radio", { name: /^Passes/ }));
+    await submit(user);
+    expect(screen.getByRole("textbox", { name: /Note/ })).toHaveFocus();
+    await user.click(screen.getByRole("textbox", { name: /Note/ }));
+    await user.paste("ok");
+    await user.click(screen.getByRole("textbox", { name: /Evidence link/ }));
+    await user.paste("http://a.example");
+    await submit(user);
+    expect(screen.getByRole("textbox", { name: /Evidence link/ })).toHaveFocus();
+  });
+
+  test("editing a field after a refusal clears the refusal's alert", async () => {
+    const user = userEvent.setup();
+    setup({ post: () => jsonResponse(409, { title: "x", status: 409 }) });
+    await fill(user, { verdict: "Passes", note: "ok" });
+    await submit(user);
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    await user.click(screen.getByRole("textbox", { name: /Note/ }));
+    await user.paste("!");
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+  });
+
+  test("after a success the history is not refetched into the closing dialog", async () => {
+    const user = userEvent.setup();
+    const ok = setup();
+    await screen.findByText("No earlier reviews.");
+    await fill(user, { verdict: "Passes", note: "ok" });
+    await submit(user);
+    await waitFor(() => expect(ok.onClose).toHaveBeenCalled());
+    await waitFor(() => expect(ok.invalidate).toHaveBeenCalledTimes(3));
+    expect(historyReads(ok.fetchMock)).toHaveLength(1);
+  });
+
+  test("after a refusal the open dialog's history is refetched", async () => {
+    const user = userEvent.setup();
+    const refused = setup({ post: () => jsonResponse(409, { title: "x", status: 409 }) });
+    await screen.findByText("No earlier reviews.");
+    await fill(user, { verdict: "Passes", note: "ok" });
+    await submit(user);
+    await screen.findByRole("alert");
+    await waitFor(() => expect(historyReads(refused.fetchMock)).toHaveLength(2));
+  });
+});
+
+/** The GETs of the attestation history made so far. */
+function historyReads(fetchMock: ReturnType<typeof setup>["fetchMock"]) {
+  return fetchMock.mock.calls.filter((call) => (call[1] as RequestInit | undefined)?.method === undefined && String(call[0]).startsWith(ATTEST));
+}

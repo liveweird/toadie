@@ -36,6 +36,13 @@ class ConformanceOverrides(
 val ConformanceOverridesKey = AttributeKey<ConformanceOverrides>("ConformanceOverrides")
 
 /**
+ * The ONE clock of the conformance feature: the service the routes read through and the reconciler both use it, so a test that moves
+ * [ConformanceOverrides.clock] moves every date (`today`, `entered_at`, `checkedAt`). Resolves the override on EVERY call, not once:
+ * the service is built by the yaml modules, before a test's `application {}` block puts the overrides.
+ */
+fun Application.conformanceClock(): () -> Long = { (attributes.getOrNull(ConformanceOverridesKey)?.clock ?: System::currentTimeMillis)() }
+
+/**
  * The ADR-conformance module (`.claude/docs/conformance.md`). `conformance.*` is validated on every
  * boot, enabled or not, and the validated [ConformanceConfig] is published for the integration module
  * (`integration/ConformanceIntegration.kt` registers its routes only when `enabled`). Registered right

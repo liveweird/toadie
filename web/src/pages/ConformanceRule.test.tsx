@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes, useLocation } from "react-router-dom";
 import ConformanceRule from "./ConformanceRule";
-import { conformanceRecord, conformanceRule, conformanceSummary, pageOf } from "../test/fixtures";
+import { conformanceLatest, conformanceRecord, conformanceRule, conformanceSummary, pageOf } from "../test/fixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
 import { renderWithProviders } from "../test/render";
 
@@ -119,7 +119,8 @@ describe("ConformanceRule page", () => {
     expect(within(checkout).getByText("Unknown")).toBeInTheDocument();
     const billing = within(table).getByRole("link", { name: "billing-api" }).closest("tr")!;
     expect(within(billing).getByText("api")).toBeInTheDocument();
-    expect(within(billing).getByText("—")).toBeInTheDocument();
+    // Two dashes: the unowned team and the automated row's (absent) review.
+    expect(within(billing).getAllByText("—")).toHaveLength(2);
     expect(within(billing).getByText("Adopting")).toBeInTheDocument();
 
     await user.click(within(table).getByRole("link", { name: "checkout" }));
@@ -279,5 +280,37 @@ describe("ConformanceRule page", () => {
     expect(document.querySelector("img")).toBeNull();
     expect(screen.queryByRole("link", { name: /Open ADR-0042/ })).not.toBeInTheDocument();
     expect(screen.getByText("javascript:alert(1)")).toBeInTheDocument();
+  });
+
+  test("the records' Review column shows the newest attestation and the due text, and offers no Attest here", async () => {
+    renderRule([
+      {
+        match: "/api/v1/conformance/rules/ADR-0042/records",
+        respond: {
+          status: 200,
+          body: pageOf([
+            conformanceRecord({
+              entity: { id: 5, identifier: "checkout", title: "Checkout", team: "platform" },
+              status: "STALE",
+              mode: "MANUAL",
+              latest: conformanceLatest({ verdict: "FAIL", reporter: "Grace Hopper" }),
+              dueOn: "2020-01-01",
+            }),
+            conformanceRecord({ entity: { id: 6, identifier: "billing-api", title: "Billing", team: null }, status: "ADOPTING" }),
+          ]),
+        },
+      },
+    ]);
+
+    const table = await screen.findByRole("table", { name: "Entities in scope" });
+    expect(within(table).getByRole("columnheader", { name: "Review" })).toBeInTheDocument();
+    const stale = (await within(table).findByRole("link", { name: "checkout" })).closest("tr")!;
+    expect(within(stale).getByText("Stale")).toBeInTheDocument();
+    expect(within(stale).getByText("Failed")).toBeInTheDocument();
+    expect(within(stale).getByText(/by Grace Hopper/)).toBeInTheDocument();
+    expect(within(stale).getByText(/Review overdue by \d+ days/)).toBeInTheDocument();
+    expect(within(table).queryByRole("button", { name: /Attest/ })).not.toBeInTheDocument();
+    const automated = within(table).getByRole("link", { name: "billing-api" }).closest("tr")!;
+    expect(within(automated).getAllByText("—")).toHaveLength(2);
   });
 });

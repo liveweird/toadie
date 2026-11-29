@@ -20,7 +20,8 @@
     "status": "Status",
     "scopeHealth": "Stan zakresu",
     "lastReconciled": "Ostatnie uzgodnienie",
-    "records": "Encje"
+    "records": "Encje",
+    "review": "Przegląd"
   },
   "status": {
     "COMPLIANT": "Zgodna",
@@ -85,6 +86,71 @@
     "column": {
       "rule": "Reguła",
       "adr": "ADR"
+    }
+  },
+  "review": {
+    "never": "Jeszcze nie przeglądano",
+    "verdict": {
+      "PASS": "Zaliczono",
+      "FAIL": "Nie zaliczono"
+    },
+    "byLine": "przez {{reporter}}, {{when}}",
+    "evidence": "Dowód ({{host}})",
+    "evidenceAria": "Dowód ({{host}}), otwiera się w nowej karcie",
+    "due_one": "Przegląd za {{count}} dzień",
+    "due_few": "Przegląd za {{count}} dni",
+    "due_many": "Przegląd za {{count}} dni",
+    "due_other": "Przegląd za {{count}} dnia",
+    "dueToday": "Przegląd do wykonania dziś",
+    "overdue_one": "Przegląd spóźniony o {{count}} dzień",
+    "overdue_few": "Przegląd spóźniony o {{count}} dni",
+    "overdue_many": "Przegląd spóźniony o {{count}} dni",
+    "overdue_other": "Przegląd spóźniony o {{count}} dnia",
+    "overdueNoCount": "Przegląd spóźniony"
+  },
+  "attest": {
+    "button": "Poświadcz",
+    "title": "Poświadcz: {{key}}",
+    "submit": "Zapisz przegląd",
+    "toast": "Przegląd zapisany",
+    "instructions": "Instrukcja przeglądu",
+    "instructionsFailed": "Nie udało się wczytać instrukcji reguły. Nadal możesz zapisać swój przegląd.",
+    "noInstructions": "Ta reguła nie ma instrukcji.",
+    "verdict": {
+      "label": "Werdykt",
+      "PASS": "Zaliczone — encja spełnia regułę",
+      "FAIL": "Niezaliczone — encja nie spełnia reguły",
+      "required": "Wybierz werdykt."
+    },
+    "note": {
+      "label": "Notatka",
+      "counter": "Opisz, co sprawdzasz i co ustalasz — zwykły tekst. {{used}} / {{max}} znaków.",
+      "required": "Wpisz notatkę.",
+      "tooLong": "Notatka może mieć najwyżej {{max}} znaków.",
+      "live": "{{used}} / {{max}} znaków"
+    },
+    "evidence": {
+      "label": "Link do dowodu (opcjonalnie)",
+      "hint": "Widoczny dla wszystkich, którzy mogą czytać tę encję, i dla Hammurabiego — nie wklejaj linku, który zawiera sekret lub token.",
+      "invalid": "Wpisz zwykły adres https bez nazwy użytkownika i hasła (do 2000 znaków ASCII)."
+    },
+    "history": {
+      "title": "Wcześniejsze przeglądy",
+      "empty": "Brak wcześniejszych przeglądów.",
+      "loadFailed": "Nie udało się wczytać wcześniejszych przeglądów.",
+      "more_one": "…i jeszcze {{count}} przegląd",
+      "more_few": "…i jeszcze {{count}} przeglądy",
+      "more_many": "…i jeszcze {{count}} przeglądów",
+      "more_other": "…i jeszcze {{count}} przeglądu"
+    },
+    "error": {
+      "invalid": "Przegląd nie został przyjęty. Sprawdź notatkę (zwykły tekst, bez ukrytych znaków kierunku) i czy link do dowodu to zwykły adres https.",
+      "notFound": "Ta encja lub reguła już nie istnieje, więc nie można zapisać przeglądu.",
+      "conflict": "Tej reguły nie można już poświadczyć dla tej encji: nie jest aktywna, encja opuściła jej zakres albo jest sprawdzana automatycznie. Zamknij to okno, aby zobaczyć aktualny stan.",
+      "tooLarge": "Przegląd jest zbyt duży, aby go wysłać. Skróć notatkę.",
+      "tooManyRequests": "Zbyt wiele poświadczeń — poczekaj chwilę i spróbuj ponownie.",
+      "failedStatus": "Nie udało się zapisać przeglądu (status {{status}}).",
+      "failed": "Nie udało się zapisać przeglądu. Sprawdź połączenie i spróbuj ponownie."
     }
   }
 }

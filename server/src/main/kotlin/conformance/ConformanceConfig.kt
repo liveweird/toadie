@@ -16,6 +16,10 @@ internal const val MAX_MAX_RULES = 10_000
 internal const val MIN_MAX_SCOPE = 1
 internal const val MAX_MAX_SCOPE = 10_000
 
+/** `conformance.attestationsPerMinute` bounds: the per-user ceiling on `POST …/attestations` (a token bucket, 429 beyond it). */
+internal const val MIN_ATTESTATIONS_PER_MINUTE = 1
+internal const val MAX_ATTESTATIONS_PER_MINUTE = 600
+
 /**
  * The `conformance.*` block (`application.yaml`, `.claude/docs/conformance.md` "Configuration"). Read
  * and validated on EVERY boot in every mode — a malformed value refuses startup naming its key even
@@ -29,6 +33,8 @@ data class ConformanceConfig(
     val maxScope: Int,
     /** The most rule rows the mirror holds (1..10000, default 1000). */
     val maxRules: Int,
+    /** The most attestations ONE user may write per minute (1..600, default 30); the history read is never limited. */
+    val attestationsPerMinute: Int,
 )
 
 /** Published by `configureConformance` so the integration module reads the one validated flag, not the raw string. */
@@ -47,5 +53,8 @@ fun readConformanceConfig(config: ApplicationConfig): ConformanceConfig {
         ),
         maxScope = boundedIntProperty(config, "conformance.maxScope", min = MIN_MAX_SCOPE, max = MAX_MAX_SCOPE),
         maxRules = boundedIntProperty(config, "conformance.maxRules", min = MIN_MAX_RULES, max = MAX_MAX_RULES),
+        attestationsPerMinute = boundedIntProperty(
+            config, "conformance.attestationsPerMinute", min = MIN_ATTESTATIONS_PER_MINUTE, max = MAX_ATTESTATIONS_PER_MINUTE,
+        ),
     )
 }
