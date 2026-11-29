@@ -61,9 +61,9 @@ class OpenApiSpecTest {
     }
 
     @Test
-    fun `every path is under api v1`() {
-        val outside = OpenApiSpec.parsed.paths.keys.filterNot { it.startsWith("/api/v1/") }
-        assertEquals(emptyList(), outside, "all API paths must live under /api/v1/")
+    fun `every path is under api v1 or the conformance v1 machine surface`() {
+        val outside = OpenApiSpec.parsed.paths.keys.filterNot { it.startsWith("/api/v1/") || it.startsWith("/integration/conformance/v1/") }
+        assertEquals(emptyList(), outside, "all API paths must live under /api/v1/ or /integration/conformance/v1/")
     }
 
     @Test

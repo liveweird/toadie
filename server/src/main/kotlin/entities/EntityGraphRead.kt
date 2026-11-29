@@ -253,19 +253,7 @@ internal fun requireValidEntityQuery(text: String, schema: QuerySchema): Pair<Qu
 internal suspend fun EntityService.evaluateEntityQuery(plan: GraphQueryPlan): QueryResult {
     val budget = QueryBudget(queryDeadlineMillis, nanoTime = queryClock)
     try {
-        return withContext(QUERY_DISPATCHER) {
-            // Decode/charge relations+team for EVERY workspace row UNDER the cooperative
-            // budget before InMemoryQueryGraph's own (unbudgeted) index-building loops touch
-            // them — `properties` stays untouched (and uncharged) unless a WHERE/RETURN
-            // actually reads one (`QueryRow.candidate`'s `by lazy`, `.claude/docs/persistence.md`).
-            for (row in plan.workspaceRows) {
-                budget.checkpoint()
-                row.skeleton()
-            }
-            val graph: QueryGraph =
-                InMemoryQueryGraph(plan.workspaceRows.map { it.view }, plan.blueprintsByIdentifier, plan.hierarchies)
-            InMemoryQueryExecutor().execute(plan.query, plan.slots, graph, budget)
-        }
+        return evaluateOnQueryPool(plan.workspaceRows, plan.blueprintsByIdentifier, plan.hierarchies, plan.query, plan.slots, budget) { it }
     } catch (cause: QueryBudgetExceeded) {
         logQueryBudgetMiss(cause.code, plan.textLength)
         throw EntityQueryInvalidException(listOf(budgetDiagnostic(cause.code))).apply { initCause(cause) }
@@ -274,7 +262,34 @@ internal suspend fun EntityService.evaluateEntityQuery(plan: GraphQueryPlan): Qu
     // catch (`throwReadBudgetQuery`), never confused with a QueryBudgetExceeded miss.
 }
 
-private fun EntityService.budgetDiagnostic(code: String): QueryDiagnostic =
+/**
+ * The one evaluation body [evaluateEntityQuery] and the conformance scope reads (`EntityScopeRead.kt`)
+ * share: on [QUERY_DISPATCHER], decode/charge relations+team for EVERY workspace row UNDER [budget] before
+ * [InMemoryQueryGraph]'s own (unbudgeted) index-building loops touch them — `properties` stays untouched
+ * (and uncharged) unless a WHERE/RETURN actually reads one (`QueryRow.candidate`'s `by lazy`,
+ * `.claude/docs/persistence.md`) — then runs the executor and hands its result to [collect], still on the
+ * pool, so a caller's per-row follow-up work (effective teams, undetermined counts) never leaves it.
+ * A [QueryBudgetExceeded] from the executor or from [collect] is the caller's to map.
+ */
+internal suspend fun <R> evaluateOnQueryPool(
+    rows: List<WorkspaceRow>,
+    blueprintsByIdentifier: Map<String, GraphBlueprint>,
+    hierarchies: Set<String>,
+    query: Query,
+    slots: VariableSlots,
+    budget: QueryBudget,
+    collect: suspend (QueryResult) -> R,
+): R = withContext(QUERY_DISPATCHER) {
+    for (row in rows) {
+        budget.checkpoint()
+        row.skeleton()
+    }
+    val graph: QueryGraph = InMemoryQueryGraph(rows.map { it.view }, blueprintsByIdentifier, hierarchies)
+    collect(InMemoryQueryExecutor().execute(query, slots, graph, budget))
+}
+
+/** The diagnostic a [QueryBudgetExceeded] with [code] is reported as (the graph's `400` body and the conformance preview's `200`). */
+internal fun EntityService.budgetDiagnostic(code: String): QueryDiagnostic =
     if (code == QueryDiagnosticCodes.BINDING_LIMIT) {
         QueryDiagnostic(code, "The query produced more than $MAX_QUERY_BINDINGS intermediate bindings")
     } else {
@@ -288,19 +303,16 @@ private fun logQueryBudgetMiss(code: String, textLength: Int) {
     queryLog.debug("entity query budget miss ({}): queryLength={}", code, textLength)
 }
 
+/** The diagnostic an own-request [ReadBudgetExceeded] is reported as — one wording for every query-shaped read. */
+internal fun workspaceTooLargeDiagnostic(): QueryDiagnostic = QueryDiagnostic(
+    code = QueryDiagnosticCodes.WORKSPACE_TOO_LARGE,
+    message = "The entity workspace exceeds the $READ_BUDGET_BYTES-byte read budget — " +
+        "narrow the blueprint filter or reduce stored documents",
+)
+
 /** [graph]'s query-shaped twin of `throwReadBudgetHttp` — an own-request miss is a query-shaped `400` (with or without a `query`). */
 private fun throwReadBudgetQuery(cause: ReadBudgetExceeded): Nothing {
-    if (cause.ownRequest) {
-        throw EntityQueryInvalidException(
-            listOf(
-                QueryDiagnostic(
-                    code = QueryDiagnosticCodes.WORKSPACE_TOO_LARGE,
-                    message = "The entity workspace exceeds the $READ_BUDGET_BYTES-byte read budget — " +
-                        "narrow the blueprint filter or reduce stored documents",
-                ),
-            ),
-        )
-    }
+    if (cause.ownRequest) throw EntityQueryInvalidException(listOf(workspaceTooLargeDiagnostic()))
     throwReadBudgetHttp(cause, "entity")
 }
 

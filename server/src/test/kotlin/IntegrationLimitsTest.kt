@@ -56,6 +56,21 @@ class IntegrationLimitsTest {
     }
 
     @Test
+    fun `retry-after is the whole seconds left in the client's window, between 1 and 60`() {
+        var now = 1_000L
+        val limits = IntegrationLimits(nowMillis = { now }, requestsPerMinute = 1)
+        assertEquals(1, limits.retryAfterSeconds(7u), "a client with no window may retry at once")
+        assertTrue(limits.allow(7u))
+        assertEquals(60, limits.retryAfterSeconds(7u))
+        now += 1_500
+        assertEquals(59, limits.retryAfterSeconds(7u), "58.5 s left rounds UP to whole seconds")
+        now += 58_400
+        assertEquals(1, limits.retryAfterSeconds(7u))
+        now += 5_000
+        assertEquals(1, limits.retryAfterSeconds(7u), "a window already over never answers zero or less")
+    }
+
+    @Test
     fun `bounded response preserves exact JSON numbers and rejects overflow before growth`() {
         val number = BigDecimal("12345678901234567890.12345678901234567890")
         val encoded = assertNotNull(boundedGraphQLJson(mapOf("data" to mapOf("number" to number)), maxBytes = 100))

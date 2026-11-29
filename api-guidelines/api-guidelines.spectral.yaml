@@ -68,15 +68,17 @@ rules:
   # --- API-RES / API-VER (URLs & versioning) ---------------------------------
 
   paths-are-versioned:
-    description: "API-RES-001 / API-VER-001: every path lives under the /api/v<major>/ prefix."
-    message: "{{property}} is not under the /api/v<major>/ version prefix (API-VER-001)."
+    description: >
+      API-RES-001 / API-VER-001: every path lives under the /api/v<major>/ prefix, or under the
+      /integration/conformance/v<major>/ prefix of the machine conformance surface.
+    message: "{{property}} is not under the /api/v<major>/ or /integration/conformance/v<major>/ version prefix (API-VER-001)."
     severity: error
     given: $.paths
     then:
       field: "@key"
       function: pattern
       functionOptions:
-        match: "^/api/v\\d+/"
+        match: "^/(api|integration/conformance)/v\\d+/"
 
   collections-are-kebab-plural:
     description: "API-RES-002: path segments are lowercase kebab-case or a {param}."

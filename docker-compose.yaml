@@ -57,6 +57,8 @@ services:
       KTOR_DEVELOPMENT: "true"
       # Local demo enables the API; other deployments must opt in explicitly.
       INTEGRATION_ENABLED: "true"
+      # ADR conformance (2.39.0, `.claude/docs/conformance.md`): off unless asked for; Hammurabi's `rules` key needs INTEGRATION_ENABLED above too.
+      CONFORMANCE_ENABLED: "${CONFORMANCE_ENABLED:-false}"
       # Bundled-demo signing key so tokens can't be forged with the placeholder "secret".
       # It is committed to the repo and therefore BURNED: production mode refuses to start
       # with it. Set your own (e.g. `openssl rand -hex 32`) for any real deployment.

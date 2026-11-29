@@ -166,6 +166,8 @@ private val UNIQUE_CONSTRAINT_DETAILS = mapOf(
     "uq_users_sso_identity" to "This single sign-on identity is already linked to an account",
     "uq_integration_clients_key_hash" to "An integration client with this key already exists",
     "uq_integration_clients_service_user" to "This service account already belongs to an integration client",
+    "uq_conformance_rules_key" to "A conformance rule with this key already exists",
+    "uq_conformance_records_open" to "This entity already has an open record for this rule",
 )
 
 // Internal (not private) only so UniqueConstraintDetailsTest can pin the whole map without a database.

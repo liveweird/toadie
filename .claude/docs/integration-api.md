@@ -29,8 +29,9 @@ GraphQL requires. Schema changes are additive; the evolution rules are in
 Entity reads reuse the ordinary service: stored and computed properties, inherited ownership,
 current findings, soft deletion, and existing read budgets have the same meaning as REST.
 `_team` and `_user` are ontology blueprints/entities and are included. Login accounts,
-Backstage catalog data, saved queries, and the entity query-language evaluator are excluded —
-with one provenance exception: `Blueprint` and `Entity` expose their creator's `createdBy` id,
+Backstage catalog data and saved queries are excluded, and so is the entity query-language evaluator FROM GRAPHQL
+(and MCP). The one place a key reaches it is the `rules` scope's conformance scope preview
+(`.claude/docs/conformance.md` "Keys"). One provenance exception: `Blueprint` and `Entity` expose their creator's `createdBy` id,
 `creatorName` and `creatorDeleted` flag (the REST list's display fields), never an email or role.
 Dynamic JSON can contain sensitive workspace content: a key grants read access to the whole
 Port ontology, not ownership-based row permissions. Ownership remains informational. The
@@ -129,10 +130,29 @@ lose access; the retained creator reference is provenance, not delegated user au
   commits may still finish — a read, or an entity write by a write-scope key — exactly as the
   GraphQL read posture already states; such an entity is attributed to the now soft-deleted
   service account and shows `creatorDeleted`. Later calls are `401`.
+- **Requirement (2.39.0):** two more scopes, `rules` (Hammurabi's key: the machine conformance
+  surface under `/integration/conformance/v1`, `.claude/docs/conformance.md`) and `report` (a
+  conformance runner's key: its surface arrives in a later release, so it admits nothing yet; the
+  SPA's create form offers `rules` and not `report`). Every surface states the scopes it admits and
+  the route refuses the rest with `403` + `integration.scope_denied` (`surface`/`scope`), AFTER
+  authentication and BEFORE the admission permit or any body read (`requireIntegrationScope`):
+
+  | Surface | `read` | `write` | `rules` | `report` |
+  |---|---|---|---|---|
+  | GraphQL (`/integration/graphql`, `…/schema`) | yes | yes | 403 | 403 |
+  | MCP (`/integration/mcp`) read tools | yes | yes | 403 | 403 |
+  | MCP entity write tools | `FORBIDDEN` tool result | yes | 403 (whole route) | 403 (whole route) |
+  | `/integration/conformance/v1/*` (only while `CONFORMANCE_ENABLED`) | 403 | 403 | yes | 403 |
+
+  The `rules` and `report` keys therefore never see the MCP or GraphQL paths. A per-key allowance
+  refusal (120 requests a minute per key) is `429` with `Retry-After` (whole seconds until the
+  window reopens).
 - **Reference:** `integration/IntegrationClient.kt` (`IntegrationScope`),
   `integration/IntegrationClientService.kt` (`create`, `revoke`, `authenticate`,
-  `IntegrationClientPrincipal.writerId()`), `V42__integration_client_scope_and_service_user.sql`.
-- **Enforcement:** `IntegrationClientTest`, `MigrationChecksumTest`.
+  `IntegrationClientPrincipal.writerId()`), `integration/Integration.kt`
+  (`requireIntegrationScope`), `V42__integration_client_scope_and_service_user.sql`,
+  `V52__create_conformance.sql`.
+- **Enforcement:** `IntegrationClientTest`, `ConformanceIntegrationTest`, `MigrationChecksumTest`.
 - **Exception:** rows created before 2.15.0 keep `scope = read` and no service user (the V42
   CHECK permits it); they cannot be upgraded — create a new client for `write`.
 
@@ -176,12 +196,14 @@ lookups, so it does not need DataLoaders; add request-scoped batching before int
 The authenticated body reader caps input at 256 KiB before JSON decoding, including variables;
 the structural scan additionally limits JSON depth and node count. Authentication has a
 five-second deadline and the body read, inside admission, its own five-second deadline (both HTTP
-408, 2.16.0), followed by a separate five-second cooperative execution deadline (a GraphQL error). Four requests may be admitted at once; authenticated clients may
+408, 2.16.0), followed by a separate five-second cooperative execution deadline (a GraphQL error). The conformance routes' service call additionally has one 30-second deadline inside admission (`CONFORMANCE_REQUEST_TIMEOUT_MILLIS`, MCP's own budget; a miss is the same `408`). Four requests may be admitted at once; authenticated clients may
 make 120 requests per minute. Shared retained GraphQL values are capped at 32 MiB, in addition
 to per-request encoded-value and response caps of 4 MiB.
 
 **Admission follows authentication (2.16.0).** Every integration route (`GET
-/integration/graphql/schema`, `POST /integration/graphql`, `POST /integration/mcp`) first runs
+/integration/graphql/schema`, `POST /integration/graphql`, `POST /integration/mcp` and, since 2.39.0,
+the three `/integration/conformance/v1` routes, whose body read has the same five-second 408
+deadline) first runs
 `integrationCaller` + `requireRateAllowance` under the five-second deadline (`authenticateIntegration`
 in `Integration.kt`) and only then takes one of the four `withAdmission` permits around the actual
 work with the authenticated principal. An unauthenticated request never touches the semaphore or the
@@ -198,7 +220,7 @@ key over its own bucket answers the per-client `429` + `integration.rate_limited
 set it in a deployment).
 
 **Per-IP bucket.** A Ktor `RateLimit` provider (`INTEGRATION_RATE_LIMIT`, registered in
-`configureAuthRoutes` because the plugin installs once) fronts all three routes, keyed by client
+`configureAuthRoutes` because the plugin installs once) fronts every integration route (six since 2.39.0), keyed by client
 address (`HTTP_BEHIND_PROXY` makes that the real client IP). `security.rateLimit.integrationPerMinute`
 (`$INTEGRATION_RATE_LIMIT_PER_MINUTE`): blank follows the mode — 300/min in production, 3000/min in
 development — and a number pins it. The bodiless 429 gets its problem body from the `status(TooManyRequests)`

@@ -421,6 +421,18 @@ ch.nokillswit
 │                       IntegrationClientService/Routes manage revocable keys with an immutable
 │                       read/write scope and a paired service account (V36, V42) under ADMIN-only
 │                       `/api/v1/integration-clients`. See `.claude/docs/integration-api.md`.
+│                       Since 2.39.0 also the `rules`-scope conformance routes
+│                       (ConformanceIntegration.kt) and the route-level scope gate
+│                       (`requireIntegrationScope`).
+├── conformance/        ADR conformance (2.39.0, V52, `.claude/docs/conformance.md`) — the mirror of
+│                       Hammurabi's rules and the membership history of the entities in each rule's
+│                       scope. ConformanceRule.kt (wire DTOs), ConformanceRuleValidation.kt (every
+│                       push bound), ConformanceService.kt (the tables, `pushRule`, `readRule`,
+│                       `previewScope`), ConformanceConfig.kt + Conformance.kt (`conformance.*`,
+│                       validated every boot). It reads `entities/` (the scope read,
+│                       `entities/EntityScopeRead.kt`) and is never imported BY it; the routes are
+│                       the integration module's. Later phases add the reconciler, status, results,
+│                       waivers and the `/api/v1` twins.
 ├── telemetry/          the in-app telemetry sampler (ported from Flow 1.17.0; V46) — the TOP layer, an
 │                       OBSERVER: it reaches `plugins/` and `infra/db` through attribute keys
 │                       (`MetricRegistryKey`, `DatabaseKey`, `ConnectionPoolKey`) and nothing outside it

@@ -28,6 +28,14 @@ class UniqueConstraintDetailsTest {
         assertEquals("An integration client with this key already exists", detailFor("uq_integration_clients_key_hash"))
 
     @Test
+    fun `a duplicate conformance rule key names the clash`() =
+        assertEquals("A conformance rule with this key already exists", detailFor("uq_conformance_rules_key"))
+
+    @Test
+    fun `a second open conformance record names the clash`() =
+        assertEquals("This entity already has an open record for this rule", detailFor("uq_conformance_records_open"))
+
+    @Test
     fun `a service account reused by a second integration client names the clash`() =
         assertEquals(
             "This service account already belongs to an integration client",

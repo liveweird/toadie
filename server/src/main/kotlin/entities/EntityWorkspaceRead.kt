@@ -255,6 +255,8 @@ internal class ReadSet(val rows: List<WorkspaceRow>, val snapshot: EntitySnapsho
  * [WorkspaceRow.full] decode only when actually touched, after this call returns) and their
  * decode charges DRAW DOWN that prepaid pool (`ReadLedger.Reservation.charge`) instead of moving
  * the shared total; only an overrun is reserved on top.
+ * [targetAdmissionRatio] weighs a row loaded only as a target: [ENTITY_TARGET_ADMISSION_RATIO] for the usual reads, which decode
+ * only a few of them, and [ENTITY_TARGET_ROW_RATIO] for the conformance scope read (`EntityScopeRead.kt`), which decodes EVERY row.
  * [reservation] = `null` exempts writers (`create`/`update`, already serialized by the V28 lock)
  * from both the admission check and the later decode charges.
  */
@@ -263,6 +265,7 @@ internal suspend fun loadReadSet(
     targetIdentifiers: Set<String>,
     blueprintsByIdentifier: Map<String, ReadActiveBlueprint>,
     reservation: ReadLedger.Reservation?,
+    targetAdmissionRatio: Long = ENTITY_TARGET_ADMISSION_RATIO,
 ): ReadSet {
     val blueprintsById = blueprintsByIdentifier.values.associateBy { it.id }
     val targetIds = targetIdentifiers.mapNotNull { blueprintsByIdentifier[it]?.id }
@@ -281,7 +284,7 @@ internal suspend fun loadReadSet(
             .map { row -> row[ReadEntities.id].value to ((row[docLen] ?: 0L) + (row[teamLen] ?: 0L)) }
             .toList()
             .forEach { (id, raw) -> if (id in shownIds) shownRaw += raw else targetOnlyRaw += raw }
-        it.reserve(shownRaw * ENTITY_SHOWN_ROW_RATIO + targetOnlyRaw * ENTITY_TARGET_ADMISSION_RATIO)
+        it.reserve(shownRaw * ENTITY_SHOWN_ROW_RATIO + targetOnlyRaw * targetAdmissionRatio)
     }
 
     val rows = ReadEntities.selectAll().where { combinedPredicate }

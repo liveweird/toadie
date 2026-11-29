@@ -76,7 +76,22 @@ promotes it. A finished item is removed, not ticked.
   properties and relations; a stale stored key (an entity left behind by a blueprint edit) can only be
   cleared entity by entity in the editor.
 
+- [new] **An ADMIN reset for a conformance rule stuck on a high revision.** The rule mirror
+  (2.39.0) is last-writer-wins on Hammurabi's `revision`, with no ceiling and no reset. One push at a
+  huge revision, or a Hammurabi restored from backup reusing lower revisions, makes every later push
+  answer `applied: false`, which Hammurabi reads as delivered, while Toadie keeps the old rule. Today
+  only SQL repairs it; revoking the key does not. Decide an audited ADMIN reset (or drop) of one rule
+  key with its `/api/v1` twin, and whether Hammurabi needs a matching re-push. Found by the slice-1
+  security audit.
+
 ## Housekeeping
+
+- [new] **Check request decompression against the body limit.** `plugins/Http.kt` installs
+  `Compression` with Ktor's defaults: request bodies are decoded and `maxDecodedContentLength` is
+  unlimited. Unverified whether the 10 MiB `RequestBodyLimit` counts compressed or decoded bytes; if
+  compressed, a gzip body on any `call.receive` route (public login included) could expand far past
+  it. The integration readers count what they buffer and are unaffected. Lead from the 2026-11-29
+  conformance security audit, not reproduced.
 
 - [new] **Re-check the MCP transport facts on the first MCP Kotlin SDK bump.** The SDK is pinned
   at 0.15.0; `integration/Mcp.kt` relies on its stateless mode needing no `initialize`, on the
