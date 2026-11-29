@@ -906,7 +906,8 @@ concurrent blueprint or registry edit surfaces as a recomputed finding (like a s
 as a failed write. The registry is capped at 20 rows, so its reads (and the snapshots the validator
 needs) sit outside the whole-workspace read ledger. The Port Errors report reads the table directly
 inside its own read transaction (`conversion/MappingErrors.kt` `loadStoredMappings`, the
-`loadVisibleSavedQueries` idiom). The checksum is pinned in `MigrationChecksumTest`.
+`loadVisibleSavedQueries` idiom); since 2.39.0 it reads `conformance_rules`' scalar columns (never `document`; at most `conformance.maxRules` rows)
+the same way, only while conformance is enabled (`conformance/ConformanceErrors.kt` `loadStoredRuleHealth`). The checksum is pinned in `MigrationChecksumTest`.
 
 - `V33__seed_hierarchies` — seeds the new `HIERARCHY` dictionary (V7's table, a third `Dictionary`
   enum value) with the single value `composition` (position 0, the V8/V16 conflict idiom). NO

@@ -452,13 +452,26 @@ or evaluates computed properties at all, see `.claude/docs/persistence.md`).
   sets a reference) — the `catalog/Errors.kt` `SOURCE_MISSING` twin one level over (2.9.0 gave
   entities, 2.10.0 gave blueprints, the same source reference/re-sync machinery the catalog
   already had).
+
+  Since 2.39.0 the REST report also carries `rules` (and `checkedRules`): one report-only row per
+  non-deleted ADR conformance rule whose `scopeHealth` is set (`SCOPE_INVALID`, `SCOPE_EMPTY`,
+  `SCOPE_TOO_LARGE`, `SCOPE_DROPPED`, `SCOPE_EVALUATION_FAILED` — `.claude/docs/conformance.md`
+  "Reconciliation"), read by `conformance/ConformanceErrors.kt` inside the report's transaction (the
+  `loadStoredMappings()` idiom: scalar columns, never the rule document) and workspace-wide like
+  mappings and saved queries — never narrowed by the filters, absent from the ontology-only shape the
+  machine clients get. `EntityRoutes` passes `conformance.enabled` into `EntityService.errors`: while the
+  feature is off the loader is not called, so a health left behind by a later-disabled feature is never
+  reported and `checkedRules` is `0`. Non-compliance is NOT a row (decision D4: it lives on the
+  Conformance page), so the class never blocks and never grows with the workspace.
 - **Reference**: `entities/EntityErrors.kt` (the checkers), `EntityErrorsCheckTest` (one case
   per rule above).
 - **Enforcement**: `SampleBlueprintsTest`'s pin that the fifteen baseline blueprints report ZERO
   rows — since 2.10.2 the sample carries its public raw-GitHub `sourceUrl` on every blueprint
   (`SampleData.loadBlueprints`' default), so any row at all is a checker false positive — plus a
   dedicated case proving `SOURCE_MISSING` still fires once a blueprint's `sourceUrl` is cleared,
-  and `EntityErrorsCheckTest`; report-only — never blocks a blueprint write.
+  and `EntityErrorsCheckTest`; report-only — never blocks a blueprint write. The conformance `rules`
+  rows: `EntityErrorsTest` (a row while enabled, none for a healthy or deleted rule, none at all while
+  disabled with a stale health sitting in `conformance_rules`).
 - **Exception**: `CALCULATION_QUARANTINED` is instance-local (the deadline quarantine's own
   caveat, `.claude/docs/security.md`) — a second instance may not agree.
 

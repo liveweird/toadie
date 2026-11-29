@@ -433,10 +433,16 @@ ch.nokillswit
 │                       ConformanceStatus.kt (the pure status function), ConformanceRecords.kt (the
 │                       summary and records reads and their DTOs), ConformanceConfig.kt +
 │                       Conformance.kt (`conformance.*` validated every boot; the reconciler's
-│                       lifecycle and `ConformanceOverridesKey` test seam). It reads `entities/` (the scope read,
-│                       `entities/EntityScopeRead.kt`) and is never imported BY it; the routes are
-│                       the integration module's. Later phases add results, waivers and the
-│                       `/api/v1` twins.
+│                       lifecycle and `ConformanceOverridesKey` test seam), ConformanceReads.kt (the rule
+│                       list and an entity's records), ConformanceRoutes.kt (the `/api/v1` reads: the
+│                       flag probe, the rule list, the three per-rule twins of the integration reads,
+│                       `GET /entities/{id}/conformance`), ConformanceErrors.kt (the Errors report's
+│                       rule-health rows). It reads `entities/` (the scope read,
+│                       `entities/EntityScopeRead.kt`); `entities/` imports from it only the Errors
+│                       report's rule-health read (`EntityErrors.kt`, the `conversion/MappingErrors.kt`
+│                       precedent) and the config flag (`EntityRoutes.kt`) — the entity's own conformance
+│                       route is a `@Resource` HERE, not a child of `EntitiesRoute`. The machine
+│                       routes are the integration module's. Later phases add results and waivers.
 ├── telemetry/          the in-app telemetry sampler (ported from Flow 1.17.0; V46) — the TOP layer, an
 │                       OBSERVER: it reaches `plugins/` and `infra/db` through attribute keys
 │                       (`MetricRegistryKey`, `DatabaseKey`, `ConnectionPoolKey`) and nothing outside it

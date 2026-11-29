@@ -14,6 +14,7 @@ import org.jetbrains.exposed.v1.r2dbc.deleteWhere
 import org.jetbrains.exposed.v1.r2dbc.insert
 import org.jetbrains.exposed.v1.r2dbc.selectAll
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
+import org.jetbrains.exposed.v1.r2dbc.update
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
 import kotlin.random.Random
@@ -119,6 +120,14 @@ object TestConformance {
     suspend fun documentBytes(): Long = suspendTransaction(sharedDatabaseForTests()) {
         val t = ConformanceService.Rules
         t.selectAll().map { it[t.document].toByteArray().size.toLong() }.toList().sum()
+    }
+
+    /** Writes a rule's raw `scope_health`, the way a stale value left by a later-disabled feature sits in the table. */
+    suspend fun setScopeHealth(ruleKey: String, health: String?) {
+        suspendTransaction(sharedDatabaseForTests()) {
+            val t = ConformanceService.Rules
+            t.update({ t.key eq ruleKey }) { it[scopeHealth] = health }
+        }
     }
 
     /** Hard-deletes the rules and their records — a test fixture's cleanup only; production never deletes either. */

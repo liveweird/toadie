@@ -10,6 +10,8 @@ import ch.nokillswit.blueprints.OwnershipDefinition
 import ch.nokillswit.blueprints.PropertyDefinition
 import ch.nokillswit.blueprints.RelationDefinition
 import ch.nokillswit.blueprints.SYSTEM_TEAM_BLUEPRINT
+import ch.nokillswit.conformance.ConformanceOverrides
+import ch.nokillswit.conformance.ConformanceOverridesKey
 import ch.nokillswit.entities.EntityErrorsReport
 import ch.nokillswit.entities.EntityGraphFilter
 import ch.nokillswit.entities.EntityRequest
@@ -516,6 +518,60 @@ class EntityErrorsTest {
                 TestBlueprints.remove(directBp, inheritedBp)
             }
         }
+
+    @Test
+    fun `an unhealthy conformance rule is a report-only row while the feature is on, a deleted or healthy one is not`() = testApplication {
+        configureApp("conformance.enabled" to "true")
+        // The reconciler's loop stays parked in its first-cycle delay: it must not flip the health this test writes.
+        application { attributes.put(ConformanceOverridesKey, ConformanceOverrides(firstCycleDelayMillis = 3_600_000L)) }
+        startApplication()
+        TestRefTargets.ensure()
+        val client = seededClient("ee-rules", UserRole.USER)
+        val by = TestUsers.seed(uniqueEmail("ee-rules-by"), "pw")
+        val service = TestConformance.service()
+        val healthy = uniqueRuleKey()
+        val invalid = uniqueRuleKey()
+        val deleted = uniqueRuleKey()
+        try {
+            service.pushRule(healthy, conformanceRule(healthy, query = "MATCH (s:_team) RETURN s"), by)
+            service.pushRule(invalid, conformanceRule(invalid, query = "MATCH (s:`${invalid}-gone`) RETURN s"), by)
+            service.pushRule(deleted, conformanceRule(deleted, status = "WITHDRAWN", deleted = true), by)
+            TestConformance.setScopeHealth(deleted, "SCOPE_EMPTY")
+
+            val report = client.get("/api/v1/entities/errors").body<EntityErrorsReport>()
+            val row = report.rules.single { it.key == invalid }
+            assertEquals("SCOPE_INVALID", row.scopeHealth)
+            assertEquals("ACTIVE", row.status)
+            assertEquals("Rule $invalid", row.name)
+            assertEquals("https://hammurabi.example.com/adrs/42", row.url)
+            assertTrue(report.rules.none { it.key == healthy || it.key == deleted }, "healthy and deleted rules are not rows")
+            assertEquals(report.rules.map { it.key }, report.rules.map { it.key }.sorted(), "rows are key-ordered")
+            assertTrue(report.checkedRules >= 2, "healthy and unhealthy rules are counted, the deleted one is not: ${report.checkedRules}")
+            // Report-only: it moves no entity or blueprint row and fails nothing.
+            assertTrue(report.entities.none { it.identifier == invalid })
+        } finally {
+            TestConformance.purge(healthy, invalid, deleted)
+        }
+    }
+
+    @Test
+    fun `a stale scope health left in the table is never reported while conformance is disabled`() = testApplication {
+        usePostgresTestcontainer()
+        val client = seededClient("ee-rules-off", UserRole.USER)
+        val by = TestUsers.seed(uniqueEmail("ee-rules-off-by"), "pw")
+        val stale = uniqueRuleKey()
+        try {
+            TestConformance.service().pushRule(stale, conformanceRule(stale), by)
+            TestConformance.setScopeHealth(stale, "SCOPE_INVALID")
+
+            val report = client.get("/api/v1/entities/errors").body<EntityErrorsReport>()
+            assertTrue(report.rules.isEmpty(), "no rule rows while the feature is off: ${report.rules}")
+            assertEquals(0, report.checkedRules)
+            assertFalse(client.get("/api/v1/entities/errors").bodyAsText().contains(stale))
+        } finally {
+            TestConformance.purge(stale)
+        }
+    }
 
     @Test
     fun `the report is never audited`() = testApplication {

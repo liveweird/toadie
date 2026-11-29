@@ -5,7 +5,7 @@ lifecycle and its approvals; **Toadie** owns the assets. Hammurabi pushes a *rul
 through a machine surface under `/integration/conformance/v1`; Toadie evaluates each ACTIVE rule's scope over the entity workspace
 and keeps a *record* per entity that is in scope. Phase 1 (this release, "Applicability") is the rule mirror, the scope preview,
 the reconciler that keeps the records, the status derivation (only `ADOPTING`/`UNKNOWN` can occur yet) and the summary and records
-reads; the results, the waivers and the people endpoints arrive in later releases. The shared design is the `ADR-CONFORMANCE-DESIGN.md` of the repository root (untracked, owned by the maintainer); this
+reads; the `/api/v1` reads for the SPA ("The people reads"); the results, the waivers and the people's writes arrive in later releases. The shared design is the `ADR-CONFORMANCE-DESIGN.md` of the repository root (untracked, owned by the maintainer); this
 page is the canonical home of what Toadie actually does. The wire shapes are pinned by the fixtures under
 `server/src/test/resources/conformance-contract/v1/` (`ConformanceContractFixturesTest`).
 
@@ -157,6 +157,37 @@ scalar columns only: the rule's, never its `document`, and the join of `conforma
   `sort` parameter (any value is a `400`). `status` is one of the six (`CLOSED` and anything else is a `400`); `team` matches the PRIMARY team
   case-insensitively. Every row carries `latest`, `freshUntil`, `dueOn` and `waiver` as explicit `null`s and `mode` is the RULE's (overrides
   are not honoured until the phase that has them). `total` counts the matching records across all pages.
+
+## The people reads
+
+Section 6.10's read half: `/api/v1`, any authenticated user (bare `call.caller()`), pure reads, never audited, declared under tag `conformance`
+(`conformance/ConformanceRoutes.kt`).
+
+- **Applies when:** the SPA (or anyone signed in) reads the feature flag, the rule mirror or an entity's records.
+- **Requirement:** the routes are ALWAYS registered inside `authenticate {}` — the anonymous sweep (`AnonymousAccessTest`) walks every `/api/v1`
+  operation and needs its `401`. While `CONFORMANCE_ENABLED` is false a signed-in caller gets a typed `404` `Conformance is not enabled` from
+  every one of them but `/status` (decided right after `caller()`, before any query parameter is read), and `/status` answers `{enabled:false}`.
+  `GET /api/v1/conformance/status` → `{enabled}` is how the SPA learns the flag.
+- **Reference:** `ConformanceRoutes.kt`, `ConformanceReads.kt`, `.claude/docs/authorization.md`, `.claude/docs/list-endpoints.md`.
+- **Enforcement:** `ConformanceRoutesTest` (disabled and enabled, the list's paging and sort, the twins against the integration answers, the
+  entity rows), `AnonymousAccessTest` (the `401` sweep), `NegativeIdTest`.
+- **Exception:** none.
+
+- `GET /api/v1/conformance/rules` — the standard paged list over the mirror (`parsePaging`, SQL paging): deleted rules excluded, each item
+  `{key, name, status, url, supersededBy, scopeHealth, lastReconciledAt, recordCount}` where `recordCount` is the rule's CURRENT records (open, of live
+  entities; `0` unless ACTIVE). Sortable `key`, `name`, `status`, `lastReconciledAt` (and `id`), default `key` ascending. No `document` column is read.
+- `GET /api/v1/conformance/rules/{key}`, `…/summary`, `…/records` answer exactly what their integration counterparts answer: the same
+  `ConformanceService` calls, the same `$ref` schemas, so `ConformanceRoutesTest` compares the two bodies for equality (errors included).
+- `GET /api/v1/entities/{id}/conformance` — the entity's CURRENT records across rules in the page envelope, worst status first then rule key (no `sort`
+  parameter, any value is a `400`): `{key, name, url, status, mode, latest}`, `status` derived exactly like a record row's (`conformanceStatus`), `mode` the
+  rule's, `latest` an explicit `null` until results exist. An unknown or soft-deleted entity is a `404`; an entity in no scope is an empty page. It is its
+  own `@Resource` in this package so `entities/` does not import it.
+- **Bounds:** unlike the integration routes the `/api/v1` twins take no admission permit and have no 30-second request deadline; they are bounded
+  by the connection pool and the 45-second response deadline (`persistence.md` "Response deadline"), and each materializes scalar rows only: at most `maxScope` for a rule's summary and records, at most `maxRules` for an entity's
+  rows, one page plus its grouped counts for the rule list.
+- **Errors report:** the Port-world Errors report (`GET /api/v1/entities/errors`) gains `rules` and `checkedRules`: one report-only row per non-deleted rule
+  whose `scopeHealth` is set (`ConformanceErrors.kt`, REST only, never narrowed by the filters), passed the flag by the route so a health left behind by a
+  later-disabled feature is never reported. Non-compliance is NOT a row (decision D4).
 
 ## Status
 

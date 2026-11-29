@@ -5,6 +5,7 @@ import ch.nokillswit.audit.audit
 import ch.nokillswit.authz.caller
 import ch.nokillswit.authz.orNotFound
 import ch.nokillswit.blueprints.blueprintJson
+import ch.nokillswit.conformance.ConformanceConfigKey
 import ch.nokillswit.entityquery.EntityQueryCheckRequest
 import ch.nokillswit.entityquery.EntityQueryCheckResponse
 import ch.nokillswit.entityquery.MAX_QUERY_LENGTH
@@ -111,6 +112,7 @@ private suspend inline fun <reified T> ApplicationCall.respondEntity(status: Htt
 fun Application.configureEntityRoutes() {
     val entityService = attributes[EntityServiceKey]
     val eventService = attributes[EntityEventServiceKey]
+    val conformanceEnabled = attributes[ConformanceConfigKey].enabled
     // Stateless, no DB — constructed here rather than in the composition root, the
     // `catalog/CatalogFileRoutes.kt` idiom (same shared `UrlFetcherKey` test seam).
     val urlFetcher by lazy { attributes.getOrNull(UrlFetcherKey) ?: UrlFetcher() }
@@ -151,7 +153,8 @@ fun Application.configureEntityRoutes() {
             // traversal); [entityGraphFilter] simply reads `null` for it.
             get<EntitiesRoute.Errors> {
                 val caller = call.caller()
-                call.respondEntity(HttpStatusCode.OK, entityService.errors(call.entityGraphFilter(), caller.userId))
+                // The conformance rule-health rows ride the report only while the feature is on (2.39.0).
+                call.respondEntity(HttpStatusCode.OK, entityService.errors(call.entityGraphFilter(), caller.userId, conformanceEnabled))
             }
             // 2.9.0: source references & HTTP re-sync — the SSRF-guarded fetch, verbatim from
             // `catalog/CatalogFileRoutes.kt` (`.claude/docs/security.md` "Outbound URL fetch").

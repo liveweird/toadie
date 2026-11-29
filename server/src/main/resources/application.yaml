@@ -54,6 +54,7 @@ ktor:
       - ch.nokillswit.entities.EntityRoutesKt.configureEntityRoutes
       - ch.nokillswit.entityquery.SavedEntityQueryRoutesKt.configureSavedEntityQueryRoutes
       - ch.nokillswit.conversion.ConversionMappingRoutesKt.configureConversionMappingRoutes
+      - ch.nokillswit.conformance.ConformanceRoutesKt.configureConformanceRoutes
       - ch.nokillswit.auth.AuthRoutesKt.configureAuthRoutes
       - ch.nokillswit.auth.PasswordResetRoutesKt.configurePasswordResetRoutes
       # OIDC sign-in (`.claude/docs/security.md` "SSO login (OIDC)"): after configureAuthRoutes, which installs the RateLimit plugin and

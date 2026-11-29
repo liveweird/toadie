@@ -51,11 +51,17 @@ a computed value. Its `LIMIT` caps the returned node SET
 
 **Sub-collections.** A record's own collection is paged like any other when it is unbounded: the catalog file's change history (`GET /api/v1/files/{id}/events`) and the entity's (`GET /api/v1/entities/{id}/events`, 2.37.0 — the same machinery, wrapped in `EntityEventService.listForEntity`) ride the shared machinery through `EventLog.listFor` with its own `-timestamp,-id` default sort and a `{timestamp, id}` whitelist. This is a deliberate deviation from Lettuce, whose seven `*_events` endpoints answer an unpaged `{items}`: their per-record counts are intrinsically tiny, while a synced catalog file mints an event per sync run. Reserve the plain `{items}` wrapper for genuinely bounded sets (the registries, at most a few dozen rows).
 
-**Conformance records (2.39.0).** `GET /integration/conformance/v1/rules/{key}/records` (and the `/api/v1` twin of a later slice) is a standard
+**Conformance records (2.39.0).** `GET /integration/conformance/v1/rules/{key}/records` (and its `/api/v1/conformance/rules/{key}/records` twin, same service call) is a standard
 paged list — `{items, page, pageSize, total}`, `pageSize` 1..100 — with two deviations: its rows are derived in memory (a record's status is computed at read
 time and never stored, so there is no SQL `ORDER BY` to push down; `inMemoryPage` over at most `conformance.maxScope` rows) and its order is FIXED by the
 contract (worst status first, then identifier), so `sort` is not offered and any value is a `400`. The `status` filter takes the six current statuses
 (unknown value or `CLOSED` is a `400`) and `team` matches the primary team case-insensitively. The sibling `…/summary` is a single document, not a list.
+
+**Conformance rule list and an entity's conformance (2.39.0).** `GET /api/v1/conformance/rules` is the standard SQL-paged list over `conformance_rules`
+(`applyPaging`, count and rows plus the page's per-rule record counts in ONE repeatable-read transaction; deleted rules excluded; it never selects the
+`document` column): sortable `key`, `name`, `status`, `lastReconciledAt` (and `id`, the always-appended tiebreaker), default `key` ascending, no filters.
+`GET /api/v1/entities/{id}/conformance` is a standard envelope over at most `conformance.maxRules` rows, so the page is cut in memory (`inMemoryPage`); like
+the records list its order is fixed (worst status first, then rule key) and `sort` is not offered (any value is a `400`).
 
 **Ontology import responses are not list endpoints.** `POST /api/v1/blueprints/import` and
 `POST /api/v1/entities/import` (plus their `/import/check` dry-runs, v1.28.0) answer an unpaged
