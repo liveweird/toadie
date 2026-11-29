@@ -232,6 +232,7 @@ export function entityConformanceRow(overrides: Partial<EntityConformanceRow> = 
     status: "ADOPTING",
     mode: "AUTOMATED",
     latest: null,
+    dueOn: null,
     ...overrides,
   };
 }

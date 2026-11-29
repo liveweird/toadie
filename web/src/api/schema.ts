@@ -2711,8 +2711,9 @@ export interface paths {
          * List an entity's conformance records
          * @description Any authenticated user. The rules the entity is CURRENTLY in scope of, each with the rule's `key`, `name` and `url`, the
          *     entity's derived `status` against it and the rule's `mode`, worst status first (`NON_COMPLIANT`, `STALE`, `UNKNOWN`,
-         *     `ADOPTING`, `EXEMPT`, `COMPLIANT`) and then by rule key, in the standard page envelope. `latest` is always `null` in this
-         *     release. There is no `sort` parameter (any value is a `400`). A missing or soft-deleted entity is a `404`, and so is
+         *     `ADOPTING`, `EXEMPT`, `COMPLIANT`) and then by rule key, in the standard page envelope. `latest` is the newest
+         *     attestation (`null` until one exists) and `dueOn` the next review's UTC date (`YYYY-MM-DD`) for a MANUAL rule, `null`
+         *     otherwise. There is no `sort` parameter (any value is a `400`). A missing or soft-deleted entity is a `404`, and so is
          *     any request while conformance is not enabled. A pure read: no audit event.
          */
         get: operations["listEntityConformance"];
@@ -3026,7 +3027,9 @@ export interface paths {
          *     cap, is a `400` naming the cap. Reconciliation is asynchronous: an applied push wakes the reconciler for this rule and the
          *     `200` never waits for it. A push that amends an ACTIVE rule's `scope.query` (or reactivates the rule) resets
          *     `lastReconciledAt` to `null` and the undetermined count to 0 and clears a stale `scopeHealth` other than `SCOPE_INVALID`,
-         *     so a read never reports the previous scope's reconciliation.
+         *     so a read never reports the previous scope's reconciliation. A full mirror is a `400` with the problem `type`
+         *     `urn:toadie:conformance-registry-full` (a deployment alarm, not a fault in the document); every other `400` keeps
+         *     the default type.
          */
         put: operations["pushConformanceRule"];
         post?: never;
@@ -3052,9 +3055,10 @@ export interface paths {
          *     `ACTIVE`) counted by derived status and by PRIMARY team (the first effective team value; `null` =
          *     unowned), plus the reconciler's figures: `scopeHealth`, `lastReconciledAt` (null = never reconciled
          *     since the scope was last amended) and `undetermined`. `byStatus` always carries all six statuses;
-         *     `byTeam` omits zero counts, in its entries' `byStatus` too. In this release every current record is
-         *     `ADOPTING` (until `complyBy`, inclusive) or `UNKNOWN`: results and waivers arrive later. `404` if the key was
-         *     never pushed.
+         *     `byTeam` omits zero counts, in its entries' `byStatus` too. In this release AUTOMATED records are
+         *     `ADOPTING` (until `complyBy`, inclusive) or `UNKNOWN`; MANUAL records are judged by their newest attestation
+         *     (`COMPLIANT`, `NON_COMPLIANT`, `STALE`, `ADOPTING` or `UNKNOWN`); waivers and the runner's results arrive later.
+         *     `404` if the key was never pushed.
          */
         get: operations["getConformanceRuleSummary"];
         put?: never;
@@ -3081,7 +3085,8 @@ export interface paths {
          *     first (`NON_COMPLIANT`, `STALE`, `UNKNOWN`, `ADOPTING`, `EXEMPT`, `COMPLIANT`), then by identifier.
          *     The order is fixed: there is no `sort` parameter (any value is a `400`). `status` and `team` narrow
          *     the list (`team` matches the PRIMARY team, case-insensitively); an unknown `status` is a `400`.
-         *     `latest`, `freshUntil`, `dueOn` and `waiver` are always present and `null` in this release;
+         *     `latest`, `freshUntil`, `dueOn` and `waiver` are always present: `latest` is the newest attestation (`null` until one
+         *     exists), `dueOn` is a UTC date (`YYYY-MM-DD`) on a MANUAL row, `freshUntil` and `waiver` are always `null` in this release;
          *     `mode` is the rule's (per-entity overrides are not honoured yet). `404` if the key was never pushed.
          */
         get: operations["listConformanceRuleRecords"];
@@ -4874,8 +4879,10 @@ export interface components {
              * @enum {string}
              */
             mode: "AUTOMATED" | "MANUAL";
-            /** @description The newest result or attestation. Always null in this release. */
-            latest: Record<string, never> | null;
+            /** @description The newest attestation; null until one exists. */
+            latest: components["schemas"]["ConformanceLatest"] | null;
+            /** @description A MANUAL rule's next review, a UTC date (`YYYY-MM-DD`); null for an AUTOMATED rule. */
+            dueOn: string | null;
         };
         EntityConformancePage: {
             items: components["schemas"]["EntityConformanceRow"][];
@@ -5505,6 +5512,20 @@ export interface components {
             /** @description Entities of the blueprints the scope query labels that are not in scope and leave a property it reads unset (a count only). */
             undetermined: number;
         };
+        /** @description A record's newest result (in this release always an attestation by a person). */
+        ConformanceLatest: {
+            /** @enum {string} */
+            verdict: "PASS" | "FAIL";
+            /**
+             * Format: int64
+             * @description Epoch millis the attestation was written (the server's clock).
+             */
+            checkedAt: number;
+            /** @description The https address of the evidence, when the attester gave one. */
+            evidenceUrl: string | null;
+            /** @description The attesting person's display name as it was when they attested. */
+            reporter: string;
+        };
         ConformanceRecord: {
             entity: {
                 /** Format: int64 */
@@ -5526,18 +5547,15 @@ export interface components {
              * @description Epoch millis the entity entered the rule's scope.
              */
             enteredAt: number;
-            /** @description The newest result or attestation. Always null in this release. */
-            latest: Record<string, never> | null;
+            /** @description The newest attestation; null until one exists. */
+            latest: components["schemas"]["ConformanceLatest"] | null;
             /**
              * Format: int64
              * @description Always null in this release.
              */
             freshUntil: number | null;
-            /**
-             * Format: int64
-             * @description Always null in this release.
-             */
-            dueOn: number | null;
+            /** @description A MANUAL row's next review, a UTC date (`YYYY-MM-DD`): the first review is due on the later of `complyBy` and the day the entity entered scope plus the rule's cadence, every later one the newest attestation's day plus the cadence; the row is STALE from the day after. Null for an AUTOMATED row. */
+            dueOn: string | null;
             /** @description The entity's approved waiver. Always null in this release. */
             waiver: Record<string, never> | null;
         };
@@ -5555,6 +5573,15 @@ export interface components {
     responses: {
         /** @description Malformed request */
         BadRequest: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["ProblemDetail"];
+            };
+        };
+        /** @description Malformed request; or, with the problem `type` `urn:toadie:conformance-registry-full`, the rule mirror is full (the row cap for a NEW key, or the total stored-document byte cap) and `detail` names the cap. */
+        ConformanceRulePushBadRequest: {
             headers: {
                 [name: string]: unknown;
             };
@@ -9218,7 +9245,7 @@ export interface operations {
                     "application/json": components["schemas"]["ConformancePushResult"];
                 };
             };
-            400: components["responses"]["BadRequest"];
+            400: components["responses"]["ConformanceRulePushBadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];

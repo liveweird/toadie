@@ -4,10 +4,13 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
+import java.time.Instant
+import java.time.ZoneOffset
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -20,7 +23,7 @@ import kotlin.test.assertNull
  */
 internal val CONFORMANCE_FIXTURES = listOf(
     "preview-request", "preview-response", "rule", "rule-deleted", "rule-response", "waivers",
-    "summary", "records-page", "due", "results-request", "results-response",
+    "summary", "records-page", "records-page-manual", "due", "results-request", "results-response",
 )
 
 /** One contract fixture as a JSON object; the later conformance tests send and compare these. */
@@ -75,5 +78,24 @@ class ConformanceContractFixturesTest {
         val page = conformanceFixture("records-page")
         assertEquals(setOf("items", "page", "pageSize", "total"), page.keys)
         assertEquals(page.getValue("total").jsonPrimitive.int, page.getValue("items").jsonArray.size)
+    }
+
+    @Test
+    fun `the manual records fixture is the automated page envelope with a manual row of the same key set`() {
+        val automated = conformanceFixture("records-page")
+        val manual = conformanceFixture("records-page-manual")
+        assertEquals(automated.keys, manual.keys)
+        assertEquals(1, manual.getValue("items").jsonArray.size)
+        val autoRow = automated.getValue("items").jsonArray.single().jsonObject
+        val row = manual.getValue("items").jsonArray.single().jsonObject
+        assertEquals(autoRow.keys, row.keys)
+        assertEquals("MANUAL", row.getValue("mode").jsonPrimitive.content)
+        val latest = row.getValue("latest").jsonObject
+        assertEquals(autoRow.getValue("latest").jsonObject.keys, latest.keys)
+        assertEquals(JsonNull, latest.getValue("evidenceUrl"))
+        assertEquals(JsonNull, row.getValue("freshUntil"))
+        val checkedAt = latest.getValue("checkedAt").jsonPrimitive.content.toLong()
+        val expectedDue = Instant.ofEpochMilli(checkedAt).atZone(ZoneOffset.UTC).toLocalDate().plusDays(90).toString()
+        assertEquals(expectedDue, row.getValue("dueOn").jsonPrimitive.content)
     }
 }

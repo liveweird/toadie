@@ -12,6 +12,7 @@ import ch.nokillswit.auth.sso.SSO_CALLBACK_PATH
 import ch.nokillswit.auth.sso.SSO_ERROR_FAILED
 import ch.nokillswit.auth.sso.ssoErrorLocation
 import ch.nokillswit.catalog.CatalogRevisionConflictException
+import ch.nokillswit.conformance.ConformanceRegistryFullException
 import ch.nokillswit.infra.fetch.SourceReferenceConflictException
 import ch.nokillswit.infra.validation.InvalidPayloadException
 import io.ktor.server.auth.jwt.JWTPrincipal
@@ -319,6 +320,15 @@ fun Application.configureErrorHandling() {
         }
         exception<ConflictException> { call, cause ->
             call.respondProblem(HttpStatusCode.Conflict, cause.message ?: "Conflict")
+        }
+        // CR-B: a full conformance mirror is a 400 with its own type, so Hammurabi tells the deployment alarm from a malformed
+        // document. The subclass handler wins over the BadRequestException one above (the most specific class is chosen).
+        exception<ConformanceRegistryFullException> { call, cause ->
+            call.respondProblem(
+                HttpStatusCode.BadRequest,
+                cause.message,
+                type = "urn:toadie:conformance-registry-full",
+            )
         }
         exception<PasswordNotSetException> { call, cause ->
             call.respondProblem(

@@ -10,6 +10,7 @@ import ch.nokillswit.blueprints.RelationDefinition
 import ch.nokillswit.blueprints.SYSTEM_TEAM_BLUEPRINT
 import ch.nokillswit.conformance.ConformanceEnforcement
 import ch.nokillswit.conformance.ConformanceMode
+import ch.nokillswit.conformance.ConformanceRegistryFullException
 import ch.nokillswit.conformance.ManualEnforcement
 import ch.nokillswit.conformance.ScopePreviewRequest
 import ch.nokillswit.entities.EntityImportRequest
@@ -229,14 +230,41 @@ class ConformanceServiceTest {
         val second = uniqueRuleKey()
         try {
             assertTrue(service.pushRule(first, conformanceRule(first, 1), by).applied)
-            val full = assertFailsWith<BadRequestException> { service.pushRule(second, conformanceRule(second, 1), by) }
+            val full = assertFailsWith<ConformanceRegistryFullException> { service.pushRule(second, conformanceRule(second, 1), by) }
             assertTrue("registry is full" in full.message.orEmpty(), full.message)
             assertNull(TestConformance.ruleId(second), "a refused push stores nothing")
             // The row that is already there may still be updated, and a stale resend of a refused key is still just a refusal.
             assertTrue(service.pushRule(first, conformanceRule(first, 2), by).applied)
-            assertFailsWith<BadRequestException> { service.pushRule(second, conformanceRule(second, 1), by) }
+            assertFailsWith<ConformanceRegistryFullException> { service.pushRule(second, conformanceRule(second, 1), by) }
         } finally {
             TestConformance.purge(first, second)
+        }
+    }
+
+    @Test
+    fun `a full registry is a BadRequestException subtype, so every other caller still sees a 400`() {
+        assertTrue(BadRequestException::class.java.isAssignableFrom(ConformanceRegistryFullException::class.java))
+    }
+
+    @Test
+    fun `a MANUAL rule's cadence is stored beside the document and cleared when the rule turns AUTOMATED`() = testApplication {
+        usePostgresTestcontainer()
+        val by = TestUsers.seed(uniqueEmail("cf-cadence"), "pw")
+        val service = TestConformance.service()
+        val key = uniqueRuleKey()
+        try {
+            assertTrue(service.pushRule(key, conformanceRule(key, 1), by).applied)
+            assertNull(TestConformance.cadenceDays(key), "an AUTOMATED rule has no cadence")
+            assertTrue(service.pushRule(key, conformanceRule(key, 2, manualCadence = 90), by).applied)
+            assertEquals(90, TestConformance.cadenceDays(key))
+            assertTrue(service.pushRule(key, conformanceRule(key, 3, manualCadence = 14), by).applied)
+            assertEquals(14, TestConformance.cadenceDays(key), "an amendment moves the cadence")
+            assertFalse(service.pushRule(key, conformanceRule(key, 3, manualCadence = 30), by).applied)
+            assertEquals(14, TestConformance.cadenceDays(key), "a stale push changes nothing")
+            assertTrue(service.pushRule(key, conformanceRule(key, 4), by).applied)
+            assertNull(TestConformance.cadenceDays(key), "MANUAL to AUTOMATED clears it")
+        } finally {
+            TestConformance.purge(key)
         }
     }
 
@@ -255,12 +283,12 @@ class ConformanceServiceTest {
         )
         try {
             assertTrue(service.pushRule(small, conformanceRule(small, 1), by).applied)
-            val refused = assertFailsWith<BadRequestException> { service.pushRule(big, withInstructions(big, 1, 4_000), by) }
+            val refused = assertFailsWith<ConformanceRegistryFullException> { service.pushRule(big, withInstructions(big, 1, 4_000), by) }
             assertTrue("exceed" in refused.message.orEmpty() && "bytes" in refused.message.orEmpty(), refused.message)
             assertNull(TestConformance.ruleId(big))
             // An update is checked against the cap with its own old document taken out.
             assertTrue(service.pushRule(small, conformanceRule(small, 2).copy(name = "Renamed"), by).applied)
-            assertFailsWith<BadRequestException> { service.pushRule(small, withInstructions(small, 3, 4_000), by) }
+            assertFailsWith<ConformanceRegistryFullException> { service.pushRule(small, withInstructions(small, 3, 4_000), by) }
             assertEquals("Renamed", service.readRule(small)?.name, "a refused update changes nothing")
             assertTrue(service.pushRule(big, withInstructions(big, 1, 600), by).applied)
         } finally {

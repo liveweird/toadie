@@ -299,9 +299,10 @@ class ConformanceRoutesTest {
             assertEquals(listOf(unknown, adopting), rows.map { it.getValue("key").jsonPrimitive.content }, "UNKNOWN before ADOPTING")
             assertEquals(listOf("UNKNOWN", "ADOPTING"), rows.map { it.getValue("status").jsonPrimitive.content })
             rows.forEach {
-                assertEquals(setOf("key", "name", "url", "status", "mode", "latest"), it.keys)
+                assertEquals(setOf("key", "name", "url", "status", "mode", "latest", "dueOn"), it.keys)
                 assertEquals(JsonPrimitive("AUTOMATED"), it["mode"])
                 assertEquals(JsonNull, it["latest"])
+                assertEquals(JsonNull, it["dueOn"])
                 assertEquals(JsonPrimitive("https://hammurabi.example.com/adrs/42"), it["url"])
             }
             assertEquals(JsonPrimitive("Rule $unknown"), rows.first()["name"])

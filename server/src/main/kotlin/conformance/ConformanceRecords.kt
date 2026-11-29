@@ -19,9 +19,7 @@ import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.r2dbc.select
-import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneOffset
 
 /**
  * The read side of a rule's records (`.claude/docs/conformance.md` "Summary and records", sections 6.6 and 6.7): the rule summary and
@@ -33,8 +31,9 @@ import java.time.ZoneOffset
 data class ConformanceRecordEntity(val id: Long, val blueprint: String, val identifier: String, val title: String, val team: String?)
 
 /**
- * One row of `GET …/rules/{key}/records` (6.7). `latest`, `freshUntil`, `dueOn` and `waiver` are always present and, in phase 1
- * (no results, attestations or waivers), always `null`; the typed objects arrive with the phases that fill them.
+ * One row of `GET …/rules/{key}/records` (6.7). `latest`, `freshUntil`, `dueOn` and `waiver` are always present: `latest` is the newest
+ * attestation (null until one exists), `dueOn` a `YYYY-MM-DD` UTC date for a MANUAL row, `freshUntil` and `waiver` still always `null`
+ * (the runner's and the waivers' phases fill them).
  */
 @Serializable
 data class ConformanceRecordRow(
@@ -42,9 +41,9 @@ data class ConformanceRecordRow(
     val status: String,
     val mode: String,
     val enteredAt: Long,
-    val latest: JsonObject?,
+    val latest: ConformanceLatest?,
     val freshUntil: Long?,
-    val dueOn: Long?,
+    val dueOn: String?,
     val waiver: JsonObject?,
 )
 
@@ -74,9 +73,12 @@ private class RuleView(
     val lastReconciledAt: Long?,
     val undetermined: Int,
     val records: List<CurrentRecord>,
+    /** The wire `latest` of the records the caller's `detailsFor` selector picked, by record id (empty without a selector). */
+    val details: Map<UInt, ConformanceLatest>,
 )
 
 internal class CurrentRecord(
+    val recordId: UInt,
     val entityId: Long,
     val blueprint: String,
     val identifier: String,
@@ -84,6 +86,8 @@ internal class CurrentRecord(
     val enteredAt: Long,
     val team: List<String>,
     val status: ConformanceStatus,
+    val dueOn: LocalDate?,
+    val latest: ResultHead?,
 ) {
     val primaryTeam: String? get() = team.firstOrNull()
 }
@@ -107,43 +111,71 @@ fun parseStatusFilter(raw: String?): ConformanceStatus? {
  * Neither read touches a content column: the rule read selects its scalar columns (never `document`, which can be megabytes) and the
  * join selects identity columns only, so it is not a content read and takes no ledger reservation; the rows are bounded by
  * `conformance.maxScope`. Null = the key was never pushed. A rule that is not ACTIVE has no current records (every one is closed).
+ *
+ * A MANUAL rule's records also carry the head of their newest attestation (one `DISTINCT ON` read, small tuples only, in the same
+ * snapshot); an AUTOMATED rule never reads results here. [detailsFor] picks the records whose evidence URL and reporter the caller will
+ * show (a page), and their details are loaded in this same transaction.
  */
-private suspend fun ConformanceService.currentView(key: String): RuleView? {
+private suspend fun ConformanceService.currentView(
+    key: String,
+    detailsFor: ((List<CurrentRecord>) -> List<CurrentRecord>)? = null,
+): RuleView? {
     requireRuleKey(key, "path key")
-    val today = Instant.ofEpochMilli(clock()).atZone(ZoneOffset.UTC).toLocalDate()
+    val today = utcDate(clock())
     return ontologyReadTransaction(database) {
         val rules = ConformanceService.Rules
         val rule = rules.select(
-            rules.id, rules.key, rules.revision, rules.status, rules.mode, rules.complyBy,
+            rules.id, rules.key, rules.revision, rules.status, rules.mode, rules.complyBy, rules.cadenceDays,
             rules.scopeHealth, rules.lastReconciledAt, rules.undeterminedCount,
         ).where { rules.key eq key }.singleOrNull() ?: return@ontologyReadTransaction null
         val ruleStatus = rule[rules.status]
-        val complyBy = rule[rules.complyBy]?.let(LocalDate::parse)
+        val ruleFacts = RuleFacts(
+            status = ruleStatus,
+            mode = ConformanceMode.valueOf(rule[rules.mode]),
+            complyBy = rule[rules.complyBy]?.let(LocalDate::parse),
+            cadenceDays = rule[rules.cadenceDays],
+        )
+        val ruleId = rule[rules.id].value
         val records = if (ruleStatus == ACTIVE_STATUS) {
             val stored = ConformanceService.Records
             val entities = EntityService.Entities
             val blueprints = BlueprintService.Blueprints
-            (stored innerJoin entities innerJoin blueprints)
-                .select(entities.id, blueprints.identifier, entities.identifier, entities.title, stored.enteredAt, stored.team)
+            val rows = (stored innerJoin entities innerJoin blueprints)
+                .select(
+                    stored.id, entities.id, blueprints.identifier, entities.identifier, entities.title, stored.enteredAt, stored.team,
+                )
                 .where {
-                    (stored.ruleId eq rule[rules.id].value) and stored.leftAt.isNull() and
+                    (stored.ruleId eq ruleId) and stored.leftAt.isNull() and
                         (entities.markedAsDeleted eq false) and (blueprints.markedAsDeleted eq false)
                 }
-                .map {
-                    CurrentRecord(
-                        entityId = it[entities.id].value.toLong(),
-                        blueprint = it[blueprints.identifier],
-                        identifier = it[entities.identifier],
-                        title = it[entities.title],
-                        enteredAt = it[stored.enteredAt],
-                        team = Json.decodeFromString(teamSerializer, it[stored.team]),
-                        status = conformanceStatus(null, ruleStatus, complyBy, today),
-                    )
-                }
                 .toList()
+            val heads = if (ruleFacts.mode == ConformanceMode.MANUAL) {
+                latestAttestationHeads((stored.ruleId eq ruleId) and stored.leftAt.isNull())
+            } else {
+                emptyMap()
+            }
+            rows.map {
+                val head = heads[it[stored.id].value]
+                val standing = conformanceStatus(
+                    RecordFacts(leftAt = null, enteredAt = it[stored.enteredAt]), ruleFacts, head?.toLatestVerdict(), today,
+                )
+                CurrentRecord(
+                    recordId = it[stored.id].value,
+                    entityId = it[entities.id].value.toLong(),
+                    blueprint = it[blueprints.identifier],
+                    identifier = it[entities.identifier],
+                    title = it[entities.title],
+                    enteredAt = it[stored.enteredAt],
+                    team = Json.decodeFromString(teamSerializer, it[stored.team]),
+                    status = standing.status,
+                    dueOn = standing.dueOn,
+                    latest = head,
+                )
+            }
         } else {
             emptyList()
         }
+        val details = detailsFor?.let { pick -> latestDetails(pick(records).mapNotNull { it.latest }) } ?: emptyMap()
         RuleView(
             key = rule[rules.key],
             revision = rule[rules.revision],
@@ -152,6 +184,7 @@ private suspend fun ConformanceService.currentView(key: String): RuleView? {
             lastReconciledAt = rule[rules.lastReconciledAt],
             undetermined = rule[rules.undeterminedCount],
             records = records,
+            details = details,
         )
     }
 }
@@ -181,7 +214,8 @@ private fun statusCounts(rows: List<CurrentRecord>, keepZeros: Boolean): Map<Str
 /**
  * Section 6.7: one page of the rule's current records, worst status first then by identifier (blueprint and id break ties), optionally
  * narrowed to one [status] and one primary [team] (case-insensitive, like the entity list's `team` filter). `mode` is the rule's
- * (per-entity overrides are not honoured before phase 4). Null = never pushed.
+ * (per-entity overrides are not honoured before phase 4). The page's `latest` (evidence URL, reporter) is loaded in the snapshot that
+ * derived the statuses. Null = never pushed.
  */
 suspend fun ConformanceService.records(
     key: String,
@@ -189,11 +223,12 @@ suspend fun ConformanceService.records(
     team: String?,
     paging: PageRequest,
 ): PageResponse<ConformanceRecordRow>? {
-    val view = currentView(key) ?: return null
-    val matching = view.records
+    fun matching(records: List<CurrentRecord>) = records
         .filter { (status == null || it.status == status) && (team == null || it.primaryTeam.equals(team, ignoreCase = true)) }
         .sortedWith(SEVERITY_THEN_IDENTIFIER)
-    val (items, total) = inMemoryPage(matching, paging.page, paging.pageSize)
+    fun pageOf(records: List<CurrentRecord>) = inMemoryPage(matching(records), paging.page, paging.pageSize)
+    val view = currentView(key) { pageOf(it).first } ?: return null
+    val (items, total) = pageOf(view.records)
     return PageResponse(
         items = items.map {
             ConformanceRecordRow(
@@ -201,9 +236,9 @@ suspend fun ConformanceService.records(
                 status = it.status.name,
                 mode = view.mode,
                 enteredAt = it.enteredAt,
-                latest = null,
+                latest = view.details[it.recordId],
                 freshUntil = null,
-                dueOn = null,
+                dueOn = it.dueOn?.toString(),
                 waiver = null,
             )
         },

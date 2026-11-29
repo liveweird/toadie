@@ -72,6 +72,7 @@ class MigrationChecksumTest {
         "V50__system_types_taxonomy.sql" to -752586780,
         "V51__create_entity_events.sql" to -667490293,
         "V52__create_conformance.sql" to 1931997550,
+        "V53__conformance_results.sql" to -99551288,
     )
 
     @Test

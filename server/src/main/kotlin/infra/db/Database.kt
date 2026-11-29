@@ -26,6 +26,7 @@ import ch.nokillswit.conversion.ConversionMappingServiceKey
 import ch.nokillswit.dictionaries.DictionaryService
 import ch.nokillswit.conformance.ConformanceService
 import ch.nokillswit.conformance.ConformanceServiceKey
+import ch.nokillswit.conformance.conformanceClock
 import ch.nokillswit.conformance.readConformanceConfig
 import ch.nokillswit.dictionaries.DictionaryServiceKey
 import ch.nokillswit.entities.EntityEventService
@@ -339,7 +340,10 @@ suspend fun Application.configureDatabase() {
     attributes.put(EntityEventServiceKey, entityEventService)
     // Always published (cheap, no I/O of its own); the routes and the reconciler that use it exist only when conformance.enabled.
     val conformanceMaxRules = readConformanceConfig(environment.config).maxRules
-    attributes.put(ConformanceServiceKey, ConformanceService(database, entityService, maxRules = conformanceMaxRules))
+    attributes.put(
+        ConformanceServiceKey,
+        ConformanceService(database, entityService, clock = conformanceClock(), maxRules = conformanceMaxRules),
+    )
     attributes.put(
         ConversionExportServiceKey,
         ConversionExportService(conversionMappingService, entityService, catalogFileService, readLedger),

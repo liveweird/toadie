@@ -6,12 +6,15 @@ import ch.nokillswit.conformance.ConformanceMode
 import ch.nokillswit.conformance.ConformanceRulePush
 import ch.nokillswit.conformance.ConformanceScope
 import ch.nokillswit.conformance.ConformanceService
+import ch.nokillswit.conformance.ManualEnforcement
 import ch.nokillswit.entities.EntityService
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.r2dbc.deleteWhere
 import org.jetbrains.exposed.v1.r2dbc.insert
+import org.jetbrains.exposed.v1.r2dbc.select
 import org.jetbrains.exposed.v1.r2dbc.selectAll
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 import org.jetbrains.exposed.v1.r2dbc.update
@@ -33,6 +36,8 @@ internal fun conformanceRule(
     status: String = "ACTIVE",
     deleted: Boolean = false,
     complyBy: String? = null,
+    /** A MANUAL rule with this review cadence (7..730) instead of the automated check. */
+    manualCadence: Int? = null,
 ) = ConformanceRulePush(
     key = key,
     adrId = 42,
@@ -42,11 +47,19 @@ internal fun conformanceRule(
     deleted = deleted,
     url = "https://hammurabi.example.com/adrs/42",
     scope = ConformanceScope(query),
-    enforcement = ConformanceEnforcement(
-        mode = ConformanceMode.AUTOMATED,
-        automated = AutomatedEnforcement(checkId = "archunit-di", freshnessDays = 7),
-        complyBy = complyBy,
-    ),
+    enforcement = if (manualCadence == null) {
+        ConformanceEnforcement(
+            mode = ConformanceMode.AUTOMATED,
+            automated = AutomatedEnforcement(checkId = "archunit-di", freshnessDays = 7),
+            complyBy = complyBy,
+        )
+    } else {
+        ConformanceEnforcement(
+            mode = ConformanceMode.MANUAL,
+            manual = ManualEnforcement(cadenceDays = manualCadence, instructions = "Review by hand"),
+            complyBy = complyBy,
+        )
+    },
 )
 
 /** The conformance tables over the shared container database, for fixtures and raw assertions. */
@@ -73,6 +86,46 @@ object TestConformance {
                 it[this.enteredAt] = enteredAt
             }
         }
+    }
+
+    /** The rule's stored `cadence_days` (null for an AUTOMATED rule). */
+    suspend fun cadenceDays(ruleKey: String): Int? = suspendTransaction(sharedDatabaseForTests()) {
+        val t = ConformanceService.Rules
+        t.selectAll().where { t.key eq ruleKey }.map { it[t.cadenceDays] }.toList().single()
+    }
+
+    /** The id of the rule's OPEN record of [entityId]: what a result is stored against. */
+    suspend fun openRecordId(ruleKey: String, entityId: UInt): UInt = suspendTransaction(sharedDatabaseForTests()) {
+        val t = ConformanceService.Records
+        val id = checkNotNull(ruleId(ruleKey)) { "rule $ruleKey was never pushed" }
+        t.selectAll().where { (t.ruleId eq id) and (t.entityId eq entityId) and t.leftAt.isNull() }.map { it[t.id].value }.toList().single()
+    }
+
+    /**
+     * Stores one result row the way the attestation write (a later slice) and the runner will: a raw insert, so a test controls
+     * `checked_at`, the source and the reporter. [reporter] must be an existing user (the foreign key).
+     */
+    suspend fun result(
+        recordId: UInt,
+        reporter: UInt,
+        verdict: String = "PASS",
+        checkedAt: Long,
+        source: String = "ATTESTATION",
+        evidenceUrl: String? = null,
+        note: String? = "note",
+        reporterName: String = "Test Reporter",
+    ): UInt = suspendTransaction(sharedDatabaseForTests()) {
+        ConformanceService.Results.insert {
+            it[this.recordId] = recordId
+            it[this.resultSource] = source
+            it[this.verdict] = verdict
+            it[this.checkedAt] = checkedAt
+            it[this.evidenceUrl] = evidenceUrl
+            it[this.note] = note
+            it[this.reporterId] = reporter
+            it[this.reporterName] = reporterName
+            it[this.createdAt] = checkedAt
+        }[ConformanceService.Results.id].value
     }
 
     /** (entity id, left_at) of every record of the rule, closed ones included. */
@@ -130,13 +183,19 @@ object TestConformance {
         }
     }
 
-    /** Hard-deletes the rules and their records — a test fixture's cleanup only; production never deletes either. */
+    /**
+     * Hard-deletes the rules, their records and their results (results first: the foreign keys are RESTRICT) — a test fixture's
+     * cleanup only; production never deletes any of them.
+     */
     suspend fun purge(vararg keys: String) {
         suspendTransaction(sharedDatabaseForTests()) {
             val rules = ConformanceService.Rules
             val records = ConformanceService.Records
+            val results = ConformanceService.Results
             keys.forEach { key ->
                 val id = rules.selectAll().where { rules.key eq key }.map { it[rules.id].value }.toList().singleOrNull() ?: return@forEach
+                val recordIds = records.select(records.id).where { records.ruleId eq id }.map { it[records.id].value }.toList()
+                if (recordIds.isNotEmpty()) results.deleteWhere { results.recordId inList recordIds }
                 records.deleteWhere { records.ruleId eq id }
                 rules.deleteWhere { rules.id eq id }
             }

@@ -3,9 +3,10 @@
 Toadie records which entities an architecture decision (ADR) applies to. **Hammurabi** (the ADR tool) owns the decision, its
 lifecycle and its approvals; **Toadie** owns the assets. Hammurabi pushes a *rule* — a scope query plus an enforcement mode —
 through a machine surface under `/integration/conformance/v1`; Toadie evaluates each ACTIVE rule's scope over the entity workspace
-and keeps a *record* per entity that is in scope. Phase 1 (this release, "Applicability") is the rule mirror, the scope preview,
-the reconciler that keeps the records, the status derivation (only `ADOPTING`/`UNKNOWN` can occur yet) and the summary and records
-reads; the `/api/v1` reads for the SPA ("The people reads"); the results, the waivers and the people's writes arrive in later releases. The shared design is the `ADR-CONFORMANCE-DESIGN.md` of the repository root (untracked, owned by the maintainer); this
+and keeps a *record* per entity that is in scope. Phase 1 ("Applicability", 2.39.0) is the rule mirror, the scope preview,
+the reconciler that keeps the records, the status derivation and the summary and records reads; the `/api/v1` reads for the SPA
+("The people reads"). Phase 2 ("Manual", 2.40.0, in progress) adds the results table (V53), the MANUAL status with its review clock
+and `dueOn`, and the attestation write; the runner's results, the waivers and the overrides arrive in later releases. The shared design is the `ADR-CONFORMANCE-DESIGN.md` of the repository root (untracked, owned by the maintainer); this
 page is the canonical home of what Toadie actually does. The wire shapes are pinned by the fixtures under
 `server/src/test/resources/conformance-contract/v1/` (`ConformanceContractFixturesTest`).
 
@@ -62,7 +63,11 @@ The test suite validates these interactions against the spec like `/api/` (`Open
 The mirror is bounded (`ConformanceService.requireRoomFor`, under the table lock): at most `conformance.maxRules` rows
 (default 1000, 1..10000, `CONFORMANCE_MAX_RULES`; a push of a NEW key beyond it is a `400`) and at most 64 MiB of stored `document` text in
 total (`MAX_RULE_DOCUMENT_BYTES`; an update of an existing key is checked against this one only, its new document replacing its old). A
-stale push is answered before either check.
+stale push is answered before either check. **Either miss throws `ConformanceRegistryFullException`** (a `BadRequestException` subtype,
+CR-B) that `plugins/ErrorHandling.kt` answers as a `400` with the problem `type` `urn:toadie:conformance-registry-full` and a `detail`
+naming the cap: a deployment alarm Hammurabi can tell from a malformed document, whose `400`s keep `about:blank`. Declared as the
+`ConformanceRulePushBadRequest` response of `pushConformanceRule`. `ConformanceServiceTest` (both caps at service level — the byte cap
+is asserted there only, 64 MiB over HTTP needing a dev-only seam) and `ConformanceIntegrationTest` (the row cap over the wire).
 
 - **Ordering:** last-writer-wins on `revision`. A push with `revision` at or below the stored one changes nothing and answers
   `applied: false` with the STORED revision (the same-revision resend of a deleted rule included), so a retry is safe.
@@ -93,7 +98,8 @@ The route (after the scope gate and the body read, nothing that must win over a 
 `name` 1–300 characters, one line; `status` a token; `deleted` only with `WITHDRAWN`; `url` absolute http(s), ≤ 2048, no userinfo;
 `supersededBy` null or a valid key other than its own (any status; shown as a link, no records move); `scope.query` 1–2000
 characters; `enforcement.complyBy` strict calendar `YYYY-MM-DD` or null (absent = null); `mode` decides which of `automated` /
-`manual` is non-null (the other is null or absent); `checkId` `^[a-z0-9][a-z0-9._-]{0,63}$`; `freshnessDays` 1–365; `cadenceDays`
+`manual` is non-null (the other is null or absent; a MANUAL rule's `cadenceDays` is also stored in the `cadence_days` column, cleared when
+a later push turns the rule AUTOMATED); `checkId` `^[a-z0-9][a-z0-9._-]{0,63}$`; `freshnessDays` 1–365; `cadenceDays`
 7–730; `instructions` ≤ 4000 characters (blank accepted); at most 200 `overrides`, each `{entity: {blueprint, identifier}, mode,
 automated | manual}` (never `repository`), no entity twice (case-insensitive). Unknown members are a `400`. Bodies: 256 KiB for the
 preview, 4 MiB for a push (`413` beyond); the body read and decode have the integration's five-second deadline (`408`, inside
@@ -155,8 +161,19 @@ scalar columns only: the rule's, never its `document`, and the join of `conforma
 - `records`: the standard `PageResponse` `{items, page, pageSize, total}` (`pageSize` 1..100, default 20), sorted worst status first
   (`NON_COMPLIANT`, `STALE`, `UNKNOWN`, `ADOPTING`, `EXEMPT`, `COMPLIANT`) and then by identifier (blueprint and id break ties). There is no
   `sort` parameter (any value is a `400`). `status` is one of the six (`CLOSED` and anything else is a `400`); `team` matches the PRIMARY team
-  case-insensitively. Every row carries `latest`, `freshUntil`, `dueOn` and `waiver` as explicit `null`s and `mode` is the RULE's (overrides
-  are not honoured until the phase that has them). `total` counts the matching records across all pages.
+  case-insensitively. Every row carries `latest`, `freshUntil`, `dueOn` and `waiver`, explicit `null`s when they do not apply, and `mode` is the
+  RULE's (overrides are not honoured until the phase that has them). `total` counts the matching records across all pages. Since 2.40.0:
+  `latest` is `{verdict, checkedAt, evidenceUrl, reporter}` — the record's newest ATTESTATION (`evidenceUrl` null without evidence, `reporter`
+  the attesting person's name as it was at attest time) or `null` until one exists; `dueOn` is a `YYYY-MM-DD` UTC date string on a MANUAL row
+  (it was typed as an integer in 2.39.0, where it was always `null`, so no client could have depended on it); `freshUntil` and `waiver` stay
+  `null`. The rows are pinned by the fixtures `records-page` (AUTOMATED) and `records-page-manual` (MANUAL, T-CR-3).
+- **The latest result:** `latestAttestationHeads` (`ConformanceResults.kt`) is the ONE place that selects it, for every MANUAL rule's open
+  records and no other: `SELECT DISTINCT ON (record_id) record_id, id, verdict, checked_at FROM conformance_results JOIN conformance_records
+  WHERE source = 'ATTESTATION' AND <open records> ORDER BY record_id, checked_at DESC, id DESC`, in the SAME repeatable-read snapshot as the
+  rule and its records and outside the ledger (small tuples, at most `maxScope`). Newest means greatest `checked_at`, the greater id
+  breaking a tie; a result of another `source` is ignored. The evidence URL (up to 2000 characters) and the reporter name are loaded by
+  `latestDetails`, by result id, for the page's rows only; `note` and `document` are never selected. The summary needs only the heads. The
+  runner's phase changes this one predicate (and ranks an `ERROR` behind an older PASS/FAIL), nothing else.
 
 ## The people reads
 
@@ -179,8 +196,8 @@ Section 6.10's read half: `/api/v1`, any authenticated user (bare `call.caller()
 - `GET /api/v1/conformance/rules/{key}`, `…/summary`, `…/records` answer exactly what their integration counterparts answer: the same
   `ConformanceService` calls, the same `$ref` schemas, so `ConformanceRoutesTest` compares the two bodies for equality (errors included).
 - `GET /api/v1/entities/{id}/conformance` — the entity's CURRENT records across rules in the page envelope, worst status first then rule key (no `sort`
-  parameter, any value is a `400`): `{key, name, url, status, mode, latest}`, `status` derived exactly like a record row's (`conformanceStatus`), `mode` the
-  rule's, `latest` an explicit `null` until results exist. An unknown or soft-deleted entity is a `404`; an entity in no scope is an empty page. It is its
+  parameter, any value is a `400`): `{key, name, url, status, mode, latest, dueOn}`, `status` derived exactly like a record row's (`conformanceStatus`), `mode` the
+  rule's, `latest` the newest attestation or `null`, and (2.40.0) `dueOn` the same date string as a record row's (`null` for an AUTOMATED rule). An unknown or soft-deleted entity is a `404`; an entity in no scope is an empty page. It is its
   own `@Resource` in this package so `entities/` does not import it.
 - **Bounds:** unlike the integration routes the `/api/v1` twins take no admission permit and have no 30-second request deadline; they are bounded
   by the connection pool and the 45-second response deadline (`persistence.md` "Response deadline"), and each materializes scalar rows only: at most `maxScope` for a rule's summary and records, at most `maxRules` for an entity's
@@ -200,11 +217,24 @@ enabled, the Port-world **Conformance** nav leaf, the rules list `/ontology/conf
 
 ## Status
 
-`conformanceStatus(leftAt, ruleStatus, complyBy, today)` (`ConformanceStatus.kt`) is the one pure function of section 5.4, `today` the UTC
-date of the injected clock. Phase 1 has no results, waivers or overrides, so only its first and last branches exist: a record that left
-scope or whose rule is not ACTIVE is `CLOSED` (history, never in a current view); otherwise `ADOPTING` while `today <= complyBy` (the day
-itself included) and `UNKNOWN` after, or always when there is no `complyBy`. The branches for waivers, results and manual review are added
-in their phases, in section 5.4's order, with their tests (`ConformanceStatusTest` pins every branch, the order of 6.7 included).
+`conformanceStatus(record, rule, latest, today)` (`ConformanceStatus.kt`) is the one pure function of section 5.4 and answers a
+`ConformanceStanding(status, dueOn)`. `today` is the UTC date of **the one feature clock**: `Application.conformanceClock()` (`Conformance.kt`)
+resolves `ConformanceOverrides.clock` on every call, so the service the reads use (`Database.kt`) and the reconciler (`entered_at`) share a
+clock a test can move; every conformance date (`today`, `dueOn`, `complyBy`) is a UTC calendar date (`utcDate`). Branches, in order:
+
+- **CLOSED** — the record left scope, or its rule is not ACTIVE (history, never in a current view). `dueOn` null.
+- **AUTOMATED** — nothing judges it until the runner's phase: `ADOPTING` while `today <= complyBy` (the day itself included), else `UNKNOWN`;
+  it never reads an attestation, `dueOn` null.
+- **MANUAL** — judged by its newest attestation and a review clock in UTC days: `dueOn` is `max(complyBy, enteredAt + cadenceDays)` until the
+  first review (`enteredAt + cadenceDays` without a `complyBy`) and `checkedAt + cadenceDays` after it. `today > dueOn` is `STALE` (the due day
+  is on time; STALE starts at 00:00 UTC the next day, a late PASS inside the grace period included); otherwise no review is `ADOPTING` inside the
+  grace period and `UNKNOWN` outside it, a PASS is `COMPLIANT`, a FAIL `ADOPTING` inside the grace period and `NON_COMPLIANT` outside it.
+  A MANUAL rule without a cadence is a programming error (`IllegalStateException`; V53's CHECK keeps the column filled).
+
+The waiver and override branches arrive with their phase, in section 5.4's order. `ConformanceStatusTest` pins every branch and the UTC-midnight
+edges; `ConformanceManualStatusTest` runs the whole loop (UNKNOWN, attest, COMPLIANT/NON_COMPLIANT, the due day, STALE, re-attest) over real rows
+with a moved clock and compares the `/api/v1` twins with the integration answers. Re-entry into a scope opens a NEW record, so its review clock
+restarts and the earlier record's attestations stay with it; `dueOn` is derived from the CURRENT cadence, so an amendment moves every due date. A rule that goes MANUAL, then AUTOMATED, then MANUAL again revives its open records' earlier attestations: they set the verdict and `dueOn` again (an attestation is kept and ignored, never deleted, while the rule is AUTOMATED).
 
 ## Undetermined entities
 
@@ -216,7 +246,15 @@ mentions — `$` metas, other variables and `OPTIONAL MATCH` conditions are not 
 A row counts when at least one read key its blueprint declares is absent or JSON `null`; `[]` is a value, so a determinate "no
 frameworks". They are a count only, never a list, and get no record.
 
-## Tables (V52)
+## Tables (V52, V53)
+
+`conformance_results` (V53, 2.40.0) is the append-only evidence of a record: `record_id`, `source` (`ATTESTATION` now, `RUNNER` later — no
+CHECK, the Kotlin constant is the whitelist), `verdict` (`PASS`/`FAIL`, `ERROR` joins with the runner), `checked_at`, `evidence_url`, `note`,
+`reporter_id` and the `reporter_name` SNAPSHOT, `created_at`. Never updated or deleted, no soft delete, both foreign keys RESTRICT, kept with
+its record after the record closes (`persistence.md` exceptions list, "V53"); the runner-only members arrive with its migration. V53 also adds
+`conformance_rules.cadence_days` (a MANUAL rule's cadence beside `document`, backfilled from the stored documents, with the named CHECK
+`ck_conformance_rules_manual_cadence`: a MANUAL rule has one). `ConformanceCadenceBackfillTest` runs the migration's own UPDATE over wrong
+sentinels.
 
 `conformance_rules` (the mirror: one row per key, the scope/enforcement/overrides as one JSON text in `document`, the columns the
 reconciler and the reads need beside it) and `conformance_records` (membership history, kept by the reconciler: a row opens when an entity enters a

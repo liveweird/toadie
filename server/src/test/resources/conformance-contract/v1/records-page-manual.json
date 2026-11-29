@@ -1,0 +1,13 @@
+{
+  "items": [
+    {
+      "entity": { "id": 312, "blueprint": "service", "identifier": "ledger-api", "title": "Ledger API", "team": "payments" },
+      "status": "COMPLIANT", "mode": "MANUAL", "enteredAt": 1790000000000,
+      "latest": { "verdict": "PASS", "checkedAt": 1795900000000, "evidenceUrl": null, "reporter": "Alex Reviewer" },
+      "freshUntil": null, "dueOn": "2027-02-26", "waiver": null
+    }
+  ],
+  "page": 1,
+  "pageSize": 50,
+  "total": 1
+}
