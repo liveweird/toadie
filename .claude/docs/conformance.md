@@ -3,9 +3,9 @@
 Toadie records which entities an architecture decision (ADR) applies to. **Hammurabi** (the ADR tool) owns the decision, its
 lifecycle and its approvals; **Toadie** owns the assets. Hammurabi pushes a *rule* — a scope query plus an enforcement mode —
 through a machine surface under `/integration/conformance/v1`; Toadie evaluates each ACTIVE rule's scope over the entity workspace
-and keeps a *record* per entity that is in scope. Phase 1 (this release, "Applicability") is the rule mirror, the scope preview
-and the record tables; the reconciler, the status derivation, the results, the waivers and the people endpoints arrive in later
-releases. The shared design is the `ADR-CONFORMANCE-DESIGN.md` of the repository root (untracked, owned by the maintainer); this
+and keeps a *record* per entity that is in scope. Phase 1 (this release, "Applicability") is the rule mirror, the scope preview,
+the reconciler that keeps the records, the status derivation (only `ADOPTING`/`UNKNOWN` can occur yet) and the summary and records
+reads; the results, the waivers and the people endpoints arrive in later releases. The shared design is the `ADR-CONFORMANCE-DESIGN.md` of the repository root (untracked, owned by the maintainer); this
 page is the canonical home of what Toadie actually does. The wire shapes are pinned by the fixtures under
 `server/src/test/resources/conformance-contract/v1/` (`ConformanceContractFixturesTest`).
 
@@ -16,7 +16,7 @@ live in the integration module, behind its per-IP bucket, per-key allowance and 
 paths do not exist — the integration catch-all answers `404`; `CONFORMANCE_ENABLED=true` with the integration API off logs one boot
 WARN saying the conformance routes are inactive. `conformance.*` is validated on EVERY boot, enabled or not
 (`ConformanceConfig.kt`): `reconcileIntervalSeconds` 60..86400 (default 900, `CONFORMANCE_RECONCILE_INTERVAL_SECONDS`) and
-`maxScope` 1..10000 (default 5000, `CONFORMANCE_MAX_SCOPE`; read by the reconciler of the next phase) and `maxRules` 1..10000 (default 1000,
+`maxScope` 1..10000 (default 5000, `CONFORMANCE_MAX_SCOPE`; the reconciler's cap) and `maxRules` 1..10000 (default 1000,
 `CONFORMANCE_MAX_RULES`; see "The mirror").
 
 ## Keys
@@ -53,6 +53,9 @@ The test suite validates these interactions against the spec like `/api/` (`Open
 - `PUT /integration/conformance/v1/rules/{key}` — Hammurabi's whole rule document (below). `200 {key, revision, applied, scopeHealth}`.
 - `GET /integration/conformance/v1/rules/{key}` — the stored document, `deleted` always present, plus `scopeHealth` and
   `lastReconciledAt`; `404` when never pushed. A rule pushed as deleted stays readable.
+- `GET /integration/conformance/v1/rules/{key}/summary` (6.6) and `…/records` (6.7) — see "Summary and records". Both keep the scope
+  gate (`rules` only, 403 before any parameter is read), the integration's admission permit and the same 30-second deadline
+  (`respondWithin`, `408`) as the three above, and answer `404` for a key that was never pushed.
 
 ## The mirror
 
@@ -68,8 +71,13 @@ stale push is answered before either check.
 - **Deleted (H-CR-1):** an optional boolean, absent = `false`, accepted as `true` only with status `WITHDRAWN` (else `400`); handled
   like any `WITHDRAWN` push and kept, so Hammurabi's soft delete is visible.
 - **Scope health:** an ACTIVE rule whose scope query no longer validates is NOT a `400`: it is stored with `scopeHealth:
-  SCOPE_INVALID` and keeps its membership. A push that is valid (or not ACTIVE) stores no health; the other codes
-  (`SCOPE_EMPTY`, `SCOPE_TOO_LARGE`, `SCOPE_DROPPED`, `SCOPE_EVALUATION_FAILED`) are set by the reconciler of the next phase.
+  SCOPE_INVALID` and keeps its membership. A push that is not ACTIVE stores no health. The other codes
+  (`SCOPE_EMPTY`, `SCOPE_TOO_LARGE`, `SCOPE_DROPPED`, `SCOPE_EVALUATION_FAILED`) are the reconciler's ("Reconciliation").
+- **Amending a scope:** an applied ACTIVE push that changes `scope.query` (or reactivates a rule whose records were all closed)
+  resets `last_reconciled_at` to null and `undetermined_count` to 0 and clears a stale health other than `SCOPE_INVALID`, so a read
+  never reports the PREVIOUS scope's reconciliation or health (a poller waiting for `lastReconciledAt` waits for the new scope). Any
+  other applied push (a rename, a new `complyBy`, a changed mode) keeps what the reconciler found. Every applied push, of any
+  kind, asks the reconciler for a cycle over that key (`requestReconcile`).
 - **No entity writes:** conformance never touches `entities`, so it mints no entity history event and `EntityWriteSitesTest` is
   unchanged. Every push is audited as `conformance.rule_pushed` (`.claude/docs/observability.md`).
 - **The writer lock:** a push takes `LOCK TABLE conformance_rules IN SHARE ROW EXCLUSIVE MODE` through `lockingTransaction`, and so
@@ -93,9 +101,74 @@ admission, so a stalled body never holds a permit past it); the service call has
 (`CONFORMANCE_REQUEST_TIMEOUT_MILLIS` = MCP's `MCP_REQUEST_TIMEOUT_MILLIS`, the same `408`). A `Content-Type` that is not
 `application/json`, or does not parse as a media type, is a `400` (GraphQL too); the header value is never logged.
 
+## Reconciliation
+
+`ConformanceReconciler` (`conformance/ConformanceReconciler.kt`) keeps one OPEN record per entity in an ACTIVE rule's scope. It starts
+on `ApplicationStarted` when `CONFORMANCE_ENABLED` (its own `SupervisorJob` scope, cancelled with a bounded join on
+`ApplicationStopping`, the telemetry sampler's idiom; `ConformanceReconcilerKey` publishes it, `ConformanceOverridesKey` is the test
+seam for the clock, the interval, the first-cycle delay and the retry base) and turns whenever a push wakes it or a deadline passes. The
+first cycle waits 10 seconds so boot's own work is not competing with a workspace read.
+
+- **Schedule (`turn`):** a turn runs the FULL cycle (every ACTIVE rule) when the full-cycle deadline has passed, however the loop was woken, and
+  otherwise a keyed cycle over the rules pushes named. The deadline (`reconcileIntervalSeconds` after the last full cycle that COMPLETED) never
+  restarts on a keyed turn, so pushes arriving faster than the interval cannot starve the periodic cycle.
+- **Retries:** a keyed cycle that is skipped (no permit, ledger contention) or fails puts its keys back and retries them after a bounded
+  backoff: 5 s, doubling per attempt, capped at 60 s, at most 5 attempts (a wake-up before the retry is due does not run it early); after
+  the last the keys are left to the next full cycle, which covers every rule. A skipped or failed FULL cycle is retried the same way.
+  The base is the `retryBaseMillis` override, so tests drive the whole schedule with an injected clock and `turn()`, no sleeps.
+
+- **One snapshot per cycle:** the only whole-workspace read is `withScopeWorkspace` — ONE `entity-query` permit and ONE ledger
+  reservation however many rules are ACTIVE (`security.md` "Whole-workspace content reads are admitted through the one read ledger").
+  Each rule is compiled and evaluated over that snapshot OUTSIDE any transaction, on the query pool, under a fresh budget. The rule
+  heads (key, revision, query — never `document`) are read first, the least recently reconciled first.
+- **One short locked write per rule:** `lockingTransaction` on `conformance_rules` ("The writer lock" above), which RE-READS the rule
+  and skips the write if its revision or status changed since the cycle read it (a newer push owns the rule; the next cycle sees it).
+  Within it: leavers get `left_at`, joiners a new record (`insertRowsIgnoringConflicts`; a returning entity gets a NEW record), stayers
+  have their `team` list refreshed, and the rule gets `last_reconciled_at`, `undetermined_count` and its health.
+- **Health:** `SCOPE_EMPTY` when nothing is in scope (an evaluated empty scope is a real answer: the records close); else
+  `SCOPE_DROPPED` when `2 x new < previous` open records (informational: the membership still changes; the next unchanged cycle
+  clears it); else none. More than `maxScope` entities is `SCOPE_TOO_LARGE` with the membership untouched. A query that no longer
+  parses or validates is `SCOPE_INVALID`, a missed evaluation deadline or binding limit or a ledger refusal mid-cycle is
+  `SCOPE_EVALUATION_FAILED`: both change the health only and **never empty a scope**, and neither stamps `last_reconciled_at`.
+- **Contention skips, never fails:** no free permit, or other reads holding the ledger while the workspace loads, skips the cycle
+  without touching any state (a DEBUG line; the loop retries, above); a workspace too large for the ledger on its own fails every rule's
+  evaluation. These background refusals are NOT counted in the telemetry pressure figures (`queryRefusals`, the ledger's `refusals`):
+  `withScopeWorkspace(background = true)` and `ReadLedger.open(countRefusals = false)` keep them out, so the panel shows user traffic only.
+- **Failures** are logged per rule (WARN, the rule key and `safeForLog()` only — never a query text) and do not stop the other rules or the
+  loop. Cycles never overlap (one `Mutex`); the state (pending-key set, conflated wake-up channel, mutex) is per instance, an item of
+  `BACKLOG.md`'s scaling constraint.
+- **Primary team:** a multi-team entity is shown, bucketed and filtered by its FIRST effective team value; the record stores the whole
+  list as JSON (`team`), refreshed while the record is open.
+- **Enforcement:** `ConformanceReconcilerTest` (injected clock, `runCycle` called directly), `ConformanceLifecycleTest`,
+  `ConformanceRecordsRoutesTest` (the push wakes the loop).
+
+## Summary and records
+
+Both reads (6.6 and 6.7) are in-memory over a rule's CURRENT records — its open records of live entities, none unless the rule is ACTIVE —
+read in one repeatable-read, read-only transaction (`ontologyReadTransaction`, so the rule row and its records are one snapshot) that selects
+scalar columns only: the rule's, never its `document`, and the join of `conformance_records` to `entities` and `blueprints` on identity columns
+(no document column, so no ledger reservation; at most `maxScope` rows). The push's stale-check and locked read select only the columns they use too. The status is derived per row at read time (`conformanceStatus`, below) and never stored.
+
+- `summary`: `{key, revision, scopeHealth, lastReconciledAt, total, byStatus, byTeam, undetermined}`; `byStatus` always carries all six
+  statuses (the contract's order), `byTeam` has one entry per PRIMARY team (`null` = unowned), the biggest first, with zero counts omitted
+  from each entry's own `byStatus` too.
+- `records`: the standard `PageResponse` `{items, page, pageSize, total}` (`pageSize` 1..100, default 20), sorted worst status first
+  (`NON_COMPLIANT`, `STALE`, `UNKNOWN`, `ADOPTING`, `EXEMPT`, `COMPLIANT`) and then by identifier (blueprint and id break ties). There is no
+  `sort` parameter (any value is a `400`). `status` is one of the six (`CLOSED` and anything else is a `400`); `team` matches the PRIMARY team
+  case-insensitively. Every row carries `latest`, `freshUntil`, `dueOn` and `waiver` as explicit `null`s and `mode` is the RULE's (overrides
+  are not honoured until the phase that has them). `total` counts the matching records across all pages.
+
+## Status
+
+`conformanceStatus(leftAt, ruleStatus, complyBy, today)` (`ConformanceStatus.kt`) is the one pure function of section 5.4, `today` the UTC
+date of the injected clock. Phase 1 has no results, waivers or overrides, so only its first and last branches exist: a record that left
+scope or whose rule is not ACTIVE is `CLOSED` (history, never in a current view); otherwise `ADOPTING` while `today <= complyBy` (the day
+itself included) and `UNKNOWN` after, or always when there is no `complyBy`. The branches for waivers, results and manual review are added
+in their phases, in section 5.4's order, with their tests (`ConformanceStatusTest` pins every branch, the order of 6.7 included).
+
 ## Undetermined entities
 
-The preview counts them, and the summary of a later phase will: entities of the blueprints the scope query's FIRST `MATCH` labels
+The preview counts them, and so does the summary (the reconciler stores the count of its last cycle in `undetermined_count`): entities of the blueprints the scope query's FIRST `MATCH` labels
 that are not in scope and leave at least one read property unset. The subject is the first node of the first pattern of the first
 `MATCH` (it needs a variable and a label, taken from its first labelled mention); the reads are every property id the subject is
 tested on in a plain `MATCH`'s `WHERE` (including the inner `WHERE` of `EXISTS { … }`) plus the keys of inline maps on its node
@@ -106,7 +179,7 @@ frameworks". They are a count only, never a list, and get no record.
 ## Tables (V52)
 
 `conformance_rules` (the mirror: one row per key, the scope/enforcement/overrides as one JSON text in `document`, the columns the
-reconciler and the reads need beside it) and `conformance_records` (membership history: a row opens when an entity enters a
+reconciler and the reads need beside it) and `conformance_records` (membership history, kept by the reconciler: a row opens when an entity enters a
 scope, `left_at` closes it, a re-entry is a NEW row; `team` is the effective team list as JSON text, refreshed while open). Both
 are on `persistence.md`'s hard-delete exceptions list with their justification there; `uq_conformance_rules_key` and the partial
 `uq_conformance_records_open` carry 409 wording in `plugins/ErrorHandling.kt`.

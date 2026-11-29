@@ -42,17 +42,20 @@ internal class ScopeEvaluation(val members: List<ScopeMember>, val undetermined:
 
 /**
  * Runs [block] over the workspace snapshot while the permit and the ledger reservation are still held —
- * both released when it ends. No free permit is a `429` before anything is read. A
+ * both released when it ends. No free permit is a `429` before anything is read. A [background] caller's refusals are not counted in the
+ * telemetry pressure figures (they are not user-facing; the caller retries on its own schedule). A
  * [ch.nokillswit.infra.concurrency.ReadBudgetExceeded] from the read or from the decode charges inside
  * [block] propagates to the caller, which maps an own-request miss and contention differently.
  */
-internal suspend fun <T> EntityService.withScopeWorkspace(block: suspend (ScopeWorkspace) -> T): T {
+internal suspend fun <T> EntityService.withScopeWorkspace(background: Boolean = false, block: suspend (ScopeWorkspace) -> T): T {
     if (!querySlots.tryAcquire()) {
-        queryRefusals.incrementAndGet()
+        // A background caller (the conformance reconciler) retries on its own schedule: its refusals are not user traffic, so they
+        // stay out of the pressure figures the telemetry panel shows (`queryRefusals` here, the ledger's `refusals` below).
+        if (!background) queryRefusals.incrementAndGet()
         throw TooManyRequestsException("Too many entity queries are being evaluated — retry shortly")
     }
     try {
-        return readLedger.open().use { reservation ->
+        return readLedger.open(countRefusals = !background).use { reservation ->
             block(ontologyReadTransaction(database) { loadScopeWorkspace(reservation) })
         }
     } finally {

@@ -7,6 +7,7 @@ import ch.nokillswit.authz.UnauthorizedException
 import ch.nokillswit.authz.ForbiddenException
 import ch.nokillswit.blueprints.BlueprintServiceKey
 import ch.nokillswit.conformance.ConformanceConfigKey
+import ch.nokillswit.conformance.ConformanceReconcilerKey
 import ch.nokillswit.conformance.ConformanceServiceKey
 import ch.nokillswit.entities.EntityServiceKey
 import ch.nokillswit.plugins.respondProblem
@@ -109,7 +110,12 @@ fun Application.configureIntegration() {
                 }
             }
             // The machine conformance surface (2.39.0): absent — the catch-all 404 — unless CONFORMANCE_ENABLED.
-            conformance?.let { conformanceIntegrationRoutes(clients, limits, it, conformanceTimeoutMillis) }
+            conformance?.let {
+                // Looked up per request: the reconciler is created at ApplicationStarted, after this module registered its routes.
+                conformanceIntegrationRoutes(clients, limits, it, conformanceTimeoutMillis) { key ->
+                    this@configureIntegration.attributes.getOrNull(ConformanceReconcilerKey)?.requestReconcile(key)
+                }
+            }
         }
     }
 }

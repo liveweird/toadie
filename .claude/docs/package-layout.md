@@ -428,11 +428,15 @@ ch.nokillswit
 │                       Hammurabi's rules and the membership history of the entities in each rule's
 │                       scope. ConformanceRule.kt (wire DTOs), ConformanceRuleValidation.kt (every
 │                       push bound), ConformanceService.kt (the tables, `pushRule`, `readRule`,
-│                       `previewScope`), ConformanceConfig.kt + Conformance.kt (`conformance.*`,
-│                       validated every boot). It reads `entities/` (the scope read,
+│                       `previewScope`), ConformanceReconciler.kt (the loop, `requestReconcile`, `runCycle`: one
+│                       workspace snapshot per cycle, one locked write per rule),
+│                       ConformanceStatus.kt (the pure status function), ConformanceRecords.kt (the
+│                       summary and records reads and their DTOs), ConformanceConfig.kt +
+│                       Conformance.kt (`conformance.*` validated every boot; the reconciler's
+│                       lifecycle and `ConformanceOverridesKey` test seam). It reads `entities/` (the scope read,
 │                       `entities/EntityScopeRead.kt`) and is never imported BY it; the routes are
-│                       the integration module's. Later phases add the reconciler, status, results,
-│                       waivers and the `/api/v1` twins.
+│                       the integration module's. Later phases add results, waivers and the
+│                       `/api/v1` twins.
 ├── telemetry/          the in-app telemetry sampler (ported from Flow 1.17.0; V46) — the TOP layer, an
 │                       OBSERVER: it reaches `plugins/` and `infra/db` through attribute keys
 │                       (`MetricRegistryKey`, `DatabaseKey`, `ConnectionPoolKey`) and nothing outside it

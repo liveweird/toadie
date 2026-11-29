@@ -6,8 +6,14 @@ import ch.nokillswit.conformance.ConformancePushResponse
 import ch.nokillswit.conformance.ConformanceRulePush
 import ch.nokillswit.conformance.ConformanceService
 import ch.nokillswit.conformance.ScopePreviewRequest
+import ch.nokillswit.conformance.parseStatusFilter
+import ch.nokillswit.conformance.records
 import ch.nokillswit.conformance.requirePreviewRequest
 import ch.nokillswit.conformance.sanitizeRulePush
+import ch.nokillswit.conformance.summary
+import ch.nokillswit.infra.paging.optionalString
+import ch.nokillswit.infra.paging.parsePaging
+import ch.nokillswit.infra.paging.singleValue
 import ch.nokillswit.plugins.respondProblem
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
@@ -41,18 +47,21 @@ private const val MAX_PREVIEW_BODY_BYTES = 256L * 1024
 private const val MAX_RULE_BODY_BYTES = 4L * 1024 * 1024
 
 /**
- * `POST …/scope/preview` (6.3), `PUT …/rules/{key}` and `GET …/rules/{key}` (6.4) — registered inside the integration
+ * `POST …/scope/preview` (6.3), `PUT …/rules/{key}` and `GET …/rules/{key}` (6.4), `GET …/rules/{key}/summary` (6.6) and
+ * `GET …/rules/{key}/records` (6.7) — registered inside the integration
  * module's per-IP `rateLimit` block ONLY when `conformance.enabled` (`integration/Integration.kt`), so a disabled
  * deployment answers the catch-all 404. Each route authenticates first (the per-key bucket included, under the
  * integration deadline), then requires the `rules` scope, and only then takes an admission permit and reads the
  * body: an unauthenticated flood never touches the shared semaphore, and a key of another scope never has its
- * body parsed (403 precedes 400). The routes only call [ConformanceService].
+ * body parsed (403 precedes 400). The routes only call [ConformanceService] (and, after an applied push, [requestReconcile]).
  */
 internal fun Route.conformanceIntegrationRoutes(
     clients: IntegrationClientService,
     limits: IntegrationLimits,
     service: ConformanceService,
     requestTimeoutMillis: Long = CONFORMANCE_REQUEST_TIMEOUT_MILLIS,
+    /** Asks the reconciler for a cycle over one rule (a no-op until it has started); never blocks. */
+    requestReconcile: (String) -> Unit = {},
 ) {
     post("$CONFORMANCE_PATH/scope/preview") {
         val principal = call.authenticateIntegration(clients, limits) ?: return@post
@@ -84,6 +93,8 @@ internal fun Route.conformanceIntegrationRoutes(
                 "clientId" to principal.clientId.toLong(),
                 "byUserId" to principal.writerId().toLong(),
             )
+            // Any applied push (a status change closes records, a query amendment needs a fresh scope) wakes the reconciler for this rule.
+            if (result.applied) requestReconcile(result.key)
             call.respond(ConformancePushResponse(result.key, result.revision, result.applied, result.scopeHealth))
         }
     }
@@ -92,6 +103,27 @@ internal fun Route.conformanceIntegrationRoutes(
         call.requireIntegrationScope(principal, CONFORMANCE_SURFACE, IntegrationScope.RULES)
         withAdmission(limits) {
             call.respondWithin(requestTimeoutMillis) { service.readRule(call.pathKey()) ?: throw NotFoundException("Rule not found") }
+        }
+    }
+    get("$CONFORMANCE_PATH/rules/{key}/summary") {
+        val principal = call.authenticateIntegration(clients, limits) ?: return@get
+        call.requireIntegrationScope(principal, CONFORMANCE_SURFACE, IntegrationScope.RULES)
+        withAdmission(limits) {
+            call.respondWithin(requestTimeoutMillis) { service.summary(call.pathKey()) ?: throw NotFoundException("Rule not found") }
+        }
+    }
+    get("$CONFORMANCE_PATH/rules/{key}/records") {
+        val principal = call.authenticateIntegration(clients, limits) ?: return@get
+        call.requireIntegrationScope(principal, CONFORMANCE_SURFACE, IntegrationScope.RULES)
+        // The order is the contract's (severity, then identifier): no `sort` parameter, so any value is a 400 like an unknown field.
+        val paging = call.parsePaging(sortable = emptySet())
+        val parameters = call.request.queryParameters
+        val status = parseStatusFilter(parameters.singleValue("status"))
+        val team = parameters.optionalString("team")
+        withAdmission(limits) {
+            call.respondWithin(requestTimeoutMillis) {
+                service.records(call.pathKey(), status, team, paging) ?: throw NotFoundException("Rule not found")
+            }
         }
     }
 }

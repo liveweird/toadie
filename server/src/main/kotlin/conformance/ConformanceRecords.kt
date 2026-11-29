@@ -1,0 +1,214 @@
+package ch.nokillswit.conformance
+
+import ch.nokillswit.blueprints.BlueprintService
+import ch.nokillswit.entities.EntityService
+import ch.nokillswit.infra.db.ontologyReadTransaction
+import ch.nokillswit.infra.paging.PageRequest
+import ch.nokillswit.infra.paging.PageResponse
+import ch.nokillswit.infra.paging.inMemoryPage
+import io.ktor.server.plugins.BadRequestException
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.singleOrNull
+import kotlinx.coroutines.flow.toList
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import org.jetbrains.exposed.v1.core.and
+import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.isNull
+import org.jetbrains.exposed.v1.r2dbc.select
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+
+/**
+ * The read side of a rule's records (`.claude/docs/conformance.md` "Summary and records", sections 6.6 and 6.7): the rule summary and
+ * the paged record list. Logic-free wire DTOs; the derivation lives in the functions below and in [conformanceStatus].
+ */
+
+/** The entity a record row names; `team` is its PRIMARY team (the first effective value), `null` when unowned. */
+@Serializable
+data class ConformanceRecordEntity(val id: Long, val blueprint: String, val identifier: String, val title: String, val team: String?)
+
+/**
+ * One row of `GET …/rules/{key}/records` (6.7). `latest`, `freshUntil`, `dueOn` and `waiver` are always present and, in phase 1
+ * (no results, attestations or waivers), always `null`; the typed objects arrive with the phases that fill them.
+ */
+@Serializable
+data class ConformanceRecordRow(
+    val entity: ConformanceRecordEntity,
+    val status: String,
+    val mode: String,
+    val enteredAt: Long,
+    val latest: JsonObject?,
+    val freshUntil: Long?,
+    val dueOn: Long?,
+    val waiver: JsonObject?,
+)
+
+/** One team's line of the summary: the records it owns by status, zero counts omitted. */
+@Serializable
+data class ConformanceTeamSummary(val team: String?, val total: Int, val byStatus: Map<String, Int>)
+
+/** `GET …/rules/{key}/summary` (6.6): `byStatus` always carries all six statuses, `byTeam` omits zero counts. */
+@Serializable
+data class ConformanceSummaryResponse(
+    val key: String,
+    val revision: Long,
+    val scopeHealth: String?,
+    val lastReconciledAt: Long?,
+    val total: Int,
+    val byStatus: Map<String, Int>,
+    val byTeam: List<ConformanceTeamSummary>,
+    val undetermined: Int,
+)
+
+/** A rule's current records (empty unless it is ACTIVE) with the facts the status derivation and the answers need. */
+private class RuleView(
+    val key: String,
+    val revision: Long,
+    val mode: String,
+    val scopeHealth: String?,
+    val lastReconciledAt: Long?,
+    val undetermined: Int,
+    val records: List<CurrentRecord>,
+)
+
+internal class CurrentRecord(
+    val entityId: Long,
+    val blueprint: String,
+    val identifier: String,
+    val title: String,
+    val enteredAt: Long,
+    val team: List<String>,
+    val status: ConformanceStatus,
+) {
+    val primaryTeam: String? get() = team.firstOrNull()
+}
+
+/** Worst status first ([ConformanceStatus] is declared in severity order), then identifier; blueprint and id make the order total. */
+internal val SEVERITY_THEN_IDENTIFIER: Comparator<CurrentRecord> =
+    compareBy({ it.status.ordinal }, { it.identifier.lowercase() }, { it.identifier }, { it.blueprint }, { it.entityId })
+
+private val teamSerializer = ListSerializer(String.serializer())
+
+/** The `status` query parameter's value: one of the six current statuses; anything else (`CLOSED` included) is a `400`. */
+fun parseStatusFilter(raw: String?): ConformanceStatus? {
+    if (raw.isNullOrBlank()) return null
+    return CURRENT_STATUSES.firstOrNull { it.name == raw }
+        ?: throw BadRequestException("Unknown status: $raw (allowed: ${CURRENT_STATUSES.joinToString { it.name }})")
+}
+
+/**
+ * Reads the rule and, when it is ACTIVE, its OPEN records of live entities in ONE repeatable-read, read-only transaction (the rule row and
+ * its records come from the same snapshot, so a reconciler write in between can never pair a new `lastReconciledAt` with old records).
+ * Neither read touches a content column: the rule read selects its scalar columns (never `document`, which can be megabytes) and the
+ * join selects identity columns only, so it is not a content read and takes no ledger reservation; the rows are bounded by
+ * `conformance.maxScope`. Null = the key was never pushed. A rule that is not ACTIVE has no current records (every one is closed).
+ */
+private suspend fun ConformanceService.currentView(key: String): RuleView? {
+    requireRuleKey(key, "path key")
+    val today = Instant.ofEpochMilli(clock()).atZone(ZoneOffset.UTC).toLocalDate()
+    return ontologyReadTransaction(database) {
+        val rules = ConformanceService.Rules
+        val rule = rules.select(
+            rules.id, rules.key, rules.revision, rules.status, rules.mode, rules.complyBy,
+            rules.scopeHealth, rules.lastReconciledAt, rules.undeterminedCount,
+        ).where { rules.key eq key }.singleOrNull() ?: return@ontologyReadTransaction null
+        val ruleStatus = rule[rules.status]
+        val complyBy = rule[rules.complyBy]?.let(LocalDate::parse)
+        val records = if (ruleStatus == ACTIVE_STATUS) {
+            val stored = ConformanceService.Records
+            val entities = EntityService.Entities
+            val blueprints = BlueprintService.Blueprints
+            (stored innerJoin entities innerJoin blueprints)
+                .select(entities.id, blueprints.identifier, entities.identifier, entities.title, stored.enteredAt, stored.team)
+                .where {
+                    (stored.ruleId eq rule[rules.id].value) and stored.leftAt.isNull() and
+                        (entities.markedAsDeleted eq false) and (blueprints.markedAsDeleted eq false)
+                }
+                .map {
+                    CurrentRecord(
+                        entityId = it[entities.id].value.toLong(),
+                        blueprint = it[blueprints.identifier],
+                        identifier = it[entities.identifier],
+                        title = it[entities.title],
+                        enteredAt = it[stored.enteredAt],
+                        team = Json.decodeFromString(teamSerializer, it[stored.team]),
+                        status = conformanceStatus(null, ruleStatus, complyBy, today),
+                    )
+                }
+                .toList()
+        } else {
+            emptyList()
+        }
+        RuleView(
+            key = rule[rules.key],
+            revision = rule[rules.revision],
+            mode = rule[rules.mode],
+            scopeHealth = rule[rules.scopeHealth],
+            lastReconciledAt = rule[rules.lastReconciledAt],
+            undetermined = rule[rules.undeterminedCount],
+            records = records,
+        )
+    }
+}
+
+/** Section 6.6: the rule's current records counted by status and by primary team. Null = never pushed. */
+suspend fun ConformanceService.summary(key: String): ConformanceSummaryResponse? {
+    val view = currentView(key) ?: return null
+    return ConformanceSummaryResponse(
+        key = view.key,
+        revision = view.revision,
+        scopeHealth = view.scopeHealth,
+        lastReconciledAt = view.lastReconciledAt,
+        total = view.records.size,
+        byStatus = statusCounts(view.records, keepZeros = true),
+        byTeam = view.records.groupBy { it.primaryTeam }
+            .map { (team, rows) -> ConformanceTeamSummary(team, rows.size, statusCounts(rows, keepZeros = false)) }
+            .sortedWith(compareByDescending<ConformanceTeamSummary> { it.total }.thenBy(nullsLast()) { it.team }),
+        undetermined = view.undetermined,
+    )
+}
+
+private fun statusCounts(rows: List<CurrentRecord>, keepZeros: Boolean): Map<String, Int> {
+    val counts = rows.groupingBy { it.status }.eachCount()
+    return SUMMARY_STATUS_ORDER.filter { keepZeros || it in counts }.associate { it.name to (counts[it] ?: 0) }
+}
+
+/**
+ * Section 6.7: one page of the rule's current records, worst status first then by identifier (blueprint and id break ties), optionally
+ * narrowed to one [status] and one primary [team] (case-insensitive, like the entity list's `team` filter). `mode` is the rule's
+ * (per-entity overrides are not honoured before phase 4). Null = never pushed.
+ */
+suspend fun ConformanceService.records(
+    key: String,
+    status: ConformanceStatus?,
+    team: String?,
+    paging: PageRequest,
+): PageResponse<ConformanceRecordRow>? {
+    val view = currentView(key) ?: return null
+    val matching = view.records
+        .filter { (status == null || it.status == status) && (team == null || it.primaryTeam.equals(team, ignoreCase = true)) }
+        .sortedWith(SEVERITY_THEN_IDENTIFIER)
+    val (items, total) = inMemoryPage(matching, paging.page, paging.pageSize)
+    return PageResponse(
+        items = items.map {
+            ConformanceRecordRow(
+                entity = ConformanceRecordEntity(it.entityId, it.blueprint, it.identifier, it.title, it.primaryTeam),
+                status = it.status.name,
+                mode = view.mode,
+                enteredAt = it.enteredAt,
+                latest = null,
+                freshUntil = null,
+                dueOn = null,
+                waiver = null,
+            )
+        },
+        page = paging.page,
+        pageSize = paging.pageSize,
+        total = total,
+    )
+}

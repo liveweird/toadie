@@ -31,6 +31,7 @@ internal fun conformanceRule(
     query: String = "MATCH (s:service) RETURN s",
     status: String = "ACTIVE",
     deleted: Boolean = false,
+    complyBy: String? = null,
 ) = ConformanceRulePush(
     key = key,
     adrId = 42,
@@ -43,6 +44,7 @@ internal fun conformanceRule(
     enforcement = ConformanceEnforcement(
         mode = ConformanceMode.AUTOMATED,
         automated = AutomatedEnforcement(checkId = "archunit-di", freshnessDays = 7),
+        complyBy = complyBy,
     ),
 )
 
@@ -77,6 +79,23 @@ object TestConformance {
         val id = ruleId(ruleKey) ?: return@suspendTransaction emptyList()
         val t = ConformanceService.Records
         t.selectAll().where { t.ruleId eq id }.map { it[t.entityId].value to it[t.leftAt] }.toList()
+    }
+
+    /** One record's raw columns, closed ones included. */
+    data class RecordRow(val entityId: UInt, val enteredAt: Long, val leftAt: Long?, val team: String)
+
+    /** Every record of the rule (closed ones too), the oldest first. */
+    suspend fun recordRows(ruleKey: String): List<RecordRow> = suspendTransaction(sharedDatabaseForTests()) {
+        val id = ruleId(ruleKey) ?: return@suspendTransaction emptyList()
+        val t = ConformanceService.Records
+        t.selectAll().where { t.ruleId eq id }.orderBy(t.id)
+            .map { RecordRow(it[t.entityId].value, it[t.enteredAt], it[t.leftAt], it[t.team]) }.toList()
+    }
+
+    /** The rule's stored `undetermined_count`. */
+    suspend fun undetermined(ruleKey: String): Int = suspendTransaction(sharedDatabaseForTests()) {
+        val t = ConformanceService.Rules
+        t.selectAll().where { t.key eq ruleKey }.map { it[t.undeterminedCount] }.toList().single()
     }
 
     suspend fun openRecordCount(ruleKey: String): Int = suspendTransaction(sharedDatabaseForTests()) {

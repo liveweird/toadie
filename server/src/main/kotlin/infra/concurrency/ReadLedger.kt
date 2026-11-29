@@ -93,9 +93,13 @@ class ReadLedger(private val capacity: Long = READ_BUDGET_BYTES) {
         } while (sinceSnapshot.get() != since)
     }
 
-    fun open(): Reservation = Reservation()
+    /**
+     * Opens a reservation. [countRefusals] false keeps THIS reservation's refusals out of [refusals] (and so out of the telemetry pressure
+     * figures): the one caller is the conformance reconciler, whose refused cycles are retried and are not user-facing traffic.
+     */
+    fun open(countRefusals: Boolean = true): Reservation = Reservation(countRefusals)
 
-    inner class Reservation : AutoCloseable {
+    inner class Reservation(private val countRefusals: Boolean = true) : AutoCloseable {
         private var held = 0L
         private var prepaid = 0L
         private var reservedTotal = 0L
@@ -151,7 +155,7 @@ class ReadLedger(private val capacity: Long = READ_BUDGET_BYTES) {
                 val current = inFlight.get()
                 val next = current + bytes
                 if (next > capacity) {
-                    refusalCount.incrementAndGet()
+                    if (countRefusals) refusalCount.incrementAndGet()
                     val requested = held + bytes
                     log.info(
                         "read budget refused: ownRequest={} requested={} inFlight={} capacity={}",

@@ -40,7 +40,9 @@ promotes it. A finished item is removed, not ticked.
   (login, refresh, password-reset, MFA, integration and SSO) and the per-user `telemetry` bucket
   (`TELEMETRY_RATE_LIMIT`, `auth/AuthRoutes.kt`); the jq quarantine set and compile cache
   (`entities/JqCalculation.kt`); the entity-query admission semaphore `querySlots`
-  (`entities/EntityService.kt`); the read ledger (`infra/concurrency/ReadLedger.kt`); and, in
+  (`entities/EntityService.kt`); the read ledger (`infra/concurrency/ReadLedger.kt`); the conformance reconciler's loop, pending-key set, conflated
+  wake-up channel and cycle mutex (`conformance/ConformanceReconciler.kt`, 2.39.0: with two replicas every instance would run its own cycle and
+  contend on the `conformance_rules` table lock, and a push would wake only the instance that served it); and, in
   `auth/sso/`, the SSO hand-off store (`SsoHandoffs`), seen-state set (`SsoSeenStates`) and the
   discovery/JWKS `StaleServingCache` copies (`SsoDiscovery`, `IdTokenVerifier`). Move or
   redesign those stores (`MfaChallenges`, `SsoHandoffs` and `SsoSeenStates` are thin policies

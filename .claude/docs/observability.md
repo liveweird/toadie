@@ -84,7 +84,7 @@ the bound (seconds, or milliseconds for a sub-second bound), never SQL, paramete
 it causes reaches the caller as the catch-all `500`. Routes audit only after success, so a COMMIT that timed out
 and then applies at the thaw leaves a committed mutation (an admin role change, say) that answered `500` with NO
 audit line (`persistence.md` "A hung database is bounded", Exception (i)); catalog and entity history is unaffected,
-it commits in the same transaction.
+it commits in the same transaction. The conformance reconciler's (`conformance/ConformanceReconciler.kt`, 2.39.0) log lines on `ch.nokillswit.conformance.ConformanceReconciler` — a WARN per rule or cycle that failed (rule key and the database failure rendered by class and SQLSTATE only, `safeForLog()`), a DEBUG when a cycle is skipped for want of an `entity-query` permit or for ledger contention — are operational too (and its refused cycles are left out of the telemetry pressure figures, `queryRefusals` and the ledger's `refusals`, which describe user traffic): the membership it keeps is derived from entities and a rule that is itself audited on push (`conformance.rule_pushed`), it mutates no entity, and a query text never reaches a log. The summary and records reads are reads and are not audited, like every other read.
 
 **User mutation deltas.** Identity/role, disabled-feature, and language writes return their
 actual predecessor from the same row-locked transaction as the mutation. Routes audit after
@@ -202,14 +202,16 @@ cluster section is retried in the next bucket, not the same one), because its in
   plugin's bodiless 429 under the routed name a second time. Here the second answer is named from the call's routing attributes,
   falls back to the URI name, and `TelemetryRegistry` refuses that name whenever the route has a selector, a path parameter or a
   query string; the double mark survives only on a selector-free route whose template equals its URI. Every `rateLimit {}` route of
-  Toadie carries the `(RateLimit x)` selector (login, MFA, refresh, both password-reset routes, the three `/integration/` routes,
+  Toadie carries the `(RateLimit x)` selector (login, MFA, refresh, both password-reset routes, the three `/integration/` GraphQL and MCP routes plus, with `CONFORMANCE_ENABLED`, the five `/integration/conformance/v1` ones,
   and the two telemetry reads - which `isCounted` excludes, so they are never counted and a throttled telemetry read appears in
   no request row), and `LatencyCollectorTest` drives EACH of the counted ones past its bucket - login, refresh and password-reset with a limiter
   override, MFA and the reset confirmation at their fixed 10/min, `/integration/graphql`, `/schema` and `/mcp` through the shared
   integration bucket - and asserts the `429` count equals the rejections and `http.count` the requests sent; every route except
-  the three integration ones is also hit with varying query strings (on the integration routes, only `/integration/graphql`
+  the integration ones (the three GraphQL/MCP routes and the five conformance ones) is also hit with varying query strings (on the integration routes, only `/integration/graphql`
   is). So the correction was dropped. A hand-written bare `/api/` route answering a bodiless 429 itself would double-count - none exists;
-  throw `TooManyRequestsException` instead, which is answered once.
+  throw `TooManyRequestsException` instead, which is answered once. The conformance routes exist only while `CONFORMANCE_ENABLED`, which `LatencyCollectorTest`'s application leaves off, so the 19 labelled routes it
+  pins are the default tree; with the flag on, the five conformance routes are counted and labelled by the same shape rule (anything under `/integration/`),
+  among them `GET …/rules/{key}/records`, whose paging query strings are bounded by the same "template, not URI" naming.
 - **Workspace** (`StorageCollectors.kt`, the heavy phase): `db.size` (`pg_database_size`), `db.group.size` per hand-listed table group
   (`catalog`, `ontology`, `registries`, `views`, `accounts`, `telemetry`: the sum of `pg_total_relation_size`, heap + TOAST +
   indexes, of its tables) and `ws.rows` per table (`catalog_files`, `blueprints`, `entities`, `conversion_mappings`, `lenses`,

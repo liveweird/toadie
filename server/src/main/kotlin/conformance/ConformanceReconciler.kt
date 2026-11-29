@@ -1,0 +1,369 @@
+package ch.nokillswit.conformance
+
+import ch.nokillswit.authz.TooManyRequestsException
+import ch.nokillswit.entities.EntityService
+import ch.nokillswit.entities.ScopeMember
+import ch.nokillswit.entities.ScopeWorkspace
+import ch.nokillswit.entities.evaluateScope
+import ch.nokillswit.entities.requireValidEntityQuery
+import ch.nokillswit.entities.withScopeWorkspace
+import ch.nokillswit.entityquery.EntityQueryInvalidException
+import ch.nokillswit.entityquery.QueryBudgetExceeded
+import ch.nokillswit.entityquery.subjectReads
+import ch.nokillswit.infra.catchingFailures
+import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
+import ch.nokillswit.infra.db.insertRowsIgnoringConflicts
+import ch.nokillswit.infra.db.lockingTransaction
+import ch.nokillswit.plugins.safeForLog
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.singleOrNull
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.Json
+import org.jetbrains.exposed.v1.core.SortOrder
+import org.jetbrains.exposed.v1.core.and
+import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.inList
+import org.jetbrains.exposed.v1.core.isNull
+import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabase
+import org.jetbrains.exposed.v1.r2dbc.select
+import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
+import org.jetbrains.exposed.v1.r2dbc.update
+import org.slf4j.LoggerFactory
+import java.util.concurrent.ConcurrentHashMap
+
+/** The scope-health codes the reconciler writes (`SCOPE_INVALID` is also the push's, see `ConformanceService.kt`). */
+internal const val SCOPE_EMPTY = "SCOPE_EMPTY"
+internal const val SCOPE_TOO_LARGE = "SCOPE_TOO_LARGE"
+internal const val SCOPE_DROPPED = "SCOPE_DROPPED"
+internal const val SCOPE_EVALUATION_FAILED = "SCOPE_EVALUATION_FAILED"
+
+/** The first cycle waits this long after start, so boot's own work does not compete with a workspace read. */
+internal const val DEFAULT_FIRST_CYCLE_DELAY_MILLIS = 10_000L
+
+private const val DEFAULT_INTERVAL_MILLIS = 900_000L
+
+/** The first retry waits this long; each further attempt doubles it up to [MAX_RETRY_BACKOFF_MILLIS]. */
+internal const val DEFAULT_RETRY_BASE_MILLIS = 5_000L
+
+/** Ids per `IN (...)` list of a membership write: well under the bind-parameter limit whatever `maxScope` is. */
+private const val ID_CHUNK = 1000
+
+// Operational only (never audited): rule keys and counts, never a query text or an entity identifier.
+private val log = LoggerFactory.getLogger("ch.nokillswit.conformance.ConformanceReconciler")
+
+private val teamSerializer = ListSerializer(String.serializer())
+
+private fun teamJson(team: List<String>): String = Json.encodeToString(teamSerializer, team)
+
+/** One ACTIVE rule's head as a cycle read it — never the `document`, which can be megabytes. */
+private class RuleHead(val id: UInt, val key: String, val revision: Long, val scopeQuery: String)
+
+/** What evaluating one rule's scope produced; only [Members] may change a rule's membership. */
+private sealed interface ScopeOutcome {
+    class Members(val members: List<ScopeMember>, val undetermined: Int) : ScopeOutcome
+
+    /** The query no longer parses or validates against the current blueprints. */
+    data object Invalid : ScopeOutcome
+
+    /** The evaluation budget or the read ledger refused it. */
+    data object Failed : ScopeOutcome
+}
+
+/** How a [ConformanceReconciler.runCycle] ended: [COMPLETED], or it must be retried ([SKIPPED]: contention, [FAILED]: an error). */
+enum class CycleResult { COMPLETED, SKIPPED, FAILED }
+
+/** The cap of the retry backoff (the base doubles per attempt up to it). */
+internal const val MAX_RETRY_BACKOFF_MILLIS = 60_000L
+
+/** Attempts a skipped or failed keyed cycle is retried before its keys are left to the next full cycle. */
+internal const val MAX_RETRY_ATTEMPTS = 5
+
+/**
+ * The conformance reconciler (`.claude/docs/conformance.md` "Reconciliation", section 5.3): keeps one open record per entity in an
+ * ACTIVE rule's scope. A cycle ([runCycle]) reads the workspace ONCE through [withScopeWorkspace] — one `entity-query` permit and one
+ * ledger reservation for however many rules — evaluates every ACTIVE rule's query over that snapshot OUTSIDE any transaction, and
+ * writes each rule's membership in its own short [lockingTransaction] on `conformance_rules`, which re-reads the rule and SKIPS when
+ * its revision or status changed since the cycle read it (a newer push owns the rule).
+ *
+ * A failed or invalid evaluation never empties a scope: it changes the rule's health and nothing else. A scope beyond [maxScope] is
+ * `SCOPE_TOO_LARGE` with its membership untouched. No free permit, or other reads holding the ledger while the workspace loads,
+ * skips the cycle without touching any state; a workspace too large for the ledger on its own fails every rule's evaluation.
+ *
+ * The loop ([start]) turns ([turn]) whenever a push wakes it ([requestReconcile], a pending-key set behind a conflated wake-up channel)
+ * or a deadline passes. A turn runs the FULL cycle (every rule) when the full-cycle deadline `nextFullAt` has passed — however it was
+ * woken, so key-only turns arriving faster than [intervalMillis] cannot starve it; the deadline only advances after a full cycle
+ * COMPLETED — and otherwise a keyed cycle over the named rules. A skipped or failed keyed cycle puts its keys back and retries them
+ * after a bounded backoff ([retryBaseMillis] doubling per attempt, capped at [MAX_RETRY_BACKOFF_MILLIS], at most [MAX_RETRY_ATTEMPTS]
+ * attempts, then the next full cycle covers them); a skipped or failed full cycle is retried the same way. One [Mutex] serializes
+ * cycles. State is instance-local, like the other background work (`BACKLOG.md`'s scaling item).
+ */
+class ConformanceReconciler(
+    private val database: R2dbcDatabase,
+    private val entities: EntityService,
+    private val maxScope: Int,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val intervalMillis: Long = DEFAULT_INTERVAL_MILLIS,
+    private val firstCycleDelayMillis: Long = DEFAULT_FIRST_CYCLE_DELAY_MILLIS,
+    private val retryBaseMillis: Long = DEFAULT_RETRY_BASE_MILLIS,
+) {
+    private val cycleLock = Mutex()
+    private val pending: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+
+    // The loop's own state: touched only by the loop coroutine (and a test calling [turn] by hand), never concurrently.
+    private var nextFullAt = 0L
+    private val retrying = HashSet<String>()
+    private var retryAt: Long? = null
+    private var attempts = 0
+
+    /** Full cycles that completed since start — the lifecycle test's "the first cycle is over" seam. */
+    @Volatile
+    var fullCycleCount: Int = 0
+        private set
+
+    /** The running loop (null before [start]) — the lifecycle test's "still active / completed" seam. */
+    @Volatile
+    var loop: Job? = null
+        private set
+
+    /** Asks the loop for a cycle over [key]'s rule soon; coalesces with every other pending request. Never blocks. */
+    fun requestReconcile(key: String) {
+        pending += key
+        wake.trySend(Unit)
+    }
+
+    /** The keys requested and not yet taken by a turn — a test seam (the route test asserts what a push requested). */
+    internal fun takePending(): Set<String> = drainPending()
+
+    /** Starts the loop in [scope] (cancelled with it): a first full cycle, then one turn per wake-up or deadline. */
+    fun start(scope: CoroutineScope): Job {
+        val job = scope.launch {
+            delay(firstCycleDelayMillis)
+            while (true) {
+                turn()
+                withTimeoutOrNull(waitMillis()) { wake.receive() }
+            }
+        }
+        loop = job
+        return job
+    }
+
+    /** How long the loop may sleep before a turn is due: until the next full cycle or the next retry, whichever is first. */
+    internal fun waitMillis(): Long {
+        val due = minOf(nextFullAt, retryAt ?: Long.MAX_VALUE)
+        return (due - clock()).coerceAtLeast(0)
+    }
+
+    /**
+     * One turn of the loop, driven by the injected clock: the full cycle when its deadline has passed, else a keyed cycle over what
+     * pushes requested plus the retried keys that are due; nothing when neither applies. Called by [start] and, in tests, by hand.
+     */
+    internal suspend fun turn() {
+        val now = clock()
+        val fresh = drainPending()
+        val full = now >= nextFullAt
+        val retryDue = retryAt?.let { now >= it } == true
+        val keys = if (retryDue) fresh + retrying else fresh
+        if (!full && keys.isEmpty()) return
+        val result = guardedCycle(if (full) null else keys)
+        if (result == CycleResult.COMPLETED) {
+            if (full) {
+                nextFullAt = clock() + intervalMillis
+                fullCycleCount++
+                retrying.clear()
+                retryAt = null
+                attempts = 0
+            } else if (retryDue) {
+                retrying.clear()
+                retryAt = null
+                attempts = 0
+            }
+        } else {
+            retryLater(full, keys, now)
+        }
+    }
+
+    private fun retryLater(full: Boolean, keys: Set<String>, now: Long) {
+        attempts++
+        if (attempts > MAX_RETRY_ATTEMPTS) {
+            // The next full cycle covers every rule: stop retrying these keys.
+            log.debug("conformance reconcile retries exhausted; leaving the keys to the next full cycle")
+            attempts = 0
+            retrying.clear()
+            retryAt = null
+            if (full) nextFullAt = now + intervalMillis
+            return
+        }
+        val backoff = minOf(retryBaseMillis shl (attempts - 1).coerceAtMost(20), MAX_RETRY_BACKOFF_MILLIS)
+        if (full) {
+            nextFullAt = now + backoff
+        } else {
+            retrying += keys
+            retryAt = now + backoff
+        }
+    }
+
+    private fun drainPending(): Set<String> {
+        val keys = HashSet<String>()
+        val iterator = pending.iterator()
+        while (iterator.hasNext()) {
+            keys += iterator.next()
+            iterator.remove()
+        }
+        return keys
+    }
+
+    private suspend fun guardedCycle(only: Set<String>?): CycleResult =
+        catchingFailures({ runCycle(only) }, { log.warn("conformance reconcile cycle failed: {}", it.safeForLog()); CycleResult.FAILED })
+
+    /**
+     * One reconciliation cycle over the ACTIVE rules (only those whose key is in [only] when given), the least recently reconciled first.
+     * Cycles never overlap. [CycleResult.SKIPPED] = contention (no permit, or ledger contention at load), nothing changed;
+     * [CycleResult.FAILED] = at least one rule could not be written.
+     */
+    suspend fun runCycle(only: Set<String>? = null): CycleResult {
+        if (only != null && only.isEmpty()) return CycleResult.COMPLETED
+        return cycleLock.withLock {
+            val heads = readActiveHeads(only)
+            if (heads.isEmpty()) return@withLock CycleResult.COMPLETED
+            try {
+                // `background`: this refusal is retried by the loop and is not user traffic (the telemetry pressure figures leave it out).
+                val ok = entities.withScopeWorkspace(background = true) { workspace ->
+                    heads.map { reconcileRule(workspace, it) }.all { it }
+                }
+                if (ok) CycleResult.COMPLETED else CycleResult.FAILED
+            } catch (_: TooManyRequestsException) {
+                log.debug("conformance reconcile skipped: no free entity-query permit")
+                CycleResult.SKIPPED
+            } catch (cause: ReadBudgetExceeded) {
+                // Only the workspace load can reach here (a mid-cycle refusal is each rule's own, handled in evaluate).
+                if (cause.ownRequest) {
+                    if (heads.map { failRule(it) }.all { it }) CycleResult.COMPLETED else CycleResult.FAILED
+                } else {
+                    log.debug("conformance reconcile skipped: read ledger contention")
+                    CycleResult.SKIPPED
+                }
+            }
+        }
+    }
+
+    private suspend fun readActiveHeads(only: Set<String>?): List<RuleHead> = suspendTransaction(database) {
+        val rules = ConformanceService.Rules
+        rules.select(rules.id, rules.key, rules.revision, rules.scopeQuery)
+            .where {
+                val active = (rules.status eq ACTIVE_STATUS) and (rules.deleted eq false)
+                if (only == null) active else active and (rules.key inList only)
+            }
+            .orderBy(rules.lastReconciledAt to SortOrder.ASC_NULLS_FIRST, rules.key to SortOrder.ASC)
+            .map { RuleHead(it[rules.id].value, it[rules.key], it[rules.revision], it[rules.scopeQuery]) }
+            .toList()
+    }
+
+    /** False when the rule could not be written (a skipped write — a newer push owns the rule — is not a failure). */
+    private suspend fun reconcileRule(workspace: ScopeWorkspace, head: RuleHead): Boolean =
+        catchingFailures(
+            { write(head, evaluate(workspace, head)); true },
+            { log.warn("conformance rule {} was not reconciled: {}", head.key, it.safeForLog()); false },
+        )
+
+    private suspend fun evaluate(workspace: ScopeWorkspace, head: RuleHead): ScopeOutcome {
+        val (query, slots) = try {
+            requireValidEntityQuery(head.scopeQuery, workspace.schema)
+        } catch (_: EntityQueryInvalidException) {
+            return ScopeOutcome.Invalid
+        }
+        return try {
+            val evaluation = entities.evaluateScope(workspace, query, slots, query.subjectReads())
+            ScopeOutcome.Members(evaluation.members, evaluation.undetermined)
+        } catch (_: QueryBudgetExceeded) {
+            ScopeOutcome.Failed
+        } catch (_: ReadBudgetExceeded) {
+            ScopeOutcome.Failed
+        }
+    }
+
+    private suspend fun failRule(head: RuleHead): Boolean =
+        catchingFailures(
+            { write(head, ScopeOutcome.Failed); true },
+            { log.warn("conformance rule {} was not marked failed: {}", head.key, it.safeForLog()); false },
+        )
+
+    /** One rule's write: skipped (false) when a newer push changed the rule since [head] was read. */
+    private suspend fun write(head: RuleHead, outcome: ScopeOutcome): Boolean = lockingTransaction(database, LOCK_CONFORMANCE_RULES) {
+        val rules = ConformanceService.Rules
+        val current = rules.select(rules.revision, rules.status).where { rules.id eq head.id }.singleOrNull()
+        if (current == null || current[rules.revision] != head.revision || current[rules.status] != ACTIVE_STATUS) {
+            return@lockingTransaction false
+        }
+        when (outcome) {
+            ScopeOutcome.Invalid -> setHealth(head.id, SCOPE_INVALID)
+            ScopeOutcome.Failed -> setHealth(head.id, SCOPE_EVALUATION_FAILED)
+            is ScopeOutcome.Members ->
+                if (outcome.members.size > maxScope) setHealth(head.id, SCOPE_TOO_LARGE) else applyMembership(head.id, outcome, clock())
+        }
+        true
+    }
+
+    private suspend fun setHealth(ruleId: UInt, health: String) {
+        val rules = ConformanceService.Rules
+        rules.update({ rules.id eq ruleId }) { it[scopeHealth] = health }
+    }
+
+    /**
+     * Closes the records of entities that left, opens one for each that entered (a returning entity gets a NEW record), refreshes
+     * the stored team list of those that stayed, and stamps the rule: the reconciliation time, the undetermined count and the
+     * health (`SCOPE_EMPTY` when nothing is in scope, else `SCOPE_DROPPED` when the scope more than halved, else none).
+     */
+    private suspend fun applyMembership(ruleId: UInt, outcome: ScopeOutcome.Members, now: Long) {
+        val records = ConformanceService.Records
+        val rules = ConformanceService.Rules
+        val open = records.select(records.entityId, records.team)
+            .where { (records.ruleId eq ruleId) and records.leftAt.isNull() }
+            .map { it[records.entityId].value to it[records.team] }
+            .toList()
+            .toMap()
+        val memberIds = outcome.members.mapTo(HashSet()) { it.id }
+
+        open.keys.filter { it !in memberIds }.chunked(ID_CHUNK).forEach { ids ->
+            records.update({ (records.ruleId eq ruleId) and records.leftAt.isNull() and (records.entityId inList ids) }) {
+                it[leftAt] = now
+            }
+        }
+        records.insertRowsIgnoringConflicts(outcome.members.filter { it.id !in open }) { joiner ->
+            this[records.ruleId] = ruleId
+            this[records.entityId] = joiner.id
+            this[records.enteredAt] = now
+            this[records.team] = teamJson(joiner.team)
+        }
+        outcome.members.forEach { member ->
+            val stored = open[member.id] ?: return@forEach
+            val team = teamJson(member.team)
+            if (stored != team) {
+                records.update({ (records.ruleId eq ruleId) and (records.entityId eq member.id) and records.leftAt.isNull() }) {
+                    it[records.team] = team
+                }
+            }
+        }
+
+        val health = when {
+            outcome.members.isEmpty() -> SCOPE_EMPTY
+            outcome.members.size * 2 < open.size -> SCOPE_DROPPED
+            else -> null
+        }
+        rules.update({ rules.id eq ruleId }) {
+            it[scopeHealth] = health
+            it[lastReconciledAt] = now
+            it[undeterminedCount] = outcome.undetermined
+        }
+    }
+}

@@ -3827,8 +3827,10 @@ paths:
         answer carries `scopeHealth: SCOPE_INVALID` and the previous membership is kept. Every push,
         applied or not, is audited as `conformance.rule_pushed`. The mirror is capped (`conformance.maxRules` rows, 1000 by default,
         and 64 MiB of stored documents in total): a push that would create a new key past the row cap, or take the total past the byte
-        cap, is a `400` naming the cap. Reconciliation is asynchronous and
-        arrives with a later release; the `200` never waits for it.
+        cap, is a `400` naming the cap. Reconciliation is asynchronous: an applied push wakes the reconciler for this rule and the
+        `200` never waits for it. A push that amends an ACTIVE rule's `scope.query` (or reactivates the rule) resets
+        `lastReconciledAt` to `null` and the undetermined count to 0 and clears a stale `scopeHealth` other than `SCOPE_INVALID`,
+        so a read never reports the previous scope's reconciliation.
       security:
         - integrationKey: []
       requestBody:
@@ -3870,6 +3872,82 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ConformanceRule'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '408': { $ref: '#/components/responses/RequestTimeout' }
+        '429': { $ref: '#/components/responses/IntegrationTooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /integration/conformance/v1/rules/{key}/summary:
+    parameters:
+      - $ref: '#/components/parameters/ConformanceRuleKey'
+    get:
+      tags: [conformance-integration]
+      operationId: getConformanceRuleSummary
+      summary: A rule's conformance summary
+      description: |
+        Scope `rules`. The rule's CURRENT records (the open ones of live entities; none unless the rule is
+        `ACTIVE`) counted by derived status and by PRIMARY team (the first effective team value; `null` =
+        unowned), plus the reconciler's figures: `scopeHealth`, `lastReconciledAt` (null = never reconciled
+        since the scope was last amended) and `undetermined`. `byStatus` always carries all six statuses;
+        `byTeam` omits zero counts, in its entries' `byStatus` too. In this release every current record is
+        `ADOPTING` (until `complyBy`, inclusive) or `UNKNOWN`: results and waivers arrive later. `404` if the key was
+        never pushed.
+      security:
+        - integrationKey: []
+      responses:
+        '200':
+          description: The summary
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConformanceRuleSummary'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '408': { $ref: '#/components/responses/RequestTimeout' }
+        '429': { $ref: '#/components/responses/IntegrationTooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /integration/conformance/v1/rules/{key}/records:
+    parameters:
+      - $ref: '#/components/parameters/ConformanceRuleKey'
+    get:
+      tags: [conformance-integration]
+      operationId: listConformanceRuleRecords
+      summary: A rule's current records
+      description: |
+        Scope `rules`. One page of the rule's CURRENT records in the standard page envelope, worst status
+        first (`NON_COMPLIANT`, `STALE`, `UNKNOWN`, `ADOPTING`, `EXEMPT`, `COMPLIANT`), then by identifier.
+        The order is fixed: there is no `sort` parameter (any value is a `400`). `status` and `team` narrow
+        the list (`team` matches the PRIMARY team, case-insensitively); an unknown `status` is a `400`.
+        `latest`, `freshUntil`, `dueOn` and `waiver` are always present and `null` in this release;
+        `mode` is the rule's (per-entity overrides are not honoured yet). `404` if the key was never pushed.
+      security:
+        - integrationKey: []
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/ConformanceRecordStatus' }
+          description: Only records of this derived status.
+        - name: team
+          in: query
+          required: false
+          schema: { type: string }
+          description: Only records whose PRIMARY team equals this value (case-insensitive).
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: One page of records
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConformanceRecordPage'
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -8061,3 +8139,104 @@ components:
               title: { type: string }
               team: { type: string, nullable: true }
         evaluatedAt: { type: integer, format: int64, description: Epoch millis. }
+
+    ConformanceRecordStatus:
+      type: string
+      enum: [COMPLIANT, NON_COMPLIANT, ADOPTING, EXEMPT, UNKNOWN, STALE]
+      description: A record's derived status (never stored). `CLOSED` is history only and never appears in a current view.
+
+    ConformanceRuleSummary:
+      type: object
+      required: [key, revision, scopeHealth, lastReconciledAt, total, byStatus, byTeam, undetermined]
+      properties:
+        key: { type: string }
+        revision: { type: integer, format: int64 }
+        scopeHealth:
+          type: string
+          nullable: true
+          description: '`SCOPE_INVALID`, `SCOPE_EMPTY`, `SCOPE_TOO_LARGE`, `SCOPE_DROPPED`, `SCOPE_EVALUATION_FAILED`; null = healthy.'
+        lastReconciledAt:
+          type: integer
+          format: int64
+          nullable: true
+          description: Epoch millis of the last reconciliation; null = not reconciled since the scope was last amended.
+        total: { type: integer, minimum: 0, description: The rule's current records. }
+        byStatus:
+          type: object
+          description: Always carries all six statuses.
+          required: [COMPLIANT, NON_COMPLIANT, ADOPTING, EXEMPT, UNKNOWN, STALE]
+          properties:
+            COMPLIANT: { type: integer, minimum: 0 }
+            NON_COMPLIANT: { type: integer, minimum: 0 }
+            ADOPTING: { type: integer, minimum: 0 }
+            EXEMPT: { type: integer, minimum: 0 }
+            UNKNOWN: { type: integer, minimum: 0 }
+            STALE: { type: integer, minimum: 0 }
+        byTeam:
+          type: array
+          description: One entry per PRIMARY team with at least one record, the biggest first; `team` null = unowned.
+          items:
+            type: object
+            required: [team, total, byStatus]
+            properties:
+              team: { type: string, nullable: true }
+              total: { type: integer, minimum: 1 }
+              byStatus:
+                type: object
+                description: Only the statuses with a non-zero count.
+                properties:
+                  COMPLIANT: { type: integer, minimum: 1 }
+                  NON_COMPLIANT: { type: integer, minimum: 1 }
+                  ADOPTING: { type: integer, minimum: 1 }
+                  EXEMPT: { type: integer, minimum: 1 }
+                  UNKNOWN: { type: integer, minimum: 1 }
+                  STALE: { type: integer, minimum: 1 }
+        undetermined:
+          type: integer
+          minimum: 0
+          description: Entities of the blueprints the scope query labels that are not in scope and leave a property it reads unset (a count only).
+
+    ConformanceRecord:
+      type: object
+      required: [entity, status, mode, enteredAt, latest, freshUntil, dueOn, waiver]
+      properties:
+        entity:
+          type: object
+          required: [id, blueprint, identifier, title, team]
+          properties:
+            id: { type: integer, format: int64 }
+            blueprint: { type: string }
+            identifier: { type: string }
+            title: { type: string }
+            team: { type: string, nullable: true, description: The entity's PRIMARY team (the first effective value); null = unowned. }
+        status: { $ref: '#/components/schemas/ConformanceRecordStatus' }
+        mode:
+          type: string
+          enum: [AUTOMATED, MANUAL]
+          description: The rule's mode (per-entity overrides are not honoured yet).
+        enteredAt: { type: integer, format: int64, description: Epoch millis the entity entered the rule's scope. }
+        latest:
+          type: object
+          nullable: true
+          description: The newest result or attestation. Always null in this release.
+        freshUntil: { type: integer, format: int64, nullable: true, description: Always null in this release. }
+        dueOn: { type: integer, format: int64, nullable: true, description: Always null in this release. }
+        waiver:
+          type: object
+          nullable: true
+          description: The entity's approved waiver. Always null in this release.
+
+    ConformanceRecordPage:
+      type: object
+      required: [items, page, pageSize, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ConformanceRecord' }
+        page: { type: integer, minimum: 1 }
+        pageSize: { type: integer, minimum: 1, maximum: 100 }
+        total:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Row count after filters, before pagination.

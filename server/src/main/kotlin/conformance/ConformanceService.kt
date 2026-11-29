@@ -16,6 +16,7 @@ import kotlinx.serialization.json.Json
 import org.jetbrains.exposed.v1.core.CustomFunction
 import org.jetbrains.exposed.v1.core.Expression
 import org.jetbrains.exposed.v1.core.LongColumnType
+import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.dao.id.UIntIdTable
 import org.jetbrains.exposed.v1.core.eq
@@ -42,7 +43,7 @@ internal const val MAX_RULE_DOCUMENT_BYTES = 64L * 1024 * 1024
 
 private fun octetLength(column: Expression<*>): CustomFunction<Long?> = CustomFunction("octet_length", LongColumnType(), column)
 
-private const val LOCK_CONFORMANCE_RULES = "LOCK TABLE conformance_rules IN SHARE ROW EXCLUSIVE MODE"
+internal const val LOCK_CONFORMANCE_RULES = "LOCK TABLE conformance_rules IN SHARE ROW EXCLUSIVE MODE"
 
 /** The stored head of a rule: what [ConformanceService.pushRule] orders a push against. */
 internal class StoredRuleHead(val revision: Long, val scopeHealth: String?)
@@ -62,7 +63,7 @@ class PushResult(val key: String, val revision: Long, val applied: Boolean, val 
 class ConformanceService(
     internal val database: R2dbcDatabase,
     private val entities: EntityService,
-    private val clock: () -> Long = System::currentTimeMillis,
+    internal val clock: () -> Long = System::currentTimeMillis,
     /** `conformance.maxRules`: a push of a NEW key beyond it is a 400. A test seam beside the config. */
     private val maxRules: Int = DEFAULT_MAX_RULES,
     /** The total stored-document cap — a test seam. */
@@ -116,22 +117,43 @@ class ConformanceService(
         readHead(rule.key)?.takeIf { rule.revision <= it.revision }?.let { return it.unchanged(rule.key) }
         val health = if (rule.status == ACTIVE_STATUS && entities.checkQuery(rule.scope.query).isNotEmpty()) SCOPE_INVALID else null
         return lockingTransaction(database, LOCK_CONFORMANCE_RULES) {
-            val existing = Rules.selectAll().where { Rules.key eq rule.key }.singleOrNull()
+            val existing = Rules.select(Rules.id, Rules.revision, Rules.scopeHealth, Rules.scopeQuery, Rules.status)
+                .where { Rules.key eq rule.key }.singleOrNull()
             val head = existing?.let { StoredRuleHead(it[Rules.revision], it[Rules.scopeHealth]) }
             if (head != null && rule.revision <= head.revision) return@lockingTransaction head.unchanged(rule.key)
             requireRoomFor(rule, isNew = existing == null)
             val now = clock()
+            val amend = existing?.let { ScopeAmendment.of(it, rule, health) } ?: ScopeAmendment(health, resetsReconciliation = false)
             val ruleId = if (existing == null) {
-                Rules.insert { writeRule(it, rule, health, pushedBy, now); it[createdAt] = now }[Rules.id].value
+                Rules.insert { writeRule(it, rule, amend, pushedBy, now); it[createdAt] = now }[Rules.id].value
             } else {
                 val id = existing[Rules.id].value
-                Rules.update({ Rules.id eq id }) { writeRule(it, rule, health, pushedBy, now) }
+                Rules.update({ Rules.id eq id }) { writeRule(it, rule, amend, pushedBy, now) }
                 id
             }
             if (rule.status != ACTIVE_STATUS) {
                 Records.update({ (Records.ruleId eq ruleId) and Records.leftAt.isNull() }) { it[leftAt] = now }
             }
-            PushResult(rule.key, rule.revision, applied = true, scopeHealth = health)
+            PushResult(rule.key, rule.revision, applied = true, scopeHealth = amend.health)
+        }
+    }
+
+    /**
+     * What an applied push stores of the reconciler's figures. A non-ACTIVE push clears the health. An ACTIVE push whose query no longer
+     * validates stores `SCOPE_INVALID`. Otherwise the previous health stays unless this push amends the scope (the query changed, or the
+     * rule is being reactivated — its records were all closed): then the previous scope's health and reconciliation are stale, so the
+     * health is cleared and `last_reconciled_at`/`undetermined_count` reset until the reconciler has looked at the new scope. A stored
+     * `SCOPE_INVALID` never survives a push whose query validates.
+     */
+    private class ScopeAmendment(val health: String?, val resetsReconciliation: Boolean) {
+        companion object {
+            fun of(existing: ResultRow, rule: ConformanceRulePush, queryHealth: String?): ScopeAmendment {
+                if (rule.status != ACTIVE_STATUS) return ScopeAmendment(null, resetsReconciliation = false)
+                val amended = existing[Rules.scopeQuery] != rule.scope.query || existing[Rules.status] != ACTIVE_STATUS
+                if (queryHealth != null) return ScopeAmendment(queryHealth, resetsReconciliation = amended)
+                val kept = existing[Rules.scopeHealth]?.takeUnless { amended || it == SCOPE_INVALID }
+                return ScopeAmendment(kept, resetsReconciliation = amended)
+            }
         }
     }
 
@@ -157,7 +179,7 @@ class ConformanceService(
     private fun writeRule(
         statement: org.jetbrains.exposed.v1.core.statements.UpdateBuilder<*>,
         rule: ConformanceRulePush,
-        health: String?,
+        amend: ScopeAmendment,
         pushedBy: UInt,
         now: Long,
     ) {
@@ -173,14 +195,17 @@ class ConformanceService(
         statement[Rules.mode] = rule.enforcement.mode.name
         statement[Rules.complyBy] = rule.enforcement.complyBy
         statement[Rules.document] = documentOf(rule)
-        statement[Rules.scopeHealth] = health
-        if (rule.status != ACTIVE_STATUS) statement[Rules.undeterminedCount] = 0
+        statement[Rules.scopeHealth] = amend.health
+        if (rule.status != ACTIVE_STATUS || amend.resetsReconciliation) statement[Rules.undeterminedCount] = 0
+        if (amend.resetsReconciliation) statement[Rules.lastReconciledAt] = null
         statement[Rules.pushedBy] = pushedBy
         statement[Rules.updatedAt] = now
     }
 
     private suspend fun readHead(key: String): StoredRuleHead? = suspendTransaction(database) {
-        Rules.selectAll().where { Rules.key eq key }.singleOrNull()?.let { StoredRuleHead(it[Rules.revision], it[Rules.scopeHealth]) }
+        // The head only: `document` can be megabytes and an unbudgeted content read must not ride a stale-push check.
+        Rules.select(Rules.revision, Rules.scopeHealth).where { Rules.key eq key }.singleOrNull()
+            ?.let { StoredRuleHead(it[Rules.revision], it[Rules.scopeHealth]) }
     }
 
     private fun StoredRuleHead.unchanged(key: String) = PushResult(key, revision, applied = false, scopeHealth = scopeHealth)

@@ -202,7 +202,7 @@ to per-request encoded-value and response caps of 4 MiB.
 
 **Admission follows authentication (2.16.0).** Every integration route (`GET
 /integration/graphql/schema`, `POST /integration/graphql`, `POST /integration/mcp` and, since 2.39.0,
-the three `/integration/conformance/v1` routes, whose body read has the same five-second 408
+the five `/integration/conformance/v1` routes, whose body read has the same five-second 408
 deadline) first runs
 `integrationCaller` + `requireRateAllowance` under the five-second deadline (`authenticateIntegration`
 in `Integration.kt`) and only then takes one of the four `withAdmission` permits around the actual
