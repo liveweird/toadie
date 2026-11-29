@@ -4,6 +4,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
@@ -13,8 +14,9 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 /**
- * The `conformance/v1` contract fixtures: the shared design's section 6.11 examples copied verbatim, plus
- * `rule-deleted` (change request H-CR-1 — `rule` as the soft-delete push: WITHDRAWN, `deleted: true`, revision 8).
+ * The `conformance/v1` contract fixtures: the shared design's section 6.11 examples copied verbatim, with two
+ * approved change requests — T-CR-2 wraps `records-page` in the standard page envelope, and H-CR-1 adds
+ * `rule-deleted` (`rule` as the soft-delete push: WITHDRAWN, `deleted: true`, revision 8).
  */
 internal val CONFORMANCE_FIXTURES = listOf(
     "preview-request", "preview-response", "rule", "rule-deleted", "rule-response", "waivers",
@@ -66,5 +68,12 @@ class ConformanceContractFixturesTest {
         assertEquals(rule.getValue("revision").jsonPrimitive.int + 1, deleted.getValue("revision").jsonPrimitive.int)
         val unchanged = setOf("revision", "status", "deleted")
         assertEquals(rule.filterKeys { it !in unchanged }, deleted.filterKeys { it !in unchanged })
+    }
+
+    @Test
+    fun `the records fixture is the standard page envelope around one row`() {
+        val page = conformanceFixture("records-page")
+        assertEquals(setOf("items", "page", "pageSize", "total"), page.keys)
+        assertEquals(page.getValue("total").jsonPrimitive.int, page.getValue("items").jsonArray.size)
     }
 }
