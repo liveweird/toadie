@@ -294,6 +294,9 @@ conformance:
   # The most attestations ONE user may write per minute (1..600): a per-user token bucket on POST /api/v1/entities/{id}/conformance/{key}/attestations
   # (429 + Retry-After beyond it). The history read is never limited.
   attestationsPerMinute: "$CONFORMANCE_ATTESTATIONS_PER_MINUTE:30"
+  # The blueprint string property ([A-Za-z0-9_]{1,100}) whose value is an entity's repository address: the reconciler indexes it (normalised)
+  # so a runner can name an entity by repository. Entities of a blueprint that does not declare it as a string are not indexed.
+  repositoryProperty: "$CONFORMANCE_REPOSITORY_PROPERTY:repository"
 
 # OIDC single sign-on (auth/sso/, `.claude/docs/security.md` "SSO login (OIDC)"): authorization code + PKCE S256, confidential client.
 # OFF by default — the flow routes are not registered and GET /api/v1/login/options answers {"sso":null}. When enabled the app REFUSES to

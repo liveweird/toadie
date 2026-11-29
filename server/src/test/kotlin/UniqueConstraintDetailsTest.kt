@@ -36,6 +36,10 @@ class UniqueConstraintDetailsTest {
         assertEquals("This entity already has an open record for this rule", detailFor("uq_conformance_records_open"))
 
     @Test
+    fun `a second result of one run for one record names the clash`() =
+        assertEquals("This run has already reported a result for this record", detailFor("uq_conformance_results_run"))
+
+    @Test
     fun `a service account reused by a second integration client names the clash`() =
         assertEquals(
             "This service account already belongs to an integration client",

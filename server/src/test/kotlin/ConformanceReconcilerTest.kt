@@ -750,8 +750,10 @@ class ConformanceReconcilerTest {
         val key = uniqueRuleKey()
         try {
             client.createBlueprint(blueprint(bp))
-            client.createEntity(entity(bp, name, "a"))
+            val entityId = client.createEntity(entity(bp, name, "a"))
             pushQuery(key, 1, "MATCH (s:`$bp`) RETURN s", by)
+            // A stale index row (this blueprint does not declare the property): only a refresh would delete it.
+            TestConformance.setRepository(entityId, "https://h/$name")
             val raw = TestConformance.activeEntityRawBytes()
             assertTrue(raw > 0)
             // Another read holds nearly the whole ledger: the workspace would fit by itself (not an own-request miss), but not now.
@@ -769,9 +771,12 @@ class ConformanceReconcilerTest {
             assertNull(service().readRule(key)?.scopeHealth, "contention is not a failed evaluation")
             assertEquals(0, ledger.refusals, "the reconciler's refusal stays out of the ledger's counter")
             assertEquals(ch.nokillswit.entityquery.MAX_CONCURRENT_ENTITY_QUERIES, tuned.querySlots.availablePermits)
+            val kept = TestConformance.repositories(listOf(entityId)).keys
+            assertEquals(setOf(entityId), kept, "a skipped cycle does not project the workspace")
 
             assertEquals(ch.nokillswit.conformance.CycleResult.COMPLETED, reconciler(tuned).runCycle(setOf(key)))
             assertEquals(1, TestConformance.openRecordCount(key))
+            assertEquals(emptyMap(), TestConformance.repositories(listOf(entityId)), "the admitted cycle refreshed the index")
         } finally {
             TestConformance.purge(key)
             TestEntities.remove(name)

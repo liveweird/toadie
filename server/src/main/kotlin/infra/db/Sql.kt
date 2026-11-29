@@ -200,6 +200,31 @@ fun Expression<String>.jsonTextAt(path: List<String>): ExpressionWithColumnType<
     }
 }
 
+/**
+ * The JSON TYPE of a field nested inside a TEXT column holding a JSON document, as a SELECT projection: renders
+ * `jsonb_typeof(jsonb_extract_path(CAST(col AS jsonb), 'a', 'b'))`
+ * — `string`, `number`, `boolean`, `array`, `object` or `null`, SQL NULL when
+ * the field is absent. The companion of [jsonTextAt] (the same guarded, bound path segments) for a caller that must tell the string `"42"`
+ * from the number `42`, which [jsonTextAt] renders alike.
+ */
+fun Expression<String>.jsonTypeAt(path: List<String>): ExpressionWithColumnType<String?> {
+    requireSimplePath(path)
+    return object : ExpressionWithColumnType<String?>() {
+        override val columnType = TextColumnType()
+
+        override fun toQueryBuilder(queryBuilder: QueryBuilder) {
+            queryBuilder.append("jsonb_typeof(jsonb_extract_path(CAST(")
+            queryBuilder.append(this@jsonTypeAt)
+            queryBuilder.append(" AS jsonb)")
+            path.forEach {
+                queryBuilder.append(", ")
+                queryBuilder.append(stringParam(it))
+            }
+            queryBuilder.append("))")
+        }
+    }
+}
+
 private fun requireSimplePath(path: List<String>) {
     require(path.isNotEmpty() && path.all { it.matches(SIMPLE_JSON_PATH_SEGMENT) }) {
         "JSON path segments must be simple identifiers"

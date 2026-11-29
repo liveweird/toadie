@@ -2711,9 +2711,11 @@ export interface paths {
          * List an entity's conformance records
          * @description Any authenticated user. The rules the entity is CURRENTLY in scope of, each with the rule's `key`, `name` and `url`, the
          *     entity's derived `status` against it and the rule's `mode`, worst status first (`NON_COMPLIANT`, `STALE`, `UNKNOWN`,
-         *     `ADOPTING`, `EXEMPT`, `COMPLIANT`) and then by rule key, in the standard page envelope. `latest` is the newest
-         *     attestation (`null` until one exists) and `dueOn` the next review's UTC date (`YYYY-MM-DD`) for a MANUAL rule, `null`
-         *     otherwise. There is no `sort` parameter (any value is a `400`). A missing or soft-deleted entity is a `404`, and so is
+         *     `ADOPTING`, `EXEMPT`, `COMPLIANT`) and then by rule key, in the standard page envelope. `latest` is the newest result of
+         *     the rule's mode (an attestation for a MANUAL rule, the runner's for an AUTOMATED one; `null` until one exists), `dueOn` the
+         *     next review's UTC date (`YYYY-MM-DD`) for a MANUAL rule, `null` otherwise, and `freshUntil` the instant an AUTOMATED
+         *     rule's newest PASS or FAIL stops being fresh (`null` until one exists). On an AUTOMATED row, `message` is the runner's message of
+         *     `latest` and `recheckRequestedAt` the instant of a pending re-check request; both are `null` otherwise. There is no `sort` parameter (any value is a `400`). A missing or soft-deleted entity is a `404`, and so is
          *     any request while conformance is not enabled. A pure read: no audit event.
          */
         get: operations["listEntityConformance"];
@@ -3103,9 +3105,11 @@ export interface paths {
          *     `ACTIVE`) counted by derived status and by PRIMARY team (the first effective team value; `null` =
          *     unowned), plus the reconciler's figures: `scopeHealth`, `lastReconciledAt` (null = never reconciled
          *     since the scope was last amended) and `undetermined`. `byStatus` always carries all six statuses;
-         *     `byTeam` omits zero counts, in its entries' `byStatus` too. In this release AUTOMATED records are
-         *     `ADOPTING` (until `complyBy`, inclusive) or `UNKNOWN`; MANUAL records are judged by their newest attestation
-         *     (`COMPLIANT`, `NON_COMPLIANT`, `STALE`, `ADOPTING` or `UNKNOWN`); waivers and the runner's results arrive later.
+         *     `byTeam` omits zero counts, in its entries' `byStatus` too. AUTOMATED records are judged by the runner's newest PASS or FAIL
+         *     of the rule's current check and the rule's freshness window (`COMPLIANT`, `NON_COMPLIANT`, `STALE`, or `ADOPTING` inside the grace
+         *     period; a record with no result is `ADOPTING` until `complyBy`, inclusive, and `UNKNOWN` after, and one with only `ERROR` results is
+         *     `UNKNOWN`); MANUAL records are judged by their newest attestation (`COMPLIANT`, `NON_COMPLIANT`, `STALE`, `ADOPTING` or
+         *     `UNKNOWN`); waivers arrive later.
          *     `404` if the key was never pushed.
          */
         get: operations["getConformanceRuleSummary"];
@@ -3133,8 +3137,10 @@ export interface paths {
          *     first (`NON_COMPLIANT`, `STALE`, `UNKNOWN`, `ADOPTING`, `EXEMPT`, `COMPLIANT`), then by identifier.
          *     The order is fixed: there is no `sort` parameter (any value is a `400`). `status` and `team` narrow
          *     the list (`team` matches the PRIMARY team, case-insensitively); an unknown `status` is a `400`.
-         *     `latest`, `freshUntil`, `dueOn` and `waiver` are always present: `latest` is the newest attestation (`null` until one
-         *     exists), `dueOn` is a UTC date (`YYYY-MM-DD`) on a MANUAL row, `freshUntil` and `waiver` are always `null` in this release;
+         *     `latest`, `freshUntil`, `dueOn` and `waiver` are always present: `latest` is the newest result of the rule's mode (an
+         *     attestation, or the runner's PASS/FAIL of the rule's current check, or its newest `ERROR` when it has no PASS/FAIL; `null` until one
+         *     exists), `dueOn` is a UTC date (`YYYY-MM-DD`) on a MANUAL row, `freshUntil` is the instant an AUTOMATED row's newest PASS/FAIL
+         *     stops being fresh (`null` until one exists) and `waiver` is always `null` in this release;
          *     `mode` is the rule's (per-entity overrides are not honoured yet). `404` if the key was never pushed.
          */
         get: operations["listConformanceRuleRecords"];
@@ -4927,10 +4933,22 @@ export interface components {
              * @enum {string}
              */
             mode: "AUTOMATED" | "MANUAL";
-            /** @description The newest attestation; null until one exists. */
+            /** @description The newest result of the rule's mode (an attestation, or the runner's); null until one exists. */
             latest: components["schemas"]["ConformanceLatest"] | null;
             /** @description A MANUAL rule's next review, a UTC date (`YYYY-MM-DD`); null for an AUTOMATED rule. */
             dueOn: string | null;
+            /**
+             * Format: int64
+             * @description Epoch millis an AUTOMATED row's newest PASS or FAIL stops being fresh (its `checkedAt` plus the rule's `freshnessDays` days; an instant, not a UTC date). The row is STALE once it is in the past. Null until a PASS or FAIL exists and for a MANUAL row.
+             */
+            freshUntil: number | null;
+            /** @description Toadie's own member (6.7's `latest` has none): the runner's message of `latest`, plain text, on an AUTOMATED row; null otherwise and when the runner sent none. */
+            message: string | null;
+            /**
+             * Format: int64
+             * @description Epoch millis of a pending re-check request on an AUTOMATED row; null unless one is pending.
+             */
+            recheckRequestedAt: number | null;
         };
         EntityConformancePage: {
             items: components["schemas"]["EntityConformanceRow"][];
@@ -5594,18 +5612,21 @@ export interface components {
             /** @description Entities of the blueprints the scope query labels that are not in scope and leave a property it reads unset (a count only). */
             undetermined: number;
         };
-        /** @description A record's newest result (in this release always an attestation by a person). */
+        /** @description A record's newest result of its rule's mode: an attestation by a person (MANUAL), or the runner's newest PASS or FAIL of the rule's current check (AUTOMATED), or its newest `ERROR` when it has no PASS or FAIL (the record is then UNKNOWN). */
         ConformanceLatest: {
-            /** @enum {string} */
-            verdict: "PASS" | "FAIL";
+            /**
+             * @description `ERROR` only on an AUTOMATED row whose results are all errors: the check could not run, so nothing judges the record.
+             * @enum {string}
+             */
+            verdict: "PASS" | "FAIL" | "ERROR";
             /**
              * Format: int64
-             * @description Epoch millis the attestation was written (the server's clock).
+             * @description Epoch millis the attestation was written (the server's clock), or the runner's own time of the check.
              */
             checkedAt: number;
-            /** @description The https address of the evidence, when the attester gave one. */
+            /** @description The https address of the evidence, when the attester or runner gave one. */
             evidenceUrl: string | null;
-            /** @description The attesting person's display name as it was when they attested. */
+            /** @description The attesting person's display name, or the runner's client name, as it was when the result was written. */
             reporter: string;
         };
         ConformanceRecord: {
@@ -5629,11 +5650,11 @@ export interface components {
              * @description Epoch millis the entity entered the rule's scope.
              */
             enteredAt: number;
-            /** @description The newest attestation; null until one exists. */
+            /** @description The newest result of the rule's mode (an attestation, or the runner's); null until one exists. */
             latest: components["schemas"]["ConformanceLatest"] | null;
             /**
              * Format: int64
-             * @description Always null in this release.
+             * @description Epoch millis an AUTOMATED row's newest PASS or FAIL stops being fresh: its `checkedAt` plus the rule's `freshnessDays` days, an instant (not a UTC date like `dueOn`). The row is STALE once it is in the past. Null until a PASS or FAIL exists, and for a MANUAL row.
              */
             freshUntil: number | null;
             /** @description A MANUAL row's next review, a UTC date (`YYYY-MM-DD`): the first review is due on the later of `complyBy` and the day the entity entered scope plus the rule's cadence, every later one the newest attestation's day plus the cadence; the row is STALE from the day after. Null for an AUTOMATED row. */

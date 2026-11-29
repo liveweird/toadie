@@ -330,7 +330,10 @@ ch.nokillswit
 │                       GET …/entities/errors, reporting all five classes — stale entities,
 │                       unresolved ownership, broken saved queries, computed-property health, source-less
 │                       entities (`SOURCE_MISSING`, 2.9.1) — as
-│                       report-only findings/diagnostics, no audit), EntityGraphRead.kt (the Entity
+│                       report-only findings/diagnostics, no audit), EntityPropertyProjection.kt (2.41.0 —
+│                       `EntityService.stringPropertyValues`: one string property of every active entity as
+│                       a SQL-side bounded projection, the conformance repository index's read),
+│                       EntityGraphRead.kt (the Entity
 │                       graph read and query orchestration as `EntityService` extension
 │                       functions — `graph`, `checkQuery`, the query validate/evaluate/budget
 │                       helpers and the read-budget HTTP mapping — split out of `EntityService.kt`
@@ -430,9 +433,12 @@ ch.nokillswit
 │                       push bound), ConformanceService.kt (the tables, `pushRule`, `readRule`,
 │                       `previewScope`), ConformanceReconciler.kt (the loop, `requestReconcile`, `runCycle`: one
 │                       workspace snapshot per cycle, one locked write per rule),
-│                       ConformanceStatus.kt (the pure status function, MANUAL review clock included),
-│                       ConformanceResults.kt (V53, 2.40.0: the `latest` DTO and the two reads of a record's
-│                       newest attestation), ConformanceRecords.kt (the
+│                       ConformanceStatus.kt (the pure status function, the MANUAL review clock and the
+│                       AUTOMATED freshness instant included),
+│                       ConformanceResults.kt (V53/V54: the `latest` DTO and the two reads of a record's
+│                       newest result — an attestation, or the runner's), ConformanceRepository.kt
+│                       (V54, 2.41.0: the pure `normalizeRepository` and the reconciler's refresh of the
+│                       repository index), ConformanceRecords.kt (the
 │                       summary and records reads and their DTOs), ConformanceConfig.kt +
 │                       Conformance.kt (`conformance.*` validated every boot; the reconciler's
 │                       lifecycle, `ConformanceOverridesKey` test seam and `conformanceClock()`, the one
@@ -445,7 +451,9 @@ ch.nokillswit
 │                       report's rule-health read (`EntityErrors.kt`, the `conversion/MappingErrors.kt`
 │                       precedent) and the config flag (`EntityRoutes.kt`) — the entity's own conformance
 │                       route is a `@Resource` HERE, not a child of `EntitiesRoute`. The machine
-│                       routes are the integration module's. Later phases add the attestation write, the runner's results and waivers.
+│                       routes are the integration module's. It also reads ONE string property of every
+│                       active entity through `entities/EntityPropertyProjection.kt` (2.41.0, the
+│                       repository index). Later phases add the runner's routes and waivers.
 ├── telemetry/          the in-app telemetry sampler (ported from Flow 1.17.0; V46) — the TOP layer, an
 │                       OBSERVER: it reaches `plugins/` and `infra/db` through attribute keys
 │                       (`MetricRegistryKey`, `DatabaseKey`, `ConnectionPoolKey`) and nothing outside it

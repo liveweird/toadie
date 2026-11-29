@@ -269,6 +269,29 @@ class ConformanceServiceTest {
     }
 
     @Test
+    fun `an AUTOMATED rule's check id and freshness window are stored beside the document and cleared when the rule turns MANUAL`() =
+        testApplication {
+            usePostgresTestcontainer()
+            val by = TestUsers.seed(uniqueEmail("cf-check"), "pw")
+            val service = TestConformance.service()
+            val key = uniqueRuleKey()
+            try {
+                assertTrue(service.pushRule(key, conformanceRule(key, 1, checkId = "first.check", freshnessDays = 7), by).applied)
+                assertEquals("first.check" to 7, TestConformance.automatedColumns(key))
+                assertTrue(service.pushRule(key, conformanceRule(key, 2, checkId = "second-check", freshnessDays = 365), by).applied)
+                assertEquals("second-check" to 365, TestConformance.automatedColumns(key), "an amendment moves both")
+                assertFalse(service.pushRule(key, conformanceRule(key, 2, checkId = "stale", freshnessDays = 1), by).applied)
+                assertEquals("second-check" to 365, TestConformance.automatedColumns(key), "a stale push changes nothing")
+                assertTrue(service.pushRule(key, conformanceRule(key, 3, manualCadence = 30), by).applied)
+                assertEquals(null to null, TestConformance.automatedColumns(key), "AUTOMATED to MANUAL clears them")
+                assertTrue(service.pushRule(key, conformanceRule(key, 4, checkId = "back", freshnessDays = 1), by).applied)
+                assertEquals("back" to 1, TestConformance.automatedColumns(key))
+            } finally {
+                TestConformance.purge(key)
+            }
+        }
+
+    @Test
     fun `the stored documents total at most the byte cap, an update replacing its own document`() = testApplication {
         usePostgresTestcontainer()
         val by = TestUsers.seed(uniqueEmail("cf-cap-bytes"), "pw")

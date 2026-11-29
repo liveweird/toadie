@@ -29,25 +29,36 @@ import org.jetbrains.exposed.v1.r2dbc.select
 import org.jetbrains.exposed.v1.r2dbc.selectAll
 
 /**
- * The reads over a record's results (`.claude/docs/conformance.md` "Summary and records", V53). Phase 2 has one source, the
- * attestation of a person; a later phase adds the runner's. Both reads run inside the caller's transaction (the summary, records and
- * entity reads hold ONE repeatable-read snapshot) and never select `note` or any rule `document`.
+ * The reads over a record's results (`.claude/docs/conformance.md` "Summary and records", V53, V54). Two sources: the attestation of a
+ * person (a MANUAL rule's) and the runner's result (an AUTOMATED rule's). Both reads run inside the caller's transaction (the summary,
+ * records and entity reads hold ONE repeatable-read snapshot) and never select `note` or any rule `document`, except [runnerMessages].
  */
 
 /** The `source` of a result a person wrote. The Kotlin constant is the whitelist: the column has no CHECK. */
 internal const val SOURCE_ATTESTATION = "ATTESTATION"
 
+/** The `source` of a result a runner reported (V54). The partial indexes of V54 carry this literal in their predicate. */
+internal const val SOURCE_RUNNER = "RUNNER"
+
 /**
- * `latest` of a record row (6.7): the newest result with its reporter. `evidenceUrl` is optional on an attestation and `reporter` is the
- * attesting person's display name as it was at attest time. Logic-free wire DTO, no defaults (the explicit-null idiom).
+ * `latest` of a record row (6.7): the newest result with its reporter. `verdict` is `PASS`/`FAIL`, or `ERROR` on an AUTOMATED row whose
+ * only results are errors. `evidenceUrl` is optional and `reporter` is the display name of the attesting person, or the runner's client
+ * name, as it was when the result was written. Logic-free wire DTO, no defaults (the explicit-null idiom).
  */
 @Serializable
 data class ConformanceLatest(val verdict: String, val checkedAt: Long, val evidenceUrl: String?, val reporter: String)
 
-/** The verdict names the status derivation understands; any other stored value is ignored by [newestAttestationSql]. */
-private val KNOWN_VERDICTS: List<String> = ConformanceVerdict.entries.map { it.name }
+/**
+ * The verdict names an attestation can carry, pinned to PASS and FAIL: [ConformanceVerdict] also has `ERROR` (a runner's), which an
+ * attestation never is, so deriving this list from the enum would let a stray `ERROR` attestation row decide a MANUAL record. Any other
+ * stored value is ignored by [newestAttestationSql].
+ */
+internal val ATTESTATION_VERDICTS: List<String> = listOf(ConformanceVerdict.PASS.name, ConformanceVerdict.FAIL.name)
 
-/** The head of a record's newest result: the small tuple the status derivation and the detail load need (never a URL or a note). */
+/**
+ * The head of a record's newest result: the small tuple the status derivation and the detail load need (never a URL or a note). For an
+ * AUTOMATED record it is the newest PASS/FAIL of the rule's current check, or, with none, the newest `ERROR`.
+ */
 internal class ResultHead(val recordId: UInt, val resultId: UInt, val verdict: ConformanceVerdict, val checkedAt: Long) {
     fun toLatestVerdict() = LatestVerdict(verdict, checkedAt)
 }
@@ -69,8 +80,8 @@ internal suspend fun latestHeadsOf(recordIds: Collection<UInt>): Map<UInt, Resul
 }
 
 /**
- * The newest-attestation selection, in ONE place: a later phase changes only its source predicate and ordering (the runner's result for
- * the effective check, an `ERROR` ranking behind an older PASS/FAIL). Newest = greatest `checked_at`, the greater id breaking a tie.
+ * The newest-attestation selection, in ONE place (the runner's own is [newestRunnerHeadSql]). Newest = greatest `checked_at`, the greater
+ * id breaking a tie.
  *
  * It is an index-ordered top-1 PER RECORD (`LATERAL … ORDER BY checked_at DESC, id DESC LIMIT 1` over the
  * `(record_id, source, checked_at DESC, id DESC)` index of V53), so its cost is O(records), never O(results): a record with a million
@@ -88,7 +99,12 @@ private suspend fun newestAttestationHeads(recordPredicate: String, recordArgs: 
     val sql = newestAttestationSql(recordPredicate)
     val args: List<Pair<IColumnType<*>, Any?>> =
         listOf(VarCharColumnType(SOURCE_COLUMN_LENGTH) to SOURCE_ATTESTATION) +
-            KNOWN_VERDICTS.map { VarCharColumnType(VERDICT_COLUMN_LENGTH) to it } + recordArgs
+            ATTESTATION_VERDICTS.map { VarCharColumnType(VERDICT_COLUMN_LENGTH) to it } + recordArgs
+    return headsOf(sql, args)
+}
+
+/** Runs one of the head statements ([newestAttestationSql], [newestRunnerHeadSql]): both select `record, result, verdict, checked_at`. */
+private suspend fun headsOf(sql: String, args: List<Pair<IColumnType<*>, Any?>>): Map<UInt, ResultHead> {
     val heads = TransactionManager.current().exec(sql, args, StatementType.SELECT) { row ->
         val verdict = ConformanceVerdict.valueOf(checkNotNull(row.get(2, String::class.java)))
         ResultHead(
@@ -103,7 +119,7 @@ private suspend fun newestAttestationHeads(recordPredicate: String, recordArgs: 
 
 /** The SQL text of the newest-attestation read (`?` placeholders only): internal so a test can EXPLAIN exactly the shipped statement. */
 internal fun newestAttestationSql(recordPredicate: String): String {
-    val verdictMarks = KNOWN_VERDICTS.joinToString(", ") { "?" }
+    val verdictMarks = ATTESTATION_VERDICTS.joinToString(", ") { "?" }
     return """
         SELECT r.id, h.id, h.verdict, h.checked_at
         FROM conformance_records r
@@ -115,6 +131,63 @@ internal fun newestAttestationSql(recordPredicate: String): String {
             LIMIT 1
         ) h
         WHERE $recordPredicate
+    """.trimIndent()
+}
+
+/**
+ * The newest runner result of every OPEN record of [ruleId], keyed by record id (an AUTOMATED rule's summary and records reads): for
+ * each record the newest PASS/FAIL of the RULE'S CURRENT `check_id` or, with none, the newest `ERROR` of it. See [newestRunnerHeadSql].
+ */
+internal suspend fun latestRunnerHeadsOfOpenRecords(ruleId: UInt): Map<UInt, ResultHead> =
+    headsOf(newestRunnerHeadSql("r.rule_id = ? AND r.left_at IS NULL"), listOf(IntegerColumnType() to ruleId.toInt()))
+
+/** The newest runner result of each record in [recordIds] (an entity's AUTOMATED records), keyed by record id. */
+internal suspend fun latestRunnerHeadsOf(recordIds: Collection<UInt>): Map<UInt, ResultHead> {
+    if (recordIds.isEmpty()) return emptyMap()
+    return headsOf(
+        newestRunnerHeadSql("r.id IN (${recordIds.joinToString(", ") { "?" }})"),
+        recordIds.map { IntegerColumnType() to it.toInt() },
+    )
+}
+
+/**
+ * The SQL text of the newest-runner-result read (`?` placeholders for the record predicate only): internal so a test can EXPLAIN exactly
+ * the shipped statement. The runner's phase of [newestAttestationSql], and like it an index-ordered top-1 PER RECORD, so O(records)
+ * whatever the number of results.
+ *
+ * It takes TWO probes per record, each over its own partial index of V54: the newest PASS/FAIL (`idx_conformance_results_runner_decisive`),
+ * and, only when there is none (`d.id IS NULL`, a one-time filter), the newest `ERROR` (`idx_conformance_results_runner_error`). A single
+ * probe ordered by time could not rank an `ERROR` behind an older PASS/FAIL without walking every `ERROR` since it, and a `report` key (the
+ * least trusted credential) can write those at will. The result of another check id is ignored: the join on the rule's CURRENT `check_id`
+ * is what makes an amendment of the check id reset the status while the old results are kept.
+ *
+ * `'RUNNER'`, `'ERROR'`, `'PASS'` and `'FAIL'` are LITERALS in the text (from the constants below), never bound parameters: a generic plan
+ * cannot prove a partial index's predicate from a parameter. The verdict list excludes any other stored value, like the attestation read.
+ */
+internal fun newestRunnerHeadSql(recordPredicate: String): String {
+    val error = ConformanceVerdict.ERROR.name
+    val decisive = "'${ConformanceVerdict.PASS.name}', '${ConformanceVerdict.FAIL.name}'"
+    return """
+        SELECT r.id, COALESCE(d.id, x.id), COALESCE(d.verdict, x.verdict), COALESCE(d.checked_at, x.checked_at)
+        FROM conformance_records r
+        JOIN conformance_rules u ON u.id = r.rule_id
+        LEFT JOIN LATERAL (
+            SELECT y.id, y.verdict, y.checked_at
+            FROM conformance_results y
+            WHERE y.record_id = r.id AND y.check_id = u.check_id AND y.source = '$SOURCE_RUNNER'
+              AND y.verdict IN ($decisive)
+            ORDER BY y.checked_at DESC, y.id DESC
+            LIMIT 1
+        ) d ON TRUE
+        LEFT JOIN LATERAL (
+            SELECT y.id, y.verdict, y.checked_at
+            FROM conformance_results y
+            WHERE d.id IS NULL AND y.record_id = r.id AND y.check_id = u.check_id AND y.source = '$SOURCE_RUNNER'
+              AND y.verdict = '$error'
+            ORDER BY y.checked_at DESC, y.id DESC
+            LIMIT 1
+        ) x ON TRUE
+        WHERE $recordPredicate AND (d.id IS NOT NULL OR x.id IS NOT NULL)
     """.trimIndent()
 }
 
@@ -137,6 +210,21 @@ internal suspend fun latestDetails(heads: Collection<ResultHead>): Map<UInt, Con
             head.recordId to ConformanceLatest(head.verdict.name, head.checkedAt, row[results.evidenceUrl], row[results.reporterName])
         }
         .toList()
+        .toMap()
+}
+
+/**
+ * The runner's message (`note`, at most 500 characters) of each result in [resultIds], keyed by result id; a result without one is absent.
+ * Read for ONE page's rows of the entity's Rules section only, never for a whole scope (the status reads never select `note`). Runs inside
+ * the caller's transaction.
+ */
+internal suspend fun runnerMessages(resultIds: Collection<UInt>): Map<UInt, String> {
+    if (resultIds.isEmpty()) return emptyMap()
+    val results = ConformanceService.Results
+    return results.select(results.id, results.note)
+        .where { (results.id inList resultIds) and (results.resultSource eq SOURCE_RUNNER) }
+        .toList()
+        .mapNotNull { row -> row[results.note]?.let { row[results.id].value to it } }
         .toMap()
 }
 

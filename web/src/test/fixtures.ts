@@ -235,6 +235,9 @@ export function entityConformanceRow(overrides: Partial<EntityConformanceRow> = 
     mode: "AUTOMATED",
     latest: null,
     dueOn: null,
+    freshUntil: null,
+    message: null,
+    recheckRequestedAt: null,
     ...overrides,
   };
 }
@@ -246,5 +249,5 @@ export function conformanceLatest(overrides: Partial<ConformanceLatest> = {}): C
 
 /** A `ConformanceAttestation` — the history read's row (a `ConformanceLatest` plus its id and note). */
 export function conformanceAttestation(overrides: Partial<ConformanceAttestation> = {}): ConformanceAttestation {
-  return { id: 1, note: "Checked the runbook.", ...conformanceLatest(), ...overrides };
+  return { id: 1, note: "Checked the runbook.", verdict: "PASS", checkedAt: EPOCH, evidenceUrl: null, reporter: "Ada Reviewer", ...overrides };
 }

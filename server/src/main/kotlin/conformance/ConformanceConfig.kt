@@ -20,6 +20,12 @@ internal const val MAX_MAX_SCOPE = 10_000
 internal const val MIN_ATTESTATIONS_PER_MINUTE = 1
 internal const val MAX_ATTESTATIONS_PER_MINUTE = 600
 
+/** The entity property read as an entity's repository address unless `conformance.repositoryProperty` names another. */
+internal const val DEFAULT_REPOSITORY_PROPERTY = "repository"
+
+/** A property id the SQL projection accepts: the `jsonTextAt` path-segment guard (letters, digits and `_`), 1..100 long. */
+private val REPOSITORY_PROPERTY_PATTERN = Regex("[A-Za-z0-9_]{1,100}")
+
 /**
  * The `conformance.*` block (`application.yaml`, `.claude/docs/conformance.md` "Configuration"). Read
  * and validated on EVERY boot in every mode — a malformed value refuses startup naming its key even
@@ -35,6 +41,8 @@ data class ConformanceConfig(
     val maxRules: Int,
     /** The most attestations ONE user may write per minute (1..600, default 30); the history read is never limited. */
     val attestationsPerMinute: Int,
+    /** The blueprint string property (`[A-Za-z0-9_]{1,100}`, default `repository`) whose value is an entity's repository address. */
+    val repositoryProperty: String,
 )
 
 /** Published by `configureConformance` so the integration module reads the one validated flag, not the raw string. */
@@ -56,5 +64,13 @@ fun readConformanceConfig(config: ApplicationConfig): ConformanceConfig {
         attestationsPerMinute = boundedIntProperty(
             config, "conformance.attestationsPerMinute", min = MIN_ATTESTATIONS_PER_MINUTE, max = MAX_ATTESTATIONS_PER_MINUTE,
         ),
+        repositoryProperty = repositoryProperty(config),
     )
+}
+
+private fun repositoryProperty(config: ApplicationConfig): String {
+    val key = "conformance.repositoryProperty"
+    val value = config.property(key).getString()
+    require(REPOSITORY_PROPERTY_PATTERN.matches(value)) { "$key must match [A-Za-z0-9_]{1,100} (was \"$value\")" }
+    return value
 }

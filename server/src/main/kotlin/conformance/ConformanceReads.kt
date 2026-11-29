@@ -42,8 +42,10 @@ data class ConformanceRuleListItem(
 
 /**
  * One row of `GET /api/v1/entities/{id}/conformance`: a rule the entity is currently in scope of, with the entity's derived status
- * against it. `latest` is the newest attestation (null until one exists) and `dueOn` the next review's `YYYY-MM-DD` UTC date for a
- * MANUAL rule (null otherwise).
+ * against it. `latest` is the newest result of the rule's mode (an attestation, or the runner's; null until one exists), `dueOn` the next
+ * review's `YYYY-MM-DD` UTC date for a MANUAL rule (null otherwise), `freshUntil` the instant an AUTOMATED row's newest PASS/FAIL stops
+ * being fresh (null until one exists), `message` the runner's message of `latest` (an AUTOMATED row only; Toadie's own member,
+ * 6.7's `latest` has none) and `recheckRequestedAt` the instant of a pending re-check request (an AUTOMATED row only; null unless pending).
  */
 @Serializable
 data class EntityConformanceRow(
@@ -54,6 +56,9 @@ data class EntityConformanceRow(
     val mode: String,
     val latest: ConformanceLatest?,
     val dueOn: String?,
+    val freshUntil: Long?,
+    val message: String?,
+    val recheckRequestedAt: Long?,
 )
 
 private val RULE_SORTABLE_COLUMNS: Map<String, Column<*>> = mapOf(
@@ -125,17 +130,19 @@ private class EntityRecordRow(
     val key: String,
     val name: String,
     val url: String,
+    val recheckRequestedAt: Long?,
 )
 
 /**
  * `GET /api/v1/entities/{id}/conformance`: the rules the entity is CURRENTLY in scope of, worst status first and then by rule key, in
  * the standard page envelope (every rule at most once, bounded by `conformance.maxRules`, so the page is cut in memory). The status is
- * derived per row exactly as the rule's own records list derives it ([conformanceStatus]); a MANUAL row's newest attestation is read
- * in the same snapshot (heads for every MANUAL record, evidence URL and reporter for the page's rows only). Null = the entity does not
+ * derived per row exactly as the rule's own records list derives it ([conformanceStatus]); a row's newest result of its rule's mode (an
+ * attestation, or the runner's) is read in the same snapshot (heads for every ACTIVE record, evidence URL, reporter and runner message
+ * for the page's rows only). Null = the entity does not
  * exist or is soft-deleted (a `404`). Reads scalar columns only and takes no ledger reservation, like [records].
  */
 suspend fun ConformanceService.entityRecords(entityId: UInt, paging: PageRequest): PageResponse<EntityConformanceRow>? {
-    val today = utcDate(clock())
+    val now = clock()
     val stored = ConformanceService.Records
     val rules = ConformanceService.Rules
     val entities = EntityService.Entities
@@ -146,7 +153,8 @@ suspend fun ConformanceService.entityRecords(entityId: UInt, paging: PageRequest
             .singleOrNull() ?: return@ontologyReadTransaction null
         val open = (stored innerJoin rules)
             .select(
-                stored.id, stored.enteredAt, rules.key, rules.name, rules.url, rules.status, rules.mode, rules.complyBy, rules.cadenceDays,
+                stored.id, stored.enteredAt, stored.recheckRequestedAt, rules.key, rules.name, rules.url, rules.status, rules.mode,
+                rules.complyBy, rules.cadenceDays, rules.freshnessDays,
             )
             .where { (stored.entityId eq entityId) and stored.leftAt.isNull() and (rules.deleted eq false) }
             .map {
@@ -158,26 +166,32 @@ suspend fun ConformanceService.entityRecords(entityId: UInt, paging: PageRequest
                         mode = ConformanceMode.valueOf(it[rules.mode]),
                         complyBy = it[rules.complyBy]?.let(LocalDate::parse),
                         cadenceDays = it[rules.cadenceDays],
+                        freshnessDays = it[rules.freshnessDays],
                     ),
                     key = it[rules.key],
                     name = it[rules.name],
                     url = it[rules.url],
+                    recheckRequestedAt = it[stored.recheckRequestedAt],
                 )
             }
             .toList()
-        val manual = open.filter { it.rule.mode == ConformanceMode.MANUAL && it.rule.status == ACTIVE_STATUS }.map { it.recordId }
-        val heads = if (manual.isEmpty()) emptyMap() else latestHeadsOf(manual)
+        val active = open.filter { it.rule.status == ACTIVE_STATUS }
+        fun recordIdsOf(mode: ConformanceMode) = active.filter { it.rule.mode == mode }.map { it.recordId }
+        val heads = latestHeadsOf(recordIdsOf(ConformanceMode.MANUAL)) + latestRunnerHeadsOf(recordIdsOf(ConformanceMode.AUTOMATED))
         val derived = open
             .map { row ->
                 val head = heads[row.recordId]
-                row to conformanceStatus(RecordFacts(leftAt = null, enteredAt = row.enteredAt), row.rule, head?.toLatestVerdict(), today)
+                row to conformanceStatus(RecordFacts(leftAt = null, enteredAt = row.enteredAt), row.rule, head?.toLatestVerdict(), now)
             }
             .filter { (_, standing) -> standing.status != ConformanceStatus.CLOSED }
             .sortedWith(compareBy({ it.second.status.ordinal }, { it.first.key }))
         val (pageRows, total) = inMemoryPage(derived, paging.page, paging.pageSize)
         val details = latestDetails(pageRows.mapNotNull { heads[it.first.recordId] })
+        val automatedHeads = pageRows.filter { it.first.rule.mode == ConformanceMode.AUTOMATED }.mapNotNull { heads[it.first.recordId] }
+        val messages = runnerMessages(automatedHeads.map { it.resultId })
         paging.toPage(
             pageRows.map { (row, standing) ->
+                val automated = row.rule.mode == ConformanceMode.AUTOMATED
                 EntityConformanceRow(
                     key = row.key,
                     name = row.name,
@@ -186,6 +200,9 @@ suspend fun ConformanceService.entityRecords(entityId: UInt, paging: PageRequest
                     mode = row.rule.mode.name,
                     latest = details[row.recordId],
                     dueOn = standing.dueOn?.toString(),
+                    freshUntil = standing.freshUntil,
+                    message = if (automated) heads[row.recordId]?.let { messages[it.resultId] } else null,
+                    recheckRequestedAt = if (automated) row.recheckRequestedAt else null,
                 )
             },
             total,

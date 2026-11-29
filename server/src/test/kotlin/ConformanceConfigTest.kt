@@ -27,6 +27,7 @@ class ConformanceConfigTest {
         assertEquals(5000, config.maxScope)
         assertEquals(1000, config.maxRules)
         assertEquals(30, config.attestationsPerMinute)
+        assertEquals("repository", config.repositoryProperty)
     }
 
     @Test
@@ -39,6 +40,9 @@ class ConformanceConfigTest {
         assertEquals(10_000, parsed("conformance.maxRules" to "10000").maxRules)
         assertEquals(1, parsed("conformance.attestationsPerMinute" to "1").attestationsPerMinute)
         assertEquals(600, parsed("conformance.attestationsPerMinute" to "600").attestationsPerMinute)
+        for (property in listOf("a", "repo_url", "Repo9", "x".repeat(100))) {
+            assertEquals(property, parsed("conformance.repositoryProperty" to property).repositoryProperty)
+        }
         for (spelling in listOf("true", "TRUE", "True")) assertTrue(parsed("conformance.enabled" to spelling).enabled, spelling)
     }
 
@@ -50,6 +54,8 @@ class ConformanceConfigTest {
             "conformance.maxRules" to listOf("0", "10001", "-5", "abc", ""),
             "conformance.attestationsPerMinute" to listOf("0", "601", "-5", "abc", ""),
             "conformance.enabled" to listOf("yes", "1", "", "TRUE "),
+            // The `jsonTextAt` path-segment guard: letters, digits and `_`, 1..100.
+            "conformance.repositoryProperty" to listOf("", "repo-url", "repo.url", "repo url", "x".repeat(101), "a'b", "ünïcode"),
         )
         for ((key, values) in bad) {
             for (value in values) {
@@ -66,6 +72,7 @@ class ConformanceConfigTest {
             "conformance.maxScope" to "0",
             "conformance.maxRules" to "0",
             "conformance.attestationsPerMinute" to "0",
+            "conformance.repositoryProperty" to "repo-url",
             "conformance.enabled" to "maybe",
         ).forEach { (key, value) ->
             testApplication {
