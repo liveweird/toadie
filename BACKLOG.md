@@ -95,6 +95,19 @@ promotes it. A finished item is removed, not ticked.
   key with its `/api/v1` twin, and whether Hammurabi needs a matching re-push. Found by the slice-1
   security audit.
 
+- [new] **Render rule instructions as hardened Markdown.** The Attest dialog (2.40.0) shows a MANUAL
+  rule's `instructions` as plain pre-wrapped text, because the text comes from another application
+  (design decision D7). Hammurabi authors them as Markdown, so headings, lists, links and images are
+  lost to the reviewer. Cross-application Markdown with links and images needs its own security
+  pass first: an allow-list renderer, no raw HTML, link and image targets (scheme, `rel`, no remote
+  image fetch) and a size bound, with tests and the CSP checked against it.
+- [new] **Make the attestations of closed records reachable.** An attestation stays with the record
+  it was written against. When an entity leaves a rule's scope and later re-enters, a new record opens
+  and the earlier reviews stay with the closed one; no API reads them and the dialog's "Earlier
+  reviews" list covers the current record only. Decide whether a read keyed by entity and rule across
+  records (with its `/api/v1` and machine-surface twins) is wanted, and what it shows for a record
+  closed by a deletion.
+
 ## Housekeeping
 
 - [new] **Check request decompression against the body limit.** `plugins/Http.kt` installs

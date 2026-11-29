@@ -270,12 +270,15 @@ Section 6.10's write half: a person's review of an entity against a MANUAL rule,
 
 ## The SPA
 
-Read-only in P1 (no Attest, no re-check); the section "Conformance" of `web/CLAUDE.md` is its canonical home. In short: the SPA learns the
+The section "Conformance" of `web/CLAUDE.md` is the SPA's canonical home (the Attest dialog, the Review cell and column and the invalidation rules are
+described there, not here). In short: the SPA learns the
 flag from `GET /api/v1/conformance/status` (`hooks/useConformanceEnabled.ts`, hidden while loading and after an error) and shows, only while
 enabled, the Port-world **Conformance** nav leaf, the rules list `/ontology/conformance`, the rule drill-down `/ontology/conformance/:key`
-(summary plus the paged, status- and team-filterable records), a read-only **Rules** section in the entity editor (above History, key
-`["entities","conformance",id]`), `rules` rows on the Port Errors report and a **Rules** option on the Integration clients create form (not
-`report`). Values from Hammurabi (`name`, `url`, keys, team names) are plain text; the `url` is only ever an anchor's `href`, only when http(s).
+(summary plus the paged, status- and team-filterable records, each with a **Review** column), a **Rules** section in the entity editor (above History, key
+`["entities","conformance",id]`) whose MANUAL rows carry an **Attest** button opening the Attest dialog (verdict, note, optional https evidence link, the
+earlier reviews of the entity; a refusal shows inline), `rules` rows on the Port Errors report and a **Rules** option on the Integration clients create form (not
+`report`). Values from Hammurabi or typed by people (`name`, `url`, keys, team names, instructions, notes, reporters) are plain text, never Markdown or `<Trans>`;
+a `url` and an evidence link are only ever an anchor's `href`, only when http(s) / https (the evidence anchor shows its host, never the address).
 
 ## Status
 
