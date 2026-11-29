@@ -277,6 +277,52 @@ describe("App shell", () => {
     });
   });
 
+  describe("ADR conformance", () => {
+    beforeEach(() => {
+      localStorage.setItem(TOKEN_KEY, "fake-token");
+    });
+
+    function stubConformance(enabled: boolean) {
+      vi.stubGlobal(
+        "fetch",
+        stubWorldFetches([
+          { match: "/api/v1/conformance/status", respond: { status: 200, body: { enabled } } },
+          { match: "/api/v1/conformance/rules", respond: { status: 200, body: { items: [], page: 1, pageSize: 20, total: 0 } } },
+        ]),
+      );
+    }
+
+    test("an enabled deployment lists Conformance in the Port Ontology section and opens the page", async () => {
+      stubConformance(true);
+      const user = userEvent.setup();
+      renderApp("/entity-hierarchy");
+      const ontology = await screen.findByRole("group", { name: "Ontology" });
+      const link = await within(ontology).findByRole("link", { name: "Conformance" });
+      expect(link).toHaveAttribute("href", "/ontology/conformance");
+
+      await user.click(link);
+      expect(await screen.findByRole("heading", { level: 2, name: "ADR conformance" })).toBeInTheDocument();
+      expect(await screen.findByText("No rules yet — Hammurabi has not pushed any ADR.")).toBeInTheDocument();
+    });
+
+    test("a disabled deployment hides the link, and a deep link lands on a not-enabled note", async () => {
+      stubConformance(false);
+      renderApp("/ontology/conformance");
+      expect(await screen.findByText("ADR conformance is not enabled on this deployment.")).toBeInTheDocument();
+      const ontology = screen.getByRole("group", { name: "Ontology" });
+      expect(within(ontology).queryByRole("link", { name: "Conformance" })).not.toBeInTheDocument();
+      expect(screen.queryByText("No rules yet — Hammurabi has not pushed any ADR.")).not.toBeInTheDocument();
+    });
+
+    test("the Backstage world never lists it", async () => {
+      stubConformance(true);
+      localStorage.setItem(WORLD_KEY, JSON.stringify("backstage"));
+      renderApp("/hierarchy");
+      await screen.findByRole("heading", { level: 2, name: "Hierarchy" });
+      expect(screen.queryByRole("link", { name: "Conformance" })).not.toBeInTheDocument();
+    });
+  });
+
   describe("when not authenticated", () => {
     test("a protected route redirects to the login page", async () => {
       vi.stubGlobal("fetch", vi.fn());

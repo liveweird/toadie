@@ -87,9 +87,10 @@ describe("IntegrationClients page", () => {
     localStorage.clear();
   });
 
-  function serve({ createStatus = 201, revokeStatus = 204 } = {}) {
+  function serve({ createStatus = 201, revokeStatus = 204, conformance = false } = {}) {
     fetchMock.mockImplementation((url: string, init?: RequestInit) => {
       const method = init?.method ?? "GET";
+      if (url === "/api/v1/conformance/status") return Promise.resolve(jsonResponse(200, { enabled: conformance }));
       if (method === "POST" && url.endsWith("/revoke")) {
         return Promise.resolve(
           revokeStatus === 204
@@ -184,13 +185,80 @@ describe("IntegrationClients page", () => {
     expect(JSON.parse((post?.[1] as RequestInit).body as string)).toEqual({ name: "bi-export", scope: "write" });
   });
 
+  test("every stored scope has its own badge — a rules or report key never reads as Read", async () => {
+    const all = [
+      { ...CLIENTS[0], id: 11, name: "reader", scope: "read" as const },
+      { ...CLIENTS[0], id: 12, name: "writer", scope: "write" as const },
+      { ...CLIENTS[0], id: 13, name: "hammurabi", scope: "rules" as const },
+      { ...CLIENTS[0], id: 14, name: "runner", scope: "report" as const },
+    ];
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(jsonResponse(200, { items: all, page: 1, pageSize: 20, total: all.length })),
+    );
+    renderWithProviders(<IntegrationClients />);
+
+    await screen.findByText("hammurabi");
+    const table = screen.getByRole("table", { name: "Integration clients" });
+    const scopeOf = (name: string) => within(within(table).getByText(name).closest("tr")!).getAllByText(/^(Read|Write|Rules|Report)$/);
+    expect(scopeOf("reader").map((el) => el.textContent)).toEqual(["Read"]);
+    expect(scopeOf("writer").map((el) => el.textContent)).toEqual(["Write"]);
+    expect(scopeOf("hammurabi").map((el) => el.textContent)).toEqual(["Rules"]);
+    expect(scopeOf("runner").map((el) => el.textContent)).toEqual(["Report"]);
+  });
+
+  test("the create form offers Rules only while conformance is enabled, never Report, and a Rules key posts its scope", async () => {
+    serve({ conformance: true });
+    const user = userEvent.setup();
+    renderWithProviders(<IntegrationClients />);
+    await screen.findByText("warehouse-sync");
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/v1/conformance/status", expect.anything()));
+
+    await user.type(screen.getByLabelText("Client name"), "hammurabi");
+    await user.click(screen.getByLabelText("Scope", { selector: "input" }));
+    await waitFor(() =>
+      expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["Read", "Write", "Rules"]),
+    );
+    await user.click(screen.getByRole("option", { name: "Rules" }));
+    await user.click(screen.getByRole("button", { name: "Add client" }));
+
+    await screen.findByText("API key for “bi-export” — shown only once");
+    const post = fetchMock.mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === "POST");
+    expect(JSON.parse((post?.[1] as RequestInit).body as string)).toEqual({ name: "hammurabi", scope: "rules" });
+  });
+
+  test("without conformance the create form offers only Read and Write", async () => {
+    serve();
+    const user = userEvent.setup();
+    renderWithProviders(<IntegrationClients />);
+    await screen.findByText("warehouse-sync");
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/v1/conformance/status", expect.anything()));
+
+    await user.click(screen.getByLabelText("Scope", { selector: "input" }));
+    expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual(["Read", "Write"]);
+  });
+
+  test("a scope this build does not know shows its raw text in a neutral badge instead of crashing the page", async () => {
+    fetchMock.mockImplementation((url: string) =>
+      Promise.resolve(
+        url === "/api/v1/conformance/status"
+          ? jsonResponse(200, { enabled: false })
+          : jsonResponse(200, { items: [{ ...CLIENTS[0], id: 21, name: "from-the-future", scope: "future" }], page: 1, pageSize: 20, total: 1 }),
+      ),
+    );
+    renderWithProviders(<IntegrationClients />);
+
+    const row = (await screen.findByText("from-the-future")).closest("tr")!;
+    expect(within(row).getByText("future")).toBeInTheDocument();
+  });
+
   test("a second create remounts the API-key panel masked", async () => {
     let createCount = 0;
     const second = {
       client: { ...CREATED.client, id: 4, name: "dashboard" },
       apiKey: "toadie_int_secondsecondsecondsecondsecondsecond987654",
     };
-    fetchMock.mockImplementation((_url: string, init?: RequestInit) => {
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      if (url === "/api/v1/conformance/status") return Promise.resolve(jsonResponse(200, { enabled: false }));
       if ((init?.method ?? "GET") === "POST") {
         createCount += 1;
         return Promise.resolve(jsonResponse(201, createCount === 1 ? CREATED : second));
@@ -240,7 +308,8 @@ describe("IntegrationClients page", () => {
     localStorage.setItem(USER_ID_KEY, "1");
     const create = deferred<Response>();
     let listRequests = 0;
-    fetchMock.mockImplementation((_url: string, init?: RequestInit) => {
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      if (url === "/api/v1/conformance/status") return Promise.resolve(jsonResponse(200, { enabled: false }));
       if ((init?.method ?? "GET") === "POST") return create.promise;
       listRequests += 1;
       return Promise.resolve(jsonResponse(200, { items: CLIENTS, page: 1, pageSize: 20, total: 2 }));
@@ -292,6 +361,7 @@ describe("IntegrationClients page", () => {
       const revoke = deferred<Response>();
       let listRequests = 0;
       fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+        if (url === "/api/v1/conformance/status") return Promise.resolve(jsonResponse(200, { enabled: false }));
         if ((init?.method ?? "GET") === "POST" && url.endsWith("/revoke")) return revoke.promise;
         listRequests += 1;
         return Promise.resolve(jsonResponse(200, { items: CLIENTS, page: 1, pageSize: 20, total: 2 }));
@@ -329,7 +399,8 @@ describe("IntegrationClients page", () => {
   test("reveals the one-time key without waiting for the list refetch", async () => {
     const refresh = deferred<Response>();
     let listRequests = 0;
-    fetchMock.mockImplementation((_url: string, init?: RequestInit) => {
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      if (url === "/api/v1/conformance/status") return Promise.resolve(jsonResponse(200, { enabled: false }));
       if ((init?.method ?? "GET") === "POST") return Promise.resolve(jsonResponse(201, CREATED));
       listRequests += 1;
       return listRequests === 1

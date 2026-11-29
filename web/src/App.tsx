@@ -7,6 +7,7 @@ import { isAdmin } from "./api/session";
 import { RedirectIfAuthed, RequireAuth } from "./auth";
 import BrandLogo from "./components/BrandLogo";
 import CommandPalette from "./components/CommandPalette";
+import ConformanceGate from "./components/ConformanceGate";
 import HomeRedirect from "./components/HomeRedirect";
 import LoadingBlock from "./components/LoadingBlock";
 import UserMenu from "./components/UserMenu";
@@ -15,6 +16,7 @@ import WorldSwitch from "./components/WorldSwitch";
 import ErrorBoundary, { RouteErrorBoundary } from "./components/ErrorBoundary";
 import TelemetryPanelCrash from "./components/TelemetryPanelCrash";
 import { setTelemetryPanelOpen, useTelemetryPanelOpen } from "./hooks/useTelemetryPanel";
+import { useNavFeatures } from "./hooks/useNavFeatures";
 import { useWorld } from "./hooks/useWorld";
 import { activeNavPath, hierarchyPath, homeOf, sectionsFor, type NavLeaf } from "./utils/navigation";
 import classes from "./theme.module.css";
@@ -36,6 +38,8 @@ const EntityBulkChange = lazy(() => import("./pages/EntityBulkChange"));
 const EntityGraph = lazy(() => import("./pages/EntityGraph"));
 const EntityHierarchy = lazy(() => import("./pages/EntityHierarchy"));
 const EntityErrorsPage = lazy(() => import("./pages/EntityErrors"));
+const ConformanceRules = lazy(() => import("./pages/ConformanceRules"));
+const ConformanceRule = lazy(() => import("./pages/ConformanceRule"));
 const ImportOntology = lazy(() => import("./pages/ImportOntology"));
 const ExportToBackstage = lazy(() => import("./pages/ExportToBackstage"));
 const ConversionMappings = lazy(() => import("./pages/ConversionMappings"));
@@ -83,7 +87,8 @@ function Shell() {
   // The nav model lives in utils/navigation.ts (shared with the command palette): ONE
   // world's sections plus the global ones, admin-only leaves filtered per session (the
   // routes are guarded too), an empty section disappearing with them.
-  const sections = sectionsFor(world, isAdmin());
+  const navFeatures = useNavFeatures();
+  const sections = sectionsFor(world, isAdmin(), navFeatures);
   const activeTo = activeNavPath(
     pathname,
     sections.flatMap((section) => section.items),
@@ -231,6 +236,23 @@ export default function App() {
             <Route path="entity-graph" element={<EntityGraph />} />
             <Route path="entity-hierarchy" element={<EntityHierarchy />} />
             <Route path="ontology/errors" element={<EntityErrorsPage />} />
+            {/* The Conformance pages render only while the status probe says the feature is on. */}
+            <Route
+              path="ontology/conformance"
+              element={
+                <ConformanceGate>
+                  <ConformanceRules />
+                </ConformanceGate>
+              }
+            />
+            <Route
+              path="ontology/conformance/:key"
+              element={
+                <ConformanceGate>
+                  <ConformanceRule />
+                </ConformanceGate>
+              }
+            />
             <Route path="ontology/import" element={<ImportOntology />} />
             <Route path="ontology/export-backstage" element={<ExportToBackstage />} />
             <Route path="ontology/mappings" element={<ConversionMappings />} />

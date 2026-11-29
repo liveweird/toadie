@@ -1,0 +1,90 @@
+{
+  "title": "ADR conformance",
+  "intro": "The architecture decision records (ADRs) Hammurabi has pushed, and how many entities each one applies to. Read-only: rules arrive from Hammurabi.",
+  "disabled": "ADR conformance is not enabled on this deployment.",
+  "checkFailed": "Could not check whether ADR conformance is enabled",
+  "checkFailedHint": "The status check failed. Try again in a moment.",
+  "retry": "Try again",
+  "loadFailed": "Failed to load the conformance rules",
+  "empty": "No rules yet — Hammurabi has not pushed any ADR.",
+  "healthy": "Healthy",
+  "unowned": "Unowned",
+  "neverReconciled": "Not reconciled yet",
+  "openAdr": "Open ADR",
+  "openAdrAria": "Open {{key}} in a new tab",
+  "supersededBy": "Superseded by",
+  "backToList": "Back to rules",
+  "column": {
+    "key": "Rule",
+    "name": "Name",
+    "status": "Status",
+    "scopeHealth": "Scope health",
+    "lastReconciled": "Last reconciled",
+    "records": "Entities"
+  },
+  "status": {
+    "COMPLIANT": "Compliant",
+    "NON_COMPLIANT": "Non-compliant",
+    "ADOPTING": "Adopting",
+    "EXEMPT": "Exempt",
+    "UNKNOWN": "Unknown",
+    "STALE": "Stale"
+  },
+  "mode": {
+    "AUTOMATED": "Automated",
+    "MANUAL": "Manual review"
+  },
+  "scopeHealth": {
+    "SCOPE_INVALID": "Scope invalid",
+    "SCOPE_EMPTY": "Scope empty",
+    "SCOPE_TOO_LARGE": "Scope too large",
+    "SCOPE_DROPPED": "Scope shrank",
+    "SCOPE_EVALUATION_FAILED": "Evaluation failed"
+  },
+  "scopeHealthExplain": {
+    "SCOPE_INVALID": "The scope query no longer parses or validates against the current blueprints — the rule keeps its entities until the query is fixed.",
+    "SCOPE_EMPTY": "No entity is in the rule's scope — check the query and the blueprints it names.",
+    "SCOPE_TOO_LARGE": "The scope holds more entities than the reconciler's cap, so its membership is left as it was.",
+    "SCOPE_DROPPED": "Less than half of the previous entities are still in scope — check that this is intended.",
+    "SCOPE_EVALUATION_FAILED": "The scope query could not be evaluated in time or in memory — the membership is unchanged; it is retried on the next cycle."
+  },
+  "rule": {
+    "notFound": "No rule with this key has been pushed.",
+    "mode": "Mode",
+    "complyBy": "Comply by",
+    "noComplyBy": "No date"
+  },
+  "summary": {
+    "title": "Summary",
+    "loadFailed": "Failed to load the summary",
+    "total": "In scope",
+    "undetermined": "Undetermined",
+    "undeterminedHint": "Entities of the blueprints the scope names that are not in scope because a property it reads is not set.",
+    "byTeam": "By team"
+  },
+  "records": {
+    "title": "Entities in scope",
+    "loadFailed": "Failed to load the entities",
+    "empty": "No entities are in this rule's scope.",
+    "filterStatus": "Status",
+    "anyStatus": "Any status",
+    "filterTeam": "Team",
+    "anyTeam": "Any team",
+    "noTeams": "No teams",
+    "column": {
+      "entity": "Entity",
+      "blueprint": "Blueprint",
+      "team": "Team",
+      "entered": "In scope since"
+    }
+  },
+  "entityRules": {
+    "title": "Rules",
+    "empty": "No ADR rule applies to this entity.",
+    "loadFailed": "Failed to load the rules",
+    "column": {
+      "rule": "Rule",
+      "adr": "ADR"
+    }
+  }
+}

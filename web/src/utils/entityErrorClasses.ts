@@ -13,10 +13,12 @@ type EntityFindingCode = components["schemas"]["EntityFindingCode"];
  * three are report-only and soft (HARD would be misleading for something that never blocks a
  * save); `mappings` is one class for every stored conversion-mapping row, whose blocking
  * findings and report-only drift (`MappingFinding`/`MappingDrift`, a vocabulary disjoint from
- * `EntityFindingCode`) all count toward it. See `.claude/docs/port-data-model.md` "Computed-property health" and
+ * `EntityFindingCode`) all count toward it; `rules` (2.39.0) is one class for every ADR rule
+ * whose scope carries a health code — one row, one finding, report-only (the server sends none
+ * while ADR conformance is off). See `.claude/docs/port-data-model.md` "Computed-property health" and
  * `getEntityErrors`'s own OpenAPI description for the full rule table.
  */
-export const ENTITY_ERROR_CLASSES = ["stale", "ownership", "queries", "computed", "source", "mappings"] as const;
+export const ENTITY_ERROR_CLASSES = ["stale", "ownership", "queries", "computed", "source", "mappings", "rules"] as const;
 
 export type EntityErrorClass = (typeof ENTITY_ERROR_CLASSES)[number];
 
@@ -69,5 +71,6 @@ export function countByEntityClass(report: EntityErrorsReport): Record<EntityErr
   }
   for (const row of report.savedQueries) counts.queries += row.diagnostics.length;
   for (const row of report.mappings) counts.mappings += row.findings.length + row.drift.length;
+  counts.rules += report.rules.length;
   return counts;
 }

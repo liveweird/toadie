@@ -14,13 +14,15 @@
     "queries": "Zapisane zapytania",
     "computed": "Właściwości obliczane",
     "source": "Źródło",
-    "mappings": "Mapowania konwersji"
+    "mappings": "Mapowania konwersji",
+    "rules": "Reguły ADR"
   },
   "subject": {
     "entity": "Encja",
     "blueprint": "Blueprint",
     "savedQuery": "Zapisane zapytanie",
-    "mapping": "Mapowanie"
+    "mapping": "Mapowanie",
+    "rule": "Reguła"
   },
   "yours": "Twoje",
   "field": {

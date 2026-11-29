@@ -11,6 +11,7 @@
     "entityGraph": "Graf encji",
     "entityHierarchy": "Hierarchia encji",
     "ontologyErrors": "Błędy",
+    "conformance": "Zgodność z ADR",
     "conversionMappings": "Mapowania konwersji",
     "exportBackstage": "Eksport do Backstage",
     "ontologyImport": "Import",

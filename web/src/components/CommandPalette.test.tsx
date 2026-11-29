@@ -22,6 +22,11 @@ function renderPalette(world: World = "backstage") {
   );
 }
 
+/** The content-search requests a fetch stub saw (the status probe is not one). */
+function searchUrls(fetchStub: { mock: { calls: unknown[][] } }): string[] {
+  return fetchStub.mock.calls.map(([url]) => String(url)).filter((url) => /^\/api\/v1\/(files|entities)/.test(url));
+}
+
 const FILE_PAGE = {
   items: [{ id: 7, name: "payments-gateway", kind: "Component", namespace: "default" }],
   page: 1,
@@ -88,7 +93,7 @@ describe("CommandPalette", () => {
     });
 
     test("typing two characters searches catalog files by name; a result opens its editor", async () => {
-      const mockFetch = vi.fn().mockResolvedValue(Response.json(FILE_PAGE));
+      const mockFetch = vi.fn().mockImplementation(() => Promise.resolve(Response.json(FILE_PAGE)));
       vi.stubGlobal("fetch", mockFetch);
       const user = userEvent.setup();
       renderPalette("backstage");
@@ -116,7 +121,8 @@ describe("CommandPalette", () => {
       // with vi.useFakeTimers deadlocks userEvent inside the Mantine Spotlight here (10/10 timeouts
       // on 2026-09-20, checkup Tier 2) — the one wait the fake-clock sweep left in place.
       await new Promise((r) => setTimeout(r, 400));
-      expect(mockFetch).not.toHaveBeenCalled();
+      // The status probe is the only request the palette may make without a search.
+      expect(searchUrls(mockFetch)).toEqual([]);
     });
   });
 
@@ -166,6 +172,29 @@ describe("CommandPalette", () => {
       expect(screen.queryByRole("button", { name: /^Files$/ })).not.toBeInTheDocument();
     });
 
+    test("the Conformance page is listed only while the status probe says the feature is on", async () => {
+      const probe = (enabled: boolean) =>
+        vi.fn().mockImplementation((url: string) =>
+          Promise.resolve(url === "/api/v1/conformance/status" ? Response.json({ enabled }) : Response.json({})),
+        );
+      const user = userEvent.setup();
+
+      vi.stubGlobal("fetch", probe(false));
+      const off = renderPalette("port");
+      await user.click(screen.getByRole("button", { name: /jump to a page/ }));
+      await screen.findByRole("button", { name: /^Blueprints$/ });
+      expect(screen.queryByRole("button", { name: /Conformance/ })).not.toBeInTheDocument();
+      off.unmount();
+      palette.close();
+
+      vi.stubGlobal("fetch", probe(true));
+      renderPalette("port");
+      await user.click(screen.getByRole("button", { name: /jump to a page/ }));
+      expect(await screen.findByRole("button", { name: /Conformance/ })).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: /Conformance/ }));
+      expect(await screen.findByText("at /ontology/conformance")).toBeInTheDocument();
+    });
+
     test("an admin session sees the Users page in the Port world too", async () => {
       localStorage.setItem("toadie.auth.roles", JSON.stringify(["ADMIN"]));
       vi.stubGlobal("fetch", vi.fn());
@@ -194,7 +223,7 @@ describe("CommandPalette", () => {
     });
 
     test("typing two characters searches entities by identifier/title; a result opens its editor", async () => {
-      const mockFetch = vi.fn().mockResolvedValue(Response.json(ENTITY_PAGE));
+      const mockFetch = vi.fn().mockImplementation(() => Promise.resolve(Response.json(ENTITY_PAGE)));
       vi.stubGlobal("fetch", mockFetch);
       const user = userEvent.setup();
       renderPalette("port");
@@ -224,7 +253,8 @@ describe("CommandPalette", () => {
       // with vi.useFakeTimers deadlocks userEvent inside the Mantine Spotlight here (10/10 timeouts
       // on 2026-09-20, checkup Tier 2) — the one wait the fake-clock sweep left in place.
       await new Promise((r) => setTimeout(r, 400));
-      expect(mockFetch).not.toHaveBeenCalled();
+      // The status probe is the only request the palette may make without a search.
+      expect(searchUrls(mockFetch)).toEqual([]);
     });
   });
 

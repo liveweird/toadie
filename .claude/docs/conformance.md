@@ -189,6 +189,15 @@ Section 6.10's read half: `/api/v1`, any authenticated user (bare `call.caller()
   whose `scopeHealth` is set (`ConformanceErrors.kt`, REST only, never narrowed by the filters), passed the flag by the route so a health left behind by a
   later-disabled feature is never reported. Non-compliance is NOT a row (decision D4).
 
+## The SPA
+
+Read-only in P1 (no Attest, no re-check); the section "Conformance" of `web/CLAUDE.md` is its canonical home. In short: the SPA learns the
+flag from `GET /api/v1/conformance/status` (`hooks/useConformanceEnabled.ts`, hidden while loading and after an error) and shows, only while
+enabled, the Port-world **Conformance** nav leaf, the rules list `/ontology/conformance`, the rule drill-down `/ontology/conformance/:key`
+(summary plus the paged, status- and team-filterable records), a read-only **Rules** section in the entity editor (above History, key
+`["entities","conformance",id]`), `rules` rows on the Port Errors report and a **Rules** option on the Integration clients create form (not
+`report`). Values from Hammurabi (`name`, `url`, keys, team names) are plain text; the `url` is only ever an anchor's `href`, only when http(s).
+
 ## Status
 
 `conformanceStatus(leftAt, ruleStatus, complyBy, today)` (`ConformanceStatus.kt`) is the one pure function of section 5.4, `today` the UTC

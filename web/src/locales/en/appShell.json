@@ -11,6 +11,7 @@
     "entityGraph": "Entity graph",
     "entityHierarchy": "Entity hierarchy",
     "ontologyErrors": "Errors",
+    "conformance": "Conformance",
     "conversionMappings": "Conversion mappings",
     "exportBackstage": "Export to Backstage",
     "ontologyImport": "Import",

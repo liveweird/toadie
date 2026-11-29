@@ -420,6 +420,93 @@ describe("EntityErrors page", () => {
     });
   });
 
+  describe("ADR rule rows (2.39.0)", () => {
+    const RULES_REPORT = entityErrorsReport({
+      rules: [
+        {
+          key: "ADR-0042",
+          name: "Services expose a health endpoint",
+          status: "ACTIVE",
+          url: "https://hammurabi.example/adr/42",
+          scopeHealth: "SCOPE_EMPTY",
+          lastReconciledAt: 1_700_000_000_000,
+        },
+        {
+          key: "ADR-0007",
+          name: "<b>Bold</b> rule",
+          status: "ACTIVE",
+          url: "https://hammurabi.example/adr/7",
+          scopeHealth: "SCOPE_INVALID",
+        },
+      ],
+      checkedRules: 2,
+    });
+
+    function serve(enabled: boolean, report = RULES_REPORT) {
+      mockFetch.mockImplementation((url: string) => {
+        if (url.startsWith("/api/v1/blueprints")) return Promise.resolve(jsonResponse(200, { items: BLUEPRINTS }));
+        if (url.startsWith("/api/v1/entities/errors")) return Promise.resolve(jsonResponse(200, report));
+        if (url === "/api/v1/conformance/status") return Promise.resolve(jsonResponse(200, { enabled }));
+        return Promise.resolve(jsonResponse(404, {}));
+      });
+    }
+
+    test("each rule is a row: the key links to its Conformance page, the localized scope-health code explains itself, and the ADR is linked out", async () => {
+      serve(true);
+      renderPage();
+
+      const row = (await screen.findByRole("link", { name: "ADR-0042" })).closest("tr")!;
+      expect(within(row).getByRole("link", { name: "ADR-0042" })).toHaveAttribute("href", "/ontology/conformance/ADR-0042");
+      expect(within(row).getByText("Rule")).toBeInTheDocument();
+      expect(within(row).getByText("Services expose a health endpoint")).toBeInTheDocument();
+      const badge = within(row).getByText("Scope empty").closest("[class*='Badge-root']")!;
+      expect(badge.getAttribute("style")).toContain("orange");
+      expect(within(row).getByText(/No entity is in the rule's scope/)).toBeInTheDocument();
+      expect(within(row).getByRole("link", { name: "Open ADR-0042 in a new tab" })).toHaveAttribute(
+        "href",
+        "https://hammurabi.example/adr/42",
+      );
+      const invalid = screen.getByRole("link", { name: "ADR-0007" }).closest("tr")!;
+      expect(within(invalid).getByText("Scope invalid")).toBeInTheDocument();
+      // A rule's own text is never interpreted as markup.
+      expect(within(invalid).getByText("<b>Bold</b> rule")).toBeInTheDocument();
+      expect(document.querySelector("b")).toBeNull();
+      await waitFor(() => expect(tileValue("Errors")).toBe("2"));
+    });
+
+    test("the ADR rules chip counts the rows and hides them when it is switched off", async () => {
+      const user = userEvent.setup();
+      serve(true);
+      renderPage();
+
+      const chip = await screen.findByRole("checkbox", { name: "ADR rules" });
+      expect(chip).toBeChecked();
+      await screen.findByRole("link", { name: "ADR-0042" });
+      await user.click(chip);
+      await waitFor(() => expect(screen.queryByRole("link", { name: "ADR-0042" })).not.toBeInTheDocument());
+      await waitFor(() => expect(tileValue("Errors")).toBe("0"));
+    });
+
+    test("rule rows in a report are not shown while the status probe says disabled", async () => {
+      serve(false);
+      renderPage();
+
+      await screen.findByRole("checkbox", { name: "Stale" });
+      await waitFor(() => expect(mockFetch).toHaveBeenCalledWith("/api/v1/conformance/status", expect.anything()));
+      expect(screen.queryByRole("link", { name: "ADR-0042" })).not.toBeInTheDocument();
+      await waitFor(() => expect(tileValue("Errors")).toBe("0"));
+    });
+
+    test("without conformance there is no ADR rules chip", async () => {
+      serve(false, entityErrorsReport());
+      renderPage();
+
+      await screen.findByRole("checkbox", { name: "Stale" });
+      await waitFor(() => expect(mockFetch).toHaveBeenCalledWith("/api/v1/conformance/status", expect.anything()));
+      expect(screen.queryByRole("checkbox", { name: "ADR rules" })).not.toBeInTheDocument();
+    });
+  });
+
   test("shows an alert when the report fails to load", async () => {
     mockReport(mockFetch, { title: "boom", status: 500 }, 500);
     renderPage();

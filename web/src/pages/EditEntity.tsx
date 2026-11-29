@@ -11,10 +11,12 @@ import { ApiError } from "../api/http";
 import EditPageLoadState from "../components/EditPageLoadState";
 import EntityEditor from "../components/EntityEditor";
 import EntityHistory from "../components/EntityHistory";
+import EntityRules from "../components/EntityRules";
 import PageHeader from "../components/PageHeader";
 import SyncEntityModal from "../components/SyncEntityModal";
 import SyncStateText, { syncStateSource } from "../components/SyncStateText";
 import { useBlueprints } from "../hooks/useBlueprints";
+import { useConformanceEnabled } from "../hooks/useConformanceEnabled";
 import { useEntitySave } from "../hooks/useEntitySave";
 import { computedValuesOf } from "../utils/computedProperties";
 import { entityFormValidation, fromEntityResponse, teamValuesOf, type EntityFormValues } from "../utils/entityForm";
@@ -38,6 +40,7 @@ function EditEntityForm({ entity, blueprint }: { entity: Entity; blueprint: Blue
     toastKey: "entities.toast.saved",
   });
   const [syncTarget, setSyncTarget] = useState<EntitySyncTarget | null>(null);
+  const conformanceEnabled = useConformanceEnabled();
 
   /**
    * Re-seed the form after a sync replaced the stored document underneath it — the
@@ -95,6 +98,7 @@ function EditEntityForm({ entity, blueprint }: { entity: Entity; blueprint: Blue
         computedTeam={teamValuesOf(entity.team)}
         computed={computedValuesOf(entity, blueprint)}
         actions={actions}
+        rules={conformanceEnabled ? <EntityRules entityId={entity.id} /> : undefined}
         history={<EntityHistory entity={entity} blueprint={blueprint} />}
       />
       <SyncEntityModal

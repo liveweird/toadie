@@ -14,6 +14,7 @@ import {
   IconNote,
   IconRecycle,
   IconSchema,
+  IconShieldCheck,
   IconBinaryTree2,
   IconSitemap,
   IconTag,
@@ -24,6 +25,7 @@ import {
 } from "@tabler/icons-react";
 import { blueprintsPath } from "./blueprintLinks";
 import { catalogFilesPath } from "./catalogFileLinks";
+import { conformancePath } from "./conformanceLinks";
 import { conversionMappingsPath, exportBackstagePath } from "./conversionLinks";
 import { entitiesBasePath, entityGraphPath, entityHierarchyPath } from "./entityLinks";
 import { ontologyErrorsPath, ontologyImportPath } from "./ontologyLinks";
@@ -49,6 +51,10 @@ export const WORLD_INFO: Record<World, WorldInfo> = {
 };
 export const homeOf = (world: World): string => WORLD_INFO[world].home;
 
+/** A deployment feature a leaf can depend on: its leaf renders only while the feature is on
+ *  (today only `conformance`, learned from `GET /api/v1/conformance/status`). */
+export type NavFeature = "conformance";
+
 export type NavLeaf = {
   to: string;
   /** An i18n key, resolved with t() at render time. */
@@ -56,6 +62,8 @@ export type NavLeaf = {
   icon: Icon;
   /** When set, the leaf renders only for ADMIN sessions. */
   adminOnly?: boolean;
+  /** When set, the leaf renders only while that deployment feature is enabled. */
+  feature?: NavFeature;
 };
 
 /** A labelled, always-open block of leaves — a section, never a collapsible group — belonging
@@ -105,6 +113,7 @@ const NAV_SECTIONS: ReadonlyArray<NavSection> = [
       { to: entityGraphPath, label: "appShell.nav.entityGraph", icon: IconTopologyStar3 },
       { to: entityHierarchyPath, label: "appShell.nav.entityHierarchy", icon: IconSitemap },
       { to: ontologyErrorsPath, label: "appShell.nav.ontologyErrors", icon: IconListCheck },
+      { to: conformancePath, label: "appShell.nav.conformance", icon: IconShieldCheck, feature: "conformance" },
       { to: conversionMappingsPath, label: "appShell.nav.conversionMappings", icon: IconArrowsExchange },
       { to: exportBackstagePath, label: "appShell.nav.exportBackstage", icon: IconFileExport },
       { to: ontologyImportPath, label: "appShell.nav.ontologyImport", icon: IconFileImport },
@@ -132,12 +141,21 @@ export const ACCOUNT_NAV: ReadonlyArray<NavLeaf> = [
   { to: "/changelog", label: "appShell.nav.changelog", icon: IconHistory },
 ];
 
+const NO_FEATURES: ReadonlySet<NavFeature> = new Set();
+
 /** The sections a session sees in `world`: that world's plus the global ones, admin-only
- *  leaves filtered, empty sections dropped. */
-export function sectionsFor(world: World, admin: boolean): NavSection[] {
+ *  leaves filtered, feature-tagged leaves kept only for an enabled feature (none by default),
+ *  empty sections dropped. */
+export function sectionsFor(
+  world: World,
+  admin: boolean,
+  features: ReadonlySet<NavFeature> = NO_FEATURES,
+): NavSection[] {
   return NAV_SECTIONS.flatMap((section) => {
     if (section.world !== world && section.world !== "global") return [];
-    const items = section.items.filter((leaf) => !leaf.adminOnly || admin);
+    const items = section.items.filter(
+      (leaf) => (!leaf.adminOnly || admin) && (leaf.feature === undefined || features.has(leaf.feature)),
+    );
     return items.length > 0 ? [{ ...section, items }] : [];
   });
 }
