@@ -154,6 +154,13 @@ promotes it. A finished item is removed, not ticked.
 
 ## Housekeeping
 
+- [new] **Move off the deprecated OpenTelemetry Ktor header option.** `plugins/OpenTelemetry.kt`
+  calls `capturedRequestHeaders(HttpHeaders.UserAgent)`, deprecated in opentelemetry-ktor-3.0
+  2.34.0-alpha ("may be removed in the next minor release") in favour of
+  `requestHeaders(IncludeExclude)`. Port it, keeping only `User-Agent` captured, before the next
+  instrumentation minor; the compile also warns on `Mcp.kt` `readRemaining`, `AuthRoutes.kt`
+  `receiveNullable` and Gradle's `registering` (deprecated since 9.6).
+
 - [new] **Check request decompression against the body limit.** `plugins/Http.kt` installs
   `Compression` with Ktor's defaults: request bodies are decoded and `maxDecodedContentLength` is
   unlimited. Unverified whether the 10 MiB `RequestBodyLimit` counts compressed or decoded bytes; if

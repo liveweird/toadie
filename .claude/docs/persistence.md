@@ -110,7 +110,7 @@ The `org.postgresql:postgresql` JDBC driver is on the classpath solely for Flywa
 - **Exception:** only Flyway's connect FAILURES are retried (a frozen database at boot still hangs, see
   "A hung database is bounded"). The wait is not bounded by Ktor's timeout, and an address that
   silently drops packets costs pgjdbc's default `connectTimeout` (10 s, verified in `PGProperty` of the
-  locked 42.7.14) per attempt on top of the sleeps: 11 x 10 s + 63 s = 173 s at the default retries.
+  locked 42.7.15) per attempt on top of the sleeps: 11 x 10 s + 63 s = 173 s at the default retries.
   The startupProbe (about 145-150 s from container start, JVM start included) then kills and restarts
   the pod mid-Flyway, exactly the pre-change behaviour for that network shape. The R2DBC pool opens
   lazily after Flyway succeeded; a database that goes away mid-run is the pool's concern.

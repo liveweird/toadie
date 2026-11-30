@@ -39,7 +39,7 @@ mcp-kotlin-sdk = "0.16.0"
 # drift). Keep the two in step: reactor-netty is versioned by the `reactor-bom` line below (read
 # its Netty version off reactor-netty's pom).
 netty = "4.2.21.Final"
-# Move together: each opentelemetry-ktor-3.0 alpha requires exactly one SDK (2.33.0-alpha -> 1.67.0);
+# Move together: each opentelemetry-ktor-3.0 alpha requires exactly one SDK (2.34.0-alpha -> 1.68.0);
 # a mismatched pair breaks at startup (NoClassDefFoundError from api-incubator).
 opentelemetry = "1.68.0"
 opentelemetry-ktor = "2.34.0-alpha"
