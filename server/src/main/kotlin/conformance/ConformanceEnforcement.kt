@@ -1,8 +1,12 @@
 package ch.nokillswit.conformance
 
 import ch.nokillswit.infra.db.insertRowsIgnoringConflicts
+import io.ktor.server.plugins.BadRequestException
 import kotlinx.coroutines.flow.toList
-import org.jetbrains.exposed.v1.core.VarCharColumnType
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.jetbrains.exposed.v1.core.TextColumnType
 import org.jetbrains.exposed.v1.core.statements.StatementType
 import org.jetbrains.exposed.v1.core.IColumnType
 import org.jetbrains.exposed.v1.core.IntegerColumnType
@@ -30,37 +34,58 @@ internal class OverrideRow(
 )
 
 /**
+ * The ONE statement that folds identity keys, whatever the number of identities: the refs travel as ONE JSON text parameter and the
+ * rows come back in order (`WITH ORDINALITY`). r2dbc-postgresql caches every distinct SQL text as a named prepared statement for the life
+ * of the pooled connection (an unbounded cache), so a text that grew with the size of a request (a `VALUES` list of N rows) would let a
+ * caller mint one cached statement per size. `ConformanceWaiversTest` pins that sizes 1, 7 and 1000 share this text.
+ */
+internal const val FOLD_IDENTITIES_SQL = """
+    SELECT lower(t.e ->> 'b'), lower(t.e ->> 'i')
+      FROM jsonb_array_elements(CAST(? AS jsonb)) WITH ORDINALITY AS t(e, n)
+     ORDER BY t.n
+"""
+
+/** The statement text and its one bound argument for [refs]; the text never depends on [refs]. The grammar keeps NUL out of an identity. */
+internal fun foldIdentitiesStatement(refs: List<ConformanceEntityRef>): Pair<String, List<Pair<IColumnType<*>, Any?>>> {
+    val json = JsonArray(refs.map { buildJsonObject { put("b", it.blueprint); put("i", it.identifier) } }).toString()
+    return FOLD_IDENTITIES_SQL.trimIndent() to listOf<Pair<IColumnType<*>, Any?>>(TextColumnType() to json)
+}
+
+/**
  * The identity keys of [refs], folded by the DATABASE's `lower(...)` in one statement and answered in the same order. THE RULE: an
  * identity key is folded by PostgreSQL `lower()` everywhere (this insert, the sync and the V55 backfill compare with it), never by
  * Kotlin's `lowercase()`, which differs for non-ASCII (a Greek final sigma, a dotted capital I) — so what is stored and what is compared
- * can never disagree. A later table of identities (the waivers) follows it.
+ * can never disagree. The waivers' identity keys and the overrides' duplicate judgment follow it ([requireDistinctEntities]).
  */
-private suspend fun foldIdentities(refs: List<ConformanceEntityRef>): List<Pair<String, String>> {
+internal suspend fun foldIdentities(refs: List<ConformanceEntityRef>): List<Pair<String, String>> {
     if (refs.isEmpty()) return emptyList()
-    val values = refs.indices.joinToString(", ") { "($it, ?, ?)" }
-    val args: List<Pair<IColumnType<*>, Any?>> = refs.flatMap {
-        listOf(VarCharColumnType(MAX_BLUEPRINT_REF_LENGTH) to it.blueprint, VarCharColumnType(MAX_IDENTIFIER_REF_LENGTH) to it.identifier)
-    }
+    val (sql, args) = foldIdentitiesStatement(refs)
     return TransactionManager.current()
-        .exec("SELECT lower(v.b), lower(v.i) FROM (VALUES $values) AS v(n, b, i) ORDER BY v.n", args, StatementType.SELECT) { row ->
+        .exec(sql, args, StatementType.SELECT) { row ->
             checkNotNull(row.get(0, String::class.java)) to checkNotNull(row.get(1, String::class.java))
         }?.toList().orEmpty().filterNotNull()
 }
 
-/** The widths the identity grammar allows (`requireIdentifierGrammar`, `requireEntityIdentifier`), the bound parameters' types. */
-private const val MAX_BLUEPRINT_REF_LENGTH = 100
-private const val MAX_IDENTIFIER_REF_LENGTH = 200
+/**
+ * "No entity twice" for a list of identities (an override list, a waiver set), judged by the database's folding: two spellings that
+ * `lower()` folds together are ONE entity, a `400` with [message] — and never the primary key's or the unique index's `409`. Returns the
+ * folded keys, in order, for the caller's insert. Runs inside the caller's transaction.
+ */
+internal suspend fun requireDistinctEntities(refs: List<ConformanceEntityRef>, message: String): List<Pair<String, String>> {
+    val keys = foldIdentities(refs)
+    if (keys.size != keys.toSet().size) throw BadRequestException(message)
+    return keys
+}
 
 /**
  * Replaces the rule's `conformance_overrides` rows with [overrides] (delete, then one multi-row insert of at most 200). Runs inside the
- * push's locked transaction. The keys are folded by the database ([foldIdentities]) and two spellings that Kotlin keeps apart but
- * `lower()` folds together (the document's own duplicate check is Kotlin's) are ONE override here: the first wins and the other is
- * dropped by the insert's `ON CONFLICT DO NOTHING`, so a push never fails on the primary key.
+ * push's locked transaction. [keys] are the identities folded by the database BEFORE the lock ([requireDistinctEntities], which refused
+ * two spellings that `lower()` folds together), so the insert's `ON CONFLICT DO NOTHING` is only a guard and a push never fails on the
+ * primary key.
  */
-internal suspend fun replaceOverrides(ruleId: UInt, overrides: List<ConformanceOverride>) {
+internal suspend fun replaceOverrides(ruleId: UInt, overrides: List<ConformanceOverride>, keys: List<Pair<String, String>>) {
     val table = ConformanceService.Overrides
     table.deleteWhere { table.ruleId eq ruleId }
-    val keys = foldIdentities(overrides.map { it.entity })
     val rows = overrides.zip(keys) { override, (blueprintKey, identifierKey) ->
         OverrideRow(
             blueprintKey = blueprintKey,

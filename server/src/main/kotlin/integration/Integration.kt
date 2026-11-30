@@ -272,7 +272,11 @@ internal fun ApplicationCall.requireJsonContentType() {
 }
 
 /** Reads the request body as UTF-8 text, refusing (413) one that exceeds [limit] bytes while streaming it. */
-internal suspend fun ApplicationCall.receiveBoundedBody(limit: Long = MAX_INTEGRATION_BODY_BYTES): String {
+internal suspend fun ApplicationCall.receiveBoundedBody(limit: Long = MAX_INTEGRATION_BODY_BYTES): String =
+    receiveBoundedBytes(limit).toString(Charsets.UTF_8)
+
+/** The same streaming cap, answering the raw bytes, so a caller can scan them BEFORE a String (or a tree) is built from them. */
+internal suspend fun ApplicationCall.receiveBoundedBytes(limit: Long = MAX_INTEGRATION_BODY_BYTES): ByteArray {
     val channel = receiveChannel()
     val output = ByteArrayOutputStream()
     val buffer = ByteArray(8 * 1024)
@@ -284,7 +288,7 @@ internal suspend fun ApplicationCall.receiveBoundedBody(limit: Long = MAX_INTEGR
         }
         output.write(buffer, 0, read)
     }
-    return output.toString(Charsets.UTF_8)
+    return output.toByteArray()
 }
 
 private fun invalidDocumentSpecification(): Map<String, Any?> = mapOf(

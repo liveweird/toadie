@@ -13,6 +13,8 @@ import io.ktor.client.call.body
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
+import io.ktor.client.request.put
+import io.ktor.server.plugins.BadRequestException
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.http.ContentType
@@ -29,6 +31,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 
 /**
@@ -457,15 +460,35 @@ class ConformanceOverridesTest {
                 runner.cycle(key)
                 assertEquals(listOf("MANUAL", true), TestConformance.enforcement(key, id).let { listOf(it.mode, it.overridden) })
 
-                // Two spellings Kotlin keeps apart (the document's own duplicate check passes) fold to ONE key in the database: the push is
-                // accepted and stores one row, never a primary-key `409`.
-                val spellings = listOf("Σ-ΟΣ", "σ-οσ")
-                TestConformance.service().pushRule(
-                    twin,
-                    conformanceRule(twin).copy(overrides = spellings.map { manualOverride(bp, it) }),
-                    by,
-                )
-                assertEquals(spellings.map { TestConformance.dbLower(it) }.toSet().size, TestConformance.overrideRows(twin).size)
+                // "No entity twice" is judged by the DATABASE's lower(): two spellings Kotlin keeps apart fold to ONE key, so the push is a
+                // 400 (the message the pure validator used to give), never a primary-key `409`, and nothing is stored — a stale push too.
+                val greekPair = listOf("Σ-ΟΣ", "σ-οσ")
+                assertEquals(1, greekPair.map { TestConformance.dbLower(it) }.toSet().size)
+                for (spellings in listOf(greekPair, listOf("Legacy", "legacy"), listOf("Legacy", "LEGACY"))) {
+                    val failure = assertFailsWith<BadRequestException> {
+                        TestConformance.service().pushRule(
+                            twin,
+                            conformanceRule(twin).copy(overrides = spellings.map { manualOverride(bp, it) }),
+                            by,
+                        )
+                    }
+                    assertEquals("overrides must not name an entity twice", failure.message, spellings.toString())
+                }
+                assertNull(TestConformance.ruleId(twin), "a refused push stores nothing")
+                // Over the wire it is the same 400.
+                val (_, rulesKey, _) = mintScopedKey(IntegrationScope.RULES)
+                val body = ch.nokillswit.conformance.ConformanceRulePush.serializer().let {
+                    kotlinx.serialization.json.Json.encodeToString(
+                        it, conformanceRule(twin).copy(overrides = greekPair.map { s -> manualOverride(bp, s) }),
+                    )
+                }
+                val wire = jsonClient().put("/integration/conformance/v1/rules/$twin") {
+                    contentType(ContentType.Application.Json)
+                    header(HttpHeaders.Authorization, "Bearer $rulesKey")
+                    setBody(body)
+                }
+                assertEquals(HttpStatusCode.BadRequest, wire.status)
+                assertNull(TestConformance.ruleId(twin))
             } finally {
                 TestConformance.purge(key, twin)
                 TestEntities.remove(greek)

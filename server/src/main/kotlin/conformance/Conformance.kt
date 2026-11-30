@@ -31,6 +31,8 @@ class ConformanceOverrides(
     val intervalMillis: Long? = null,
     val firstCycleDelayMillis: Long = DEFAULT_FIRST_CYCLE_DELAY_MILLIS,
     val retryBaseMillis: Long = DEFAULT_RETRY_BASE_MILLIS,
+    /** The total waiver-text cap (`replaceWaivers`); null = the real 64 MiB. Lets a test reach the typed 400 over HTTP. */
+    val maxWaiverBytes: Long? = null,
 )
 
 val ConformanceOverridesKey = AttributeKey<ConformanceOverrides>("ConformanceOverrides")
@@ -41,6 +43,10 @@ val ConformanceOverridesKey = AttributeKey<ConformanceOverrides>("ConformanceOve
  * the service is built by the yaml modules, before a test's `application {}` block puts the overrides.
  */
 fun Application.conformanceClock(): () -> Long = { (attributes.getOrNull(ConformanceOverridesKey)?.clock ?: System::currentTimeMillis)() }
+
+/** The waiver-text cap the service enforces, resolved on every push like [conformanceClock] (built before a test's overrides). */
+fun Application.conformanceWaiverByteCap(): () -> Long =
+    { attributes.getOrNull(ConformanceOverridesKey)?.maxWaiverBytes ?: MAX_WAIVER_BYTES }
 
 /**
  * The ADR-conformance module (`.claude/docs/conformance.md`). `conformance.*` is validated on every

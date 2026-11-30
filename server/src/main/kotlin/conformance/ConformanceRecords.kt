@@ -14,7 +14,6 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.isNull
@@ -35,7 +34,8 @@ data class ConformanceRecordEntity(val id: Long, val blueprint: String, val iden
  * `latest`, `freshUntil`, `dueOn` and `waiver` are always present: `latest` is the newest
  * result of the record's mode (an attestation for MANUAL, the runner's for AUTOMATED; null until one exists), `dueOn` a `YYYY-MM-DD` UTC
  * date for a MANUAL row, `freshUntil` the instant an AUTOMATED row's newest PASS/FAIL stops being fresh (null until one exists), and
- * `waiver` still always `null` (the waivers' phase fills it).
+ * `waiver` the waiver in force, non-null exactly when `status` is `EXEMPT` (T-CR-6; an EXEMPT row has no `dueOn` and no `freshUntil`,
+ * while `mode` and `latest` stay the underlying ones).
  */
 @Serializable
 data class ConformanceRecordRow(
@@ -46,7 +46,7 @@ data class ConformanceRecordRow(
     val latest: ConformanceLatest?,
     val freshUntil: Long?,
     val dueOn: String?,
-    val waiver: JsonObject?,
+    val waiver: ConformanceWaiver?,
 )
 
 /** One team's line of the summary: the records it owns by status, zero counts omitted. */
@@ -76,6 +76,8 @@ private class RuleView(
     val records: List<CurrentRecord>,
     /** The wire `latest` of the records the caller's `detailsFor` selector picked, by record id (empty without a selector). */
     val details: Map<UInt, ConformanceLatest>,
+    /** The wire waiver of the picked records that are EXEMPT, by waiver row id (empty without a selector). */
+    val waivers: Map<Long, ConformanceWaiver>,
 )
 
 internal class CurrentRecord(
@@ -91,6 +93,8 @@ internal class CurrentRecord(
     /** The derived status with its review date and freshness instant. */
     val standing: ConformanceStanding,
     val latest: ResultHead?,
+    /** The row id of the waiver naming this entity, when one was ever pushed (in force or not: only an EXEMPT [status] serves it). */
+    val waiverRowId: Long? = null,
 ) {
     val primaryTeam: String? get() = team.firstOrNull()
     val status: ConformanceStatus get() = standing.status
@@ -115,8 +119,9 @@ fun parseStatusFilter(raw: String?): ConformanceStatus? {
  * Reads the rule and, when it is ACTIVE, its OPEN records of live entities in ONE repeatable-read, read-only transaction (the rule row and
  * its records come from the same snapshot, so a reconciler write in between can never pair a new `lastReconciledAt` with old records).
  * Neither read touches a content column: the rule read selects its scalar columns (never `document`, which can be megabytes) and the
- * join selects identity columns only, so it is not a content read and takes no ledger reservation; the rows are bounded by
- * `conformance.maxScope`. Null = the key was never pushed. A rule that is not ACTIVE has no current records (every one is closed).
+ * join selects identity columns (and the waiver's row id and last day) only, so it is not a content read and takes no ledger
+ * reservation; the rows are bounded by `conformance.maxScope`. Null = the key was never pushed. A rule that is not ACTIVE has no
+ * current records (every one is closed).
  *
  * A rule's records also carry the head of their newest result of the record's own mode in force (an attestation for MANUAL, the
  * runner's for AUTOMATED:
@@ -142,10 +147,11 @@ private suspend fun ConformanceService.currentView(
             val stored = ConformanceService.Records
             val entities = EntityService.Entities
             val blueprints = BlueprintService.Blueprints
-            val rows = (stored innerJoin entities innerJoin blueprints)
+            val waivers = ConformanceService.Waivers
+            val rows = (stored innerJoin entities innerJoin blueprints).leftJoinWaivers()
                 .select(
                     stored.id, entities.id, blueprints.identifier, entities.identifier, entities.title, stored.enteredAt, stored.team,
-                    stored.mode, stored.cadenceDays, stored.freshnessDays,
+                    stored.mode, stored.cadenceDays, stored.freshnessDays, waivers.id, waivers.until,
                 )
                 .where {
                     (stored.ruleId eq ruleId) and stored.leftAt.isNull() and
@@ -162,8 +168,11 @@ private suspend fun ConformanceService.currentView(
                 val recordRule = RuleFacts(
                     ruleStatus, mode, complyBy, cadenceDays = it[stored.cadenceDays], freshnessDays = it[stored.freshnessDays],
                 )
+                // The waiver naming this entity (a LEFT join: most records have none); an ended one is inert in the status function.
+                val waiverUntil = it.getOrNull(waivers.until)?.let(LocalDate::parse)
                 val standing = conformanceStatus(
-                    RecordFacts(leftAt = null, enteredAt = it[stored.enteredAt]), recordRule, head?.toLatestVerdict(), now,
+                    RecordFacts(leftAt = null, enteredAt = it[stored.enteredAt], exemptUntil = waiverUntil),
+                    recordRule, head?.toLatestVerdict(), now,
                 )
                 CurrentRecord(
                     recordId = it[stored.id].value,
@@ -176,12 +185,15 @@ private suspend fun ConformanceService.currentView(
                     mode = mode,
                     standing = standing,
                     latest = head,
+                    waiverRowId = it.getOrNull(waivers.id)?.value,
                 )
             }
         } else {
             emptyList()
         }
-        val details = detailsFor?.let { pick -> latestDetails(pick(records).mapNotNull { it.latest }) } ?: emptyMap()
+        val picked = detailsFor?.invoke(records).orEmpty()
+        val details = latestDetails(picked.mapNotNull { it.latest })
+        val waiverDetails = waiverDetails(picked.filter { it.status == ConformanceStatus.EXEMPT }.mapNotNull { it.waiverRowId })
         RuleView(
             key = rule[rules.key],
             revision = rule[rules.revision],
@@ -190,6 +202,7 @@ private suspend fun ConformanceService.currentView(
             undetermined = rule[rules.undeterminedCount],
             records = records,
             details = details,
+            waivers = waiverDetails,
         )
     }
 }
@@ -244,7 +257,7 @@ suspend fun ConformanceService.records(
                 latest = view.details[it.recordId],
                 freshUntil = it.freshUntil,
                 dueOn = it.dueOn?.toString(),
-                waiver = null,
+                waiver = if (it.status == ConformanceStatus.EXEMPT) it.waiverRowId?.let(view.waivers::get) else null,
             )
         },
         page = paging.page,

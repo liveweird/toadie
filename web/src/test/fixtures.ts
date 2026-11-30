@@ -239,6 +239,7 @@ export function entityConformanceRow(overrides: Partial<EntityConformanceRow> = 
     freshUntil: null,
     message: null,
     recheckRequestedAt: null,
+    waiver: null,
     ...overrides,
   };
 }

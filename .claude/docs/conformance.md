@@ -8,7 +8,7 @@ the reconciler that keeps the records, the status derivation and the summary and
 ("The people reads"). Phase 2 ("Manual", 2.40.0) adds the results table (V53), the MANUAL status with its review clock
 and `dueOn`, the attestation write and its history read. Phase 3 ("Automated", 2.41.0, in progress) adds the runner's side: V54 (the runner members of a
 result, the check id and freshness window of an AUTOMATED rule, a re-check flag, the repository index), the AUTOMATED status with its freshness instant and the reconciler's
-repository index, and the `report` surface — a runner's due work and its result report ("Due work", "Reporting results") — with a person's re-check request ("Re-check"). Phase 4 ("Waivers & reach", 2.42.0, in progress) adds V55: the per-entity overrides are HONOURED ("Overrides"); the waiver tables are in V55 and the waiver push and `EXEMPT` follow in a later slice of the phase. The shared design is the `ADR-CONFORMANCE-DESIGN.md` of the repository root (untracked, owned by the maintainer); this
+repository index, and the `report` surface — a runner's due work and its result report ("Due work", "Reporting results") — with a person's re-check request ("Re-check"). Phase 4 ("Waivers & reach", 2.42.0, in progress) adds V55: the per-entity overrides are HONOURED ("Overrides") and Hammurabi's waivers are mirrored — a record whose entity has a waiver in force reads `EXEMPT` ("Waivers"); the query metas and the MCP tools follow in later slices of the phase. The shared design is the `ADR-CONFORMANCE-DESIGN.md` of the repository root (untracked, owned by the maintainer); this
 page is the canonical home of what Toadie actually does. The wire shapes are pinned by the fixtures under
 `server/src/test/resources/conformance-contract/v1/` (`ConformanceContractFixturesTest`).
 
@@ -28,7 +28,7 @@ property the repository index reads, `[A-Za-z0-9_]{1,100}` so it is a legal JSON
 ## Keys
 
 - **Applies when:** a caller uses `/integration/conformance/v1/*`.
-- **Requirement:** every route names ONE scope and no other key may call it. The rule routes (scope preview, rule push and read, summary, records) need
+- **Requirement:** every route names ONE scope and no other key may call it. The rule routes (scope preview, rule push and read, the waiver push, summary, records) need
   `rules` (Hammurabi's, one per deployment); `GET …/due` and `POST …/results` need `report` (a CI runner's, one per runner so a result is attributable and
   a runner revocable). Authentication comes first (the per-key allowance included), then `requireIntegrationScope`, then the parameters (`due`) or the
   admission permit and the body: a key of another scope is `403` whatever it sends, audited as `integration.scope_denied` with `surface=conformance`. A
@@ -68,6 +68,8 @@ The test suite validates these interactions against the spec like `/api/` (`Open
 - `PUT /integration/conformance/v1/rules/{key}` — Hammurabi's whole rule document (below). `200 {key, revision, applied, scopeHealth}`.
 - `GET /integration/conformance/v1/rules/{key}` — the stored document, `deleted` always present, plus `scopeHealth` and
   `lastReconciledAt`; `404` when never pushed. A rule pushed as deleted stays readable.
+- `PUT /integration/conformance/v1/rules/{key}/waivers` (6.5, 2.42.0) — Hammurabi's whole approved, unexpired waiver set for the rule, `{revision, waivers}`;
+  `200 {key, revision, applied}`. See "Waivers".
 - `GET /integration/conformance/v1/rules/{key}/summary` (6.6) and `…/records` (6.7) — see "Summary and records". Both keep the scope
   gate (`rules` only, 403 before any parameter is read), the integration's admission permit and the same 30-second deadline
   (`respondWithin`, `408`) as the three above, and answer `404` for a key that was never pushed.
@@ -118,7 +120,7 @@ characters; `enforcement.complyBy` strict calendar `YYYY-MM-DD` or null (absent 
 `manual` is non-null (the other is null or absent; a MANUAL rule's `cadenceDays` is also stored in the `cadence_days` column, cleared when
 a later push turns the rule AUTOMATED); `checkId` `^[a-z0-9][a-z0-9._-]{0,63}$`; `freshnessDays` 1–365; `cadenceDays`
 7–730; `instructions` ≤ 4000 characters (blank accepted); at most 200 `overrides`, each `{entity: {blueprint, identifier}, mode,
-automated | manual}` (never `repository`), no entity twice (case-insensitive). Unknown members are a `400`. Bodies: 256 KiB for the
+automated | manual}` (never `repository`). "No entity twice" (case-insensitive) is a `400` too, but judged by `ConformanceService.pushRule` through the DATABASE's `lower()` before the lock (`requireDistinctEntities`, "Overrides"), not by this pure pass. Unknown members are a `400`. Bodies: 256 KiB for the
 preview, 4 MiB for a push (`413` beyond); the body read and decode have the integration's five-second deadline (`408`, inside
 admission, so a stalled body never holds a permit past it); the service call has its own 30-second deadline inside admission
 (`CONFORMANCE_REQUEST_TIMEOUT_MILLIS` = MCP's `MCP_REQUEST_TIMEOUT_MILLIS`, the same `408`). A `Content-Type` that is not
@@ -189,8 +191,9 @@ scalar columns only: the rule's, never its `document`, and the join of `conforma
   newest PASS/FAIL of an AUTOMATED record's check id in force (`reporter` the runner's client name), or, since 2.41.0 and only when that record has no PASS/FAIL,
   its newest `ERROR` (`verdict` `ERROR`; the record is then UNKNOWN); `dueOn` is a `YYYY-MM-DD` UTC date string on a MANUAL row
   (it was typed as an integer in 2.39.0, where it was always `null`, so no client could have depended on it); `freshUntil` is the INSTANT an AUTOMATED
-  row's newest PASS/FAIL stops being fresh (`checkedAt` plus the freshness window in force, in days, times 86 400 000; `null` until a PASS/FAIL exists and on a MANUAL row); `waiver` stays
-  `null`. The rows are pinned by the fixtures `records-page` (AUTOMATED) and `records-page-manual` (MANUAL, T-CR-3).
+  row's newest PASS/FAIL stops being fresh (`checkedAt` plus the freshness window in force, in days, times 86 400 000; `null` until a PASS/FAIL exists and on a MANUAL row); `waiver` is `null`
+  unless the row is `EXEMPT`, when it is the waiver in force (T-CR-6, "Waivers"). The rows are pinned by the fixtures `records-page` (AUTOMATED), `records-page-manual` (MANUAL, T-CR-3) and
+  `records-page-exempt` (EXEMPT, T-CR-6).
 - **The latest result:** two statements select it, each the ONE place for its mode (`ConformanceResults.kt`), in the SAME repeatable-read snapshot as the
   rule and its records and outside the ledger (small tuples, at most `maxScope`). `newestAttestationSql` (callers `latestHeadsOfOpenRecords` and
   `latestHeadsOf`) serves every MANUAL rule's open records: for each record, an index-ordered top-1 of its `ATTESTATION` rows whose verdict is PASS or FAIL
@@ -232,9 +235,9 @@ Section 6.10's read half: `/api/v1`, any authenticated user (bare `call.caller()
 - `GET /api/v1/conformance/rules/{key}`, `…/summary`, `…/records` answer exactly what their integration counterparts answer: the same
   `ConformanceService` calls, the same `$ref` schemas, so `ConformanceRoutesTest` compares the two bodies for equality (errors included).
 - `GET /api/v1/entities/{id}/conformance` — the entity's CURRENT records across rules in the page envelope, worst status first then rule key (no `sort`
-  parameter, any value is a `400`): `{key, name, url, status, mode, overridden, latest, dueOn, freshUntil, message, recheckRequestedAt}`, `status` derived exactly like a record row's (`conformanceStatus`), `mode` the
-  mode in force for THIS entity (the rule's, or its override's, "Overrides") and `overridden` (Toadie's own member) whether it is the override's, `latest` the newest result of that mode or `null`, (2.40.0) `dueOn` the same date string as a record row's (`null` for an AUTOMATED rule) and
-  (2.41.0) `freshUntil` the same instant as a record row's. `message` (Toadie's own member; 6.7's `latest` has none) is the runner's message of `latest`
+  parameter, any value is a `400`): `{key, name, url, status, mode, overridden, latest, dueOn, freshUntil, message, recheckRequestedAt, waiver}`, `status` derived exactly like a record row's (`conformanceStatus`), `mode` the
+  mode in force for THIS entity (the rule's, or its override's, "Overrides") and `overridden` (Toadie's own member) whether it is the override's, `latest` the newest result of that mode or `null`, (2.40.0) `dueOn` the same date string as a record row's (`null` for an AUTOMATED rule) 
+  (2.41.0) `freshUntil` the same instant as a record row's, (2.42.0) `waiver` the same object as a record row's (non-null exactly when `status` is `EXEMPT`). `message` (Toadie's own member; 6.7's `latest` has none) is the runner's message of `latest`
   and `recheckRequestedAt` the instant of a pending re-check request: both only on an AUTOMATED row, `null` otherwise and when absent. An unknown or soft-deleted entity is a `404`; an entity in no scope is an empty page. It is its
   own `@Resource` in this package so `entities/` does not import it.
 - **Bounds:** unlike the integration routes the `/api/v1` twins take no admission permit and have no 30-second request deadline; they are bounded
@@ -315,7 +318,9 @@ Section 6.10's write half: a person's review of an entity against a MANUAL rule,
   the push grammar (`^[a-z0-9][a-z0-9._-]{0,63}$`); an unknown check id is a `200` with no items, never a `404`. **Which records:** the OPEN records of live entities of the
   ACTIVE, non-deleted rules whose enforcement IN FORCE for the entity (the rule's own, or its override's: "Overrides", stored on the record since V55) is AUTOMATED with a
   `check_id` equal to `checkId`, that are due by status (no PASS/FAIL of the record's check id in force, or the newest one has
-  `checked_at + freshness_days` days before now — the status function's STALE test, the same instant arithmetic) or flagged by a re-check request. A record whose mode in force is MANUAL, a rule that is
+  `checked_at + freshness_days` days before now — the status function's STALE test, the same instant arithmetic) or flagged by a re-check request. **A record whose entity has a waiver in force
+  (`conformance_waivers.until` today or later, UTC; the status function's EXEMPT) is NOT due by status**: the SQL predicate leaves it out unless a person flagged it (then its `reason` is `RECHECK`), in the WHERE so an exempt record can
+  never take a place of `limit` (6.8 has no cursor); the waiver is a LEFT JOIN on the unique index `uq_conformance_waivers_entity`, and `ConformanceWaiversTest` proves the predicate and the status function agree. A record whose mode in force is MANUAL, a rule that is
   not ACTIVE, another check id (an override's own check id lists its entity under THAT id only), a closed record and a soft-deleted entity or blueprint are never listed. **`reason`** is the record's status (`UNKNOWN`, `ADOPTING`, `STALE`,
   derived through `conformanceStatus`, the one status function) when it is due by status, else `RECHECK` (a record with a fresh result due only because of the flag, a fresh
   FAIL inside the grace period included). **The order** is the record whose newest attempt of ANY verdict (an `ERROR` too) is OLDEST first, never-attempted first, the record
@@ -400,14 +405,51 @@ window or cadence. They have been validated and stored in the rule document sinc
   or is renamed onto an override's identity, takes it at the NEXT reconciliation, the same staleness membership has). A record whose mode changes loses its pending re-check request (a rename that flips the mode too). A closed
   record keeps what it had. `mode` on a record row and on an entity row is the record's; the entity row (Toadie's own member) also carries `overridden`. Overrides stored before 2.42.0 take
   effect at the upgrade (V55's backfill), without a re-push.
-- **Identity keys are folded by PostgreSQL `lower()`, never by Kotlin.** A stored identity key (an override's now, a waiver's in the waiver slice) is computed by `lower(?)` in the
-  SQL that inserts it (`foldIdentities`, one statement per push) and compared with `lower(...)` of the entity's own, so what is stored and what is compared are the same function
-  (Kotlin's `lowercase()` differs for non-ASCII: a Greek final sigma, a dotted capital I). Two spellings Kotlin keeps apart but `lower()` folds together are ONE key: the first is
-  stored, the other is dropped by `ON CONFLICT DO NOTHING`, so a push is never a `409` the contract does not have. V55's backfill folds with `lower` too.
+- **Identity keys are folded by PostgreSQL `lower()`, never by Kotlin.** A stored identity key (an override's, a waiver's) is computed by `lower(?)` in the
+  SQL that folds it (`foldIdentities`) and compared with `lower(...)` of the entity's own, so what is stored and what is compared are the same function
+  (Kotlin's `lowercase()` differs for non-ASCII: a Greek final sigma, a dotted capital I). **One statement of ONE text, whatever the size:** the identities travel as a single JSON text
+  parameter (`FOLD_IDENTITIES_SQL`, `jsonb_array_elements(...) WITH ORDINALITY`), because r2dbc-postgresql caches every distinct SQL text as a named prepared statement for the life of the pooled
+  connection (the cache is unbounded: a `BACKLOG.md` item) and a `VALUES` list of N rows would let a caller mint one cached statement per N; `ConformanceWaiversTest` pins that sizes 1, 7 and 1000
+  share one text. Two spellings Kotlin keeps apart but `lower()` folds together are ONE key, and for BOTH overrides and waivers ("no entity twice") a `400` duplicate, judged by that folding
+  (`requireDistinctEntities`, before the lock; the overrides' insert keeps `ON CONFLICT DO NOTHING` only as a guard). A push is never a `409` the contract does not have. V55's backfill folds with `lower` too.
+- **Accepted risk: waivers and overrides bind by identity (2.42.0).** A waiver or an override names an entity by `blueprint` + `identifier`, so any signed-in user who creates an entity, or renames
+  one, onto an identity a waiver or override already names inherits it (the contract's identity model: a waiver "applies if the entity enters scope", 6.5), and any signed-in user can already attest
+  on MANUAL records. Nothing in the code prevents it: the takeover is VISIBLE, as an audited entity create or rename in the entity's history (`entity_events`, `entity.*` audit events) and as an
+  `EXEMPT` (or re-moded) row Hammurabi's panel reads back, and the waiver itself is Hammurabi's, approved and expiring there.
 - **Reference:** `persistence.md` "V55 — conformance waivers and overrides (2.42.0)" (the tables, the backfill, the exceptions list), "Status", "Due work", "Reporting results", "Re-check".
 - **Enforcement:** `ConformanceOverridesTest` (every consumer against the same records, a push at once, a re-check dropped only where the mode changed, a joiner and a rename at the next cycle,
   an override naming no entity kept, the lower-cased rows), `ConformanceEnforcementBackfillTest` (both V55 statements verbatim over wrong sentinels, the named CHECKs), `ConformanceLatestHeadTest`
   and `ConformanceDueTest` (the plan pins), `MigrationChecksumTest`.
+- **Exception:** none.
+
+## Waivers
+
+`PUT /integration/conformance/v1/rules/{key}/waivers` (6.5, `conformance/ConformanceWaivers.kt`, operation `replaceConformanceRuleWaivers`, scope `rules`). Hammurabi sends every approved, unexpired waiver of an ADR as one
+whole set; Toadie mirrors the latest set per rule (`conformance_waivers`, V55) and the status function turns a record whose entity is named by a waiver in force into `EXEMPT`.
+
+- **Applies when:** Hammurabi pushes a waiver set, or anything derives a record's status, lists due work or reads an entity's rules.
+- **Requirement:** the body is `{revision, waivers: [{waiverId, entity: {blueprint, identifier}, until, reason, approvedBy, url}]}` and the answer `200 {key, revision, applied}` (`waivers-response.json`), `revision` being the waiver-set revision
+  Toadie HOLDS after the call. **Order of answers:** `401`, the per-key `429`, `403`, the admission `429`, the body `408`/`413`/`400`, the service `408`, `404`, `200` — a malformed body is a `400` BEFORE the rule is looked up, and `404` means only that no
+  rule was ever pushed under the key (a rule pushed as deleted keeps its row, so Hammurabi's closing `[]` is a `200`). **Bounds** (`sanitizeWaiverSet`, run by the route and the service): the path key's grammar; `revision` >= 0; at most 1000
+  waivers; `waiverId` 1..2^31-1 (it need not be unique in a set); `entity` by the 6.2 grammar (no `repository`); `until` a real calendar date (a past one is accepted and is inert); `reason` 1..2000 and `approvedBy` 1..50 UTF-16 units after the trim,
+  one line, no control and no bidirectional character; `url` an absolute http(s) address with a host, no userinfo and at most 2000 characters (stored and rendered, NEVER fetched; the rule `url`'s check, `requireWebUrl`); unknown members are
+  the decoder's `400`. Strings are TRIMMED, not refused, when they arrive untrimmed. The body is at most 4 MiB (`413`; a set at the field maximums does not fit: the per-push limit is 1000 waivers within 4 MiB), scanned structurally at 8 levels and 12,000
+  values over the raw bytes before any String or tree is built (`receiveJsonBody` scans first, the MCP pre-read's order), under the five-second body deadline and the 30-second service deadline (all the other conformance routes' machinery). **One waiver per entity** is judged by the DATABASE's `lower(...)` (`foldIdentities`, "Overrides"):
+  two waivers whose folded identity keys are equal (`Foo`/`foo`, but also two spellings Kotlin's `lowercase()` keeps apart) are a `400`, never the unique index's `409`; the check runs before the `404` and before the revision rule, in the one short read
+  transaction that also reads the head. **Last-writer-wins on `waivers_revision`** (a column on the rule row, independent of the rule's own revision; NULL = no set was ever pushed, so a first push of any revision, 0 included, applies): a revision at or
+  below the stored one answers `applied: false` with the STORED revision from that pre-lock head read and NEVER takes the lock (the full resync sends every set every six hours); otherwise ONE `LOCK_CONFORMANCE_RULES` transaction re-reads the head,
+  checks the cap, deletes the rule's rows, inserts the new set (`insertRows`, the loud variant) and stamps `waivers_revision`, `waivers_updated_at` and `waivers_bytes`. **The cap** (D3, CR-B extended to 6.5): at most 64 MiB of stored waiver text across every rule,
+  measured by `waiverBytes` (the UTF-8 octet length of the six pushed text members `blueprint`, `identifier`, `until`, `reason`, `approvedBy`, `url`; the numeric `waiverId` and the two derived keys are not counted), checked under the lock as
+  `SUM(waivers_bytes)` of the OTHER rules' rows plus this set's; a miss is `ConformanceRegistryFullException`, the `400` with the problem `type` `urn:toadie:conformance-registry-full` and a `detail` naming the cap. A set pushed for a rule that is not ACTIVE is stored and
+  has no effect; the push writes no record and wakes no reconciler (the status is read through the waiver, "Status"). **A waiver for an entity not in scope is kept** and applies the moment the entity enters before `until`. Every push that reaches the service, applied
+  or stale, is audited as `conformance.waivers_replaced` (`key`, the pushed `revision`, `count`, `applied`, `clientId`, `byUserId`; never a reason, an approver, a URL or an entity); a `400` or `404` emits nothing.
+- **What a row carries:** `waiver` on a 6.7 row and on an entity's row is `{waiverId, until, reason, approvedBy, url}` (the pushed members without `entity`), non-null exactly when `status` is `EXEMPT`, which has `dueOn` and `freshUntil` null while `mode` and `latest`
+  stay the underlying ones (T-CR-6, `records-page-exempt.json`). The status read joins the waiver by identity in the database (`lower(...)` against the stored keys), selects its row id and `until` for every record and loads `reason`, `approvedBy` and `url` for the
+  page's EXEMPT rows only. Attestations, re-check requests and runner results are still ACCEPTED on an exempt record (no new refusal), so the record has an underlying status when the waiver ends.
+- **Reference:** "Status" (the EXEMPT branch), "Due work", "Overrides" (the identity folding), `persistence.md` "V55 — conformance waivers and overrides (2.42.0)", `observability.md` (the audit line), `security.md` "Stored evidence URLs".
+- **Enforcement:** `ConformanceWaiverValidationTest` (every bound, both edges of each length, the date matrix), `ConformanceWaiversTest` (the order of answers, the revision rule, the folded duplicate `400`, the cap, the audit event, EXEMPT through the `until` day and
+  not the day after, the twins, the due work), `ConformanceWaiverConcurrencyTest` (the lock, observed waiting, and a stale push that never waits), `ConformanceStatusTest` (the branch), `ConformanceIntegrationTest` (`waivers.json` answers `waivers-response.json`; the
+  records row equals `records-page-exempt.json`), `ConformanceContractFixturesTest`, `AuditCatalogTest`.
 - **Exception:** none.
 
 ## Re-check
@@ -484,7 +526,11 @@ clock a test can move; every conformance DATE (`today`, `dueOn`, `complyBy`) is 
   A MANUAL rule without a cadence is a programming error (`IllegalStateException`; V53's CHECK keeps the column filled), and so is an `ERROR` attestation: the
   verdict `when` is exhaustive on purpose (adding a verdict is a compile error where it matters, never a silent FAIL).
 
-The waiver branch arrives with its slice of phase 4, in section 5.4's order: it sits right after CLOSED. Overrides need no branch of their own: the status function is handed the enforcement in force PER RECORD ("Overrides"), so a MANUAL override under an AUTOMATED rule runs the MANUAL branch with the override's cadence. `ConformanceStatusTest` pins every branch (the AUTOMATED ones table-driven, at the instant boundary and at both freshness bounds) and the UTC-midnight
+- **EXEMPT** (2.42.0) — the record's entity has a waiver whose `until` is today or later (`RecordFacts.exemptUntil`, "Waivers"): the standing is `EXEMPT` with `dueOn` and `freshUntil` null, whatever the results say and
+  inside the grace period too; it sits right after CLOSED (a closed record or a rule that is not ACTIVE is never exempt). The `until` day itself is still exempt (UTC, the feature clock) and the row flips at 00:00 UTC the next day with no push. An ended
+  waiver is inert.
+
+Overrides need no branch of their own: the status function is handed the enforcement in force PER RECORD ("Overrides"), so a MANUAL override under an AUTOMATED rule runs the MANUAL branch with the override's cadence. `ConformanceStatusTest` pins every branch (the AUTOMATED ones table-driven, at the instant boundary and at both freshness bounds) and the UTC-midnight
 edges; `ConformanceManualStatusTest` runs the whole loop (UNKNOWN, attest, COMPLIANT/NON_COMPLIANT, the due day, STALE, re-attest) over real rows
 with a moved clock and compares the `/api/v1` twins with the integration answers, and `ConformanceAutomatedStatusTest` does the same for the runner's results
 (fresh, exactly at `freshUntil`, one millisecond after, renewed, an amended check id, MANUAL to AUTOMATED to MANUAL, the contract fixture's key sets). Re-entry into a scope opens a NEW record, so its review clock
@@ -531,8 +577,8 @@ frameworks". They are a count only, never a list, and get no record.
 ## Tables (V52, V53, V54, V55)
 
 V55 (2.42.0, the whole of phase 4 in one file, final) adds `conformance_overrides` (a derived mirror of the rule documents' `overrides`, "Overrides"), the enforcement in force on `conformance_records`
-(`mode`, `check_id`, `freshness_days`, `cadence_days`, `overridden`, NULL only on a record that closed before V55, with `idx_conformance_records_due`) and the waiver tables (`conformance_waivers`,
-`conformance_rules.waivers_revision` / `waivers_updated_at`; written by a later slice of the phase). Its backfills run verbatim in `ConformanceEnforcementBackfillTest`.
+(`mode`, `check_id`, `freshness_days`, `cadence_days`, `overridden`, NULL only on a record that closed before V55, with `idx_conformance_records_due`) and the waiver tables (`conformance_waivers`, written by the waiver push, and `conformance_rules.waivers_revision` /
+`waivers_updated_at` / `waivers_bytes`, "Waivers"). Its backfills run verbatim in `ConformanceEnforcementBackfillTest`.
 
 `conformance_results` (V53, 2.40.0) is the append-only evidence of a record: `record_id`, `source` (`ATTESTATION` or `RUNNER` — no
 CHECK, the Kotlin constant is the whitelist), `verdict` (`PASS`/`FAIL`, and `ERROR` for a runner; no CHECK), `checked_at`, `evidence_url`, `note` (an attestation's text, a

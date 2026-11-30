@@ -65,6 +65,8 @@ private class DueRow(
     val enteredAt: Long,
     val complyBy: LocalDate?,
     val freshnessDays: Int,
+    /** The last exempt day of the waiver pushed for this entity, in force or not (null = none). */
+    val waiverUntil: LocalDate?,
 )
 
 /**
@@ -74,6 +76,11 @@ private class DueRow(
  * is OLDEST first (never-attempted first, the record id breaking a tie), so a record that keeps erroring rotates to the back instead of
  * starving the rest (6.8 has no cursor). An unknown check id is an empty list.
  * `reason` is the record's status (`UNKNOWN`, `ADOPTING`, `STALE`) when it is due by status, else `RECHECK`.
+ *
+ * A record whose entity has a waiver in force (`conformance_waivers.until` today or later, UTC; the status function's EXEMPT) is NOT due by
+ * status: the predicate leaves it out unless a person flagged it, and then its reason is `RECHECK`. The predicate is the SQL twin of the
+ * waiver's branch in [conformanceStatus] (`ConformanceWaiversTest` proves the two agree), and it sits in the WHERE so an exempt record can
+ * never eat `limit` and starve real work (6.8 has no cursor). The waiver is joined by the unique index `uq_conformance_waivers_entity`.
  *
  * One read-only repeatable-read snapshot, small tuples only and never `entities.document` (the repository is the index's value, so
  * this is not a content read and takes no ledger reservation). Cost: the records are found by ONE partial index of V55
@@ -90,7 +97,7 @@ suspend fun ConformanceService.due(checkId: String, limit: Int): ConformanceDueR
     return ConformanceDueResponse(
         rows.map { row ->
             val standing = conformanceStatus(
-                RecordFacts(leftAt = null, enteredAt = row.enteredAt),
+                RecordFacts(leftAt = null, enteredAt = row.enteredAt, exemptUntil = row.waiverUntil),
                 RuleFacts(ACTIVE_STATUS, ConformanceMode.AUTOMATED, row.complyBy, cadenceDays = null, freshnessDays = row.freshnessDays),
                 row.decisive ?: row.erroredAt?.let { LatestVerdict(ConformanceVerdict.ERROR, it) },
                 now,
@@ -99,29 +106,32 @@ suspend fun ConformanceService.due(checkId: String, limit: Int): ConformanceDueR
             ConformanceDueItem(
                 rule = row.rule,
                 entity = ConformanceDueEntity(row.entityId, row.blueprint, row.identifier, row.repository),
-                reason = if (dueByStatus) standing.status.name else DUE_REASON_RECHECK,
+                // An EXEMPT record is listed only because a person flagged it (the SQL predicate), whatever its results say.
+                reason = if (dueByStatus && standing.status != ConformanceStatus.EXEMPT) standing.status.name else DUE_REASON_RECHECK,
             )
         },
     )
 }
 
 /**
- * The due SQL text (`?` placeholders for the check id, `now` and the limit only): internal so a test can EXPLAIN exactly the shipped
- * statement. `'RUNNER'`, `'PASS'`, `'FAIL'` and `'ERROR'` are LITERALS (a generic plan cannot prove a partial index's predicate from a
- * parameter), exactly as [newestRunnerHeadSql] has them. The two laterals are the runner head's: the newest PASS/FAIL, and the newest
- * ERROR (probed whatever the PASS/FAIL, since the ordering ranks by the newest attempt of any verdict).
+ * The due SQL text (`?` placeholders for the check id, today's UTC date, `now` and the limit only): internal so a test can EXPLAIN
+ * exactly the shipped statement. `'RUNNER'`, `'PASS'`, `'FAIL'` and `'ERROR'` are LITERALS (a generic plan cannot prove a partial index's
+ * predicate from a parameter), exactly as [newestRunnerHeadSql] has them. The two laterals are the runner head's: the newest PASS/FAIL,
+ * and the newest ERROR (probed whatever the PASS/FAIL, since the ordering ranks by the newest attempt of any verdict).
  */
 internal fun dueSql(): String {
     val decisive = "'${ConformanceVerdict.PASS.name}', '${ConformanceVerdict.FAIL.name}'"
     val error = ConformanceVerdict.ERROR.name
     return """
         SELECT u.key, e.id, b.identifier, e.identifier, p.repository,
-               d.verdict, d.checked_at, x.checked_at, r.entered_at, u.comply_by, r.freshness_days
+               d.verdict, d.checked_at, x.checked_at, r.entered_at, u.comply_by, r.freshness_days, w.until
         FROM conformance_records r
         JOIN conformance_rules u ON u.id = r.rule_id AND u.status = '$ACTIVE_STATUS' AND u.deleted = false
         JOIN entities e ON e.id = r.entity_id AND e.marked_as_deleted = false
         JOIN blueprints b ON b.id = e.blueprint_id AND b.marked_as_deleted = false
         LEFT JOIN conformance_repositories p ON p.entity_id = e.id
+        LEFT JOIN conformance_waivers w
+               ON w.rule_id = r.rule_id AND w.blueprint_key = lower(b.identifier) AND w.identifier_key = lower(e.identifier)
         LEFT JOIN LATERAL (
             SELECT y.verdict, y.checked_at
             FROM conformance_results y
@@ -137,7 +147,9 @@ internal fun dueSql(): String {
             LIMIT 1
         ) x ON TRUE
         WHERE r.check_id = ? AND r.mode = '${ConformanceMode.AUTOMATED.name}' AND r.left_at IS NULL
-          AND (d.checked_at IS NULL OR d.checked_at + r.freshness_days * ${MILLIS_PER_DAY}::bigint < ? OR r.recheck_requested_at IS NOT NULL)
+          AND (r.recheck_requested_at IS NOT NULL
+               OR ((w.until IS NULL OR w.until < ?)
+                   AND (d.checked_at IS NULL OR d.checked_at + r.freshness_days * ${MILLIS_PER_DAY}::bigint < ?)))
         ORDER BY GREATEST(d.checked_at, x.checked_at) ASC NULLS FIRST, r.id ASC
         LIMIT ?
     """.trimIndent()
@@ -146,6 +158,7 @@ internal fun dueSql(): String {
 private suspend fun dueRows(checkId: String, limit: Int, now: Long): List<DueRow> {
     val args: List<Pair<IColumnType<*>, Any?>> = listOf(
         VarCharColumnType(CHECK_ID_COLUMN_LENGTH) to checkId,
+        VarCharColumnType(DATE_COLUMN_LENGTH) to utcDate(now).toString(),
         LongColumnType() to now,
         IntegerColumnType() to limit,
     )
@@ -163,9 +176,13 @@ private suspend fun dueRows(checkId: String, limit: Int, now: Long): List<DueRow
             enteredAt = checkNotNull(row.get(8, Long::class.javaObjectType)),
             complyBy = row.get(9, String::class.java)?.let(LocalDate::parse),
             freshnessDays = checkNotNull(row.get(10, Int::class.javaObjectType)),
+            waiverUntil = row.get(11, String::class.java)?.let(LocalDate::parse),
         )
     }?.toList().orEmpty().filterNotNull()
 }
+
+/** The width of a canonical `YYYY-MM-DD` date column (`conformance_waivers.until`, V55): today's UTC date is bound at this width. */
+private const val DATE_COLUMN_LENGTH = 10
 
 /** The width of `conformance_rules.check_id` / `conformance_results.check_id` (V54). */
 private const val CHECK_ID_COLUMN_LENGTH = 64

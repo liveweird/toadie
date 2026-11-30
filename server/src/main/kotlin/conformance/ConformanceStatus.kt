@@ -30,8 +30,11 @@ internal enum class ConformanceVerdict { PASS, FAIL, ERROR }
 /** The newest result of a record from the source its mode reads (an attestation, or the runner's): what the status derivation needs. */
 internal class LatestVerdict(val verdict: ConformanceVerdict, val checkedAt: Long)
 
-/** What the status derivation needs of the record itself. */
-internal class RecordFacts(val leftAt: Long?, val enteredAt: Long)
+/**
+ * What the status derivation needs of the record itself. [exemptUntil] is the last exempt day (UTC) of the waiver pushed for the record's
+ * entity, or null when there is none: a waiver whose day has passed is inert, so a caller may hand over whatever it stores.
+ */
+internal class RecordFacts(val leftAt: Long?, val enteredAt: Long, val exemptUntil: LocalDate? = null)
 
 /** The length of a UTC day: the unit of `freshnessDays` and `cadenceDays`. */
 internal const val MILLIS_PER_DAY = 86_400_000L
@@ -61,11 +64,12 @@ internal fun utcDate(epochMillis: Long): LocalDate = Instant.ofEpochMilli(epochM
 
 /**
  * The ONE status function (section 5.4), derived at read time and never stored; [now] is the feature clock's instant. Overrides arrive
- * through [rule] (built per record, from the enforcement in force) and the waiver's branch arrives with its phase, so: a closed record
- * (left scope, or its rule no longer ACTIVE) is [ConformanceStatus.CLOSED]; an AUTOMATED record is judged by its newest PASS/FAIL of the
+ * through [rule] (built per record, from the enforcement in force) and a waiver through [RecordFacts.exemptUntil], so: a closed record
+ * (left scope, or its rule no longer ACTIVE) is [ConformanceStatus.CLOSED]; a record with a waiver in force (`exemptUntil` today or
+ * later, the day itself included) is [ConformanceStatus.EXEMPT] whatever its results say, with no `dueOn` and no `freshUntil` (the
+ * waiver ends at 00:00 UTC the day after, with no push needed); an AUTOMATED record is judged by its newest PASS/FAIL of the
  * record's current check and its freshness window (see [automatedStanding]); a MANUAL
- * record is judged by its newest attestation and its review clock (see [manualStanding]). Later phases insert their branches in section
- * 5.4's order (the waiver before the mode).
+ * record is judged by its newest attestation and its review clock (see [manualStanding]).
  *
  * [latest] is the head the caller read for the rule's mode: for AUTOMATED the newest runner PASS/FAIL, or, when there is none, the newest
  * runner `ERROR`; for MANUAL the newest attestation.
@@ -73,6 +77,7 @@ internal fun utcDate(epochMillis: Long): LocalDate = Instant.ofEpochMilli(epochM
 internal fun conformanceStatus(record: RecordFacts, rule: RuleFacts, latest: LatestVerdict?, now: Long): ConformanceStanding {
     if (record.leftAt != null || rule.status != ACTIVE_STATUS) return ConformanceStanding(ConformanceStatus.CLOSED, null, null)
     val today = utcDate(now)
+    if (record.exemptUntil != null && record.exemptUntil >= today) return ConformanceStanding(ConformanceStatus.EXEMPT, null, null)
     val grace = rule.complyBy != null && today <= rule.complyBy
     return when (rule.mode) {
         ConformanceMode.AUTOMATED -> automatedStanding(rule, latest, now, grace)

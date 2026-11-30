@@ -95,7 +95,8 @@ CREATE INDEX idx_conformance_records_due
 -- (`uq_conformance_waivers_entity`), and an entity not in the scope keeps its waiver, which applies
 -- when it enters. `until` is the last exempt day, a UTC calendar date in the canonical shape (the CHECK
 -- guarantees it, so SQL may compare it as text against today's date, like `comply_by`). `url` is only
--- ever stored and rendered, never fetched.
+-- ever stored and rendered, never fetched. The id is a BIGINT identity: every applied push deletes and re-inserts the rule's whole set
+-- (up to 1000 rows), so an INTEGER sequence would run out within days at the per-key rate limit.
 -- `waivers_bytes` is the running total of the stored waiver text of this rule (maintained by the push
 -- that replaces the set), so the 64 MiB cap over every rule is a SUM over at most `maxRules` rule rows
 -- under the lock, never a scan of every waiver.
@@ -105,7 +106,7 @@ ALTER TABLE conformance_rules
     ADD COLUMN waivers_bytes      BIGINT NOT NULL DEFAULT 0,
     ADD CONSTRAINT ck_conformance_rules_waivers_bytes CHECK (waivers_bytes >= 0);
 CREATE TABLE conformance_waivers (
-    id             SERIAL        PRIMARY KEY,
+    id             BIGINT        GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     rule_id        INTEGER       NOT NULL REFERENCES conformance_rules(id) ON DELETE RESTRICT,
     waiver_id      INTEGER       NOT NULL,
     blueprint      VARCHAR(100)  NOT NULL,

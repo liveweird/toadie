@@ -22,8 +22,8 @@ import kotlin.test.assertNull
  * `rule-deleted` (`rule` as the soft-delete push: WITHDRAWN, `deleted: true`, revision 8).
  */
 internal val CONFORMANCE_FIXTURES = listOf(
-    "preview-request", "preview-response", "rule", "rule-deleted", "rule-response", "waivers",
-    "summary", "records-page", "records-page-manual", "due", "results-request", "results-response",
+    "preview-request", "preview-response", "rule", "rule-deleted", "rule-response", "waivers", "waivers-response",
+    "summary", "records-page", "records-page-manual", "records-page-exempt", "due", "results-request", "results-response",
 )
 
 /** One contract fixture as a JSON object; the later conformance tests send and compare these. */
@@ -97,5 +97,35 @@ class ConformanceContractFixturesTest {
         val checkedAt = latest.getValue("checkedAt").jsonPrimitive.content.toLong()
         val expectedDue = Instant.ofEpochMilli(checkedAt).atZone(ZoneOffset.UTC).toLocalDate().plusDays(90).toString()
         assertEquals(expectedDue, row.getValue("dueOn").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `the waiver answer names the pushed set's revision and the same key as the rule`() {
+        val set = conformanceFixture("waivers")
+        val answer = conformanceFixture("waivers-response")
+        assertEquals(setOf("key", "revision", "applied"), answer.keys)
+        assertEquals(set.getValue("revision").jsonPrimitive.content, answer.getValue("revision").jsonPrimitive.content)
+        assertEquals(conformanceFixture("rule").getValue("key").jsonPrimitive.content, answer.getValue("key").jsonPrimitive.content)
+        assertEquals(true, answer.getValue("applied").jsonPrimitive.boolean)
+    }
+
+    @Test
+    fun `the exempt records fixture is the records envelope around the waived row of the rule's override entity`() {
+        val automated = conformanceFixture("records-page")
+        val exempt = conformanceFixture("records-page-exempt")
+        assertEquals(automated.keys, exempt.keys)
+        assertEquals(1, exempt.getValue("items").jsonArray.size)
+        val row = exempt.getValue("items").jsonArray.single().jsonObject
+        assertEquals(automated.getValue("items").jsonArray.single().jsonObject.keys, row.keys)
+        assertEquals("EXEMPT", row.getValue("status").jsonPrimitive.content)
+        assertEquals("MANUAL", row.getValue("mode").jsonPrimitive.content)
+        listOf("latest", "freshUntil", "dueOn").forEach { assertEquals(JsonNull, row.getValue(it), it) }
+        val waiver = conformanceFixture("waivers").getValue("waivers").jsonArray.single().jsonObject
+        assertEquals(waiver.filterKeys { it != "entity" }, row.getValue("waiver").jsonObject, "the 6.5 waiver without its entity")
+        val identity = row.getValue("entity").jsonObject
+        assertEquals(waiver.getValue("entity").jsonObject.getValue("identifier"), identity.getValue("identifier"))
+        val override = conformanceFixture("rule").getValue("overrides").jsonArray.single().jsonObject
+        assertEquals(override.getValue("entity").jsonObject.getValue("identifier"), identity.getValue("identifier"))
+        assertEquals(override.getValue("mode"), row.getValue("mode"))
     }
 }

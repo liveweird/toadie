@@ -2714,8 +2714,10 @@ export interface paths {
          *     `overridden` saying which), worst status first (`NON_COMPLIANT`, `STALE`, `UNKNOWN`,
          *     `ADOPTING`, `EXEMPT`, `COMPLIANT`) and then by rule key, in the standard page envelope. `latest` is the newest result of
          *     that mode (an attestation for a MANUAL entity, the runner's for an AUTOMATED one; `null` until one exists), `dueOn` the
-         *     next review's UTC date (`YYYY-MM-DD`) for a MANUAL entity, `null` otherwise, and `freshUntil` the instant an AUTOMATED
-         *     entity's newest PASS or FAIL stops being fresh (`null` until one exists). On an AUTOMATED row, `message` is the runner's message of
+         *     next review's UTC date (`YYYY-MM-DD`) for a MANUAL entity that is not `EXEMPT`, `null` otherwise, and `freshUntil` the instant
+         *     an AUTOMATED entity's newest PASS or FAIL stops being fresh (`null` until one exists, and on an `EXEMPT` row). `waiver` is the
+         *     waiver in force (`waiverId`, `until`, `reason`, `approvedBy`, `url`): non-null exactly when `status` is `EXEMPT`, which keeps
+         *     the underlying `mode` and `latest` but has neither `dueOn` nor `freshUntil`. On an AUTOMATED row, `message` is the runner's message of
          *     `latest` and `recheckRequestedAt` the instant of a pending re-check request; both are `null` otherwise. There is no `sort` parameter (any value is a `400`). A missing or soft-deleted entity is a `404`, and so is
          *     any request while conformance is not enabled. A pure read: no audit event.
          */
@@ -3126,6 +3128,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/integration/conformance/v1/rules/{key}/waivers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The rule's key — Hammurabi's ADR key. */
+                key: components["parameters"]["ConformanceRuleKey"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace a rule's waivers
+         * @description Scope `rules`. A whole-set replace: Hammurabi sends every approved, unexpired waiver of the ADR, at most one per entity
+         *     (matched case-insensitively by the database's `lower(...)`: two spellings of one entity are a `400`, never a `409`) and at most
+         *     1000. Last-writer-wins on the waiver-set `revision` (monotonic per ADR, independent of the rule's own): a `revision` at or below
+         *     the stored one changes nothing and answers `applied: false` with the STORED revision; a rule that never had a set takes any
+         *     `revision` (0 included). `404` only when no rule was ever pushed under the key: a rule pushed as deleted keeps its row, so the
+         *     closing `[]` is a `200`. A malformed body is a `400` that precedes the `404`. An `until` that has already passed is accepted and
+         *     inert (a set that crosses midnight UTC in flight is never refused for it); a waiver for an entity not in scope is kept and applies
+         *     when it enters before `until`. A record whose entity has a waiver in force is `EXEMPT` from the push on, with no reconciliation
+         *     needed (the status is derived at read time), through `until` inclusive. A set pushed for a rule that is not `ACTIVE` is stored and
+         *     inert. Free text is trimmed, not refused, when it arrives untrimmed; a control or bidirectional character is a `400`. The `url` is
+         *     stored and rendered, never fetched. The body is at most 4 MiB (`413`), which a set at the field maximums does not fit: the per-push
+         *     limit is 1000 waivers within 4 MiB. Toadie stores at most 64 MiB of waiver text across all rules: a push past it is a `400` with
+         *     the problem `type` `urn:toadie:conformance-registry-full` and a `detail` naming the cap. Every push that reaches the service,
+         *     applied or stale, is audited as `conformance.waivers_replaced` (counts only).
+         */
+        put: operations["replaceConformanceRuleWaivers"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/integration/conformance/v1/rules/{key}/summary": {
         parameters: {
             query?: never;
@@ -3146,7 +3184,8 @@ export interface paths {
          *     of the record's check id in force and its freshness window (the rule's, or its entity's override's) (`COMPLIANT`, `NON_COMPLIANT`, `STALE`, or `ADOPTING` inside the grace
          *     period; a record with no result is `ADOPTING` until `complyBy`, inclusive, and `UNKNOWN` after, and one with only `ERROR` results is
          *     `UNKNOWN`); MANUAL records are judged by their newest attestation (`COMPLIANT`, `NON_COMPLIANT`, `STALE`, `ADOPTING` or
-         *     `UNKNOWN`); waivers arrive later.
+         *     `UNKNOWN`); a record whose entity has a waiver in force (`PUT …/waivers`) is `EXEMPT` through the waiver's `until` day, inclusive,
+         *     whatever its results say.
          *     `404` if the key was never pushed.
          */
         get: operations["getConformanceRuleSummary"];
@@ -3177,7 +3216,9 @@ export interface paths {
          *     `latest`, `freshUntil`, `dueOn` and `waiver` are always present: `latest` is the newest result of the record's mode (an
          *     attestation, or the runner's PASS/FAIL of the record's check id in force, or its newest `ERROR` when it has no PASS/FAIL; `null` until one
          *     exists), `dueOn` is a UTC date (`YYYY-MM-DD`) on a MANUAL row, `freshUntil` is the instant an AUTOMATED row's newest PASS/FAIL
-         *     stops being fresh (`null` until one exists) and `waiver` is always `null` in this release;
+         *     stops being fresh (`null` until one exists) and `waiver` is non-null exactly when `status` is `EXEMPT` (the waiver in force
+         *     without its `entity`; an `EXEMPT` row has `dueOn` and `freshUntil` `null` while `mode` and `latest` stay the underlying
+         *     ones, and it flips back at 00:00 UTC the day after `until`, with no push needed);
          *     `mode` is the mode in force for the row's entity: the rule's, or the entity's override's (an override is applied at the push for
          *     entities already in scope, and at the next reconciliation for those that enter). `404` if the key was never pushed.
          */
@@ -3202,7 +3243,8 @@ export interface paths {
          * @description Scope `report` (a CI runner's key). The OPEN records of the ACTIVE rules whose enforcement in force for the entity (the rule's own,
          *     or the entity's override's) is AUTOMATED with a `checkId` equal to the one asked, that
          *     have no PASS or FAIL of that check, or whose newest one is no longer fresh, plus every record a person flagged for a re-check
-         *     (`POST /api/v1/entities/{id}/conformance/{key}/recheck`). Oldest result first: the record whose newest attempt of any verdict
+         *     (`POST /api/v1/entities/{id}/conformance/{key}/recheck`). A record whose entity has a waiver in force (`EXEMPT`) is left out unless
+         *     it was flagged for a re-check (then its `reason` is `RECHECK`), so exempt records never take a place of `limit`. Oldest result first: the record whose newest attempt of any verdict
          *     (an `ERROR` included) is oldest, never-attempted records first, so a record whose check keeps erroring rotates to the back instead
          *     of starving the rest. At most `limit` items (1-200, default 100; a value outside the range is a `400`), unpaged (there is no cursor): a
          *     runner polls again after reporting. An unknown `checkId` is a `200` with no items.
@@ -5070,6 +5112,8 @@ export interface components {
              * @description Epoch millis of a pending re-check request on an AUTOMATED row; null unless one is pending.
              */
             recheckRequestedAt: number | null;
+            /** @description The waiver in force (6.7's): non-null exactly when `status` is `EXEMPT`, which also has `dueOn` and `freshUntil` null (the row's `mode` and `latest` stay the underlying ones). */
+            waiver: components["schemas"]["ConformanceWaiver"] | null;
         };
         EntityConformancePage: {
             items: components["schemas"]["EntityConformanceRow"][];
@@ -5635,6 +5679,51 @@ export interface components {
             /** @description The rule's scope health after this push (`SCOPE_INVALID` when an ACTIVE rule's query no longer validates), `null` when healthy. Other codes (`SCOPE_EMPTY`, `SCOPE_TOO_LARGE`, `SCOPE_DROPPED`, `SCOPE_EVALUATION_FAILED`) are set by reconciliation. */
             scopeHealth: string | null;
         };
+        /** @description One approved waiver of a pushed set (6.5). The text members are TRIMMED first and the length bounds apply to the trimmed text: an untrimmed value is accepted, a blank one is not. */
+        ConformanceWaiverEntry: {
+            /**
+             * Format: int64
+             * @description Hammurabi's waiver id; need not be unique within a set.
+             */
+            waiverId: number;
+            entity: components["schemas"]["ConformanceEntityRef"];
+            /** @description The last exempt day, a real UTC calendar date (`YYYY-MM-DD`). One that has passed is accepted and inert. */
+            until: string;
+            /** @description Plain text on one line (trimmed; no control or bidirectional character). */
+            reason: string;
+            /** @description Plain text on one line (trimmed; no control or bidirectional character). */
+            approvedBy: string;
+            /** @description Absolute http(s) URL of the waiver in Hammurabi with a host and no credentials; stored and shown, never fetched. Not restricted to ASCII in the path or query; a bidirectional control is refused. */
+            url: string;
+        };
+        ConformanceWaiverSet: {
+            /**
+             * Format: int64
+             * @description Hammurabi's per-ADR waiver-set revision; monotonic, last-writer-wins.
+             */
+            revision: number;
+            /** @description Every approved, unexpired waiver of the ADR, at most one per entity (a second spelling of one entity is a `400`). `[]` is valid: Hammurabi sends it when the ADR leaves `ACTIVE` or is deleted. */
+            waivers: components["schemas"]["ConformanceWaiverEntry"][];
+        };
+        ConformanceWaiversResult: {
+            key: string;
+            /**
+             * Format: int64
+             * @description The waiver-set revision Toadie holds AFTER the call — the pushed one when applied, the higher stored one when not.
+             */
+            revision: number;
+            /** @description false = the stored revision was already at or above the pushed one and nothing changed. */
+            applied: boolean;
+        };
+        /** @description The waiver in force on an `EXEMPT` record (T-CR-6): the 6.5 waiver without its `entity`. Plain text; `url` is shown, never fetched. */
+        ConformanceWaiver: {
+            waiverId: number;
+            /** @description The last exempt day (UTC, inclusive). */
+            until: string;
+            reason: string;
+            approvedBy: string;
+            url: string;
+        };
         ConformanceRule: {
             key: string;
             /** Format: int64 */
@@ -5857,8 +5946,8 @@ export interface components {
             freshUntil: number | null;
             /** @description A MANUAL row's next review, a UTC date (`YYYY-MM-DD`): the first review is due on the later of `complyBy` and the day the entity entered scope plus the cadence in force (the rule's, or its override's), every later one the newest attestation's day plus the cadence; the row is STALE from the day after. Null for an AUTOMATED row. */
             dueOn: string | null;
-            /** @description The entity's approved waiver. Always null in this release. */
-            waiver: Record<string, never> | null;
+            /** @description The waiver in force: non-null exactly when `status` is `EXEMPT` (T-CR-6). An `EXEMPT` row has `freshUntil` and `dueOn` null, while `mode` and `latest` stay the underlying ones. */
+            waiver: components["schemas"]["ConformanceWaiver"] | null;
         };
         ConformanceRecordPage: {
             items: components["schemas"]["ConformanceRecord"][];
@@ -5883,6 +5972,15 @@ export interface components {
         };
         /** @description Malformed request; or, with the problem `type` `urn:toadie:conformance-registry-full`, the rule mirror is full (the row cap for a NEW key, or the total stored-document byte cap) and `detail` names the cap. */
         ConformanceRulePushBadRequest: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["ProblemDetail"];
+            };
+        };
+        /** @description Malformed request; or, with the problem `type` `urn:toadie:conformance-registry-full`, the stored waiver text would exceed the 64 MiB total over every rule and `detail` names the cap. */
+        ConformanceWaiversBadRequest: {
             headers: {
                 [name: string]: unknown;
             };
@@ -5955,6 +6053,15 @@ export interface components {
         };
         /** @description The rule document exceeds this route's own 4 MiB limit. */
         ConformanceRuleTooLarge: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["ProblemDetail"];
+            };
+        };
+        /** @description The waiver set exceeds this route's own 4 MiB limit (1000 waivers at the field maximums do not fit). */
+        ConformanceWaiversTooLarge: {
             headers: {
                 [name: string]: unknown;
             };
@@ -9688,6 +9795,41 @@ export interface operations {
             404: components["responses"]["NotFound"];
             408: components["responses"]["RequestTimeout"];
             413: components["responses"]["ConformanceRuleTooLarge"];
+            429: components["responses"]["IntegrationTooManyRequests"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    replaceConformanceRuleWaivers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The rule's key — Hammurabi's ADR key. */
+                key: components["parameters"]["ConformanceRuleKey"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConformanceWaiverSet"];
+            };
+        };
+        responses: {
+            /** @description The waiver-set revision Toadie holds after the call */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConformanceWaiversResult"];
+                };
+            };
+            400: components["responses"]["ConformanceWaiversBadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            413: components["responses"]["ConformanceWaiversTooLarge"];
             429: components["responses"]["IntegrationTooManyRequests"];
             500: components["responses"]["InternalServerError"];
         };

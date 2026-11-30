@@ -57,6 +57,12 @@ class ConformanceDueTest {
         assertTrue(!Regex("Seq Scan on conformance_records").containsMatchIn(plan), plan)
     }
 
+    /** V55: the waiver of a record is found through the unique identity index, never by a scan of every waiver. */
+    private fun assertWaiversJoinedByTheirIndex(plan: String) {
+        assertTrue(Regex("Index (Only )?Scan using uq_conformance_waivers_entity on conformance_waivers").containsMatchIn(plan), plan)
+        assertTrue(!Regex("Seq Scan on conformance_waivers").containsMatchIn(plan), plan)
+    }
+
     private class RollBackAfterPlan : RuntimeException()
 
     private fun usesIndex(plan: String, index: String) =
@@ -334,8 +340,9 @@ class ConformanceDueTest {
                 tx.exec("ANALYZE conformance_results")
                 tx.exec("ANALYZE conformance_records")
             }
-            // The statement's own three placeholders (check id, now, limit) bound to literals: the values do not change the plan's shape.
-            val literals = ArrayDeque(listOf("'$check'", "1795900000000", "100"))
+            // The statement's own four placeholders (check id, today's date, now, limit) bound to literals: the values do not change the
+            // plan's shape.
+            val literals = ArrayDeque(listOf("'$check'", "'2026-12-01'", "1795900000000", "100"))
             val sql = dueSql().map { if (it == '?') literals.removeFirst() else it.toString() }.joinToString("")
             // Skewed, ANALYSED record data as a real deployment has it (V55's index is partial and tiny on a toy table, where the planner
             // may prefer any index): 1000 other rules' open AUTOMATED records, each under a check id of its own, are written INSIDE this
@@ -362,9 +369,24 @@ class ConformanceDueTest {
                         WHERE u.key LIKE 'skew-rule-%'
                         """.trimIndent(),
                     )
+                    // Waivers of those same records, so the due statement's LEFT JOIN to `conformance_waivers` meets real rows: the join is
+                    // answered by the unique index of V55 (`rule_id`, `blueprint_key`, `identifier_key`), one probe per record.
+                    tx.exec(
+                        """
+                        INSERT INTO conformance_waivers
+                            (rule_id, waiver_id, blueprint, identifier, blueprint_key, identifier_key, until, reason, approved_by, url)
+                        SELECT r.rule_id, 1, b.identifier, e.identifier, lower(b.identifier), lower(e.identifier), '2027-01-01', 'x', 'x',
+                               'https://hammurabi.example.com/w/1'
+                        FROM conformance_records r
+                        JOIN conformance_rules u ON u.id = r.rule_id AND u.key LIKE 'skew-rule-%'
+                        JOIN entities e ON e.id = r.entity_id
+                        JOIN blueprints b ON b.id = e.blueprint_id
+                        """.trimIndent(),
+                    )
                     tx.exec("ANALYZE conformance_results")
                     tx.exec("ANALYZE conformance_rules")
                     tx.exec("ANALYZE conformance_records")
+                    tx.exec("ANALYZE conformance_waivers")
                     tx.exec("SET LOCAL enable_seqscan = off")
                     plan = tx.exec("EXPLAIN $sql", explicitStatementType = StatementType.SELECT) { it.get(0, String::class.java).orEmpty() }
                         ?.toList().orEmpty().filterNotNull().joinToString("\n")
@@ -389,6 +411,7 @@ class ConformanceDueTest {
         assertTrue("Limit" in plan, plan)
         assertTrue(!Regex("Seq Scan on conformance_results").containsMatchIn(plan), plan)
         assertDrivenByTheDueIndex(plan)
+        assertWaiversJoinedByTheirIndex(plan)
     }
 
     @Test
@@ -399,5 +422,6 @@ class ConformanceDueTest {
         assertTrue("Limit" in plan, plan)
         assertTrue(!Regex("Seq Scan on conformance_results").containsMatchIn(plan), plan)
         assertDrivenByTheDueIndex(plan)
+        assertWaiversJoinedByTheirIndex(plan)
     }
 }

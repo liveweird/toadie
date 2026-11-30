@@ -164,6 +164,12 @@ promotes it. A finished item is removed, not ticked.
   compile also warns on `Mcp.kt` `readRemaining`, `AuthRoutes.kt`
   `receiveNullable` and Gradle's `registering` (deprecated since 9.6).
 
+- [new] **Bound r2dbc-postgresql's prepared-statement cache (`preparedStatementCacheQueries`, default
+  unbounded).** Every request-shaped SQL text stays cached as a named prepared statement per pooled
+  connection for its whole life (30 minutes), so the quantization rule (`infra/db/MultiRowInsert.kt`,
+  `foldIdentities`' one text) is the only guard against a caller minting one cached statement per
+  size. Set a bound in `infra/db/Database.kt` and measure the re-prepare cost before shipping it.
+
 - [new] **Check request decompression against the body limit.** `plugins/Http.kt` installs
   `Compression` with Ktor's defaults: request bodies are decoded and `maxDecodedContentLength` is
   unlimited. Unverified whether the 10 MiB `RequestBodyLimit` counts compressed or decoded bytes; if

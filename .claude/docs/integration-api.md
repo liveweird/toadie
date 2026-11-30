@@ -142,7 +142,7 @@ lose access; the retained creator reference is provenance, not delegated user au
   | GraphQL (`/integration/graphql`, `…/schema`) | yes | yes | 403 | 403 |
   | MCP (`/integration/mcp`) read tools | yes | yes | 403 | 403 |
   | MCP entity write tools | `FORBIDDEN` tool result | yes | 403 (whole route) | 403 (whole route) |
-  | `/integration/conformance/v1` rule routes: scope preview, rules, summary, records (only while `CONFORMANCE_ENABLED`) | 403 | 403 | yes | 403 |
+  | `/integration/conformance/v1` rule routes: scope preview, rules, waivers (2.42.0), summary, records (only while `CONFORMANCE_ENABLED`) | 403 | 403 | yes | 403 |
   | `/integration/conformance/v1/due` and `…/results` (only while `CONFORMANCE_ENABLED`) | 403 | 403 | 403 | yes |
 
   The `rules` and `report` keys therefore never see the MCP or GraphQL paths. A per-key allowance
@@ -203,7 +203,7 @@ to per-request encoded-value and response caps of 4 MiB.
 
 **Admission follows authentication (2.16.0).** Every integration route (`GET
 /integration/graphql/schema`, `POST /integration/graphql`, `POST /integration/mcp` and, since 2.39.0,
-the seven `/integration/conformance/v1` routes, whose body read has the same five-second 408
+the eight `/integration/conformance/v1` routes, whose body read has the same five-second 408
 deadline) first runs
 `integrationCaller` + `requireRateAllowance` under the five-second deadline (`authenticateIntegration`
 in `Integration.kt`) and only then takes one of the four `withAdmission` permits around the actual
@@ -221,7 +221,7 @@ key over its own bucket answers the per-client `429` + `integration.rate_limited
 set it in a deployment).
 
 **Per-IP bucket.** A Ktor `RateLimit` provider (`INTEGRATION_RATE_LIMIT`, registered in
-`configureAuthRoutes` because the plugin installs once) fronts every integration route (ten since 2.41.0: three GraphQL and MCP, seven conformance), keyed by client
+`configureAuthRoutes` because the plugin installs once) fronts every integration route (eleven since 2.42.0: three GraphQL and MCP, eight conformance), keyed by client
 address (`HTTP_BEHIND_PROXY` makes that the real client IP). `security.rateLimit.integrationPerMinute`
 (`$INTEGRATION_RATE_LIMIT_PER_MINUTE`): blank follows the mode — 300/min in production, 3000/min in
 development — and a number pins it. The bodiless 429 gets its problem body from the `status(TooManyRequests)`

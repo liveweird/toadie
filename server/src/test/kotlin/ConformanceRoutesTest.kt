@@ -302,8 +302,10 @@ class ConformanceRoutesTest {
             rows.forEach {
                 val members = setOf(
                     "key", "name", "url", "status", "mode", "overridden", "latest", "dueOn", "freshUntil", "message", "recheckRequestedAt",
+                    "waiver",
                 )
                 assertEquals(members, it.keys)
+                assertEquals(JsonNull, it["waiver"], "no waiver names this entity")
                 assertEquals(JsonPrimitive("AUTOMATED"), it["mode"])
                 assertEquals(JsonPrimitive(false), it["overridden"], "no override names this entity")
                 assertEquals(JsonNull, it["latest"])

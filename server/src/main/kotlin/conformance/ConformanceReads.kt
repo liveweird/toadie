@@ -48,6 +48,7 @@ data class ConformanceRuleListItem(
  * AUTOMATED row's newest PASS/FAIL stops
  * being fresh (null until one exists), `message` the runner's message of `latest` (an AUTOMATED row only; Toadie's own member,
  * 6.7's `latest` has none) and `recheckRequestedAt` the instant of a pending re-check request (an AUTOMATED row only; null unless pending).
+ * `waiver` is the waiver in force (6.7's, T-CR-6): non-null exactly when `status` is `EXEMPT`, which has no `dueOn` and no `freshUntil`.
  */
 @Serializable
 data class EntityConformanceRow(
@@ -62,6 +63,7 @@ data class EntityConformanceRow(
     val freshUntil: Long?,
     val message: String?,
     val recheckRequestedAt: Long?,
+    val waiver: ConformanceWaiver?,
 )
 
 private val RULE_SORTABLE_COLUMNS: Map<String, Column<*>> = mapOf(
@@ -128,6 +130,9 @@ private suspend fun currentRecordCounts(ruleIds: List<UInt>): Map<UInt, Int> {
 /** One of an entity's open records, before its status is derived. */
 private class EntityRecordRow(
     val recordId: UInt,
+    val ruleId: UInt,
+    /** The waiver naming this entity under the rule — its row id, and its last day (in force or not) — when one was ever pushed. */
+    val waiver: Pair<Long, LocalDate>?,
     val enteredAt: Long,
     val rule: RuleFacts,
     val overridden: Boolean,
@@ -155,15 +160,18 @@ suspend fun ConformanceService.entityRecords(entityId: UInt, paging: PageRequest
         (entities innerJoin blueprints).select(entities.id)
             .where { (entities.id eq entityId) and (entities.markedAsDeleted eq false) and (blueprints.markedAsDeleted eq false) }
             .singleOrNull() ?: return@ontologyReadTransaction null
+        val waiversByRule = waiversOfEntity(entityId)
         val open = (stored innerJoin rules)
             .select(
-                stored.id, stored.enteredAt, stored.recheckRequestedAt, stored.mode, stored.cadenceDays, stored.freshnessDays,
+                stored.id, rules.id, stored.enteredAt, stored.recheckRequestedAt, stored.mode, stored.cadenceDays, stored.freshnessDays,
                 stored.overridden, rules.key, rules.name, rules.url, rules.status, rules.complyBy,
             )
             .where { (stored.entityId eq entityId) and stored.leftAt.isNull() and (rules.deleted eq false) }
             .map {
                 EntityRecordRow(
                     recordId = it[stored.id].value,
+                    ruleId = it[rules.id].value,
+                    waiver = waiversByRule[it[rules.id].value],
                     enteredAt = it[stored.enteredAt],
                     // The enforcement IN FORCE for this entity: the record's own columns (the rule's, or its override's), never the rule's.
                     rule = RuleFacts(
@@ -187,7 +195,8 @@ suspend fun ConformanceService.entityRecords(entityId: UInt, paging: PageRequest
         val derived = open
             .map { row ->
                 val head = heads[row.recordId]
-                row to conformanceStatus(RecordFacts(leftAt = null, enteredAt = row.enteredAt), row.rule, head?.toLatestVerdict(), now)
+                val facts = RecordFacts(leftAt = null, enteredAt = row.enteredAt, exemptUntil = row.waiver?.second)
+                row to conformanceStatus(facts, row.rule, head?.toLatestVerdict(), now)
             }
             .filter { (_, standing) -> standing.status != ConformanceStatus.CLOSED }
             .sortedWith(compareBy({ it.second.status.ordinal }, { it.first.key }))
@@ -195,6 +204,7 @@ suspend fun ConformanceService.entityRecords(entityId: UInt, paging: PageRequest
         val details = latestDetails(pageRows.mapNotNull { heads[it.first.recordId] })
         val automatedHeads = pageRows.filter { it.first.rule.mode == ConformanceMode.AUTOMATED }.mapNotNull { heads[it.first.recordId] }
         val messages = runnerMessages(automatedHeads.map { it.resultId })
+        val waivers = waiverDetails(pageRows.filter { it.second.status == ConformanceStatus.EXEMPT }.mapNotNull { it.first.waiver?.first })
         paging.toPage(
             pageRows.map { (row, standing) ->
                 val automated = row.rule.mode == ConformanceMode.AUTOMATED
@@ -210,6 +220,7 @@ suspend fun ConformanceService.entityRecords(entityId: UInt, paging: PageRequest
                     freshUntil = standing.freshUntil,
                     message = if (automated) heads[row.recordId]?.let { messages[it.resultId] } else null,
                     recheckRequestedAt = if (automated) row.recheckRequestedAt else null,
+                    waiver = if (standing.status == ConformanceStatus.EXEMPT) row.waiver?.first?.let(waivers::get) else null,
                 )
             },
             total,

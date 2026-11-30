@@ -3,7 +3,6 @@ package ch.nokillswit.conformance
 import ch.nokillswit.blueprints.requireIdentifierGrammar
 import ch.nokillswit.entities.requireEntityIdentifier
 import ch.nokillswit.entityquery.MAX_QUERY_LENGTH
-import ch.nokillswit.infra.validation.requireNoDuplicates
 import ch.nokillswit.infra.validation.sanitizeMultiLine
 import ch.nokillswit.infra.validation.sanitizeSingleLine
 import io.ktor.server.plugins.BadRequestException
@@ -39,7 +38,7 @@ private const val MIN_CADENCE_DAYS = 7
 private const val MAX_CADENCE_DAYS = 730
 private const val MAX_INSTRUCTIONS_LENGTH = 4000
 private const val MAX_OVERRIDES = 200
-private val RULE_URL_SCHEMES = setOf("http", "https")
+internal val RULE_URL_SCHEMES = setOf("http", "https")
 
 internal const val DEFAULT_PREVIEW_SAMPLE_SIZE = 20
 private const val MAX_PREVIEW_SAMPLE_SIZE = 50
@@ -128,7 +127,8 @@ internal fun requireWebUrl(
 
 private fun sanitizeEnforcement(enforcement: ConformanceEnforcement): ConformanceEnforcement {
     val (automated, manual) = sanitizeModeBody(enforcement.mode, enforcement.automated, enforcement.manual, "enforcement")
-    return enforcement.copy(automated = automated, manual = manual, complyBy = enforcement.complyBy?.also(::requireStrictDate))
+    val complyBy = enforcement.complyBy?.also { requireStrictDate(it, "enforcement.complyBy") }
+    return enforcement.copy(automated = automated, manual = manual, complyBy = complyBy)
 }
 
 private fun sanitizeModeBody(
@@ -162,32 +162,28 @@ private fun sanitizeModeBody(
     }
 }
 
-/** `YYYY-MM-DD` exactly, and a real calendar date (`2027-02-30` is refused). */
-private fun requireStrictDate(value: String) {
+/** `YYYY-MM-DD` exactly, and a real calendar date (`2027-02-30` is refused); [field] names it in the `400`. */
+internal fun requireStrictDate(value: String, field: String) {
     val valid = DATE_SHAPE.matches(value) && try {
         LocalDate.parse(value)
         true
     } catch (_: DateTimeParseException) {
         false
     }
-    if (!valid) throw BadRequestException("enforcement.complyBy must be a YYYY-MM-DD date")
+    if (!valid) throw BadRequestException("$field must be a YYYY-MM-DD date")
 }
 
 private fun sanitizeOverrides(overrides: List<ConformanceOverride>): List<ConformanceOverride> {
     if (overrides.size > MAX_OVERRIDES) throw BadRequestException("overrides must carry at most $MAX_OVERRIDES entries")
-    val sanitized = overrides.mapIndexed { index, override ->
+    // "No entity twice" is NOT judged here: entities are matched by PostgreSQL's lower() (findByIdentity), and Kotlin's lowercase()
+    // disagrees with it for non-ASCII, so `ConformanceService.pushRule` judges it through `requireDistinctEntities` before the lock.
+    return overrides.mapIndexed { index, override ->
         val field = "overrides[$index]"
         requireIdentifierGrammar(override.entity.blueprint, "$field.entity.blueprint")
         requireEntityIdentifier(override.entity.identifier, "$field.entity.identifier")
         val (automated, manual) = sanitizeModeBody(override.mode, override.automated, override.manual, field)
         override.copy(automated = automated, manual = manual)
     }
-    // Entities are matched case-insensitively (findByIdentity), so two spellings of one entity are one duplicate.
-    requireNoDuplicates(
-        sanitized.map { "${it.entity.blueprint}|${it.entity.identifier}" },
-        "overrides must not name an entity twice",
-    ) { it.lowercase() }
-    return sanitized
 }
 
 /** The preview body's only bound: `sampleSize` 0..50. The query text is judged by the query validator (its diagnostics are a `200`). */

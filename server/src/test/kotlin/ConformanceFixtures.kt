@@ -77,7 +77,9 @@ object TestConformance {
         clock: () -> Long = System::currentTimeMillis,
         maxRules: Int = 1000,
         maxDocumentBytes: Long = 64L * 1024 * 1024,
-    ): ConformanceService = ConformanceService(sharedDatabaseForTests(), entities, clock, maxRules, maxDocumentBytes)
+        maxWaiverBytes: Long = 64L * 1024 * 1024,
+    ): ConformanceService =
+        ConformanceService(sharedDatabaseForTests(), entities, clock, maxRules, maxDocumentBytes) { maxWaiverBytes }
 
     suspend fun ruleId(key: String): UInt? = suspendTransaction(sharedDatabaseForTests()) {
         val t = ConformanceService.Rules
@@ -273,6 +275,48 @@ object TestConformance {
         t.selectAll().where { t.ruleId eq id }.orderBy(t.blueprintKey).orderBy(t.identifierKey)
             .map { OverrideRow(it[t.blueprintKey], it[t.identifierKey], it[t.mode], it[t.checkId], it[t.freshnessDays], it[t.cadenceDays]) }
             .toList()
+    }
+
+    /** One `conformance_waivers` row's raw columns. */
+    data class WaiverRow(
+        val waiverId: Int,
+        val blueprint: String,
+        val identifier: String,
+        val blueprintKey: String,
+        val identifierKey: String,
+        val until: String,
+        val reason: String,
+        val approvedBy: String,
+        val url: String,
+    )
+
+    /** The rule's stored waiver rows (V55), ordered by identifier key. */
+    suspend fun waiverRows(ruleKey: String): List<WaiverRow> = suspendTransaction(sharedDatabaseForTests()) {
+        val id = ruleId(ruleKey) ?: return@suspendTransaction emptyList()
+        val t = ConformanceService.Waivers
+        t.selectAll().where { t.ruleId eq id }.orderBy(t.identifierKey)
+            .map {
+                WaiverRow(
+                    it[t.waiverId], it[t.blueprint], it[t.identifier], it[t.blueprintKey], it[t.identifierKey], it[t.until],
+                    it[t.reason], it[t.approvedBy], it[t.url],
+                )
+            }
+            .toList()
+    }
+
+    /** The rule's waiver-set columns: its revision (null = never pushed), the instant it was stored and its running byte total. */
+    data class WaiverSetHead(val revision: Long?, val updatedAt: Long?, val bytes: Long)
+
+    suspend fun waiverSetHead(ruleKey: String): WaiverSetHead = suspendTransaction(sharedDatabaseForTests()) {
+        val t = ConformanceService.Rules
+        t.selectAll().where { t.key eq ruleKey }.map { WaiverSetHead(it[t.waiversRevision], it[t.waiversUpdatedAt], it[t.waiversBytes]) }
+            .toList().single()
+    }
+
+    /** The running waiver byte total of EVERY rule (the figure the 64 MiB cap is a sum of). */
+    suspend fun waiverBytesTotal(): Long = suspendTransaction(sharedDatabaseForTests()) {
+        val t = ConformanceService.Rules
+        t.selectAll().map { it[t.waiversBytes] }.toList().sum()
     }
 
     /** The enforcement in force stored on one record (V55) and its pending re-check request. */

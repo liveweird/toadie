@@ -269,6 +269,81 @@ class ConformanceIntegrationTest {
         }
     }
 
+    /**
+     * The waiver fixtures against the REAL server with the feature clock pinned before the fixture's `until` (2027-06-30): `waivers.json`
+     * verbatim answers exactly `waivers-response.json`, and — with the blueprint substituted in `rule.json` and `waivers.json` and an
+     * in-scope `legacy-billing` — the records row EQUALS `records-page-exempt.json` in every member the fixture pins (the override's
+     * mode MANUAL, the status EXEMPT, null `latest`/`freshUntil`/`dueOn` and the waiver without its `entity`).
+     */
+    @Test
+    fun `the waivers fixture is accepted verbatim and the exempt records row equals the exempt fixture`() = testApplication {
+        val runner = RunnerApp()
+        runner.start(this)
+        TestConformance.purge("ADR-0042")
+        val admin = seededClient("cf-http-waivers", UserRole.ADMIN)
+        val (rulesId, rulesKey) = mintKey(IntegrationScope.RULES)
+        val client = jsonClient()
+        val bp = unique("bp-cf-wfix")
+        val expectedRow = conformanceFixture("records-page-exempt").getValue("items").jsonArray.single().jsonObject
+        val identifier = expectedRow.getValue("entity").jsonObject.getValue("identifier").jsonPrimitive.content
+        val title = expectedRow.getValue("entity").jsonObject.getValue("title").jsonPrimitive.content
+        try {
+            admin.postJson("/api/v1/blueprints", runnerBlueprint(bp))
+            admin.postJson("/api/v1/entities", EntityRequest(bp, identifier, title))
+            val rule = conformanceFixture("rule")
+            val substitutedRule = JsonObject(rule + ("scope" to buildJsonObject { put("query", "MATCH (s:`$bp`) RETURN s") }))
+            val withBlueprint = { fixture: JsonObject ->
+                fun JsonObject.entityIn(blueprint: String) = JsonObject(this + ("entity" to buildJsonObject {
+                    put("blueprint", blueprint)
+                    put("identifier", identifier)
+                }))
+                JsonObject(fixture + ("waivers" to JsonArray(fixture.getValue("waivers").jsonArray.map { it.jsonObject.entityIn(bp) })))
+            }
+            val overrideBlueprint = JsonObject(
+                substitutedRule + ("overrides" to JsonArray(
+                    rule.getValue("overrides").jsonArray.map {
+                        JsonObject(it.jsonObject + ("entity" to buildJsonObject { put("blueprint", bp); put("identifier", identifier) }))
+                    },
+                )),
+            )
+            assertEquals(HttpStatusCode.OK, client.putRule("ADR-0042", rulesKey, overrideBlueprint.toString()).status)
+            runner.cycle("ADR-0042")
+
+            // waivers.json, VERBATIM (its entity is a `service` that need not exist): answered exactly as waivers-response.json.
+            val verbatim = client.putWaiversRaw("ADR-0042", rulesKey, conformanceFixture("waivers").toString())
+            assertEquals(HttpStatusCode.OK, verbatim.status)
+            assertEquals(conformanceFixture("waivers-response"), verbatim.json())
+
+            // The fixture's waiver on the real entity: the row of the exempt fixture.
+            val pushed = withBlueprint(conformanceFixture("waivers"))
+            val applied = client.putWaiversRaw("ADR-0042", rulesKey, JsonObject(pushed + ("revision" to JsonPrimitive(13))).toString())
+            assertEquals(JsonPrimitive(true), applied.json()["applied"])
+            val page = client.get("/integration/conformance/v1/rules/ADR-0042/records") {
+                header(HttpHeaders.Authorization, "Bearer $rulesKey")
+            }.json()
+            assertEquals(setOf("items", "page", "pageSize", "total"), page.keys)
+            val row = page.getValue("items").jsonArray.single().jsonObject
+            assertEquals(expectedRow.keys, row.keys)
+            listOf("status", "mode", "latest", "freshUntil", "dueOn", "waiver").forEach { assertEquals(expectedRow[it], row[it], it) }
+            val entity = row.getValue("entity").jsonObject
+            assertEquals(expectedRow.getValue("entity").jsonObject.keys, entity.keys)
+            listOf("identifier", "title").forEach { assertEquals(expectedRow.getValue("entity").jsonObject[it], entity[it], it) }
+            assertEquals(JsonPrimitive(bp), entity["blueprint"])
+        } finally {
+            TestConformance.purge("ADR-0042")
+            TestEntities.remove(identifier)
+            TestBlueprints.remove(bp)
+            TestIntegrationClients.service.revoke(rulesId)
+        }
+    }
+
+    private suspend fun HttpClient.putWaiversRaw(key: String, apiKey: String?, body: String): HttpResponse =
+        put("/integration/conformance/v1/rules/$key/waivers") {
+            contentType(ContentType.Application.Json)
+            apiKey?.let { header(HttpHeaders.Authorization, "Bearer $it") }
+            setBody(body)
+        }
+
     @Test
     fun `a preview over real data answers counts with null team buckets and the diagnostics of a refused query`() = testApplication {
         enabledApp()
@@ -490,6 +565,20 @@ class ConformanceIntegrationTest {
         assertEquals(HttpStatusCode.Unauthorized, client.getRule(uniqueRuleKey(), null).status)
         assertEquals(HttpStatusCode.Unauthorized, client.preview(null, "{").status)
         assertEquals(HttpStatusCode.Unauthorized, client.preview("toadie_int_" + "A".repeat(43), "{").status)
+        assertEquals(HttpStatusCode.Unauthorized, client.putWaiversRaw(uniqueRuleKey(), null, "{").status)
+    }
+
+    /** A people (login) JWT, sent as the client's default bearer header, is no integration credential: 401 on the conformance routes. */
+    @Test
+    fun `a login JWT is 401 on the conformance integration routes`() = testApplication {
+        enabledApp()
+        val email = uniqueEmail("cf-jwt")
+        TestUsers.seed(email, "pw")
+        val jwtClient = authedClient(email, "pw")
+        val key = uniqueRuleKey()
+        assertEquals(HttpStatusCode.Unauthorized, jwtClient.getRule(key, null).status)
+        assertEquals(HttpStatusCode.Unauthorized, jwtClient.putWaiversRaw(key, null, "{}").status)
+        assertEquals(HttpStatusCode.Unauthorized, jwtClient.putRule(key, null, "{}").status)
     }
 
     @Test
@@ -569,6 +658,23 @@ class ConformanceIntegrationTest {
             assertEquals(HttpStatusCode.RequestTimeout, stalled.status)
             assertNull(TestConformance.ruleId(key))
             // The permit came back: the next request is served.
+            assertEquals(HttpStatusCode.NotFound, plain.getRule(key, apiKey).status)
+
+            // The waiver push has the same body deadline: a stalled body is a 408 and the permit comes back too.
+            val stalledWaivers = withTimeout(8_000) {
+                plain.put("/integration/conformance/v1/rules/$key/waivers") {
+                    header(HttpHeaders.Authorization, "Bearer $apiKey")
+                    setBody(object : OutgoingContent.WriteChannelContent() {
+                        override val contentType = ContentType.Application.Json
+                        override suspend fun writeTo(channel: ByteWriteChannel) {
+                            channel.writeStringUtf8("{\"revision\":")
+                            channel.flush()
+                            delay(10_000)
+                        }
+                    })
+                }
+            }
+            assertEquals(HttpStatusCode.RequestTimeout, stalledWaivers.status)
             assertEquals(HttpStatusCode.NotFound, plain.getRule(key, apiKey).status)
         } finally {
             TestIntegrationClients.service.revoke(clientId)
@@ -721,7 +827,18 @@ class ConformanceIntegrationTest {
             val preview = client.preview(apiKey, conformanceFixture("preview-request").toString())
             assertEquals(HttpStatusCode.RequestTimeout, preview.status)
             val key = "ADR-${(100_000_000..999_999_999).random()}"
-            assertEquals(HttpStatusCode.RequestTimeout, client.putRule(key, apiKey, ruleBody(key, 1)).status)
+            withAuditCapture { capture ->
+                assertEquals(HttpStatusCode.RequestTimeout, client.putRule(key, apiKey, ruleBody(key, 1)).status)
+                // The waiver push answers 408 too, valid body and key never pushed alike (the deadline fires before the service call).
+                val waivers = conformanceFixture("waivers").toString()
+                assertEquals(HttpStatusCode.RequestTimeout, client.putWaiversRaw(key, apiKey, waivers).status)
+                // Both pushes are audited even though the deadline cut them: `completed=false`, `applied` unknown.
+                listOf("conformance.rule_pushed", "conformance.waivers_replaced").forEach { name ->
+                    val event = assertNotNull(capture.awaitEvent { it.message == name && it.hasKeyValue("key", key) }, name)
+                    assertTrue(event.hasKeyValue("completed", false), name)
+                    assertTrue(event.keyValuePairs.none { it.key == "applied" && it.value != null }, name)
+                }
+            }
             assertEquals(HttpStatusCode.RequestTimeout, client.getRule(key, apiKey).status)
         } finally {
             TestIntegrationClients.service.revoke(clientId)
@@ -746,14 +863,17 @@ class ConformanceIntegrationTest {
             assertEquals(HttpStatusCode.Unauthorized, client.putRule(key, null, "{").status)
             assertEquals(HttpStatusCode.Unauthorized, client.getRule(key, null).status)
             assertEquals(HttpStatusCode.Unauthorized, client.preview(null, "{").status)
+            assertEquals(HttpStatusCode.Unauthorized, client.putWaiversRaw(key, null, "{").status)
 
             assertEquals(HttpStatusCode.Forbidden, client.putRule(key, readKey, "{").status)
             assertEquals(HttpStatusCode.Forbidden, client.getRule(key, readKey).status)
             assertEquals(HttpStatusCode.Forbidden, client.preview(readKey, "{").status)
+            assertEquals(HttpStatusCode.Forbidden, client.putWaiversRaw(key, readKey, "{").status)
 
             assertEquals(HttpStatusCode.TooManyRequests, client.putRule(key, rulesKey, "{").status)
             assertEquals(HttpStatusCode.TooManyRequests, client.getRule(key, rulesKey).status)
             assertEquals(HttpStatusCode.TooManyRequests, client.preview(rulesKey, "{").status)
+            assertEquals(HttpStatusCode.TooManyRequests, client.putWaiversRaw(key, rulesKey, "{").status, "admission precedes the body")
         } finally {
             TestIntegrationClients.service.revoke(rulesId)
             TestIntegrationClients.service.revoke(readId)
@@ -772,7 +892,7 @@ class ConformanceIntegrationTest {
         try {
             val operations = OpenApiSpec.parsed.paths.filterKeys { it.startsWith("/integration/conformance/v1/") }
                 .flatMap { (path, item) -> item.readOperationsMap().keys.map { method -> path to method } }
-            assertTrue(operations.size >= 7, "the sweep must find the declared operations: $operations")
+            assertTrue(operations.size >= 8, "the sweep must find the declared operations: $operations")
             for ((path, method) in operations) {
                 val required = if (path == "/integration/conformance/v1/due" || path == "/integration/conformance/v1/results") {
                     IntegrationScope.REPORT
