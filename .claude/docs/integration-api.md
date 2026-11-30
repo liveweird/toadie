@@ -131,9 +131,9 @@ lose access; the retained creator reference is provenance, not delegated user au
   GraphQL read posture already states; such an entity is attributed to the now soft-deleted
   service account and shows `creatorDeleted`. Later calls are `401`.
 - **Requirement (2.39.0):** two more scopes, `rules` (Hammurabi's key: the machine conformance
-  surface under `/integration/conformance/v1`, `.claude/docs/conformance.md`) and `report` (a
-  conformance runner's key: its surface arrives in a later release, so it admits nothing yet; the
-  SPA's create form offers `rules` and not `report`). Every surface states the scopes it admits and
+  rule routes under `/integration/conformance/v1`, `.claude/docs/conformance.md`) and `report` (a
+  conformance runner's key, one per runner: since 2.41.0 its two routes `GET …/due` and `POST …/results`;
+  the SPA's create form offers `rules` and, from the SPA slice of 2.41.0, `report`). Every surface states the scopes it admits and
   the route refuses the rest with `403` + `integration.scope_denied` (`surface`/`scope`), AFTER
   authentication and BEFORE the admission permit or any body read (`requireIntegrationScope`):
 
@@ -142,11 +142,12 @@ lose access; the retained creator reference is provenance, not delegated user au
   | GraphQL (`/integration/graphql`, `…/schema`) | yes | yes | 403 | 403 |
   | MCP (`/integration/mcp`) read tools | yes | yes | 403 | 403 |
   | MCP entity write tools | `FORBIDDEN` tool result | yes | 403 (whole route) | 403 (whole route) |
-  | `/integration/conformance/v1/*` (only while `CONFORMANCE_ENABLED`) | 403 | 403 | yes | 403 |
+  | `/integration/conformance/v1` rule routes: scope preview, rules, summary, records (only while `CONFORMANCE_ENABLED`) | 403 | 403 | yes | 403 |
+  | `/integration/conformance/v1/due` and `…/results` (only while `CONFORMANCE_ENABLED`) | 403 | 403 | 403 | yes |
 
   The `rules` and `report` keys therefore never see the MCP or GraphQL paths. A per-key allowance
   refusal (120 requests a minute per key) is `429` with `Retry-After` (whole seconds until the
-  window reopens).
+  window reopens); so is a `results` batch over the key's row budget (`conformance.resultRowsPerMinute` or the 24-hour `conformance.resultRowsPerDay`, two more `ClientBudget` windows of the same limiter, both spent or neither), whole batch or nothing.
 - **Reference:** `integration/IntegrationClient.kt` (`IntegrationScope`),
   `integration/IntegrationClientService.kt` (`create`, `revoke`, `authenticate`,
   `IntegrationClientPrincipal.writerId()`), `integration/Integration.kt`
@@ -202,7 +203,7 @@ to per-request encoded-value and response caps of 4 MiB.
 
 **Admission follows authentication (2.16.0).** Every integration route (`GET
 /integration/graphql/schema`, `POST /integration/graphql`, `POST /integration/mcp` and, since 2.39.0,
-the five `/integration/conformance/v1` routes, whose body read has the same five-second 408
+the seven `/integration/conformance/v1` routes, whose body read has the same five-second 408
 deadline) first runs
 `integrationCaller` + `requireRateAllowance` under the five-second deadline (`authenticateIntegration`
 in `Integration.kt`) and only then takes one of the four `withAdmission` permits around the actual
@@ -220,7 +221,7 @@ key over its own bucket answers the per-client `429` + `integration.rate_limited
 set it in a deployment).
 
 **Per-IP bucket.** A Ktor `RateLimit` provider (`INTEGRATION_RATE_LIMIT`, registered in
-`configureAuthRoutes` because the plugin installs once) fronts every integration route (six since 2.39.0), keyed by client
+`configureAuthRoutes` because the plugin installs once) fronts every integration route (ten since 2.41.0: three GraphQL and MCP, seven conformance), keyed by client
 address (`HTTP_BEHIND_PROXY` makes that the real client IP). `security.rateLimit.integrationPerMinute`
 (`$INTEGRATION_RATE_LIMIT_PER_MINUTE`): blank follows the mode — 300/min in production, 3000/min in
 development — and a number pins it. The bodiless 429 gets its problem body from the `status(TooManyRequests)`
@@ -272,7 +273,12 @@ allocates nothing, builds NO JSON tree and stops the moment a cap is exceeded �
 values or 512 levels a `400`, and an upload the client aborts mid-body is a `400` rather than a logged
 `500`; every refusal is `application/problem+json`, nothing is dispatched, no tool runs,
 and nothing further is read from the request. A body the scan cannot make sense of passes (the SDK's
-own parse answers its `400`). The pre-read bytes are stored on the call and replayed to the transport
+own parse answers its `400`). The results batch of the conformance surface (`POST …/conformance/v1/results`, 2.41.0, 2 MiB) runs the SAME scanner with its own caps
+(`scanJsonShape`, `integration/McpBodyScan.kt`) over the raw text BEFORE `Json.decodeFromString` builds its `JsonElement` tree: at most 8 nesting levels and 10,000 values
+(the documented shape is four levels and ~11 values a row, ~2,200 for 200 rows); a breach is a `400` with a fixed message, so a 2 MiB body of `0,` literals (~77 MiB of tree)
+and a deeply nested `[[[…` (a `StackOverflowError` that would escape the serialization catch as a `500`) never reach the decoder. A `report` key is also limited to ONE admitted
+runner request in flight (`IntegrationLimits.tryEnterRunner`, taken after the scope gate and before admission): a second answers `429` with `Retry-After: 5` and
+`integration.rate_limited` with `budget=runner_concurrency`, so one key stalling bodies cannot hold the four shared admission permits. The pre-read bytes are stored on the call and replayed to the transport
 by a route-scoped receive interceptor (`replayMcpPreReadBody`, the receive-side twin of
 `encodeMcpResponsesWithMcpJson`) — deliberately NOT Ktor's `DoubleReceive`, whose cache keeps copying an
 oversized body into memory after the refusal. The SDK answers `initialize`, `tools/list` and `ping`

@@ -38,9 +38,18 @@ internal sealed interface McpBodyScan {
  * answers the 400. Structural bytes are ASCII and never occur inside a UTF-8 multi-byte sequence, so the
  * scan works on bytes without decoding.
  */
-internal fun scanMcpBody(bytes: ByteArray): McpBodyScan = McpBodyScanner().scan(bytes)
+internal fun scanMcpBody(bytes: ByteArray): McpBodyScan =
+    McpBodyScanner(MCP_MAX_JSON_DEPTH, MCP_MAX_JSON_VALUES, MCP_MAX_BATCH_SIZE).scan(bytes)
 
-private class McpBodyScanner {
+/**
+ * The same scan with the caps of another body (2.41.0: the conformance results batch, `ConformanceIntegration.kt`), run before its
+ * `JsonElement` tree exists: [maxDepth] nesting levels and [maxValues] values (object keys excluded), no cap on the top-level array's
+ * element count (it has none). The verdict is [McpBodyScan.TooDeep], [McpBodyScan.TooManyValues] or [McpBodyScan.Ok].
+ */
+internal fun scanJsonShape(bytes: ByteArray, maxDepth: Int, maxValues: Int): McpBodyScan =
+    McpBodyScanner(maxDepth, maxValues, Int.MAX_VALUE).scan(bytes)
+
+private class McpBodyScanner(private val maxDepth: Int, private val maxValues: Int, private val maxMessages: Int) {
     private var depth = 0
     private var values = 0
     private var messages = 0
@@ -118,15 +127,15 @@ private class McpBodyScanner {
         if (c == '[' && depth == 0 && values == 0) topIsArray = true
         val verdict = startValue()
         depth++
-        return verdict ?: if (depth > MCP_MAX_JSON_DEPTH) McpBodyScan.TooDeep else null
+        return verdict ?: if (depth > maxDepth) McpBodyScan.TooDeep else null
     }
 
     private fun startValue(): McpBodyScan? {
         values++
         if (topIsArray && depth == 1) messages++
         return when {
-            messages > MCP_MAX_BATCH_SIZE -> McpBodyScan.TooManyMessages
-            values > MCP_MAX_JSON_VALUES -> McpBodyScan.TooManyValues
+            messages > maxMessages -> McpBodyScan.TooManyMessages
+            values > maxValues -> McpBodyScan.TooManyValues
             else -> null
         }
     }

@@ -438,7 +438,10 @@ ch.nokillswit
 │                       ConformanceResults.kt (V53/V54: the `latest` DTO and the two reads of a record's
 │                       newest result — an attestation, or the runner's), ConformanceRepository.kt
 │                       (V54, 2.41.0: the pure `normalizeRepository` and the reconciler's refresh of the
-│                       repository index), ConformanceRecords.kt (the
+│                       repository index), ConformanceDue.kt (2.41.0: `GET …/due`, the runner's work list),
+│                       ConformanceReport.kt + ConformanceReportWrite.kt (`POST …/results`: the wire DTOs,
+│                       the pure per-row `sanitizeResultRow`, and `reportResults`, one locked batch),
+│                       ConformanceRecheck.kt (a person's re-check request), ConformanceRecords.kt (the
 │                       summary and records reads and their DTOs), ConformanceConfig.kt +
 │                       Conformance.kt (`conformance.*` validated every boot; the reconciler's
 │                       lifecycle, `ConformanceOverridesKey` test seam and `conformanceClock()`, the one
@@ -453,7 +456,7 @@ ch.nokillswit
 │                       route is a `@Resource` HERE, not a child of `EntitiesRoute`. The machine
 │                       routes are the integration module's. It also reads ONE string property of every
 │                       active entity through `entities/EntityPropertyProjection.kt` (2.41.0, the
-│                       repository index). Later phases add the runner's routes and waivers.
+│                       repository index). The runner's two routes (`due`, `results`) are the integration module's too; waivers come in a later phase.
 ├── telemetry/          the in-app telemetry sampler (ported from Flow 1.17.0; V46) — the TOP layer, an
 │                       OBSERVER: it reaches `plugins/` and `infra/db` through attribute keys
 │                       (`MetricRegistryKey`, `DatabaseKey`, `ConnectionPoolKey`) and nothing outside it

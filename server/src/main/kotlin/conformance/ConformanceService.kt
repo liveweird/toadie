@@ -21,6 +21,7 @@ import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.dao.id.UIntIdTable
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.isNotNull
 import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.core.neq
 import org.jetbrains.exposed.v1.core.sum
@@ -165,7 +166,7 @@ class ConformanceService(
         readHead(rule.key)?.takeIf { rule.revision <= it.revision }?.let { return it.unchanged(rule.key) }
         val health = if (rule.status == ACTIVE_STATUS && entities.checkQuery(rule.scope.query).isNotEmpty()) SCOPE_INVALID else null
         return lockingTransaction(database, LOCK_CONFORMANCE_RULES) {
-            val existing = Rules.select(Rules.id, Rules.revision, Rules.scopeHealth, Rules.scopeQuery, Rules.status)
+            val existing = Rules.select(Rules.id, Rules.revision, Rules.scopeHealth, Rules.scopeQuery, Rules.status, Rules.mode)
                 .where { Rules.key eq rule.key }.singleOrNull()
             val head = existing?.let { StoredRuleHead(it[Rules.revision], it[Rules.scopeHealth]) }
             if (head != null && rule.revision <= head.revision) return@lockingTransaction head.unchanged(rule.key)
@@ -177,6 +178,11 @@ class ConformanceService(
             } else {
                 val id = existing[Rules.id].value
                 Rules.update({ Rules.id eq id }) { writeRule(it, rule, amend, pushedBy, now) }
+                // A pending re-check request belongs to the AUTOMATED mode it was made under: a push that changes the mode drops it, in the
+                // same transaction, so AUTOMATED -> MANUAL -> AUTOMATED never revives an old request.
+                if (existing[Rules.mode] != rule.enforcement.mode.name) {
+                    Records.update({ (Records.ruleId eq id) and Records.recheckRequestedAt.isNotNull() }) { it[recheckRequestedAt] = null }
+                }
                 id
             }
             if (rule.status != ACTIVE_STATUS) {

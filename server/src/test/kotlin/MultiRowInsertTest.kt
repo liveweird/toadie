@@ -1,6 +1,7 @@
 package ch.nokillswit
 
 import ch.nokillswit.infra.db.chunkSizes
+import ch.nokillswit.infra.db.insertRows
 import ch.nokillswit.infra.db.insertRowsIgnoringConflicts
 import ch.nokillswit.telemetry.TelemetryStore
 import kotlinx.coroutines.flow.toList
@@ -165,6 +166,30 @@ class MultiRowInsertTest {
         assertEquals(1.0, stored.getValue("m.00002").avg, "the first of a repeated key wins")
         assertEquals(1.0, stored.getValue("m.04000").avg, "also across the chunk boundary")
     }
+
+    @Test
+    fun `insertRows stores what the ignoring variant stores, and a repeated key fails the statement loudly instead of dropping the row`() =
+        runBlocking {
+            val id = process()
+            suspend fun write(rows: List<Pair<String, Double>>) = store.transaction {
+                samples.insertRows(rows) {
+                    this[samples.resolution] = 300
+                    this[samples.ts] = 600_000L
+                    this[samples.processId] = id
+                    this[samples.metric] = it.first
+                    this[samples.label] = ""
+                    this[samples.avg] = it.second
+                    this[samples.max] = it.second
+                }
+            }
+            write(listOf("m.1" to 1.0, "m.2" to 2.0, "m.3" to 3.0))
+            assertEquals(listOf("m.1", "m.2", "m.3"), readSamples(id).map { it.metric }.sorted())
+            // A key already stored and a key repeated in one batch both fail (no `ON CONFLICT`); the failed transaction stores nothing.
+            assertFailsWith<Exception> { write(listOf("m.9" to 9.0, "m.1" to 5.0)) }
+            assertFailsWith<Exception> { write(listOf("m.7" to 7.0, "m.7" to 8.0)) }
+            assertEquals(listOf("m.1", "m.2", "m.3"), readSamples(id).map { it.metric }.sorted())
+            write(emptyList())
+        }
 
     @Test
     fun `no rows is a no-op and rows that set different columns, or none, are refused`() = runBlocking {

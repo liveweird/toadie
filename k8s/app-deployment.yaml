@@ -81,8 +81,9 @@ spec:
             # ADR conformance (2.39.0, `.claude/docs/conformance.md`) is opt-in and ships off; it needs
             # INTEGRATION_ENABLED="true" too (the machine routes live in the integration module).
             # Every key is optional: a missing ConfigMap/key keeps the server's default. Set
-            # CONFORMANCE_ENABLED="true" in toadie-config and restart to enable; the other four
-            # tune the reconciler (interval in seconds, scope-size cap, rule-count cap) and the per-user attestation rate (per minute).
+            # CONFORMANCE_ENABLED="true" in toadie-config and restart to enable; the other seven
+            # tune the reconciler (interval in seconds, scope-size cap, rule-count cap), the per-user attestation and re-check rate (per
+            # minute), the entity property read as an entity's repository address, and the result rows one runner key may report (per minute and per day).
             - name: CONFORMANCE_ENABLED
               valueFrom:
                 configMapKeyRef:
@@ -112,6 +113,24 @@ spec:
                 configMapKeyRef:
                   name: toadie-config
                   key: CONFORMANCE_ATTESTATIONS_PER_MINUTE
+                  optional: true
+            - name: CONFORMANCE_REPOSITORY_PROPERTY
+              valueFrom:
+                configMapKeyRef:
+                  name: toadie-config
+                  key: CONFORMANCE_REPOSITORY_PROPERTY
+                  optional: true
+            - name: CONFORMANCE_RESULT_ROWS_PER_MINUTE
+              valueFrom:
+                configMapKeyRef:
+                  name: toadie-config
+                  key: CONFORMANCE_RESULT_ROWS_PER_MINUTE
+                  optional: true
+            - name: CONFORMANCE_RESULT_ROWS_PER_DAY
+              valueFrom:
+                configMapKeyRef:
+                  name: toadie-config
+                  key: CONFORMANCE_RESULT_ROWS_PER_DAY
                   optional: true
             # Single sign-on (OIDC, Okta) is opt-in and ships off. Every key is optional: a missing
             # ConfigMap/key keeps SSO disabled (the server's default). To enable, set SSO_ENABLED="true"

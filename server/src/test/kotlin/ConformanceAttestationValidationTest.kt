@@ -90,12 +90,11 @@ class ConformanceAttestationValidationTest {
     }
 
     @Test
-    fun `the note refuses bidirectional controls but keeps ordinary non-ASCII text`() {
-        (('\u202A'..'\u202E') + ('\u2066'..'\u2069')).forEach {
+    fun `the note refuses the whole Bidi_Control set and the line separators but keeps ordinary non-ASCII text`() {
+        (('\u202A'..'\u202E') + ('\u2066'..'\u2069') + listOf('\u061C', '\u200E', '\u200F', '\u2028', '\u2029')).forEach {
             assertRejected(valid().copy(note = "left${it}right"), "bidirectional")
         }
         assertEquals("zażółć gęślą jaźń — 日本語", sanitizeAttestation(valid().copy(note = "zażółć gęślą jaźń — 日本語")).note)
-        sanitizeAttestation(valid().copy(note = "\u200Ejust a left-to-right mark\u200F is not an override"))
     }
 
     @Test

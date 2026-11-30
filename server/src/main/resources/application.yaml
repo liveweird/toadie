@@ -297,6 +297,13 @@ conformance:
   # The blueprint string property ([A-Za-z0-9_]{1,100}) whose value is an entity's repository address: the reconciler indexes it (normalised)
   # so a runner can name an entity by repository. Entities of a blueprint that does not declare it as a string are not indexed.
   repositoryProperty: "$CONFORMANCE_REPOSITORY_PROPERTY:repository"
+  # The most result ROWS ONE `report` key may submit per minute (200..24000): a per-key budget on POST /integration/conformance/v1/results,
+  # spent by the batch's row count, ALL OR NOTHING (a batch over the remainder is a whole-batch 429 + Retry-After before any database work).
+  # A batch carries up to 200 rows, so the floor lets one full batch through a minute.
+  resultRowsPerMinute: "$CONFORMANCE_RESULT_ROWS_PER_MINUTE:1200"
+  # The most result rows ONE `report` key may submit in a 24-hour window (1000..1000000, never below resultRowsPerMinute): spent together with the
+  # per-minute budget, ALL OR NOTHING; a batch over the remainder is a whole-batch 429 + Retry-After. Per process, like the minute window.
+  resultRowsPerDay: "$CONFORMANCE_RESULT_ROWS_PER_DAY:20000"
 
 # OIDC single sign-on (auth/sso/, `.claude/docs/security.md` "SSO login (OIDC)"): authorization code + PKCE S256, confidential client.
 # OFF by default — the flow routes are not registered and GET /api/v1/login/options answers {"sso":null}. When enabled the app REFUSES to

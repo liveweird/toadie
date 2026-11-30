@@ -278,7 +278,8 @@ and scope-health rows on the Errors report. Phase 1 ("Applicability") shows *Ado
 2.40.0 phase 2 ("Manual") adds **attestations** on MANUAL rules: in the entity's Rules section, **Attest** records a
 PASS or FAIL review with a note and an optional https evidence link, which drives *Compliant*, *Non-compliant* and
 *Stale* and the "review due in N days" text (any signed-in user; a per-user limit,
-`CONFORMANCE_ATTESTATIONS_PER_MINUTE`, default 30). Automated results and waivers come later. Set `CONFORMANCE_ENABLED=true` next to `INTEGRATION_ENABLED=true`
+`CONFORMANCE_ATTESTATIONS_PER_MINUTE`, default 30). Since 2.41.0 phase 3 ("Automated") lets a CI runner poll its due work and report results with a **Report**-scope
+integration key (`CONFORMANCE_RESULT_ROWS_PER_MINUTE`, default 1200 rows a minute, and `CONFORMANCE_RESULT_ROWS_PER_DAY`, default 20000 a day, per key), and anyone request a re-check. Waivers come later. Set `CONFORMANCE_ENABLED=true` next to `INTEGRATION_ENABLED=true`
 (Compose passes the flag through; Kubernetes reads it, and the tuning keys, from the optional `toadie-config`
 ConfigMap). The rules are in [the conformance reference](.claude/docs/conformance.md).
 

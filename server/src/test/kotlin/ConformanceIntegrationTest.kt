@@ -180,6 +180,95 @@ class ConformanceIntegrationTest {
         }
     }
 
+    /**
+     * The results and due fixtures against the REAL server with the feature clock pinned an hour after the fixture's `checkedAt` (it is
+     * only accepted within 30 days of "now", so the wall clock would age it out): the request verbatim answers `ACCEPTED` in the
+     * response fixture's key set, the rule's records row then equals the records fixture's `latest` and `freshUntil`, and eight days later
+     * `/due` answers the due fixture's key set with the reason `STALE` and the fixture's repository. The rule is `rule.json` with two
+     * substitutions: the scope query (over a unique blueprint) and `complyBy` (null: inside the grace period a fresh FAIL is ADOPTING).
+     */
+    @Test
+    fun `the results and due fixtures are accepted verbatim with a pinned clock and answered in the fixtures' shape`() = testApplication {
+        val runner = RunnerApp()
+        runner.start(this)
+        val request = conformanceFixture("results-request")
+        val checkedAt = request.getValue("results").jsonArray.single().jsonObject.getValue("checkedAt").jsonPrimitive.long
+        runner.now.set(checkedAt + 3_600_000L)
+        TestConformance.purge("ADR-0042")
+        val admin = seededClient("cf-http-fixture", UserRole.ADMIN)
+        val (rulesId, rulesKey) = mintKey(IntegrationScope.RULES)
+        val (reportId, reportKey, _) = mintScopedKey(IntegrationScope.REPORT, name = "ci-archunit")
+        val client = jsonClient()
+        val bp = unique("bp-cf-fixture")
+        val name = unique("ent-cf-fixture")
+        val fixtureRow = request.getValue("results").jsonArray.single().jsonObject
+        val repository = fixtureRow.getValue("entity").jsonObject.getValue("repository").jsonPrimitive.content
+        try {
+            admin.postJson("/api/v1/blueprints", runnerBlueprint(bp))
+            val entityId = admin.postJson("/api/v1/entities", runnerEntity(bp, name, repository))
+                .body<ch.nokillswit.entities.EntityResponse>().id
+            val rule = conformanceFixture("rule")
+            val substituted = JsonObject(
+                rule + mapOf(
+                    "scope" to buildJsonObject { put("query", "MATCH (s:`$bp`) RETURN s") },
+                    "enforcement" to JsonObject(rule.getValue("enforcement").jsonObject + ("complyBy" to JsonNull)),
+                ),
+            )
+            assertEquals(HttpStatusCode.OK, client.putRule("ADR-0042", rulesKey, substituted.toString()).status)
+            runner.cycle("ADR-0042")
+
+            // results-request.json, verbatim.
+            val response = client.postResults(reportKey, request.toString())
+            assertEquals(HttpStatusCode.OK, response.status)
+            val answer = response.json()
+            answer.strictKeys("results-response")
+            val expectedAnswer = conformanceFixture("results-response").getValue("results").jsonArray.single().jsonObject
+            val actualAnswer = answer.getValue("results").jsonArray.single().jsonObject
+            assertEquals(expectedAnswer.keys, actualAnswer.keys, "an ACCEPTED row carries no `detail`")
+            assertEquals(expectedAnswer.getValue("entity").jsonObject.keys, actualAnswer.getValue("entity").jsonObject.keys)
+            assertEquals(expectedAnswer["index"], actualAnswer["index"])
+            assertEquals(expectedAnswer["status"], actualAnswer["status"])
+            assertEquals(JsonPrimitive(entityId.toLong()), actualAnswer.getValue("entity").jsonObject["id"])
+            assertEquals(JsonPrimitive(bp), actualAnswer.getValue("entity").jsonObject["blueprint"])
+            assertEquals(JsonPrimitive(name), actualAnswer.getValue("entity").jsonObject["identifier"])
+
+            // The records row's `latest` and `freshUntil` EQUAL records-page.json's, and so does the status (a fresh FAIL outside grace).
+            val page = client.get("/integration/conformance/v1/rules/ADR-0042/records") {
+                header(HttpHeaders.Authorization, "Bearer $rulesKey")
+            }.json()
+            val expected = conformanceFixture("records-page").getValue("items").jsonArray.single().jsonObject
+            val row = page.getValue("items").jsonArray.single().jsonObject
+            assertEquals(expected.keys, row.keys)
+            assertEquals(expected["latest"], row["latest"])
+            assertEquals(expected["freshUntil"], row["freshUntil"])
+            assertEquals(expected["status"], row["status"])
+            assertEquals(expected["mode"], row["mode"])
+            assertEquals(JsonNull, row["dueOn"])
+            assertEquals(JsonNull, row["waiver"])
+
+            // Eight days later the record is stale and due: due.json's key set, STALE, and the fixture's repository.
+            runner.now.addAndGet(8 * 86_400_000L)
+            val due = client.getDue(reportKey, "?checkId=archunit-constructor-injection&limit=100")
+            assertEquals(HttpStatusCode.OK, due.status)
+            val dueBody = due.json()
+            dueBody.strictKeys("due")
+            val expectedItem = conformanceFixture("due").getValue("items").jsonArray.single().jsonObject
+            val item = dueBody.getValue("items").jsonArray.single().jsonObject
+            assertEquals(expectedItem.keys, item.keys)
+            assertEquals(expectedItem.getValue("entity").jsonObject.keys, item.getValue("entity").jsonObject.keys)
+            assertEquals(expectedItem["rule"], item["rule"])
+            assertEquals(expectedItem["reason"], item["reason"])
+            assertEquals(expectedItem.getValue("entity").jsonObject["repository"], item.getValue("entity").jsonObject["repository"])
+            assertEquals(JsonPrimitive(name), item.getValue("entity").jsonObject["identifier"])
+        } finally {
+            TestConformance.purge("ADR-0042")
+            TestEntities.remove(name)
+            TestBlueprints.remove(bp)
+            TestIntegrationClients.service.revoke(rulesId)
+            TestIntegrationClients.service.revoke(reportId)
+        }
+    }
+
     @Test
     fun `a preview over real data answers counts with null team buckets and the diagnostics of a refused query`() = testApplication {
         enabledApp()
@@ -415,6 +504,14 @@ class ConformanceIntegrationTest {
             assertEquals(HttpStatusCode.NotFound, client.putRule(key, apiKey, ruleBody(key, 1)).status)
             assertEquals(HttpStatusCode.NotFound, client.getRule(key, apiKey).status)
             assertEquals(HttpStatusCode.NotFound, client.preview(apiKey, conformanceFixture("preview-request").toString()).status)
+            val (reportId, reportKey) = mintKey(IntegrationScope.REPORT)
+            try {
+                assertEquals(HttpStatusCode.NotFound, client.getDue(reportKey, "?checkId=archunit-di").status)
+                val results = conformanceFixture("results-request").toString()
+                assertEquals(HttpStatusCode.NotFound, client.postResults(reportKey, results).status)
+            } finally {
+                TestIntegrationClients.service.revoke(reportId)
+            }
             assertNull(TestConformance.ruleId(key))
         } finally {
             TestIntegrationClients.service.revoke(clientId)
@@ -663,17 +760,25 @@ class ConformanceIntegrationTest {
         }
     }
 
-    /** Every operation the spec declares under `/integration/conformance/v1/`: 401 without a key, 403 for the three other scopes. */
+    /**
+     * Every operation the spec declares under `/integration/conformance/v1/`: 401 without a key, and 403 for every scope but the one
+     * the operation names — the rule routes admit `rules` only, the two runner routes (`due`, `results`) `report` only.
+     */
     @Test
-    fun `every declared conformance operation is 401 without a key and 403 for the other scopes`() = testApplication {
+    fun `every declared conformance operation is 401 without a key and 403 for every scope but its own`() = testApplication {
         enabledApp()
         val client = jsonClient()
-        val others = listOf(IntegrationScope.READ, IntegrationScope.WRITE, IntegrationScope.REPORT).map { it to mintKey(it) }
+        val minted = IntegrationScope.entries.associateWith { mintKey(it) }
         try {
             val operations = OpenApiSpec.parsed.paths.filterKeys { it.startsWith("/integration/conformance/v1/") }
                 .flatMap { (path, item) -> item.readOperationsMap().keys.map { method -> path to method } }
-            assertTrue(operations.size >= 3, "the sweep must find the declared operations: $operations")
+            assertTrue(operations.size >= 7, "the sweep must find the declared operations: $operations")
             for ((path, method) in operations) {
+                val required = if (path == "/integration/conformance/v1/due" || path == "/integration/conformance/v1/results") {
+                    IntegrationScope.REPORT
+                } else {
+                    IntegrationScope.RULES
+                }
                 val url = path.replace("{key}", "ADR-0001")
                 suspend fun call(apiKey: String?): HttpResponse = client.request(url) {
                     this.method = io.ktor.http.HttpMethod.parse(method.name)
@@ -682,12 +787,76 @@ class ConformanceIntegrationTest {
                     if (method.name != "GET") setBody("{}")
                 }
                 assertEquals(HttpStatusCode.Unauthorized, call(null).status, "$method $path without a key")
-                for ((scope, minted) in others) {
-                    assertEquals(HttpStatusCode.Forbidden, call(minted.second).status, "$method $path with a $scope key")
+                for ((scope, key) in minted.filterKeys { it != required }) {
+                    assertEquals(HttpStatusCode.Forbidden, call(key.second).status, "$method $path with a $scope key (needs $required)")
                 }
             }
         } finally {
-            others.forEach { TestIntegrationClients.service.revoke(it.second.first) }
+            minted.values.forEach { TestIntegrationClients.service.revoke(it.first) }
+        }
+    }
+
+    /** The rule routes' scope test for the two runner routes: a key of another scope is 403 before parameters or body, audited. */
+    @Test
+    fun `a key of another scope is 403 on both runner routes before its parameters or body are read, and audited`() = testApplication {
+        enabledApp()
+        val client = jsonClient()
+        val keys = IntegrationScope.entries.filter { it != IntegrationScope.REPORT }.associateWith { mintKey(it) }
+        try {
+            withAuditCapture { capture ->
+                keys.forEach { (scope, minted) ->
+                    val apiKey = minted.second
+                    assertEquals(HttpStatusCode.Forbidden, client.getDue(apiKey, "").status, "$scope due (no checkId must not matter)")
+                    val badParameters = client.getDue(apiKey, "?checkId=!!&limit=999")
+                    assertEquals(HttpStatusCode.Forbidden, badParameters.status, "$scope due (bad parameters)")
+                    assertEquals(HttpStatusCode.Forbidden, client.postResults(apiKey, "{").status, "$scope results (a malformed body)")
+                    val denied = assertNotNull(
+                        capture.awaitEvent {
+                            it.message == "integration.scope_denied" && it.hasKeyValue("clientId", minted.first.toLong()) &&
+                                it.hasKeyValue("surface", "conformance")
+                        },
+                    )
+                    assertTrue(denied.hasKeyValue("scope", scope.name.lowercase()))
+                }
+            }
+        } finally {
+            keys.values.forEach { TestIntegrationClients.service.revoke(it.first) }
+        }
+    }
+
+    @Test
+    fun `a report key reaches only its two routes - 403 on the rule routes, GraphQL and MCP, audited`() = testApplication {
+        enabledApp()
+        val client = jsonClient()
+        val (reportId, reportKey) = mintKey(IntegrationScope.REPORT)
+        try {
+            withAuditCapture { capture ->
+                assertEquals(HttpStatusCode.Forbidden, client.getRule(uniqueRuleKey(), reportKey).status)
+                assertEquals(HttpStatusCode.Forbidden, client.preview(reportKey, "{").status)
+                assertEquals(HttpStatusCode.Forbidden, client.putRule(uniqueRuleKey(), reportKey, "{").status)
+                val schema = client.get("/integration/graphql/schema") { header(HttpHeaders.Authorization, "Bearer $reportKey") }
+                assertEquals(HttpStatusCode.Forbidden, schema.status)
+                val mcp = client.post("/integration/mcp") {
+                    contentType(ContentType.Application.Json)
+                    header(HttpHeaders.Accept, "application/json, text/event-stream")
+                    header(HttpHeaders.Authorization, "Bearer $reportKey")
+                    setBody("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""")
+                }
+                assertEquals(HttpStatusCode.Forbidden, mcp.status)
+                for (surface in listOf("conformance", "graphql", "mcp")) {
+                    assertNotNull(
+                        capture.awaitEvent {
+                            it.message == "integration.scope_denied" && it.hasKeyValue("surface", surface) &&
+                                it.hasKeyValue("scope", "report")
+                        },
+                        surface,
+                    )
+                }
+            }
+            // …and its own two routes answer it.
+            assertEquals(HttpStatusCode.OK, client.getDue(reportKey, "?checkId=nobody-uses-this").status)
+        } finally {
+            TestIntegrationClients.service.revoke(reportId)
         }
     }
 

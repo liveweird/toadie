@@ -452,6 +452,9 @@ describe("deployment and verification safety defaults", () => {
       "CONFORMANCE_MAX_RULES",
       "CONFORMANCE_MAX_SCOPE",
       "CONFORMANCE_RECONCILE_INTERVAL_SECONDS",
+      "CONFORMANCE_REPOSITORY_PROPERTY",
+      "CONFORMANCE_RESULT_ROWS_PER_DAY",
+      "CONFORMANCE_RESULT_ROWS_PER_MINUTE",
     ]);
     for (const entry of conformance) {
       const ref = entry.valueFrom.configMapKeyRef;

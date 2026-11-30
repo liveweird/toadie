@@ -40,7 +40,7 @@ promotes it. A finished item is removed, not ticked.
   (login, refresh, password-reset, MFA, integration and SSO) and the per-user `telemetry` bucket
   (`TELEMETRY_RATE_LIMIT`, `auth/AuthRoutes.kt`); the jq quarantine set and compile cache
   (`entities/JqCalculation.kt`); the entity-query admission semaphore `querySlots`
-  (`entities/EntityService.kt`); the read ledger (`infra/concurrency/ReadLedger.kt`); the conformance reconciler's loop, pending-key set, conflated
+  (`entities/EntityService.kt`); the conformance result-row windows, minute AND day (`IntegrationLimits.resultRowWindows`/`resultRowDayWindows` — with N replicas a `report` key's allowance is N times its configured one); the read ledger (`infra/concurrency/ReadLedger.kt`); the conformance reconciler's loop, pending-key set, conflated
   wake-up channel and cycle mutex (`conformance/ConformanceReconciler.kt`, 2.39.0: with two replicas every instance would run its own cycle and
   contend on the `conformance_rules` table lock, and a push would wake only the instance that served it); and, in
   `auth/sso/`, the SSO hand-off store (`SsoHandoffs`), seen-state set (`SsoSeenStates`) and the
@@ -65,12 +65,42 @@ promotes it. A finished item is removed, not ticked.
 
 - [new] **Review conformance_results growth and retention.** 2.40.0 keeps `conformance_results`
   forever (append-only evidence, like `entity_events`) with no per-record cap; the attestation write
-  is throttled per user (`conformance.attestationsPerMinute`, 30 by default) but the table still only
-  grows. Watch "conformance_results" in the telemetry Workspace section and decide on retention
+  is throttled per user (`conformance.attestationsPerMinute`, 30 by default) and, since 2.41.0, runner
+  traffic is bounded per `report` key by BOTH a per-minute and a per-day row budget
+  (`conformance.resultRowsPerMinute`, `conformance.resultRowsPerDay`), but the table still only
+  grows and retention is still open. Watch "conformance_results" in the telemetry Workspace section and decide on retention
   (newest N per record, or an age prune) only once there is data. Related: every attestation waits
   for the `conformance_rules` writer lock holding a pooled connection, so attests queued behind a
   long reconciler write each pin one connection; revisit if reconciliation of a large scope gets slow
   (a shorter lock, or a bounded queue for the write).
+
+- [new] **Bind a `report` key to its check ids.** 2.41.0's `GET …/conformance/v1/due` lists, for ANY
+  check id, the due entities' ids, identities and indexed repository addresses with their rule keys,
+  and `POST …/results` answers whether an identity or repository exists, is ambiguous or is in a
+  rule's scope. A runner's key is the least trusted credential (a CI secret), so tie each `report`
+  key to the check ids it may poll and report (a column or a table beside `integration_clients`),
+  and refuse the rest with `403`. See also "An ADMIN switch that discounts a revoked (or chosen)
+  `report` key's results from status" below, which handles a key's results once they are written.
+
+- [new] **An ADMIN switch that discounts a revoked (or chosen) `report` key's results from status.**
+  A revoked `report` key writes nothing more, but the rows it already stored keep deciding statuses
+  until a fresher result arrives or the freshness window passes, and an administrator has no way to
+  distrust one runner's results short of waiting (2.41.0's accepted risk, `.claude/docs/security.md`).
+  Add an ADMIN action that excludes a chosen client's (or every revoked client's) `RUNNER` rows from
+  the status head reads (`reporter_id` is already on every row), with a visible flag on the affected
+  records. Distinct from "Bind a `report` key to its check ids" above, which limits what a key may
+  write in the first place; together they close the leaked-runner-key case.
+
+- [new] **Unify the SSH and HTTPS forms of one repository address.** `normalizeRepository` compares
+  `git@github.com:acme/app` and `https://github.com/acme/app` as different repositories, so a
+  runner that names the SSH form never matches an entity that holds the HTTPS form (and the reverse).
+  Decide the canonical form (host plus path, scheme dropped?) and re-index; the index is rebuilt by
+  every reconcile cycle, so no migration is needed.
+
+- [new] **`ConformanceIntegrationTest`'s "full mirror" test needs a migrated database.** It calls
+  `TestConformance.ruleCount()` BEFORE `startApplication()` (the migrations), so the class run alone
+  on a fresh container fails with `relation "conformance_rules" does not exist`; it only passes
+  because another class migrated the shared container first. Start the application first, then count.
 
 - [new] **An MCP `get_entity_history` tool.** 2.37.0 serves entity history over REST only
   (`GET /api/v1/entities/{id}/events`); the MCP catalogue is a fixed ten tools. Add a read-scope tool
@@ -116,6 +146,13 @@ promotes it. A finished item is removed, not ticked.
   compressed, a gzip body on any `call.receive` route (public login included) could expand far past
   it. The integration readers count what they buffer and are unaffected. Lead from the 2026-11-29
   conformance security audit, not reproduced.
+
+- [new] **Give the `/api/v1` entity bodies the integration bodies' structural scan.** The entity
+  routes decode `JsonObject` bodies (properties, relations, imports) through plain `call.receive`
+  under only the global 10 MiB cap, so a body of a million `0` literals builds a tree of tens of
+  MiB per request and a deeply nested one is a stack-depth question. The integration readers
+  (`scanMcpBody`, `scanJsonShape`) cap nesting depth and value count over the raw text before any
+  tree exists; review the authenticated `/api/v1` write routes for the same bound.
 
 - [new] **Re-check the MCP transport facts on the first MCP Kotlin SDK bump.** The SDK is pinned
   at 0.15.0; `integration/Mcp.kt` relies on its stateless mode needing no `initialize`, on the

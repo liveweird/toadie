@@ -53,18 +53,39 @@ class ConformanceRepositoryTest {
             "https://user:secret@github.com/acme/app" to "https://github.com/acme/app",
             "https://token@GitHub.com:8443/acme/app.git" to "https://github.com:8443/acme/app",
             "https://a:b@c@host/x" to "https://host/x",
-            "https://h/x?ref=1" to "https://h/x?ref=1",
+            // The query and the fragment are dropped from the indexed and served form (a token placed there must not be stored).
+            "https://h/x?ref=1" to "https://h/x",
+            "https://h/x#frag" to "https://h/x",
+            "https://h/x.git?a=b#c" to "https://h/x",
+            "https://h/?a=b" to "https://h",
             "https://[::1]:8080/Repo" to "https://[::1]:8080/Repo",
             // An `@` after the authority is a path or query character when the authority is a plain host: kept as written.
             "https://github.com/@scope/pkg" to "https://github.com/@scope/pkg",
-            "https://H:80/x?mail=a@b" to "https://h:80/x?mail=a@b",
+            "https://H:80/x?mail=a@b" to "https://h:80/x",
             // Not a URL: compared as an opaque string, only trimmed and cleaned. The SSH form is NOT unified with the HTTPS one.
             "git@github.com:acme/app.git" to "git@github.com:acme/app",
-            "ci:pw@acme" to "ci:pw@acme",
             "  acme/app  " to "acme/app",
             "acme/App" to "acme/App",
         )
         cases.forEach { (raw, expected) -> assertEquals(expected, normalizeRepository(raw), "normalizeRepository(\"$raw\")") }
+    }
+
+    @Test
+    fun `an opaque value with a colon before its at sign reads as user and password and is refused, the ssh form is kept`() {
+        listOf("ci:pw@acme", "user:secret@host/x", "a:b@c:d", ":@x").forEach { assertNull(normalizeRepository(it), it) }
+        assertEquals("git@github.com:acme/app", normalizeRepository("git@github.com:acme/app.git"))
+        assertEquals("acme/app@v1:x", normalizeRepository("acme/app@v1:x"))
+    }
+
+    @Test
+    fun `only printable ASCII without whitespace or a leading dash is matchable, a control character is refused`() {
+        listOf(
+            "https://h/\u0000x", "https://h/a\u0007b", "acme/a\u0000", "https://h/a b", "acme/a\tb", "https://h/a\nb", "a\u007Fb",
+            "https://h/caf\u00e9", "https://h\u2028/x", "https://h/\u202Ex", "-acme/app", "--upload-pack=x", " -x", "-https://h/x",
+        ).forEach { assertNull(normalizeRepository(it), it.replace(Regex("\\p{Cntrl}"), "?")) }
+        // A dash inside is fine, and so is a leading dash after a scheme (a host is not an option).
+        assertEquals("acme/a-b", normalizeRepository("acme/a-b"))
+        assertEquals("https://h/-x", normalizeRepository("https://h/-x"))
     }
 
     @Test

@@ -47,8 +47,9 @@ ADR conformance (`.claude/docs/conformance.md`) is off everywhere by default and
 Compose: `CONFORMANCE_ENABLED=true docker compose up --build` (the compose file already enables
 `INTEGRATION_ENABLED` and passes the flag through; the e2e workflow does exactly this). Kubernetes: add
 `CONFORMANCE_ENABLED: "true"` to the `toadie-config` ConfigMap next to `INTEGRATION_ENABLED: "true"` and restart
-the app; `CONFORMANCE_RECONCILE_INTERVAL_SECONDS`, `CONFORMANCE_MAX_SCOPE`, `CONFORMANCE_MAX_RULES` and `CONFORMANCE_ATTESTATIONS_PER_MINUTE` are
-optional keys of the same ConfigMap. Hammurabi's key is an Integration-clients key with the **Rules** scope.
+the app; `CONFORMANCE_RECONCILE_INTERVAL_SECONDS`, `CONFORMANCE_MAX_SCOPE`, `CONFORMANCE_MAX_RULES`, `CONFORMANCE_ATTESTATIONS_PER_MINUTE`, `CONFORMANCE_REPOSITORY_PROPERTY`, `CONFORMANCE_RESULT_ROWS_PER_MINUTE` and `CONFORMANCE_RESULT_ROWS_PER_DAY` are
+optional keys of the same ConfigMap. Hammurabi's key is an Integration-clients key with the **Rules** scope; a CI runner's is one with the **Report** scope
+(minted through the API until the SPA offers it).
 For a throwaway local check use a separate compose project (`-p`, its own ports) — never the long-lived one.
 
 ## Enable Okta SSO
