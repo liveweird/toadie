@@ -561,6 +561,14 @@ OpenID Connect sign-in behind `SSO_ENABLED` (default `false`; 2.32.0 shipped the
   - An ID token whose `aud` is an array without `azp` is accepted when the array contains the client id (OIDC Core asks for `azp` only for multiple audiences, and Okta issues a single audience).
 - **Exception:** none.
 
+**Report-key handling in the runner kit (2.41.0).**
+
+- **Applies when:** changing `tools/conformance-report/` (the script or the action), or documenting how a CI pipeline uses a `report`-scope key.
+- **Requirement:** the kit never lets the key leave the process by any route but TLS to Toadie: it is read only from `TOADIE_CONFORMANCE_KEY`, checked without being printed, and given to `curl` on stdin as a config line (so it is in no argument, and `unset` in curl's environment); the script never traces (`set +x` first), disables core dumps, never follows a redirect, refuses plain `http` except for `localhost`/`127.0.0.1` (where no proxy is used, so a proxy never sees a bearer), and caps the response. A key with a quote, backslash, whitespace, control or non-ASCII character is refused before any request. The README's guidance is binding for adopters: report only from `push` to the default branch or `schedule` (never `pull_request_target`, never fork PRs), in a job of its own that holds the key and reads the verdict from `needs.<job>.outputs` (the job that runs repository code never gets the key), with the key in an environment (GitHub) or Protected and Masked variable (GitLab) restricted to the default branch, one key per runner.
+- **Reference:** `tools/conformance-report/README.md` ("Keeping the key safe"); `conformance.md` "Runner kit" and "Reporting results" (the accepted risk of a `report` key's authority).
+- **Enforcement:** the "conformance runner kit" suite in `web/src/test/infrastructure.test.js` (static pins plus the behavioural tests: the key absent from every output, from `curl`'s argv and environment and present only on its stdin; refusals never reach `curl`).
+- **Exception:** none.
+
 ### Not yet ported from Lettuce
 
 Each of these is a fully worked-out Lettuce subsystem (implementation + tests + docs); port it rather than redesigning, and restore its section of Lettuce's security doc alongside:

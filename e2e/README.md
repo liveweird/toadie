@@ -654,6 +654,15 @@ the same commit** — this list is the coverage map, the scenario file is the de
   the evidence link by host, "Review due in N days", no Attest button on the automated row) and the
   rule's drill-down shows the Compliant tile at 1 and a Review column; rules are withdrawn and the
   client revoked in a `finally`. Skips locally without `CONFORMANCE_ENABLED`; fails in CI (the workflow sets it).
+- [`conformance-runner.spec.ts`](scenarios/conformance-runner.md) — ADR conformance, automated rules (2.41.0): a throwaway
+  blueprint with an in-scope entity, two in-scope twins sharing a repository and an out-of-scope one, a `rules` and a
+  `report` integration client and one AUTOMATED rule; the runner's due work lists the three in-scope entities as UNKNOWN,
+  the REAL `tools/conformance-report/report.sh` (run through Node `execFile`, its key only in the child's environment;
+  needs `sh` and `curl` on the machine that runs the spec, as on `ubuntu-latest`) reports a 29-day-old PASS (the row reads
+  Stale), then a fresh PASS with evidence (Compliant, "Fresh until", the reporter, the evidence link), a repeated run id
+  (DUPLICATE), the twins' repository (AMBIGUOUS_ENTITY, exit 2) and the out-of-scope one (NOT_IN_SCOPE); **Request re-check**
+  shows "Re-check requested", the due work lists the entity as RECHECK and a new PASS answers it. Rule withdrawn, clients
+  revoked in a `finally`. Skips locally without `CONFORMANCE_ENABLED`; fails in CI.
 - [`integration-clients.spec.ts`](scenarios/integration-clients.md) — an administrator creates an
   integration client with the **Write** scope and captures its one-time API key, with full
   key/reveal/copy access on a narrow screen; the key reads the paged blueprint

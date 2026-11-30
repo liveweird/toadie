@@ -97,6 +97,20 @@ promotes it. A finished item is removed, not ticked.
   Decide the canonical form (host plus path, scheme dropped?) and re-index; the index is rebuilt by
   every reconcile cycle, so no migration is needed.
 
+- [new] **A history read for runner results.** The entity's Rules row shows only the newest result
+  of a record (a person's attestations have a history list; a runner's `RUNNER` rows do not).
+  Add a paged `GET /api/v1/entities/{id}/conformance/{key}/results` (or fold runner rows into the
+  existing attestation history) and a list in the Rules section, so a flapping check, its run
+  ids, messages and evidence links can be read back. Bounded by the retention decision in "Review
+  conformance_results growth and retention" above.
+
+- [new] **Wake the conformance reconciler after an entity write.** The reconciler runs on its
+  interval (`CONFORMANCE_RECONCILE_INTERVAL_SECONDS`, 900) and when a rule is pushed, so an entity
+  whose `repository` property (or scope-relevant property) was just edited is matched by a runner's
+  repository address only after the next cycle, and a new in-scope entity is absent from `/due`
+  until then. Wake it for the entity writes that can change a scope or a repository address
+  (conflated, like the push wake), without making the entity write wait for it.
+
 - [new] **`ConformanceIntegrationTest`'s "full mirror" test needs a migrated database.** It calls
   `TestConformance.ruleCount()` BEFORE `startApplication()` (the migrations), so the class run alone
   on a fresh container fails with `relation "conformance_rules" does not exist`; it only passes

@@ -394,6 +394,16 @@ Section 6.10's write half: a person's review of an entity against a MANUAL rule,
   disabled `404`), `NegativeIdTest`, `AnonymousAccessTest`, `ConformanceReportTest` (the clearing rule).
 - **Exception:** none.
 
+## Runner kit
+
+`tools/conformance-report/` is the CI side of "Reporting results": `report.sh` (POSIX `sh` plus `curl`, no other dependency), a composite GitHub Action `action.yml` that wraps it, and a README (the user-facing how-to, including the two-job Actions shape and "Keeping the key safe"). It is not built by Gradle or npm.
+
+- **Applies when:** editing anything under `tools/conformance-report/`, or changing the results or due contract it speaks.
+- **Requirement:** the key is read from `TOADIE_CONFORMANCE_KEY` only and reaches `curl` on stdin as a config line (never an argument, never curl's environment, never printed or traced); the URL is `https`, plus `http` for `localhost` and `127.0.0.1` only, with no proxy for those hosts; redirects are never followed and the response is size-capped; inputs are printable ASCII and every option may be given once. Exit codes: `0` stored or not applicable (`ACCEPTED`, `DUPLICATE`, `NOT_IN_SCOPE`, `RULE_NOT_ACTIVE`), `2` the row was refused (`INVALID`, `UNKNOWN_RULE`, `UNKNOWN_ENTITY`, `AMBIGUOUS_ENTITY`, `MODE_MISMATCH`), `3` misconfiguration (bad arguments, URL or key, HTTP `400`/`401`/`403`/`404`/`413`), `4` transport or server trouble (curl failure, `408`, `429` with `Retry-After`, `5xx`, an unreadable answer, an unknown status). The action passes every input through the environment, quoted, to `sh report.sh`.
+- **Reference:** `tools/conformance-report/README.md`; the key rule in `security.md` ("Report-key handling in the runner kit").
+- **Enforcement:** the "conformance runner kit" suite in `web/src/test/infrastructure.test.js`: static pins (first commands `set +x` and `set -eu`, a whole-line allow-list for every line naming the key, no `-L`/`--location`, quoted `"$@"` and `$INPUT_*` in the action, no `eval`) and BEHAVIOURAL tests that run the real script under `sh` (and `dash` when present) against a loopback fake Toadie (every answer's exit code, one bearer header, the JSON body with quote/backslash escaping), a `curl` stub on `PATH` (the key only on stdin, absent from argv and environment) and a refusal matrix where `curl` must never run, plus the action's `run:` block with hostile input. The end-to-end journey is `e2e/tests/conformance-runner.spec.ts`.
+- **Exception:** none.
+
 ## The SPA
 
 The section "Conformance" of `web/CLAUDE.md` is the SPA's canonical home (the Attest dialog, the Review cell and column and the invalidation rules are
