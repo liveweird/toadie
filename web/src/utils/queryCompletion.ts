@@ -8,12 +8,14 @@
 
 import type { Completion } from "@codemirror/autocomplete";
 import type { Blueprint } from "../api/blueprints";
-import { CLAUSE_KEYWORDS, EDGE_METAS, METAS, quoteIfNeeded, stringLiteral } from "./queryLanguage";
+import { CLAUSE_KEYWORDS, CONFORMANCE_METAS, EDGE_METAS, METAS, quoteIfNeeded, stringLiteral } from "./queryLanguage";
 
 export type QueryCompletionSchema = {
   blueprints: Blueprint[];
   /** Active hierarchy identifiers (the `hierarchies` dictionary's values). */
   hierarchies: string[];
+  /** ADR conformance is on: a node's `$rules` / `$violations` metas are offered too (2.42.0). Absent = off. */
+  conformance?: boolean;
 };
 
 export type QueryCompletionResult = { from: number; options: Completion[] };
@@ -163,7 +165,7 @@ function enumLiteralCompletions(text: string, schema: QueryCompletionSchema): Qu
 }
 
 /** After `v.` → the properties of the label `v` was declared with (or none, if unlabelled/
- *  unknown) union the nine metas. After an EDGE variable `r.` → only `$tier`, and only on a
+ *  unknown) union the nine metas (eleven while conformance is on). After an EDGE variable `r.` → only `$tier`, and only on a
  *  single-hop edge (a relationship carries no properties, and a variable-length edge binds no
  *  single relationship). */
 function propertyCompletions(text: string, schema: QueryCompletionSchema): QueryCompletionResult | null {
@@ -175,7 +177,7 @@ function propertyCompletions(text: string, schema: QueryCompletionSchema): Query
   const blueprint = label ? schema.blueprints.find((b) => b.identifier === label) : undefined;
   const propertyNames = blueprint ? Object.keys(blueprint.schema.properties) : [];
   const propertyOptions = propertyNames.filter((p) => startsWithFold(p, partial)).map((p) => nameOption(p));
-  let metas: readonly string[] = METAS;
+  let metas: readonly string[] = schema.conformance ? [...METAS, ...CONFORMANCE_METAS] : METAS;
   if (edge !== null) metas = edge.includes("*") ? [] : EDGE_METAS;
   const metaOptions = metas.filter((m) => startsWithFold(m, partial)).map((m) => ({
     label: `$${m}`,

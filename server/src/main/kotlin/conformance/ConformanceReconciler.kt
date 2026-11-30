@@ -9,6 +9,7 @@ import ch.nokillswit.entities.requireValidEntityQuery
 import ch.nokillswit.entities.withScopeWorkspace
 import ch.nokillswit.entityquery.EntityQueryInvalidException
 import ch.nokillswit.entityquery.QueryBudgetExceeded
+import ch.nokillswit.entityquery.QueryUse
 import ch.nokillswit.entityquery.subjectReads
 import ch.nokillswit.infra.catchingFailures
 import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
@@ -295,7 +296,7 @@ class ConformanceReconciler(
 
     private suspend fun evaluate(workspace: ScopeWorkspace, head: RuleHead): ScopeOutcome {
         val (query, slots) = try {
-            requireValidEntityQuery(head.scopeQuery, workspace.schema)
+            requireValidEntityQuery(head.scopeQuery, workspace.schema, QueryUse.SCOPE)
         } catch (_: EntityQueryInvalidException) {
             return ScopeOutcome.Invalid
         }

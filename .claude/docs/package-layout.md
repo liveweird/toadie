@@ -337,7 +337,10 @@ ch.nokillswit
 │                       graph read and query orchestration as `EntityService` extension
 │                       functions — `graph`, `checkQuery`, the query validate/evaluate/budget
 │                       helpers and the read-budget HTTP mapping — split out of `EntityService.kt`
-│                       to keep it under detekt's `LargeClass`, the `BlueprintSync.kt` shape)
+│                       to keep it under detekt's `LargeClass`, the `BlueprintSync.kt` shape),
+│                       EntityConformanceFacts.kt (2.42.0: the `ConformanceFactsSource` seam an
+│                       entity query's `$rules`/`$violations` read through, `ConformanceFacts`, and
+│                       the re-key from entity id to the evaluator's row identity)
 ├── entityquery/        the entity query language (phase 7, v2.0.0 — Toadie-first, Lettuce has
 │                       none; `.claude/docs/entity-query-language.md`): EntityQuery.kt (the caps —
 │                       MAX_QUERY_LENGTH 2000, 32 patterns/variables, 10 hops, 100k bindings, the
@@ -357,7 +360,10 @@ ch.nokillswit
 │                       widened to Double, `candidateValue` shared with entities/AggregationQuery.kt
 │                       — ONE meta vocabulary), QueryGraph.kt (`InMemoryQueryGraph` over the
 │                       workspace's IndexedRows: per-blueprint/incoming/ownership indexes built once
-│                       or lazily, `$team` = the EFFECTIVE team, byte-exact), QueryBudget.kt (the
+│                       or lazily, `$team` = the EFFECTIVE team, byte-exact), QueryConformance.kt
+│                       (2.42.0: `QueryUse` READ/SCOPE, `Query.conformanceReads()` — a pure AST walk —
+│                       and `QueryConformance`, the `$rules`/`$violations` facts handed to the pure
+│                       evaluator), QueryBudget.kt (the
 │                       cooperative deadline observed at EVERY checkpoint + binding cap; per-candidate
 │                       work capped by the string-operand ceilings), QueryTiers.kt (2.18.0 — the
 │                       query-only `$tier`/`$fillTier`/`r.$tier` metas: filled tables, lazy
@@ -449,7 +455,9 @@ ch.nokillswit
 │                       summary and records reads and their DTOs), ConformanceConfig.kt +
 │                       Conformance.kt (`conformance.*` validated every boot; the reconciler's
 │                       lifecycle, `ConformanceOverridesKey` test seam and `conformanceClock()`, the one
-│                       clock of the feature), ConformanceReads.kt (the rule
+│                       clock of the feature), ConformanceQueryFacts.kt (2.42.0: the one
+│                       `ConformanceFactsSource`, what an entity query's `$rules`/`$violations` read,
+│                       charged to the read's ledger reservation), ConformanceReads.kt (the rule
 │                       list and an entity's records), ConformanceRoutes.kt (the `/api/v1` reads: the
 │                       flag probe, the rule list, the three per-rule twins of the integration reads,
 │                       `GET /entities/{id}/conformance`), ConformanceErrors.kt (the Errors report's

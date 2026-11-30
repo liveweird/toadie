@@ -364,6 +364,20 @@ object TestConformance {
         t.selectAll().where { t.key eq ruleKey }.map { it[t.undeterminedCount] }.toList().single()
     }
 
+    /** The records the query metas count: OPEN, of ACTIVE not deleted rules, of live entities and blueprints (any test's). */
+    suspend fun currentRecordCount(): Int = suspendTransaction(sharedDatabaseForTests()) {
+        val records = ConformanceService.Records
+        val rules = ConformanceService.Rules
+        val entities = EntityService.Entities
+        val blueprints = ch.nokillswit.blueprints.BlueprintService.Blueprints
+        (records innerJoin rules innerJoin entities innerJoin blueprints).selectAll()
+            .where {
+                records.leftAt.isNull() and (rules.status eq "ACTIVE") and (rules.deleted eq false) and
+                    (entities.markedAsDeleted eq false) and (blueprints.markedAsDeleted eq false)
+            }
+            .count().toInt()
+    }
+
     suspend fun openRecordCount(ruleKey: String): Int = suspendTransaction(sharedDatabaseForTests()) {
         val id = ruleId(ruleKey) ?: return@suspendTransaction 0
         val t = ConformanceService.Records

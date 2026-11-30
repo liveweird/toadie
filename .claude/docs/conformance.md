@@ -536,6 +536,18 @@ with a moved clock and compares the `/api/v1` twins with the integration answers
 (fresh, exactly at `freshUntil`, one millisecond after, renewed, an amended check id, MANUAL to AUTOMATED to MANUAL, the contract fixture's key sets). Re-entry into a scope opens a NEW record, so its review clock
 restarts and the earlier record's attestations stay with it; `dueOn` is derived from the CURRENT cadence, so an amendment moves every due date. A rule that goes MANUAL, then AUTOMATED, then MANUAL again revives its open records' earlier attestations: they set the verdict and `dueOn` again (an attestation is kept and ignored, never deleted, while the rule is AUTOMATED).
 
+## Query metas (2.42.0)
+
+The entity query language reads conformance through two query-only metas, `n.$rules` and `n.$violations`. The rules live in ONE place,
+`entity-query-language.md` "Conformance metas (2.42.0)": what they mean, where the facts come from, the cap and the ledger charge, and the
+refusal of a scope that reads them.
+
+- **Applies when:** a query reads either meta, or a rule's scope query is validated.
+- **Requirement:** see `entity-query-language.md` "Conformance metas (2.42.0)".
+- **Reference:** `entity-query-language.md`, `security.md` "Whole-workspace content reads are admitted through the one read ledger".
+- **Enforcement:** `ConformanceQueryFactsTest` (equal to the records pages), `ConformanceQueryFactsPlanTest` (the two workspace-wide head statements' plans under the default planner), `ConformanceScopeMetasTest` (the three refusal layers and the source pin), `QueryConformanceTest`.
+- **Exception:** none.
+
 ## Undetermined entities
 
 The preview counts them, and so does the summary (the reconciler stores the count of its last cycle in `undetermined_count`): entities of the blueprints the scope query's FIRST `MATCH` labels

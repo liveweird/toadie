@@ -109,6 +109,11 @@ class EntityService(
     internal val readLedger: ReadLedger,
     /** The entity history log (V51) every write below appends to inside its own transaction — one shared instance in production. */
     internal val eventService: EntityEventService = EntityEventService(database),
+    /**
+     * Where a query's `$rules`/`$violations` come from (`EntityConformanceFacts.kt`): the conformance feature's reader while it is
+     * enabled, null otherwise — then both metas answer `[]` and nothing is read.
+     */
+    internal val conformanceFacts: ConformanceFactsSource? = null,
 ) {
     /** `tryAcquire` only — a saturated instance answers `429` immediately rather than queueing a workspace load. */
     internal val querySlots = Semaphore(queryPermits)

@@ -72,6 +72,27 @@ internal val OPEN_MANUAL_RECORDS = "r.rule_id = ? AND r.left_at IS NULL AND r.mo
 internal val OPEN_AUTOMATED_RECORDS = "r.rule_id = ? AND r.left_at IS NULL AND r.mode = '${ConformanceMode.AUTOMATED.name}'"
 
 /**
+ * The record predicates of the two WORKSPACE-WIDE head reads behind `$violations` (`ConformanceQueryFacts.kt`), no parameter at all: every
+ * OPEN record, of a live entity, of an ACTIVE rule whose enforcement in force is MANUAL / AUTOMATED. A constant text, so the statements
+ * are cached once per pooled connection whatever the workspace holds.
+ */
+private const val CURRENT_RECORD_OF_ACTIVE_RULE =
+    "r.left_at IS NULL " +
+        "AND EXISTS (SELECT 1 FROM conformance_rules u WHERE u.id = r.rule_id AND u.status = '$ACTIVE_STATUS' AND u.deleted = false) " +
+        "AND EXISTS (SELECT 1 FROM entities e JOIN blueprints b ON b.id = e.blueprint_id " +
+        "WHERE e.id = r.entity_id AND e.marked_as_deleted = false AND b.marked_as_deleted = false)"
+internal val CURRENT_MANUAL_RECORDS = "$CURRENT_RECORD_OF_ACTIVE_RULE AND r.mode = '${ConformanceMode.MANUAL.name}'"
+internal val CURRENT_AUTOMATED_RECORDS = "$CURRENT_RECORD_OF_ACTIVE_RULE AND r.mode = '${ConformanceMode.AUTOMATED.name}'"
+
+/** The newest attestation of every current MANUAL record of every ACTIVE rule, by record id (`$violations`; [newestAttestationHeads]). */
+internal suspend fun latestHeadsOfCurrentRecords(): Map<UInt, ResultHead> =
+    newestAttestationHeads(CURRENT_MANUAL_RECORDS, emptyList())
+
+/** The newest runner result of every current AUTOMATED record of every ACTIVE rule, by record id (`$violations`; [newestRunnerHeadSql]). */
+internal suspend fun latestRunnerHeadsOfCurrentRecords(): Map<UInt, ResultHead> =
+    headsOf(newestRunnerHeadSql(CURRENT_AUTOMATED_RECORDS), emptyList())
+
+/**
  * The newest attestation of every OPEN record of [ruleId] whose enforcement in force is MANUAL, keyed by record id (the summary and
  * records reads). See [newestAttestationHeads] for the selection and its cost.
  */

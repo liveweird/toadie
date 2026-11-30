@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Box, Button, Group, Stack, Text, Tooltip } from "@mantine/core";
 import { IconGitBranch, IconPlayerPlay, IconX } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import type { EntityQueryDiagnostic } from "../api/entities";
+import { useConformanceEnabled } from "../hooks/useConformanceEnabled";
 import type { QueryCompletionSchema } from "../utils/queryCompletion";
 import EntityQueryPicker from "./EntityQueryPicker";
 import EntityQueryBuilderModal from "./EntityQueryBuilderModal";
@@ -55,6 +56,10 @@ export default function EntityQueryBar({
 }) {
   const { t } = useTranslation();
   const [builderOpened, setBuilderOpened] = useState(false);
+  // The shell's navigation already asks `GET /conformance/status` for every signed-in session: this only READS that cached answer
+  // (`active = false` never fetches), so the editor offers `$rules` / `$violations` exactly while conformance is on.
+  const conformance = useConformanceEnabled(false);
+  const editorSchema = useMemo(() => ({ ...completionSchema, conformance }), [completionSchema, conformance]);
 
   return (
     <Stack gap={4}>
@@ -79,7 +84,7 @@ export default function EntityQueryBar({
               if (value.trim() !== "") onRun();
             }}
             diagnostics={diagnostics}
-            completionSchema={completionSchema}
+            completionSchema={editorSchema}
             ariaLabel={t("entityQuery.label")}
             placeholder={t("entityQuery.placeholder")}
           />

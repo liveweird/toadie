@@ -3,7 +3,9 @@ package ch.nokillswit.entities
 import ch.nokillswit.authz.TooManyRequestsException
 import ch.nokillswit.entityquery.EntityQueryInvalidException
 import ch.nokillswit.entityquery.QueryBudgetExceeded
+import ch.nokillswit.entityquery.QueryConformance
 import ch.nokillswit.entityquery.QueryDiagnostic
+import ch.nokillswit.entityquery.conformanceReads
 import ch.nokillswit.entityquery.subjectReads
 import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
 import ch.nokillswit.infra.concurrency.throwReadBudgetHttp
@@ -11,6 +13,7 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 import ch.nokillswit.entityquery.Query
 import ch.nokillswit.entityquery.QueryBudget
 import ch.nokillswit.entityquery.QuerySchema
+import ch.nokillswit.entityquery.QueryUse
 import ch.nokillswit.entityquery.SubjectReads
 import ch.nokillswit.entityquery.VariableSlots
 import ch.nokillswit.entityquery.isNull
@@ -90,9 +93,14 @@ internal suspend fun EntityService.evaluateScope(
     slots: VariableSlots,
     reads: SubjectReads?,
 ): ScopeEvaluation {
+    // Third and last layer of the scope refusal (the validator's `QueryUse.SCOPE` and the three call sites are the first two): a scope is
+    // evaluated WITHOUT conformance facts, so a query that reads one must never get here and silently see `[]`.
+    require(query.conformanceReads().isEmpty) { "a scope query must not read \$rules or \$violations" }
     val budget = QueryBudget(queryDeadlineMillis, nanoTime = queryClock)
     val graphBlueprints = workspace.schema.blueprints
-    return evaluateOnQueryPool(workspace.rows, graphBlueprints, workspace.schema.hierarchies, query, slots, budget) { result ->
+    return evaluateOnQueryPool(
+        workspace.rows, graphBlueprints, workspace.schema.hierarchies, query, slots, budget, QueryConformance.NONE,
+    ) { result ->
         val members = result.rows.map { matched ->
             budget.checkpoint()
             val row = workspace.rowsByKey.getValue(matched.key)
@@ -143,7 +151,7 @@ internal sealed interface ScopeAttempt {
 internal suspend fun EntityService.evaluateScopeText(text: String): ScopeAttempt {
     val schema = suspendTransaction(database) { loadQuerySchema() }
     val (query, slots) = try {
-        requireValidEntityQuery(text, schema)
+        requireValidEntityQuery(text, schema, QueryUse.SCOPE)
     } catch (invalid: EntityQueryInvalidException) {
         return ScopeAttempt.Refused(invalid.diagnostics)
     }

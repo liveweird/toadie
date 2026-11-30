@@ -24,9 +24,11 @@ import ch.nokillswit.conversion.ConversionImportServiceKey
 import ch.nokillswit.conversion.ConversionMappingService
 import ch.nokillswit.conversion.ConversionMappingServiceKey
 import ch.nokillswit.dictionaries.DictionaryService
+import ch.nokillswit.conformance.ConformanceQueryFacts
 import ch.nokillswit.conformance.ConformanceService
 import ch.nokillswit.conformance.ConformanceServiceKey
 import ch.nokillswit.conformance.conformanceClock
+import ch.nokillswit.conformance.conformanceQueryRecordCap
 import ch.nokillswit.conformance.conformanceWaiverByteCap
 import ch.nokillswit.conformance.readConformanceConfig
 import ch.nokillswit.dictionaries.DictionaryServiceKey
@@ -330,17 +332,24 @@ suspend fun Application.configureDatabase() {
         }
     // ONE shared event service: every entity write mints its history event through it, and the events route reads it.
     val entityEventService = EntityEventService(database)
+    val conformanceConfig = readConformanceConfig(environment.config)
     val entityService = EntityService(
         database,
         JqEvaluator(deadlineMillis = jqDeadlineMillis),
         queryDeadlineMillis = entityQueryDeadlineMillis,
         readLedger = readLedger,
         eventService = entityEventService,
+        // The `$rules`/`$violations` query metas read conformance only while the feature is on (2.42.0); off, both answer `[]`.
+        conformanceFacts = if (conformanceConfig.enabled) {
+            ConformanceQueryFacts(conformanceClock(), conformanceQueryRecordCap())
+        } else {
+            null
+        },
     )
     attributes.put(EntityServiceKey, entityService)
     attributes.put(EntityEventServiceKey, entityEventService)
     // Always published (cheap, no I/O of its own); the routes and the reconciler that use it exist only when conformance.enabled.
-    val conformanceMaxRules = readConformanceConfig(environment.config).maxRules
+    val conformanceMaxRules = conformanceConfig.maxRules
     attributes.put(
         ConformanceServiceKey,
         ConformanceService(

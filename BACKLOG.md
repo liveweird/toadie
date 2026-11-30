@@ -169,6 +169,9 @@ promotes it. A finished item is removed, not ticked.
   connection for its whole life (30 minutes), so the quantization rule (`infra/db/MultiRowInsert.kt`,
   `foldIdentities`' one text) is the only guard against a caller minting one cached statement per
   size. Set a bound in `infra/db/Database.kt` and measure the re-prepare cost before shipping it.
+  The conformance `IN (?,…)` statements vary in text with the list size: the worst case is
+  `latestHeadsOf`/`latestRunnerHeadsOf` (up to `maxRules` texts each), then the page-bounded `inList`
+  reads (at most 100) and the 1000-chunk remainders; quantise them as `foldIdentities` was.
 
 - [new] **Check request decompression against the body limit.** `plugins/Http.kt` installs
   `Compression` with Ktor's defaults: request bodies are decoded and `maxDecodedContentLength` is

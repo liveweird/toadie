@@ -38,7 +38,8 @@ Decisions, all taken 2026-09-12 and pinned here:
   see them (`.claude/docs/list-endpoints.md`). The two tier metas are DERIVED from the blueprint's
   stored `tiers` and the entity's stored fields; they live ONLY in the query language
   (`QUERY_NODE_META_PROPERTIES`) — never in `QUERY_META_PROPERTIES`, which aggregation rules and
-  mirror-terminal checks share, so tiers can never feed a computed value.
+  mirror-terminal checks share, so tiers can never feed a computed value. Since 2.42.0 two more
+  query-only metas exist, `$rules` and `$violations` — see "Conformance metas (2.42.0)" below.
 - **Surfaces**: the Entity graph and Entity hierarchy canvases share ONE query bar (one stored
   draft, one applied query, one open state per account — stored under
   `entityQuery.account.<userId>.{text,applied,open}`); the Entities list keeps its pills only.
@@ -132,6 +133,7 @@ MATCH (s:service)-[:consumes_apis]->(a:api) WHERE NOT EXISTS { (s)<-[:consumer]-
 | the `exists(x.p)` function — `EXISTS` followed by `(` (2.36.0) | `the exists() function is not supported — use IS NOT NULL for a property, EXISTS { … } for a pattern` |
 | a bare pattern predicate `WHERE (a)-[:r]->(b)` (2.36.0) | `a pattern predicate is not supported — wrap it as EXISTS { (a)-[:r]->(b) }` — recognised on the lookaheads `( :`, `( )`, `( IDENT :`, `( IDENT {` and `( IDENT ) -` / `<`, none of which starts a valid expression (`(a.x …` stays grouping) |
 | an edge variable in WHERE with any key but `$tier` (`r.name`, `r.$identifier`, `r.$fillTier`) | `RELATIONSHIP_VARIABLE_REFERENCE` — `only exposes $tier — relations carry no other properties in Toadie` (2.18.0) |
+| `$rules` / `$violations` on an edge variable, or read by a conformance SCOPE query (2.42.0) | `RELATIONSHIP_VARIABLE_REFERENCE` on an edge; `UNSUPPORTED` — `cannot be read by a scope query — a rule's scope must not depend on conformance` — under `QueryUse.SCOPE` |
 | `r.$tier` on a variable-length edge (`-[r*1..3]->`) | `RELATIONSHIP_VARIABLE_REFERENCE` — `spans a variable-length hop — needs a single-hop relationship` (2.18.0) |
 
 Every reserved word (accepted or rejected) is refused as a variable name — backtick
@@ -182,6 +184,43 @@ them through three metas, none of which exist for aggregation rules:
   bindings, so `WHERE NOT (r.$tier = 2)` can hold for one of them). Queries WITHOUT a
   tier-referenced edge variable keep the original binding and dedupe — neighbours collapse per row,
   edge variables hold no slot (`VariableSlots.edges` stays empty).
+
+**Conformance metas (2.42.0).** `n.$rules` is the array of the keys of the ADR-conformance rules the entity is in scope of
+(`.claude/docs/conformance.md`; the records of ACTIVE rules only, EXEMPT ones included) and `n.$violations` the keys of those whose
+record is `NON_COMPLIANT` or `STALE` — so `WHERE 'ADR-0042' IN s.$violations` finds the entities violating one rule and
+`WHERE s.$rules = []` the ones no rule covers. Both are arrays of strings in ascending order, NEVER `null` (`[]` for an entity in no scope
+and always while conformance is off, when nothing is read), so `IS NULL` is false and `IN` works in both directions like any array
+property. They are node metas only: never on an edge variable (`RELATIONSHIP_VARIABLE_REFERENCE`), never in `QUERY_META_PROPERTIES`
+(aggregation rules and mirror terminals cannot read conformance — `AggregationQueryTest`), not offered by the guided builder, and offered
+by the editor's completion only while conformance is enabled.
+
+- **Where the facts come from.** The evaluator stays pure: `Query.conformanceReads()` (`entityquery/QueryConformance.kt`, a pure AST walk
+  over every WHERE operand and inline property map, `EXISTS` blocks included) says which metas a query reads, and ONLY then does the read
+  call the `ConformanceFactsSource` the composition root hands `EntityService` (null while conformance is off; `entities/` has no import
+  of `conformance/`). `conformance/ConformanceQueryFacts.kt` loads them once, inside the read's own transaction and after its
+  `entity-query` permit, keyed by entity id and re-keyed by `(blueprint, identifier)` for the evaluator. Two entry points pass them, through
+  the same `GraphQueryPlan`: the Entity graph and the conversion export; the scope reads never load facts. Only MEMBERSHIP is as fresh as
+  the last reconciliation; statuses, result heads and waivers are read live. **Snapshot:** the facts' four statements (the active
+  rules, the records, and the one or two head reads) run in the graph's own read-committed transaction, one snapshot per statement, and
+  its isolation level is deliberately unchanged — so a reconcile or a waiver push that commits in between can give a transient
+  mismatch (a record the heads never saw reads as having no result, a rule counted in `$rules` but not in `$violations`), never an error.
+- **`$violations` is the records pages' status.** Each record's status comes from the ONE `conformanceStatus` function with the enforcement in
+  force on the record and the waiver naming the entity (`exemptUntil`), built exactly as `currentView` builds it and judged against the two
+  workspace-wide head reads (`latestHeadsOfCurrentRecords`, `latestRunnerHeadsOfCurrentRecords`: one or two index-ordered probes per record,
+  independent of how many results any `report` key wrote). EXEMPT is in `$rules` and never in `$violations`.
+- **Cap and charge.** At most `MAX_QUERY_CONFORMANCE_RECORDS` (100 000) current records (open, of live entities, across every ACTIVE rule): above
+  it the query is refused with a query-shaped `400` carrying `WORKSPACE_TOO_LARGE` and its own message (no new code); a query that reads neither
+  meta is unaffected; the work is typically about one second at the cap, and each statement is bounded by the 30-second statement timeout.
+  Each record kept is booked on the read's own `ReadLedger` reservation BEFORE it is kept — 128 bytes for `$rules`, 512 when `$violations`
+  is read (12.8 MiB and 51.2 MiB at the cap), the re-keyed `(blueprint, identifier)` copy the evaluator needs being folded into that figure
+  rather than charged separately — so a miss is the ordinary read-budget refusal (the diagnostic for an own-request miss, `429` under
+  contention). Every statement text is constant (bound values only): nothing sized by the input reaches the connection's
+  statement cache.
+- **A scope query may not read either meta**: a scope must not depend on conformance. Three layers: the validator under `QueryUse.SCOPE`
+  reports `UNSUPPORTED` positioned on the operand (an inline-map key's node, for a map); the three sites that validate a scope pass
+  `QueryUse.SCOPE` — the push stores the rule `SCOPE_INVALID` and keeps its membership (never a `400`), the preview answers the diagnostic in
+  its `200`, the reconciler marks `SCOPE_INVALID` — and `evaluateScope` itself refuses a query that reads one (`IllegalArgumentException`,
+  a programming error), with `ConformanceScopeMetasTest`'s source pin failing when any call site validates a scope without `QueryUse.SCOPE`.
 
 **`$team` is the EFFECTIVE team as an array** — the stored value for Direct/absent ownership,
 the value computed along `ownership.path` for Inherited ownership (`entities/EntityOwnership.kt`'s
@@ -263,6 +302,7 @@ SET, never rows: two bindings of the same entity count once.
 | `MAX_STRING_OPERAND_CHARS` / `MAX_STRING_NEEDLE_CHARS` | 16 384 / 256 characters for the string operators | the comparison is UNKNOWN (never an error) |
 | `MAX_CONCURRENT_ENTITY_QUERIES` | 4 in-flight evaluations per instance | `429 Too Many Requests` (plain problem, no diagnostics) |
 | `MAX_SUGGESTION_INPUT_CHARS` | 128 — an unknown name longer than any identifier gets no suggestion | (no refusal) |
+| `MAX_QUERY_CONFORMANCE_RECORDS` (2.42.0) | 100 000 current conformance records across the ACTIVE rules, read only when a query reads `$rules` or `$violations` (128 / 512 ledger bytes a record) | `WORKSPACE_TOO_LARGE` with its own message |
 | `READ_BUDGET_BYTES` (2.4.0, `infra/concurrency/ReadLedger.kt`) | 64 MiB process-wide, shared with every `list`/`read`/`create`/`update`/`graph` read (`.claude/docs/security.md` "Entity read memory budget") | `WORKSPACE_TOO_LARGE` (own request) or `429 Too Many Requests` (contention) — with or without a `query` |
 
 `QueryBudget` is COOPERATIVE: the evaluator calls `checkpoint()` per produced candidate, and
@@ -434,7 +474,8 @@ The same engine evaluates an ADR conformance rule's scope (`.claude/docs/conform
 what the previous rule spent). Two callers: the scope PREVIEW (one query, refusals answered as `diagnostics`) and the reconciler
 (`conformance/ConformanceReconciler.kt`, every ACTIVE rule per cycle: an invalid query or a missed budget changes the rule's health and never
 its membership). A rule's members are the entities its `RETURN` binds, with their EFFECTIVE team values (the first one is the primary team);
-no new syntax or diagnostic code exists for it.
+no new syntax or diagnostic code exists for it. A scope query is validated under `QueryUse.SCOPE` and may not read the conformance metas
+`$rules` / `$violations` (2.42.0; "Conformance metas" above), and its evaluation never loads conformance facts.
 
 ## Canvas actions (v2.2.0)
 
@@ -497,13 +538,17 @@ untiered → null, empty tier-1 → 0, only tier-2 empty → 1, all filled → 4
 throwing-properties row proving laziness, two relation keys to one target binding separately, a
 hierarchy virtual edge across blueprints, `$team` → UNKNOWN, every direction and anchor side,
 unmatched OPTIONAL), the tier cases in `QueryValidatorTest` and `EntityQueryRouteTest`, and
-`AggregationQueryTest` pinning `$tier`/`$fillTier` as ABSENT in an aggregation rule, `QueryEvaluatorTest`
+`AggregationQueryTest` pinning `$tier`/`$fillTier` (and, since 2.42.0, `$rules`/`$violations`) as ABSENT in an aggregation rule,
+`QueryConformanceTest` (2.42.0 — the validator on a node, an inline map and inside `EXISTS`, the `UNSUPPORTED` refusal under `QueryUse.SCOPE` with its position, the edge-variable refusal,
+`conformanceReads` over every operand position, the evaluator: `IN` both ways, `= []`, never NULL, ascending order, no facts means `[]`, an unbound optional slot), `QueryEvaluatorTest`
 (direction, undirected, bare arrow incl. `$team`, `*` bounds incl. `*0..` and the shortest-level
 case, hierarchy virtual edges across two blueprints with DIFFERENT keys, ownership incl. an
 Inherited effective team, inline props, WHERE operators, joins, OPTIONAL null-keeping incl. a
 chain through a null slot, dedupe, LIMIT after dedupe, the binding cap, the deadline via an
 injected clock, caller cancellation propagating), `QueryEvaluatorScaleTest` (10k rows),
-`QueryTckCasesTest` (30 hand-transcribed openCypher TCK scenarios, 4 of them existential), `QueryExistsScaleTest` (2.36.0 — 9 795 rows; the sample shapes under a deterministic ticking clock, an adversarial `*1..10` block refused by the deadline, an uncorrelated block refused before evaluation; the parser/validator/evaluator `EXISTS` cases live in the files above: every UNSUPPORTED message, the order rule, scoping, null anchor, short-circuit, `BINDING_LIMIT`/`DEADLINE_EXCEEDED`/cancellation from inside a block). Route-level, in
+`QueryTckCasesTest` (30 hand-transcribed openCypher TCK scenarios, 4 of them existential), `QueryExistsScaleTest` (2.36.0 — 9 795 rows; the sample shapes under a deterministic ticking clock, an adversarial `*1..10` block refused by the deadline, an uncorrelated block refused before evaluation; the parser/validator/evaluator `EXISTS` cases live in the files above: every UNSUPPORTED message, the order rule, scoping, null anchor, short-circuit, `BINDING_LIMIT`/`DEADLINE_EXCEEDED`/cancellation from inside a block). Database-backed, `ConformanceQueryFactsTest` (2.42.0: `$violations` equals the records pages' NON_COMPLIANT and STALE rows for the same clock incl. an
+override judged in its own mode, EXEMPT in `$rules` and never in `$violations`, only ACTIVE rules, nothing read for a query that reads neither meta, the conversion export, the cap's `400`,
+the 128/512-byte ledger charge released after, the cap's refusal giving the reservation back and refused when one byte short, conformance off answers `[]`) `ConformanceQueryFactsPlanTest` (the two workspace-wide head statements' EXPLAIN pins under the DEFAULT planner over skewed, ANALYZEd data: results only through their partial indexes, no sequential scan or `checked_at` sort, the runner probe on the record's own check id, the outer records access an index over the OPEN records) and `ConformanceScopeMetasTest` (the three refusal layers and the source pin). Route-level, in
 `EntityQueryRouteTest`:
 the query narrowing the graph under the both-ends rule, traversal THROUGH a hidden entity, `$team`
 with an Inherited team, a hierarchy virtual edge across two blueprints, `UNKNOWN_LABEL` with

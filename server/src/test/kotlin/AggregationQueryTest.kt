@@ -121,6 +121,17 @@ class AggregationQueryTest {
     }
 
     @Test
+    fun `the query-only conformance metas resolve absent in an aggregation rule`() {
+        // 2.42.0: `$rules`/`$violations` need facts only a query read loads; a computed value must never depend on conformance.
+        val c = candidate(properties = buildJsonObject { put("x", 1) })
+        listOf("\$rules", "\$violations").forEach { meta ->
+            assertFalse(matchesQuery(AggregationQuery("and", listOf(rule(meta, "=", JsonPrimitive("ADR-0001")))), c), meta)
+            assertTrue(matchesQuery(AggregationQuery("and", listOf(rule(meta, "isEmpty"))), c), meta)
+            assertFalse(meta in QUERY_META_PROPERTIES, meta)
+        }
+    }
+
+    @Test
     fun `equals is structural and absent never equals anything`() {
         val c = candidate()
         assertFalse(matchesQuery(AggregationQuery("and", listOf(rule("missing", "=", JsonPrimitive("x")))), c))

@@ -88,8 +88,32 @@ const val FILL_TIER_META = "\$fillTier"
  */
 val QUERY_TIER_META_PROPERTIES: Set<String> = setOf(TIER_META, FILL_TIER_META)
 
-/** Every meta a NODE operand or inline map may address: the seven shared metas plus the two tier metas. */
-val QUERY_NODE_META_PROPERTIES: Set<String> = QUERY_META_PROPERTIES + QUERY_TIER_META_PROPERTIES
+/** The keys of the rules an entity is in scope of (`n.$rules`) — 2.42.0, `.claude/docs/entity-query-language.md` "Conformance metas". */
+const val RULES_META = "\$rules"
+
+/** The keys of the rules an entity is NON_COMPLIANT or STALE against (`n.$violations`) — 2.42.0. */
+const val VIOLATIONS_META = "\$violations"
+
+/**
+ * The two conformance metas (2.42.0). Like the tier metas they are QUERY-ONLY and deliberately NOT part of [QUERY_META_PROPERTIES]
+ * (aggregation rules and mirror terminals must never read conformance); unlike them they need facts the pure evaluator does not hold
+ * (`QueryConformance.kt`), and a SCOPE query may not read them (`QueryUse.SCOPE`).
+ */
+val QUERY_CONFORMANCE_META_PROPERTIES: Set<String> = setOf(RULES_META, VIOLATIONS_META)
+
+/**
+ * Every meta a NODE operand or inline map may address: the seven shared metas, the two tier metas and the two conformance metas.
+ * Edge variables expose `$tier` alone.
+ */
+val QUERY_NODE_META_PROPERTIES: Set<String> =
+    QUERY_META_PROPERTIES + QUERY_TIER_META_PROPERTIES + QUERY_CONFORMANCE_META_PROPERTIES
+
+/**
+ * The most CURRENT conformance records (open, of live entities, across every ACTIVE rule) a read may load to answer `$rules` or
+ * `$violations` (2.42.0): above it the query is refused with `WORKSPACE_TOO_LARGE` and its own message. A query that reads neither meta
+ * never loads a record.
+ */
+const val MAX_QUERY_CONFORMANCE_RECORDS = 100_000
 
 /**
  * Stable diagnostic codes — the wire contract the SPA switches on. Every code is an ERROR:

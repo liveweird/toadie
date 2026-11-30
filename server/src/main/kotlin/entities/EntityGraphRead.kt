@@ -1,6 +1,7 @@
 package ch.nokillswit.entities
 
 import ch.nokillswit.authz.TooManyRequestsException
+import ch.nokillswit.entityquery.QueryConformanceReads
 import ch.nokillswit.entityquery.EntityQueryInvalidException
 import ch.nokillswit.entityquery.InMemoryQueryExecutor
 import ch.nokillswit.entityquery.InMemoryQueryGraph
@@ -9,13 +10,16 @@ import ch.nokillswit.entityquery.MAX_QUERY_BINDINGS
 import ch.nokillswit.entityquery.Query
 import ch.nokillswit.entityquery.QueryBudget
 import ch.nokillswit.entityquery.QueryBudgetExceeded
+import ch.nokillswit.entityquery.QueryConformance
 import ch.nokillswit.entityquery.QueryDiagnostic
 import ch.nokillswit.entityquery.QueryDiagnosticCodes
 import ch.nokillswit.entityquery.QueryException
 import ch.nokillswit.entityquery.QueryGraph
 import ch.nokillswit.entityquery.QueryResult
 import ch.nokillswit.entityquery.QuerySchema
+import ch.nokillswit.entityquery.QueryUse
 import ch.nokillswit.entityquery.VariableSlots
+import ch.nokillswit.entityquery.conformanceReads
 import ch.nokillswit.entityquery.parseEntityQuery
 import ch.nokillswit.entityquery.validateAndBind
 import ch.nokillswit.entityquery.validateEntityQuery
@@ -56,7 +60,14 @@ private val QUERY_DISPATCHER = Executors.newFixedThreadPool(
 ).asCoroutineDispatcher()
 
 /** [graph]'s parse/validate result — produced OUTSIDE any transaction, before the workspace rows are loaded. */
-internal data class ParsedQuery(val query: Query, val slots: VariableSlots, val hierarchies: Set<String>, val textLength: Int)
+internal data class ParsedQuery(
+    val query: Query,
+    val slots: VariableSlots,
+    val hierarchies: Set<String>,
+    val textLength: Int,
+    /** Which conformance metas the query reads (a pure AST walk): decides whether any conformance fact is loaded. */
+    val conformanceReads: QueryConformanceReads,
+)
 
 /** [graph]'s query orchestration payload — non-null only when [EntityGraphFilter.query] is present. */
 internal data class GraphQueryPlan(
@@ -67,6 +78,8 @@ internal data class GraphQueryPlan(
     val blueprintsByIdentifier: Map<String, GraphBlueprint>,
     val hierarchies: Set<String>,
     val textLength: Int,
+    /** The `$rules`/`$violations` facts, loaded in the read transaction; [QueryConformance.NONE] unless the query reads one. */
+    val conformance: QueryConformance = QueryConformance.NONE,
 )
 
 private data class GraphMaterialized(
@@ -121,7 +134,7 @@ internal suspend fun <T> EntityService.withParsedQuery(query: String?, block: su
         throw TooManyRequestsException("Too many entity queries are being evaluated — retry shortly")
     }
     try {
-        return block(ParsedQuery(parsed, slots, schema.hierarchies, text.length))
+        return block(ParsedQuery(parsed, slots, schema.hierarchies, text.length, parsed.conformanceReads()))
     } finally {
         querySlots.release()
     }
@@ -204,7 +217,8 @@ private suspend fun EntityService.materializeGraph(
         graphBlueprintsById = graphBlueprintsById,
         findings = { source -> findingsByRowId[source.id] ?: 0 },
         queryPlan = parsedQuery?.let {
-            GraphQueryPlan(it.query, it.slots, readSet.rows, graphBlueprintsByIdentifier, it.hierarchies, it.textLength)
+            val conformance = loadQueryConformance(it.conformanceReads, readSet.rows, reservation)
+            GraphQueryPlan(it.query, it.slots, readSet.rows, graphBlueprintsByIdentifier, it.hierarchies, it.textLength, conformance)
         },
     )
 }
@@ -229,13 +243,13 @@ private suspend fun EntityService.narrowByQuery(
  * syntax error) or non-empty validator diagnostics both become [EntityQueryInvalidException],
  * the ONE findings-bearing `400` this endpoint throws for a refused query.
  */
-internal fun requireValidEntityQuery(text: String, schema: QuerySchema): Pair<Query, VariableSlots> {
+internal fun requireValidEntityQuery(text: String, schema: QuerySchema, use: QueryUse = QueryUse.READ): Pair<Query, VariableSlots> {
     val query = try {
         parseEntityQuery(text)
     } catch (cause: QueryException) {
         throw EntityQueryInvalidException(cause.diagnostics).apply { initCause(cause) }
     }
-    val (diagnostics, slots) = validateAndBind(query, schema)
+    val (diagnostics, slots) = validateAndBind(query, schema, use)
     if (diagnostics.isNotEmpty()) throw EntityQueryInvalidException(diagnostics)
     return query to slots
 }
@@ -253,7 +267,9 @@ internal fun requireValidEntityQuery(text: String, schema: QuerySchema): Pair<Qu
 internal suspend fun EntityService.evaluateEntityQuery(plan: GraphQueryPlan): QueryResult {
     val budget = QueryBudget(queryDeadlineMillis, nanoTime = queryClock)
     try {
-        return evaluateOnQueryPool(plan.workspaceRows, plan.blueprintsByIdentifier, plan.hierarchies, plan.query, plan.slots, budget) { it }
+        return evaluateOnQueryPool(
+            plan.workspaceRows, plan.blueprintsByIdentifier, plan.hierarchies, plan.query, plan.slots, budget, plan.conformance,
+        ) { it }
     } catch (cause: QueryBudgetExceeded) {
         logQueryBudgetMiss(cause.code, plan.textLength)
         throw EntityQueryInvalidException(listOf(budgetDiagnostic(cause.code))).apply { initCause(cause) }
@@ -278,13 +294,14 @@ internal suspend fun <R> evaluateOnQueryPool(
     query: Query,
     slots: VariableSlots,
     budget: QueryBudget,
+    conformance: QueryConformance,
     collect: suspend (QueryResult) -> R,
 ): R = withContext(QUERY_DISPATCHER) {
     for (row in rows) {
         budget.checkpoint()
         row.skeleton()
     }
-    val graph: QueryGraph = InMemoryQueryGraph(rows.map { it.view }, blueprintsByIdentifier, hierarchies)
+    val graph: QueryGraph = InMemoryQueryGraph(rows.map { it.view }, blueprintsByIdentifier, hierarchies, conformance)
     collect(InMemoryQueryExecutor().execute(query, slots, graph, budget))
 }
 
@@ -321,12 +338,12 @@ private fun throwReadBudgetQuery(cause: ReadBudgetExceeded): Nothing {
  * blueprints/`hierarchies` — never evaluates it, never throws (a [QueryException] simply
  * RETURNS its diagnostics, the parser's own failure shape). Blank text has no diagnostics.
  */
-suspend fun EntityService.checkQuery(text: String): List<QueryDiagnostic> {
+suspend fun EntityService.checkQuery(text: String, use: QueryUse = QueryUse.READ): List<QueryDiagnostic> {
     if (text.isBlank()) return emptyList()
     val schema = suspendTransaction(database) { loadQuerySchema() }
     // Outside the transaction: the suggestion scan is CPU work, never on a pooled connection.
     return try {
-        validateEntityQuery(parseEntityQuery(text), schema)
+        validateEntityQuery(parseEntityQuery(text), schema, use)
     } catch (e: QueryException) {
         e.diagnostics
     }

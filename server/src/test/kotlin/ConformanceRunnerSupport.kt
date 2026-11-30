@@ -127,7 +127,12 @@ internal fun jsonString(value: String): JsonElement = JsonPrimitive(value)
  * which also refreshes the repository index). [attestationsPerMinute] is high by default: the re-check tests post far more than 30 a
  * minute (the rate-limit test owns the limit).
  */
-internal class RunnerApp(start: String = "2026-12-01T12:00:00Z", private val maxWaiverBytes: Long? = null) {
+internal class RunnerApp(
+    start: String = "2026-12-01T12:00:00Z",
+    private val maxWaiverBytes: Long? = null,
+    /** The `$rules`/`$violations` record cap (`ConformanceOverrides.maxQueryRecords`); null = the real one. */
+    private val maxQueryRecords: Int? = null,
+) {
     lateinit var app: Application
     val now = AtomicLong(Instant.parse(start).toEpochMilli())
 
@@ -142,7 +147,12 @@ internal class RunnerApp(start: String = "2026-12-01T12:00:00Z", private val max
             app = this
             attributes.put(
                 ConformanceOverridesKey,
-                ConformanceOverrides(clock = now::get, firstCycleDelayMillis = 3_600_000L, maxWaiverBytes = maxWaiverBytes),
+                ConformanceOverrides(
+                    clock = now::get,
+                    firstCycleDelayMillis = 3_600_000L,
+                    maxWaiverBytes = maxWaiverBytes,
+                    maxQueryRecords = maxQueryRecords,
+                ),
             )
         }
         builder.startApplication()

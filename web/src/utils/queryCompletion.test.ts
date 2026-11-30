@@ -117,6 +117,17 @@ describe("queryCompletions", () => {
     ]);
   });
 
+  test("property: $rules and $violations are offered only while conformance is on, never on an edge variable", () => {
+    const on = { ...schema, conformance: true };
+    expect(queryCompletions("MATCH (a:service) WHERE a.", on)?.options.map((o) => o.label).slice(-4)).toEqual([
+      "$tier", "$fillTier", "$rules", "$violations",
+    ]);
+    expect(queryCompletions("MATCH (a) WHERE a.vi", on)?.options.map((o) => o.label)).toEqual(["$violations"]);
+    expect(queryCompletions("MATCH (a) WHERE a.vi", schema)?.options).toEqual([]);
+    expect(queryCompletions("MATCH (a)-[r]->(b) WHERE r.", on)?.options.map((o) => o.label)).toEqual(["$tier"]);
+    expect(queryCompletions("MATCH (a) WHERE a.ru", { ...schema, conformance: false })?.options).toEqual([]);
+  });
+
   test("property: filters by the partial word after the dot", () => {
     const result = queryCompletions("MATCH (a:service) WHERE a.li", schema);
     expect(result?.options).toEqual([{ label: "lifecycle", detail: undefined, apply: "lifecycle" }]);

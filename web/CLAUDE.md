@@ -431,7 +431,7 @@ by both lazy pages): `utils/queryLanguage.ts#cypherStream` is a `StreamLanguage`
 Lezer grammar build step) mapped to highlight tags; `utils/queryCompletion.ts#queryCompletions`
 is a PURE, best-effort completion source over the text before the cursor — blueprints by title
 after `(v:`/`|`, the left node's relation keys ∪ hierarchy ids ∪ `$team` in an edge body,
-properties + the nine `$` metas after `v.` (after an edge variable only `$tier`, single-hop edges only),
+properties + the nine `$` metas after `v.` — plus `$rules`/`$violations` (`CONFORMANCE_METAS`, 2.42.0) only while conformance is enabled (`QueryCompletionSchema.conformance`, which `EntityQueryBar` fills from the shell's CACHED `useConformanceEnabled(false)` answer, never a fetch of its own) — (after an edge variable only `$tier`, single-hop edges only),
 a property's `enum` values after `v.prop =`/`IN [`,
 clause keywords at clause starts, every name through `quoteIfNeeded` (bracket scanning skips
 quoted runs, so a `(` inside a string is text); `toLintDiagnostics` maps 1-based/end-exclusive

@@ -6,6 +6,7 @@ import ch.nokillswit.entities.ScopeMember
 import ch.nokillswit.entities.checkQuery
 import ch.nokillswit.entities.evaluateScopeText
 import ch.nokillswit.entityquery.QueryDiagnostic
+import ch.nokillswit.entityquery.QueryUse
 import ch.nokillswit.infra.db.lockingTransaction
 import ch.nokillswit.users.UserService
 import io.ktor.server.plugins.BadRequestException
@@ -221,7 +222,9 @@ class ConformanceService(
             requireDistinctEntities(rule.overrides.map { it.entity }, "overrides must not name an entity twice")
         }
         readHead(rule.key)?.takeIf { rule.revision <= it.revision }?.let { return it.unchanged(rule.key) }
-        val health = if (rule.status == ACTIVE_STATUS && entities.checkQuery(rule.scope.query).isNotEmpty()) SCOPE_INVALID else null
+        // A scope may not read the conformance metas (`QueryUse.SCOPE`): such a rule is stored SCOPE_INVALID, never refused.
+        val scopeInvalid = rule.status == ACTIVE_STATUS && entities.checkQuery(rule.scope.query, QueryUse.SCOPE).isNotEmpty()
+        val health = if (scopeInvalid) SCOPE_INVALID else null
         return lockingTransaction(database, LOCK_CONFORMANCE_RULES) {
             val existing = Rules.select(Rules.id, Rules.revision, Rules.scopeHealth, Rules.scopeQuery, Rules.status)
                 .where { Rules.key eq rule.key }.singleOrNull()
