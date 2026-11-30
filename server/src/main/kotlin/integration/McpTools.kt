@@ -31,8 +31,8 @@ import org.slf4j.LoggerFactory
 
 /**
  * The per-call context every tool handler closes over: the authenticated
- * [IntegrationClientPrincipal] (its `scope` gates the WRITE tools inside [guarded], since all ten
- * tools are now registered for every key), the shared domain [IntegrationServices], the SAME
+ * [IntegrationClientPrincipal] (its `scope` gates the WRITE tools inside [guarded], since every
+ * tool is registered for every key), the shared domain [IntegrationServices], the SAME
  * [IntegrationRetainedLedger.Reservation] the whole MCP request holds open (`integration/Mcp.kt`)
  * — one reservation covers every tool call made within one `POST /integration/mcp` request,
  * exactly like one GraphQL request's reservation covers every root field — and [limits], the
@@ -77,7 +77,7 @@ internal suspend fun <T> McpToolContext.readBounded(block: suspend (OntologyRead
  * the first in the request (the first is already covered by the request-level admission check),
  * answering `RATE_LIMITED` once the per-client bucket is exhausted; refuses a WRITE tool
  * (`write = true`) for a caller whose key does not carry [IntegrationScope.WRITE] with
- * `FORBIDDEN`, audited `integration.scope_denied` (L1 — all ten tools are registered for every
+ * `FORBIDDEN`, audited `integration.scope_denied` (L1 — every tool is registered for every
  * key, so this is where the scope gate actually lives); maps a domain exception to a structured
  * [CallToolResult] (never a JSON-RPC protocol error — a rejected write is a normal MCP tool
  * failure, not a broken call); enforces the per-result response-memory budget against the

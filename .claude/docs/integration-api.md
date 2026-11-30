@@ -117,7 +117,7 @@ lose access; the retained creator reference is provenance, not delegated user au
   integration surface a key may use.
 - **Requirement:** every key carries an immutable `scope` — `read` (the GraphQL API and the MCP
   read tools) or `write` (additionally the MCP entity write tools: create, replace, import,
-  delete entities; never blueprints). All ten MCP tools are visible to every key in `tools/list`;
+  delete entities; never blueprints). All MCP tools (ten, twelve while `CONFORMANCE_ENABLED`) are visible to every key in `tools/list`;
   a `read` key calling a write tool is refused with the tool result `FORBIDDEN` (audited
   `integration.scope_denied`), never a missing-tool error. Rotate by creating a new client; there
   is no scope change. Every client, regardless of scope, owns a service account (`.claude/docs/
@@ -140,7 +140,7 @@ lose access; the retained creator reference is provenance, not delegated user au
   | Surface | `read` | `write` | `rules` | `report` |
   |---|---|---|---|---|
   | GraphQL (`/integration/graphql`, `…/schema`) | yes | yes | 403 | 403 |
-  | MCP (`/integration/mcp`) read tools | yes | yes | 403 | 403 |
+  | MCP (`/integration/mcp`) read tools — and, only while `CONFORMANCE_ENABLED`, the two conformance tools `rules_for_entity` and `rule_summary` (2.42.0; absent from `tools/list` while the flag is off) | yes | yes | 403 | 403 |
   | MCP entity write tools | `FORBIDDEN` tool result | yes | 403 (whole route) | 403 (whole route) |
   | `/integration/conformance/v1` rule routes: scope preview, rules, waivers (2.42.0), summary, records (only while `CONFORMANCE_ENABLED`) | 403 | 403 | yes | 403 |
   | `/integration/conformance/v1/due` and `…/results` (only while `CONFORMANCE_ENABLED`) | 403 | 403 | 403 | yes |
@@ -252,8 +252,10 @@ send `Accept: application/json, text/event-stream`, the transport's rule). It is
 chain (2.16.0 order): the per-IP bucket, then `integrationCaller` (the bearer key) and the 120/min
 per-client bucket under the 5-second authentication deadline (408), then admission (4 concurrent). A `Server` is built PER REQUEST after
 authentication (`integration/Mcp.kt`), so its tool handlers close over the principal; ALL TEN
-tools are registered for every key regardless of scope, so `tools/list` always shows the same
-catalogue — the scope gate lives inside `guarded` (`McpTools.kt`): a `read` key calling a write
+tools are registered for every key regardless of scope (and, since 2.42.0, two more conformance
+read tools beside them while `CONFORMANCE_ENABLED`: twelve; with the flag off they are not
+registered at all, like the machine conformance routes), so `tools/list` always shows the same
+catalogue for every key — the scope gate lives inside `guarded` (`McpTools.kt`): a `read` key calling a write
 tool (`write = true`) is refused with the tool result `FORBIDDEN`, audited
 `integration.scope_denied`, never even reaching the tool's block. `guarded` also serializes every
 call made within one POST to one at a time (a request-local `Mutex`) and charges the SAME 120/min
@@ -303,9 +305,9 @@ codes pass through untouched. `IntegrationMcpTest` walks the raw `initialize`/`t
 DNS-rebinding protection stays off on this raw transport — Host handling is
 the reverse proxy's concern (`HTTP_BEHIND_PROXY`), as for GraphQL.
 
-Tools (`integration/McpReadTools.kt`, `McpWriteTools.kt`; schemas in `McpSchemas.kt`). Paging is
-one-based, `pageSize` 1..100 (default 20); inputs name Port identifiers, outputs carry numeric ids
-as decimal strings (the GraphQL rule); every read takes a fresh `OntologyReadBudget()` and every
+Tools (`integration/McpReadTools.kt`, `McpWriteTools.kt`, `McpConformanceTools.kt`; schemas in `McpSchemas.kt`). Paging is
+one-based, `pageSize` 1..100 (default 20); inputs name Port identifiers, outputs carry the ids Toadie owns
+as decimal strings (the GraphQL rule), while a value passed through from Hammurabi (`waiverId`, the rule `revision`) stays a JSON number; every read takes a fresh `OntologyReadBudget()` and every
 result is charged to the request's shared `IntegrationRetainedLedger` reservation, exactly like a
 GraphQL root field.
 
@@ -321,9 +323,13 @@ a `read` key calling a `write`-scoped tool gets `FORBIDDEN` from `guarded`, neve
 | `ontology_errors` | read | readOnly | `blueprint?, page?, pageSize?` | the Port Errors report, paged in memory like the GraphQL `errors` root |
 | `check_entities` | read | readOnly | `documents (1..200), replaceExisting?` | the import dry-run rows + a status summary; stores nothing |
 | `get_ontology_revision` | read | readOnly | — | `{revision}` |
+| `rules_for_entity` (2.42.0, only while `CONFORMANCE_ENABLED`) | read | readOnly, idempotent | `blueprint, identifier, page?, pageSize?` | `{entity: {id, blueprint, identifier}, items, page, pageSize, total}` — each item is the REST `EntityConformanceRow` (`key, name, url, status, mode, overridden, latest?, dueOn?, freshUntil?, message?, recheckRequestedAt?, waiver?`; an `EXEMPT` row carries its `waiver` and no `dueOn`/`freshUntil`); `NOT_FOUND` for an unknown entity |
+| `rule_summary` (2.42.0, only while `CONFORMANCE_ENABLED`) | read | readOnly, idempotent | `key` (`^ADR-\d{4,}$`) | the 6.6 summary (`key, revision, scopeHealth?, lastReconciledAt?, total, byStatus, byTeam, undetermined`) plus `rule: {name, url, status, mode, complyBy?, supersededBy?, deleted?}` (`deleted` only when true); `NOT_FOUND` for a key never pushed, `BAD_REQUEST` for a malformed one |
 | `upsert_entity` | write | idempotent | `document, sourceUrl?` | `{id, blueprint, identifier, status: CREATED\|UPDATED, findings?}` — a one-row `EntityService.import(replaceExisting = true)`: the planner's classification, the same findings, and with `sourceUrl` the import's synced stamping (an existing row's reference is KEPT when omitted, the D3 rule); any other row status is a tool error carrying that status |
 | `import_entities` | write | idempotent | `documents (1..200), replaceExisting?, sourceUrl?` | `{results, summary}` — report-and-skip, never an error as a whole |
 | `delete_entity` | write | destructive | `blueprint, identifier` | `{id, blueprint, identifier, deleted: true}`, `NOT_FOUND`, or `CONFLICT` naming `referrers` (the V28 referrer rule, never bypassed); mints a DELETED history event attributed to the service account |
+
+The two conformance tools answer the REST read paths' own rows (`ConformanceService.entityRecords` / `summary`, never a second status derivation), encoded with `blueprintJson` so an absent member is omitted, never an explicit `null`; they run inside `guarded` with `write = false` under `readBounded`, audited `integration.mcp_call`. A `rules` or `report` key keeps its `403` on the whole route, so Hammurabi keeps using the machine surface's 6.6. **This is the one home of the rule**: the two tools are read tools for `read` and `write` keys only, registered only while `CONFORMANCE_ENABLED`, and `rule_summary` reads the counts and the rule head in ONE snapshot. In `rule_summary`'s `byTeam`, an absent `team` means the records have no team. `MCP_SERVER_VERSION` is `"2"` and is reported even while the flag is off (it versions the catalogue's shape, not the flag).
 
 Every write is attributed to the client's service account (`created_by = serviceUserId`, audit
 `byUserId` likewise, plus `clientId`) and runs through the ordinary `EntityService` entry points —
@@ -388,7 +394,7 @@ and the Claude Code `.mcp.json` shape live in `sample-data/mcp/`.
 - **Requirement:** preserve key/JWT separation, ADMIN-before-validation, revocation races,
   private-query exclusion, Port/REST parity, exact JSON numerics, bounded work and cancellation,
   and one-time reveal. No table access from GraphQL resolvers or MCP tools. The MCP endpoint's
-  scope gate (all ten tools are registered for every key; a `read` key calling a write tool gets a `FORBIDDEN` tool result), service-account attribution of every write,
+  scope gate (all ten tools — twelve while conformance is enabled — are registered for every key; a `read` key calling a write tool gets a `FORBIDDEN` tool result), service-account attribution of every write,
   tool-result error codes, and the shared budgets are pinned by `IntegrationMcpTest`.
 - **Reference:** `IntegrationClientTest`, `IntegrationClientSecurityTest`,
   `IntegrationGraphQlTest`, `IntegrationMcpTest`, `IntegrationSchemaContractTest`, `IntegrationLimitsTest`,

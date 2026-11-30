@@ -42,6 +42,40 @@ suspend fun EntityService.findByIdentity(blueprint: String, identifier: String):
             .singleOrNull()
     }
 
+/** An entity's id with its blueprint's and its own identifier in the STORED spelling (see [findStoredIdentity]). */
+class StoredEntityIdentity(val id: UInt, val blueprint: String, val identifier: String)
+
+/**
+ * [findByIdentity]'s lookup (the same lower-casing and the same active entity + active blueprint filter), but selecting the THREE scalar
+ * columns only — never the `document` — so it is no content read and needs no ledger reservation. Answers the stored spelling of both
+ * identifiers, which a caller that matched case-insensitively echoes back. The SQL text is constant.
+ */
+suspend fun EntityService.findStoredIdentity(blueprint: String, identifier: String): StoredEntityIdentity? =
+    suspendTransaction(database) {
+        EntityService.Entities
+            .join(
+                BlueprintService.Blueprints,
+                JoinType.INNER,
+                onColumn = EntityService.Entities.blueprintId,
+                otherColumn = BlueprintService.Blueprints.id,
+            )
+            .select(EntityService.Entities.id, BlueprintService.Blueprints.identifier, EntityService.Entities.identifier)
+            .where {
+                (LowerCase(BlueprintService.Blueprints.identifier) eq stringParam(blueprint.lowercase())) and
+                    (LowerCase(EntityService.Entities.identifier) eq stringParam(identifier.lowercase())) and
+                    active() and
+                    activeBlueprints()
+            }
+            .map {
+                StoredEntityIdentity(
+                    it[EntityService.Entities.id].value,
+                    it[BlueprintService.Blueprints.identifier],
+                    it[EntityService.Entities.identifier],
+                )
+            }
+            .singleOrNull()
+    }
+
 /** Whether an ACTIVE entity holds [id] — a one-column lookup (no document decode, no computed properties, no read ledger). */
 suspend fun EntityService.exists(id: UInt): Boolean =
     suspendTransaction(database) {

@@ -57,7 +57,8 @@ fun Application.configureIntegration() {
 
     val clients = attributes[IntegrationClientServiceKey]
     val conformanceConfig = attributes[ConformanceConfigKey]
-    val services = IntegrationServices(attributes[BlueprintServiceKey], attributes[EntityServiceKey])
+    val conformance = if (conformanceConfig.enabled) attributes[ConformanceServiceKey] else null
+    val services = IntegrationServices(attributes[BlueprintServiceKey], attributes[EntityServiceKey], conformance)
     val sdl = checkNotNull(javaClass.getResource("/graphql/schema.graphqls")) {
         "graphql/schema.graphqls missing from the classpath"
     }.readText()
@@ -77,7 +78,6 @@ fun Application.configureIntegration() {
     }
     val executor = IntegrationExecutor()
     monitor.subscribe(ApplicationStopped) { executor.close() }
-    val conformance = if (conformanceConfig.enabled) attributes[ConformanceServiceKey] else null
     // The conformance request deadline is a test seam like the permits above (never set in application.yaml; development mode only).
     val conformanceTimeoutMillis = environment.config.propertyOrNull("conformance.requestTimeoutMillis")?.getString()?.toLong()
         ?.takeIf { developmentMode }?.also { require(it >= 0) { "conformance.requestTimeoutMillis must not be negative" } }

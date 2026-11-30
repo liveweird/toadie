@@ -14,6 +14,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.isNull
@@ -73,6 +74,8 @@ private class RuleView(
     val scopeHealth: String?,
     val lastReconciledAt: Long?,
     val undetermined: Int,
+    /** The rule's head, read in the same snapshot as [records] (the MCP `rule_summary`'s `rule`). */
+    val brief: ConformanceRuleBrief,
     val records: List<CurrentRecord>,
     /** The wire `latest` of the records the caller's `detailsFor` selector picked, by record id (empty without a selector). */
     val details: Map<UInt, ConformanceLatest>,
@@ -138,7 +141,7 @@ private suspend fun ConformanceService.currentView(
         val rules = ConformanceService.Rules
         val rule = rules.select(
             rules.id, rules.key, rules.revision, rules.status, rules.complyBy, rules.scopeHealth, rules.lastReconciledAt,
-            rules.undeterminedCount,
+            rules.undeterminedCount, rules.name, rules.url, rules.mode, rules.supersededBy, rules.deleted,
         ).where { rules.key eq key }.singleOrNull() ?: return@ontologyReadTransaction null
         val ruleStatus = rule[rules.status]
         val complyBy = rule[rules.complyBy]?.let(LocalDate::parse)
@@ -200,6 +203,7 @@ private suspend fun ConformanceService.currentView(
             scopeHealth = rule[rules.scopeHealth],
             lastReconciledAt = rule[rules.lastReconciledAt],
             undetermined = rule[rules.undeterminedCount],
+            brief = briefOf(rule),
             records = records,
             details = details,
             waivers = waiverDetails,
@@ -207,20 +211,39 @@ private suspend fun ConformanceService.currentView(
     }
 }
 
+/** The head columns [currentView] selects, as the wire brief (`deleted` only when true). */
+private fun briefOf(rule: ResultRow): ConformanceRuleBrief {
+    val rules = ConformanceService.Rules
+    return ConformanceRuleBrief(
+        name = rule[rules.name],
+        url = rule[rules.url],
+        status = rule[rules.status],
+        mode = rule[rules.mode],
+        complyBy = rule[rules.complyBy],
+        supersededBy = rule[rules.supersededBy],
+        deleted = rule[rules.deleted].takeIf { deleted -> deleted },
+    )
+}
+
 /** Section 6.6: the rule's current records counted by status and by primary team. Null = never pushed. */
-suspend fun ConformanceService.summary(key: String): ConformanceSummaryResponse? {
-    val view = currentView(key) ?: return null
+suspend fun ConformanceService.summary(key: String): ConformanceSummaryResponse? = currentView(key)?.toSummary()
+
+/** [summary] with the rule's head from the SAME snapshot (the MCP `rule_summary`: counts and `rule.status` can never disagree). */
+suspend fun ConformanceService.summaryWithRule(key: String): Pair<ConformanceSummaryResponse, ConformanceRuleBrief>? =
+    currentView(key)?.let { it.toSummary() to it.brief }
+
+private fun RuleView.toSummary(): ConformanceSummaryResponse {
     return ConformanceSummaryResponse(
-        key = view.key,
-        revision = view.revision,
-        scopeHealth = view.scopeHealth,
-        lastReconciledAt = view.lastReconciledAt,
-        total = view.records.size,
-        byStatus = statusCounts(view.records, keepZeros = true),
-        byTeam = view.records.groupBy { it.primaryTeam }
+        key = key,
+        revision = revision,
+        scopeHealth = scopeHealth,
+        lastReconciledAt = lastReconciledAt,
+        total = records.size,
+        byStatus = statusCounts(records, keepZeros = true),
+        byTeam = records.groupBy { it.primaryTeam }
             .map { (team, rows) -> ConformanceTeamSummary(team, rows.size, statusCounts(rows, keepZeros = false)) }
             .sortedWith(compareByDescending<ConformanceTeamSummary> { it.total }.thenBy(nullsLast()) { it.team }),
-        undetermined = view.undetermined,
+        undetermined = undetermined,
     )
 }
 

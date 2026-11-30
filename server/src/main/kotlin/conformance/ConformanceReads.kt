@@ -66,6 +66,22 @@ data class EntityConformanceRow(
     val waiver: ConformanceWaiver?,
 )
 
+/**
+ * A rule's head as the MCP `rule_summary` tool shows it beside 6.6's counts (`deleted` only when true), read by [summaryWithRule] in the
+ * SAME snapshot as the counts. Scalar columns only: never `document` (it can be megabytes), so this is not a content read and takes no
+ * ledger reservation. The rule's own `mode`; a record's can differ (an override).
+ */
+@Serializable
+data class ConformanceRuleBrief(
+    val name: String,
+    val url: String,
+    val status: String,
+    val mode: String,
+    val complyBy: String?,
+    val supersededBy: String?,
+    val deleted: Boolean?,
+)
+
 private val RULE_SORTABLE_COLUMNS: Map<String, Column<*>> = mapOf(
     "id" to ConformanceService.Rules.id,
     "key" to ConformanceService.Rules.key,

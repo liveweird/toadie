@@ -2,6 +2,7 @@ package ch.nokillswit.integration
 
 import ch.nokillswit.blueprints.BlueprintResponse
 import ch.nokillswit.blueprints.BlueprintService
+import ch.nokillswit.conformance.ConformanceService
 import ch.nokillswit.entities.BlueprintErrorRow
 import ch.nokillswit.entities.EntityErrorRow
 import ch.nokillswit.entities.EntityFilter
@@ -35,6 +36,8 @@ internal const val MEMO_CONTEXT_KEY = "toadie.integration.memo"
 internal class IntegrationServices(
     val blueprints: BlueprintService,
     val entities: EntityService,
+    /** The conformance service while `CONFORMANCE_ENABLED`, else null; its presence is what registers the two conformance MCP tools. */
+    val conformance: ConformanceService? = null,
 )
 
 internal class RequestMemo(
