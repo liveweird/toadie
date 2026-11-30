@@ -233,6 +233,7 @@ export function entityConformanceRow(overrides: Partial<EntityConformanceRow> = 
     url: "https://hammurabi.example/adr/42",
     status: "ADOPTING",
     mode: "AUTOMATED",
+    overridden: false,
     latest: null,
     dueOn: null,
     freshUntil: null,

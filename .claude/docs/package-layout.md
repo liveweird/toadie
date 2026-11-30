@@ -434,7 +434,9 @@ ch.nokillswit
 │                       `previewScope`), ConformanceReconciler.kt (the loop, `requestReconcile`, `runCycle`: one
 │                       workspace snapshot per cycle, one locked write per rule),
 │                       ConformanceStatus.kt (the pure status function, the MANUAL review clock and the
-│                       AUTOMATED freshness instant included),
+│                       AUTOMATED freshness instant included), ConformanceEnforcement.kt (V55, 2.42.0:
+│                       the override rows of a push and `syncRecordEnforcement`, the one statement that
+│                       keeps the enforcement in force on every open record),
 │                       ConformanceResults.kt (V53/V54: the `latest` DTO and the two reads of a record's
 │                       newest result — an attestation, or the runner's), ConformanceRepository.kt
 │                       (V54, 2.41.0: the pure `normalizeRepository` and the reconciler's refresh of the

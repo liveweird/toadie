@@ -31,8 +31,9 @@ import java.time.LocalDate
 data class ConformanceRecordEntity(val id: Long, val blueprint: String, val identifier: String, val title: String, val team: String?)
 
 /**
- * One row of `GET …/rules/{key}/records` (6.7). `latest`, `freshUntil`, `dueOn` and `waiver` are always present: `latest` is the newest
- * result of the rule's mode (an attestation for MANUAL, the runner's for AUTOMATED; null until one exists), `dueOn` a `YYYY-MM-DD` UTC
+ * One row of `GET …/rules/{key}/records` (6.7). `mode` is the record's mode in force (the rule's, or its entity's override's).
+ * `latest`, `freshUntil`, `dueOn` and `waiver` are always present: `latest` is the newest
+ * result of the record's mode (an attestation for MANUAL, the runner's for AUTOMATED; null until one exists), `dueOn` a `YYYY-MM-DD` UTC
  * date for a MANUAL row, `freshUntil` the instant an AUTOMATED row's newest PASS/FAIL stops being fresh (null until one exists), and
  * `waiver` still always `null` (the waivers' phase fills it).
  */
@@ -69,7 +70,6 @@ data class ConformanceSummaryResponse(
 private class RuleView(
     val key: String,
     val revision: Long,
-    val mode: String,
     val scopeHealth: String?,
     val lastReconciledAt: Long?,
     val undetermined: Int,
@@ -86,12 +86,16 @@ internal class CurrentRecord(
     val title: String,
     val enteredAt: Long,
     val team: List<String>,
-    val status: ConformanceStatus,
-    val dueOn: LocalDate?,
-    val freshUntil: Long?,
+    /** The mode in force for this record: the rule's, or its entity's override's. */
+    val mode: ConformanceMode,
+    /** The derived status with its review date and freshness instant. */
+    val standing: ConformanceStanding,
     val latest: ResultHead?,
 ) {
     val primaryTeam: String? get() = team.firstOrNull()
+    val status: ConformanceStatus get() = standing.status
+    val dueOn: LocalDate? get() = standing.dueOn
+    val freshUntil: Long? get() = standing.freshUntil
 }
 
 /** Worst status first ([ConformanceStatus] is declared in severity order), then identifier; blueprint and id make the order total. */
@@ -114,7 +118,8 @@ fun parseStatusFilter(raw: String?): ConformanceStatus? {
  * join selects identity columns only, so it is not a content read and takes no ledger reservation; the rows are bounded by
  * `conformance.maxScope`. Null = the key was never pushed. A rule that is not ACTIVE has no current records (every one is closed).
  *
- * A rule's records also carry the head of their newest result of the rule's mode (an attestation for MANUAL, the runner's for AUTOMATED:
+ * A rule's records also carry the head of their newest result of the record's own mode in force (an attestation for MANUAL, the
+ * runner's for AUTOMATED:
  * one index-ordered top-1 per record, small tuples only, in the same snapshot). [detailsFor] picks the records whose evidence URL and
  * reporter the caller will show (a page), and their details are loaded in this same transaction.
  */
@@ -127,17 +132,11 @@ private suspend fun ConformanceService.currentView(
     return ontologyReadTransaction(database) {
         val rules = ConformanceService.Rules
         val rule = rules.select(
-            rules.id, rules.key, rules.revision, rules.status, rules.mode, rules.complyBy, rules.cadenceDays, rules.freshnessDays,
-            rules.scopeHealth, rules.lastReconciledAt, rules.undeterminedCount,
+            rules.id, rules.key, rules.revision, rules.status, rules.complyBy, rules.scopeHealth, rules.lastReconciledAt,
+            rules.undeterminedCount,
         ).where { rules.key eq key }.singleOrNull() ?: return@ontologyReadTransaction null
         val ruleStatus = rule[rules.status]
-        val ruleFacts = RuleFacts(
-            status = ruleStatus,
-            mode = ConformanceMode.valueOf(rule[rules.mode]),
-            complyBy = rule[rules.complyBy]?.let(LocalDate::parse),
-            cadenceDays = rule[rules.cadenceDays],
-            freshnessDays = rule[rules.freshnessDays],
-        )
+        val complyBy = rule[rules.complyBy]?.let(LocalDate::parse)
         val ruleId = rule[rules.id].value
         val records = if (ruleStatus == ACTIVE_STATUS) {
             val stored = ConformanceService.Records
@@ -146,20 +145,25 @@ private suspend fun ConformanceService.currentView(
             val rows = (stored innerJoin entities innerJoin blueprints)
                 .select(
                     stored.id, entities.id, blueprints.identifier, entities.identifier, entities.title, stored.enteredAt, stored.team,
+                    stored.mode, stored.cadenceDays, stored.freshnessDays,
                 )
                 .where {
                     (stored.ruleId eq ruleId) and stored.leftAt.isNull() and
                         (entities.markedAsDeleted eq false) and (blueprints.markedAsDeleted eq false)
                 }
                 .toList()
-            val heads = when (ruleFacts.mode) {
-                ConformanceMode.MANUAL -> latestHeadsOfOpenRecords(ruleId)
-                ConformanceMode.AUTOMATED -> latestRunnerHeadsOfOpenRecords(ruleId)
-            }
+            // Each record is judged by ITS mode in force (V55), so a rule can hold both kinds: one head read per mode that is present.
+            val modes = rows.mapTo(HashSet()) { ConformanceMode.valueOf(checkNotNull(it[stored.mode])) }
+            val heads = (if (ConformanceMode.MANUAL in modes) latestHeadsOfOpenRecords(ruleId) else emptyMap()) +
+                (if (ConformanceMode.AUTOMATED in modes) latestRunnerHeadsOfOpenRecords(ruleId) else emptyMap())
             rows.map {
                 val head = heads[it[stored.id].value]
+                val mode = ConformanceMode.valueOf(checkNotNull(it[stored.mode]))
+                val recordRule = RuleFacts(
+                    ruleStatus, mode, complyBy, cadenceDays = it[stored.cadenceDays], freshnessDays = it[stored.freshnessDays],
+                )
                 val standing = conformanceStatus(
-                    RecordFacts(leftAt = null, enteredAt = it[stored.enteredAt]), ruleFacts, head?.toLatestVerdict(), now,
+                    RecordFacts(leftAt = null, enteredAt = it[stored.enteredAt]), recordRule, head?.toLatestVerdict(), now,
                 )
                 CurrentRecord(
                     recordId = it[stored.id].value,
@@ -169,9 +173,8 @@ private suspend fun ConformanceService.currentView(
                     title = it[entities.title],
                     enteredAt = it[stored.enteredAt],
                     team = Json.decodeFromString(teamSerializer, it[stored.team]),
-                    status = standing.status,
-                    dueOn = standing.dueOn,
-                    freshUntil = standing.freshUntil,
+                    mode = mode,
+                    standing = standing,
                     latest = head,
                 )
             }
@@ -182,7 +185,6 @@ private suspend fun ConformanceService.currentView(
         RuleView(
             key = rule[rules.key],
             revision = rule[rules.revision],
-            mode = rule[rules.mode],
             scopeHealth = rule[rules.scopeHealth],
             lastReconciledAt = rule[rules.lastReconciledAt],
             undetermined = rule[rules.undeterminedCount],
@@ -216,8 +218,8 @@ private fun statusCounts(rows: List<CurrentRecord>, keepZeros: Boolean): Map<Str
 
 /**
  * Section 6.7: one page of the rule's current records, worst status first then by identifier (blueprint and id break ties), optionally
- * narrowed to one [status] and one primary [team] (case-insensitive, like the entity list's `team` filter). `mode` is the rule's
- * (per-entity overrides are not honoured before phase 4). The page's `latest` (evidence URL, reporter) is loaded in the snapshot that
+ * narrowed to one [status] and one primary [team] (case-insensitive, like the entity list's `team` filter). `mode` is the record's mode
+ * in force (the rule's, or its entity's override's). The page's `latest` (evidence URL, reporter) is loaded in the snapshot that
  * derived the statuses. Null = never pushed.
  */
 suspend fun ConformanceService.records(
@@ -237,7 +239,7 @@ suspend fun ConformanceService.records(
             ConformanceRecordRow(
                 entity = ConformanceRecordEntity(it.entityId, it.blueprint, it.identifier, it.title, it.primaryTeam),
                 status = it.status.name,
-                mode = view.mode,
+                mode = it.mode.name,
                 enteredAt = it.enteredAt,
                 latest = view.details[it.recordId],
                 freshUntil = it.freshUntil,

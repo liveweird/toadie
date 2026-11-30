@@ -47,6 +47,18 @@ class ConformanceDueTest {
 
     private suspend fun HttpResponse.items(): List<JsonObject> = jsonObject().getValue("items").jsonArray.map { it.jsonObject }
 
+    /** V55: the records are found by `idx_conformance_records_due` (the check id), never by a scan of every record. */
+    private fun assertDrivenByTheDueIndex(plan: String) {
+        assertTrue(
+            Regex("Index (Only )?Scan using idx_conformance_records_due on conformance_records").containsMatchIn(plan) ||
+                Regex("Bitmap Index Scan on idx_conformance_records_due").containsMatchIn(plan),
+            plan,
+        )
+        assertTrue(!Regex("Seq Scan on conformance_records").containsMatchIn(plan), plan)
+    }
+
+    private class RollBackAfterPlan : RuntimeException()
+
     private fun usesIndex(plan: String, index: String) =
         Regex("Index (Only )?Scan using $index on conformance_results").containsMatchIn(plan)
 
@@ -320,16 +332,48 @@ class ConformanceDueTest {
                     """.trimIndent(),
                 )
                 tx.exec("ANALYZE conformance_results")
+                tx.exec("ANALYZE conformance_records")
             }
             // The statement's own three placeholders (check id, now, limit) bound to literals: the values do not change the plan's shape.
             val literals = ArrayDeque(listOf("'$check'", "1795900000000", "100"))
             val sql = dueSql().map { if (it == '?') literals.removeFirst() else it.toString() }.joinToString("")
-            return suspendTransaction(sharedDatabaseForTests()) {
-                val tx = TransactionManager.current()
-                tx.exec("SET LOCAL enable_seqscan = off")
-                tx.exec("EXPLAIN $sql", explicitStatementType = StatementType.SELECT) { it.get(0, String::class.java).orEmpty() }
-                    ?.toList().orEmpty().filterNotNull().joinToString("\n")
+            // Skewed, ANALYSED record data as a real deployment has it (V55's index is partial and tiny on a toy table, where the planner
+            // may prefer any index): 1000 other rules' open AUTOMATED records, each under a check id of its own, are written INSIDE this
+            // transaction, which is rolled back after the EXPLAIN, so nothing outlives the test.
+            var plan = ""
+            try {
+                suspendTransaction(sharedDatabaseForTests()) {
+                    val tx = TransactionManager.current()
+                    tx.exec(
+                        """
+                        INSERT INTO conformance_rules
+                            (key, adr_id, revision, name, status, url, scope_query, mode, document, pushed_by, created_at, updated_at,
+                             check_id, freshness_days)
+                        SELECT 'skew-rule-' || g, g, 1, 'skew', 'ACTIVE', 'https://hammurabi.example.com/adrs/1', 'MATCH (s) RETURN s',
+                               'AUTOMATED', '{}', $reporter, 1, 1, 'skew-' || g, 7
+                        FROM generate_series(1, 1000) AS g
+                        """.trimIndent(),
+                    )
+                    tx.exec(
+                        """
+                        INSERT INTO conformance_records (rule_id, entity_id, entered_at, mode, check_id, freshness_days)
+                        SELECT u.id, e.id, 1, 'AUTOMATED', u.check_id, 7
+                        FROM conformance_rules u CROSS JOIN (SELECT id FROM entities ORDER BY id LIMIT 3) e
+                        WHERE u.key LIKE 'skew-rule-%'
+                        """.trimIndent(),
+                    )
+                    tx.exec("ANALYZE conformance_results")
+                    tx.exec("ANALYZE conformance_rules")
+                    tx.exec("ANALYZE conformance_records")
+                    tx.exec("SET LOCAL enable_seqscan = off")
+                    plan = tx.exec("EXPLAIN $sql", explicitStatementType = StatementType.SELECT) { it.get(0, String::class.java).orEmpty() }
+                        ?.toList().orEmpty().filterNotNull().joinToString("\n")
+                    throw RollBackAfterPlan()
+                }
+            } catch (_: RollBackAfterPlan) {
+                // Expected: the EXPLAIN is read, the data goes.
             }
+            return plan
         } finally {
             TestConformance.purge(key)
             TestEntities.remove(*names.toTypedArray())
@@ -344,6 +388,7 @@ class ConformanceDueTest {
         assertTrue(usesIndex(plan, "idx_conformance_results_runner_decisive"), plan)
         assertTrue("Limit" in plan, plan)
         assertTrue(!Regex("Seq Scan on conformance_results").containsMatchIn(plan), plan)
+        assertDrivenByTheDueIndex(plan)
     }
 
     @Test
@@ -353,5 +398,6 @@ class ConformanceDueTest {
         assertTrue(usesIndex(plan, "idx_conformance_results_runner_error"), plan)
         assertTrue("Limit" in plan, plan)
         assertTrue(!Regex("Seq Scan on conformance_results").containsMatchIn(plan), plan)
+        assertDrivenByTheDueIndex(plan)
     }
 }

@@ -11,6 +11,7 @@ import ch.nokillswit.entities.EntityService
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.inList
+import org.jetbrains.exposed.v1.core.isNotNull
 import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.r2dbc.deleteWhere
 import org.jetbrains.exposed.v1.r2dbc.insert
@@ -19,7 +20,11 @@ import org.jetbrains.exposed.v1.r2dbc.selectAll
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 import org.jetbrains.exposed.v1.r2dbc.update
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.single
 import kotlinx.coroutines.flow.toList
+import org.jetbrains.exposed.v1.core.VarCharColumnType
+import org.jetbrains.exposed.v1.core.statements.StatementType
+import org.jetbrains.exposed.v1.r2dbc.transactions.TransactionManager
 import kotlin.random.Random
 
 /**
@@ -79,14 +84,24 @@ object TestConformance {
         t.selectAll().where { t.key eq key }.map { it[t.id].value }.toList().singleOrNull()
     }
 
-    /** Opens a record the way the reconciler (a later slice) will: no `left_at`. */
+    /**
+     * Opens a record the way the reconciler does: no `left_at`, and the RULE's own enforcement in force (V55's CHECK demands a mode on an
+     * open record). An override is NOT applied here; a test that wants one pushes it and lets the reconciler (or `syncRecordEnforcement`)
+     * do it.
+     */
     suspend fun openRecord(ruleKey: String, entityId: UInt, enteredAt: Long = 1_000L) {
         val ruleId = checkNotNull(ruleId(ruleKey)) { "rule $ruleKey was never pushed" }
         suspendTransaction(sharedDatabaseForTests()) {
+            val rules = ConformanceService.Rules
+            val own = rules.selectAll().where { rules.id eq ruleId }.single()
             ConformanceService.Records.insert {
                 it[this.ruleId] = ruleId
                 it[this.entityId] = entityId
                 it[this.enteredAt] = enteredAt
+                it[this.mode] = own[rules.mode]
+                it[this.checkId] = own[rules.checkId]
+                it[this.freshnessDays] = own[rules.freshnessDays]
+                it[this.cadenceDays] = own[rules.cadenceDays]
             }
         }
     }
@@ -241,6 +256,64 @@ object TestConformance {
             .map { RecordRow(it[t.entityId].value, it[t.enteredAt], it[t.leftAt], it[t.team]) }.toList()
     }
 
+    /** One `conformance_overrides` row's raw columns. */
+    data class OverrideRow(
+        val blueprintKey: String,
+        val identifierKey: String,
+        val mode: String,
+        val checkId: String?,
+        val freshnessDays: Int?,
+        val cadenceDays: Int?,
+    )
+
+    /** The rule's override rows (V55), ordered by identity. */
+    suspend fun overrideRows(ruleKey: String): List<OverrideRow> = suspendTransaction(sharedDatabaseForTests()) {
+        val id = ruleId(ruleKey) ?: return@suspendTransaction emptyList()
+        val t = ConformanceService.Overrides
+        t.selectAll().where { t.ruleId eq id }.orderBy(t.blueprintKey).orderBy(t.identifierKey)
+            .map { OverrideRow(it[t.blueprintKey], it[t.identifierKey], it[t.mode], it[t.checkId], it[t.freshnessDays], it[t.cadenceDays]) }
+            .toList()
+    }
+
+    /** The enforcement in force stored on one record (V55) and its pending re-check request. */
+    data class RecordEnforcement(
+        val mode: String?,
+        val checkId: String?,
+        val freshnessDays: Int?,
+        val cadenceDays: Int?,
+        val overridden: Boolean,
+        val recheckRequestedAt: Long?,
+    )
+
+    /** The enforcement stored on the entity's OPEN record of the rule. */
+    suspend fun enforcement(ruleKey: String, entityId: UInt): RecordEnforcement = suspendTransaction(sharedDatabaseForTests()) {
+        val id = checkNotNull(ruleId(ruleKey)) { "rule $ruleKey was never pushed" }
+        val t = ConformanceService.Records
+        t.selectAll().where { (t.ruleId eq id) and (t.entityId eq entityId) and t.leftAt.isNull() }
+            .map {
+                RecordEnforcement(
+                    it[t.mode], it[t.checkId], it[t.freshnessDays], it[t.cadenceDays], it[t.overridden], it[t.recheckRequestedAt],
+                )
+            }
+            .toList().single()
+    }
+
+    /** PostgreSQL's own `lower(...)` of [text]: the function every identity key is folded and compared with (V55). */
+    suspend fun dbLower(text: String): String = suspendTransaction(sharedDatabaseForTests()) {
+        TransactionManager.current()
+            .exec("SELECT lower(?)", listOf(VarCharColumnType(400) to text), StatementType.SELECT) { row ->
+                checkNotNull(row.get(0, String::class.java))
+            }
+            ?.toList().orEmpty().filterNotNull().single()
+    }
+
+    /** The `mode` column of every CLOSED record of the entity under the rule (V55 leaves it NULL on a record that closed before it). */
+    suspend fun closedRecordModes(ruleKey: String, entityId: UInt): List<String?> = suspendTransaction(sharedDatabaseForTests()) {
+        val id = checkNotNull(ruleId(ruleKey)) { "rule $ruleKey was never pushed" }
+        val t = ConformanceService.Records
+        t.selectAll().where { (t.ruleId eq id) and (t.entityId eq entityId) and t.leftAt.isNotNull() }.map { it[t.mode] }.toList()
+    }
+
     /** The rule's stored `undetermined_count`. */
     suspend fun undetermined(ruleKey: String): Int = suspendTransaction(sharedDatabaseForTests()) {
         val t = ConformanceService.Rules
@@ -279,8 +352,8 @@ object TestConformance {
     }
 
     /**
-     * Hard-deletes the rules, their records and their results (results first: the foreign keys are RESTRICT) — a test fixture's
-     * cleanup only; production never deletes any of them.
+     * Hard-deletes the rules, their records, their results, their override rows and their waivers (children first: the foreign keys are
+     * RESTRICT) — a test fixture's cleanup only; production deletes none of them but a push's wholesale replace of the last two.
      */
     suspend fun purge(vararg keys: String) {
         suspendTransaction(sharedDatabaseForTests()) {
@@ -292,6 +365,8 @@ object TestConformance {
                 val recordIds = records.select(records.id).where { records.ruleId eq id }.map { it[records.id].value }.toList()
                 if (recordIds.isNotEmpty()) results.deleteWhere { results.recordId inList recordIds }
                 records.deleteWhere { records.ruleId eq id }
+                ConformanceService.Overrides.let { overrides -> overrides.deleteWhere { overrides.ruleId eq id } }
+                TransactionManager.current().exec("DELETE FROM conformance_waivers WHERE rule_id = $id")
                 rules.deleteWhere { rules.id eq id }
             }
         }

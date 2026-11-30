@@ -30,7 +30,7 @@ import org.jetbrains.exposed.v1.r2dbc.selectAll
 
 /**
  * The reads over a record's results (`.claude/docs/conformance.md` "Summary and records", V53, V54). Two sources: the attestation of a
- * person (a MANUAL rule's) and the runner's result (an AUTOMATED rule's). Both reads run inside the caller's transaction (the summary,
+ * person (a MANUAL record's) and the runner's result (an AUTOMATED record's). Both reads run inside the caller's transaction (the summary,
  * records and entity reads hold ONE repeatable-read snapshot) and never select `note` or any rule `document`, except [runnerMessages].
  */
 
@@ -57,18 +57,26 @@ internal val ATTESTATION_VERDICTS: List<String> = listOf(ConformanceVerdict.PASS
 
 /**
  * The head of a record's newest result: the small tuple the status derivation and the detail load need (never a URL or a note). For an
- * AUTOMATED record it is the newest PASS/FAIL of the rule's current check, or, with none, the newest `ERROR`.
+ * AUTOMATED record it is the newest PASS/FAIL of the record's check id in force (the rule's, or its override's), or, with none, the
+ * newest `ERROR`.
  */
 internal class ResultHead(val recordId: UInt, val resultId: UInt, val verdict: ConformanceVerdict, val checkedAt: Long) {
     fun toLatestVerdict() = LatestVerdict(verdict, checkedAt)
 }
 
 /**
- * The newest attestation of every OPEN record of [ruleId], keyed by record id (a MANUAL rule's summary and records reads).
- * See [newestAttestationHeads] for the selection and its cost.
+ * The record predicates of the two open-records head reads, one `?` (the rule id) each: the OPEN records of a rule whose enforcement in
+ * force (V55) is MANUAL / AUTOMATED. Internal so a plan test EXPLAINs exactly the shipped statements.
+ */
+internal val OPEN_MANUAL_RECORDS = "r.rule_id = ? AND r.left_at IS NULL AND r.mode = '${ConformanceMode.MANUAL.name}'"
+internal val OPEN_AUTOMATED_RECORDS = "r.rule_id = ? AND r.left_at IS NULL AND r.mode = '${ConformanceMode.AUTOMATED.name}'"
+
+/**
+ * The newest attestation of every OPEN record of [ruleId] whose enforcement in force is MANUAL, keyed by record id (the summary and
+ * records reads). See [newestAttestationHeads] for the selection and its cost.
  */
 internal suspend fun latestHeadsOfOpenRecords(ruleId: UInt): Map<UInt, ResultHead> =
-    newestAttestationHeads("r.rule_id = ? AND r.left_at IS NULL", listOf(IntegerColumnType() to ruleId.toInt()))
+    newestAttestationHeads(OPEN_MANUAL_RECORDS, listOf(IntegerColumnType() to ruleId.toInt()))
 
 /** The newest attestation of each record in [recordIds] (an entity's MANUAL records), keyed by record id. */
 internal suspend fun latestHeadsOf(recordIds: Collection<UInt>): Map<UInt, ResultHead> {
@@ -135,11 +143,12 @@ internal fun newestAttestationSql(recordPredicate: String): String {
 }
 
 /**
- * The newest runner result of every OPEN record of [ruleId], keyed by record id (an AUTOMATED rule's summary and records reads): for
- * each record the newest PASS/FAIL of the RULE'S CURRENT `check_id` or, with none, the newest `ERROR` of it. See [newestRunnerHeadSql].
+ * The newest runner result of every OPEN record of [ruleId] whose enforcement in force is AUTOMATED, keyed by record id (the summary and
+ * records reads): for each record the newest PASS/FAIL of the RECORD'S CURRENT `check_id` (the rule's, or its override's) or, with none,
+ * the newest `ERROR` of it. See [newestRunnerHeadSql].
  */
 internal suspend fun latestRunnerHeadsOfOpenRecords(ruleId: UInt): Map<UInt, ResultHead> =
-    headsOf(newestRunnerHeadSql("r.rule_id = ? AND r.left_at IS NULL"), listOf(IntegerColumnType() to ruleId.toInt()))
+    headsOf(newestRunnerHeadSql(OPEN_AUTOMATED_RECORDS), listOf(IntegerColumnType() to ruleId.toInt()))
 
 /** The newest runner result of each record in [recordIds] (an entity's AUTOMATED records), keyed by record id. */
 internal suspend fun latestRunnerHeadsOf(recordIds: Collection<UInt>): Map<UInt, ResultHead> {
@@ -158,8 +167,9 @@ internal suspend fun latestRunnerHeadsOf(recordIds: Collection<UInt>): Map<UInt,
  * It takes TWO probes per record, each over its own partial index of V54: the newest PASS/FAIL (`idx_conformance_results_runner_decisive`),
  * and, only when there is none (`d.id IS NULL`, a one-time filter), the newest `ERROR` (`idx_conformance_results_runner_error`). A single
  * probe ordered by time could not rank an `ERROR` behind an older PASS/FAIL without walking every `ERROR` since it, and a `report` key (the
- * least trusted credential) can write those at will. The result of another check id is ignored: the join on the rule's CURRENT `check_id`
- * is what makes an amendment of the check id reset the status while the old results are kept.
+ * least trusted credential) can write those at will. The result of another check id is ignored: the probe's `y.check_id = r.check_id` is
+ * on the RECORD's check id in force (the rule's current one, or its override's; V55), so an amendment of the check id resets the status
+ * while the old results are kept, and no join to the rule is needed.
  *
  * `'RUNNER'`, `'ERROR'`, `'PASS'` and `'FAIL'` are LITERALS in the text (from the constants below), never bound parameters: a generic plan
  * cannot prove a partial index's predicate from a parameter. The verdict list excludes any other stored value, like the attestation read.
@@ -170,11 +180,10 @@ internal fun newestRunnerHeadSql(recordPredicate: String): String {
     return """
         SELECT r.id, COALESCE(d.id, x.id), COALESCE(d.verdict, x.verdict), COALESCE(d.checked_at, x.checked_at)
         FROM conformance_records r
-        JOIN conformance_rules u ON u.id = r.rule_id
         LEFT JOIN LATERAL (
             SELECT y.id, y.verdict, y.checked_at
             FROM conformance_results y
-            WHERE y.record_id = r.id AND y.check_id = u.check_id AND y.source = '$SOURCE_RUNNER'
+            WHERE y.record_id = r.id AND y.check_id = r.check_id AND y.source = '$SOURCE_RUNNER'
               AND y.verdict IN ($decisive)
             ORDER BY y.checked_at DESC, y.id DESC
             LIMIT 1
@@ -182,7 +191,7 @@ internal fun newestRunnerHeadSql(recordPredicate: String): String {
         LEFT JOIN LATERAL (
             SELECT y.id, y.verdict, y.checked_at
             FROM conformance_results y
-            WHERE d.id IS NULL AND y.record_id = r.id AND y.check_id = u.check_id AND y.source = '$SOURCE_RUNNER'
+            WHERE d.id IS NULL AND y.record_id = r.id AND y.check_id = r.check_id AND y.source = '$SOURCE_RUNNER'
               AND y.verdict = '$error'
             ORDER BY y.checked_at DESC, y.id DESC
             LIMIT 1
@@ -236,7 +245,7 @@ internal enum class RecordRefusal { UNKNOWN_ENTITY, UNKNOWN_RULE, RULE_NOT_ACTIV
  * against the work it came to do (an attestation needs MANUAL; a later phase's result report needs AUTOMATED).
  */
 internal sealed interface RecordResolution {
-    /** The entity's OPEN record of the rule and the rule's mode (the effective mode until per-entity overrides are honoured). */
+    /** The entity's OPEN record of the rule and its mode in force: the rule's own, or the entity's override's. */
     class Found(val recordId: UInt, val mode: ConformanceMode) : RecordResolution
 
     class Refused(val reason: RecordRefusal) : RecordResolution
@@ -263,13 +272,14 @@ internal suspend fun resolveRecord(entityId: UInt, key: String): RecordResolutio
     (entities innerJoin blueprints).select(entities.id)
         .where { (entities.id eq entityId) and (entities.markedAsDeleted eq false) and (blueprints.markedAsDeleted eq false) }
         .singleOrNull() ?: return RecordResolution.Refused(RecordRefusal.UNKNOWN_ENTITY)
-    val rule = rules.select(rules.id, rules.status, rules.mode).where { rules.key eq key }.singleOrNull()
+    val rule = rules.select(rules.id, rules.status).where { rules.key eq key }.singleOrNull()
         ?: return RecordResolution.Refused(RecordRefusal.UNKNOWN_RULE)
     if (rule[rules.status] != ACTIVE_STATUS) return RecordResolution.Refused(RecordRefusal.RULE_NOT_ACTIVE)
-    val record = stored.select(stored.id)
+    val record = stored.select(stored.id, stored.mode)
         .where { (stored.ruleId eq rule[rules.id].value) and (stored.entityId eq entityId) and stored.leftAt.isNull() }
         .singleOrNull() ?: return RecordResolution.Refused(RecordRefusal.NOT_IN_SCOPE)
-    return RecordResolution.Found(record[stored.id].value, ConformanceMode.valueOf(rule[rules.mode]))
+    // An open record always has its mode (V55's CHECK).
+    return RecordResolution.Found(record[stored.id].value, ConformanceMode.valueOf(checkNotNull(record[stored.mode])))
 }
 
 /**

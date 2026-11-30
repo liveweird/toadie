@@ -5,6 +5,8 @@ import ch.nokillswit.blueprints.BlueprintSchema
 import ch.nokillswit.blueprints.OwnershipDefinition
 import ch.nokillswit.blueprints.PropertyDefinition
 import ch.nokillswit.conformance.ATTESTATION_VERDICTS
+import ch.nokillswit.conformance.OPEN_AUTOMATED_RECORDS
+import ch.nokillswit.conformance.OPEN_MANUAL_RECORDS
 import ch.nokillswit.conformance.ConformanceVerdict
 import ch.nokillswit.conformance.latestHeadsOf
 import ch.nokillswit.conformance.latestHeadsOfOpenRecords
@@ -117,7 +119,7 @@ class ConformanceLatestHeadTest {
         usePostgresTestcontainer()
         // The statement's own placeholders, bound to literals for EXPLAIN (the values do not change the plan's shape).
         val literals = ArrayDeque(listOf("'ATTESTATION'") + ATTESTATION_VERDICTS.map { "'$it'" } + "1")
-        val sql = newestAttestationSql("r.rule_id = ? AND r.left_at IS NULL")
+        val sql = newestAttestationSql(OPEN_MANUAL_RECORDS)
             .map { if (it == '?') literals.removeFirst() else it.toString() }
             .joinToString("")
         val plan = suspendTransaction(sharedDatabaseForTests()) {
@@ -257,9 +259,11 @@ class ConformanceLatestHeadTest {
                         """.trimIndent(),
                     )
                     tx.exec("ANALYZE conformance_results")
+                    tx.exec("ANALYZE conformance_records")
                 }
-                val sql = newestRunnerHeadSql("r.rule_id = $ruleId AND r.left_at IS NULL")
-                assertTrue('?' !in sql, "the only placeholders are the record predicate's")
+                // The SHIPPED open-records predicate (its one placeholder is the rule id): the plan pinned is the statement the reads run.
+                val sql = newestRunnerHeadSql(OPEN_AUTOMATED_RECORDS).replace("?", ruleId.toString())
+                assertTrue('?' !in sql, "the only placeholder is the rule id")
                 val plan = suspendTransaction(sharedDatabaseForTests()) {
                     val tx = TransactionManager.current()
                     tx.exec("SET LOCAL enable_seqscan = off")
@@ -270,6 +274,8 @@ class ConformanceLatestHeadTest {
                 assertTrue("Index Scan using idx_conformance_results_runner_error on conformance_results" in plan, plan)
                 assertFalse(Regex("Seq Scan on conformance_results").containsMatchIn(plan), plan)
                 assertFalse(Regex("\\bSort\\b").containsMatchIn(plan), plan)
+                // V55: the probes compare with the RECORD's own check id (`y.check_id = r.check_id`), not with a joined rule's.
+                assertTrue(Regex("check_id\\)::text = \\(r\\.check_id\\)::text").containsMatchIn(plan), plan)
             } finally {
                 TestConformance.purge(key)
                 TestEntities.remove(*names.toTypedArray())

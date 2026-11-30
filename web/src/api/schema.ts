@@ -2710,11 +2710,12 @@ export interface paths {
         /**
          * List an entity's conformance records
          * @description Any authenticated user. The rules the entity is CURRENTLY in scope of, each with the rule's `key`, `name` and `url`, the
-         *     entity's derived `status` against it and the rule's `mode`, worst status first (`NON_COMPLIANT`, `STALE`, `UNKNOWN`,
+         *     entity's derived `status` against it and the `mode` in force for THIS entity (the rule's, or the entity's override's, with
+         *     `overridden` saying which), worst status first (`NON_COMPLIANT`, `STALE`, `UNKNOWN`,
          *     `ADOPTING`, `EXEMPT`, `COMPLIANT`) and then by rule key, in the standard page envelope. `latest` is the newest result of
-         *     the rule's mode (an attestation for a MANUAL rule, the runner's for an AUTOMATED one; `null` until one exists), `dueOn` the
-         *     next review's UTC date (`YYYY-MM-DD`) for a MANUAL rule, `null` otherwise, and `freshUntil` the instant an AUTOMATED
-         *     rule's newest PASS or FAIL stops being fresh (`null` until one exists). On an AUTOMATED row, `message` is the runner's message of
+         *     that mode (an attestation for a MANUAL entity, the runner's for an AUTOMATED one; `null` until one exists), `dueOn` the
+         *     next review's UTC date (`YYYY-MM-DD`) for a MANUAL entity, `null` otherwise, and `freshUntil` the instant an AUTOMATED
+         *     entity's newest PASS or FAIL stops being fresh (`null` until one exists). On an AUTOMATED row, `message` is the runner's message of
          *     `latest` and `recheckRequestedAt` the instant of a pending re-check request; both are `null` otherwise. There is no `sort` parameter (any value is a `400`). A missing or soft-deleted entity is a `404`, and so is
          *     any request while conformance is not enabled. A pure read: no audit event.
          */
@@ -2757,13 +2758,14 @@ export interface paths {
          *     person's review of the entity against a MANUAL rule: `verdict` is `PASS` or `FAIL` (`ERROR` is a `400`), `note` is required
          *     (1-2000 characters after trimming, plain multi-line text), `evidenceUrl` is optional (an absolute `https` URL of at most 2000
          *     characters without credentials; it is stored and shown, never fetched). `checkedAt` is the server's clock, never the client's.
-         *     The attestation becomes the record's newest result: the next review is due its rule's cadence after this UTC day.
+         *     The attestation becomes the record's newest result: the next review is due its cadence in force (the rule's, or the entity's override's) after this UTC day.
          *
          *     Order of answers (canonical list: `.claude/docs/conformance.md` "The attestation write"): a malformed `{id}` is a `400` even
          *     signed out; then `401`; `429` from the per-user bucket; `404` while conformance is not enabled; `400` (the path key, then the
          *     content type, the 64 KiB cap as a `413`, and the body); `404` for an unknown or
          *     soft-deleted entity, then for a key that was never pushed; `409` for a rule that is not `ACTIVE`, an entity that is not in the
-         *     rule's scope, and a rule whose mode is `AUTOMATED` (only the runner reports an automated rule's results). Success is a `201`
+         *     rule's scope, and an entity whose mode in force is `AUTOMATED` (the rule's, or its override's: only the runner reports an
+         *     automated entity's results). Success is a `201`
          *     whose `Location` is the attestations collection (there is no member read). Audited as `conformance.attested` (never the note
          *     or the URL). There is no idempotency key: a repeat is a second attestation. The body is read through a 64 KiB cap (`413` beyond it) and must be `application/json`.
          *     The caller is throttled per user (`429`, `Retry-After`); the history read is not.
@@ -2799,7 +2801,8 @@ export interface paths {
          *     answers (canonical list: `.claude/docs/conformance.md` "Re-check"): a malformed `{id}` is a `400` even signed out; then `401`; `429`
          *     from the per-user bucket; `404` while conformance is not enabled; `400` for a malformed path key; `404` for an unknown or
          *     soft-deleted entity, then for a key that was never pushed; `409` for a rule that is not `ACTIVE`, an entity that is not in the
-         *     rule's scope, and a rule whose mode is `MANUAL` (a manual rule is attested, not re-checked). Audited as
+         *     rule's scope, and an entity whose mode in force is `MANUAL` (the rule's, or its override's: a manual entity is attested, not
+         *     re-checked). Audited as
          *     `conformance.recheck_requested`, only when the request set the flag.
          */
         post: operations["requestEntityConformanceRecheck"];
@@ -3140,7 +3143,7 @@ export interface paths {
          *     unowned), plus the reconciler's figures: `scopeHealth`, `lastReconciledAt` (null = never reconciled
          *     since the scope was last amended) and `undetermined`. `byStatus` always carries all six statuses;
          *     `byTeam` omits zero counts, in its entries' `byStatus` too. AUTOMATED records are judged by the runner's newest PASS or FAIL
-         *     of the rule's current check and the rule's freshness window (`COMPLIANT`, `NON_COMPLIANT`, `STALE`, or `ADOPTING` inside the grace
+         *     of the record's check id in force and its freshness window (the rule's, or its entity's override's) (`COMPLIANT`, `NON_COMPLIANT`, `STALE`, or `ADOPTING` inside the grace
          *     period; a record with no result is `ADOPTING` until `complyBy`, inclusive, and `UNKNOWN` after, and one with only `ERROR` results is
          *     `UNKNOWN`); MANUAL records are judged by their newest attestation (`COMPLIANT`, `NON_COMPLIANT`, `STALE`, `ADOPTING` or
          *     `UNKNOWN`); waivers arrive later.
@@ -3171,11 +3174,12 @@ export interface paths {
          *     first (`NON_COMPLIANT`, `STALE`, `UNKNOWN`, `ADOPTING`, `EXEMPT`, `COMPLIANT`), then by identifier.
          *     The order is fixed: there is no `sort` parameter (any value is a `400`). `status` and `team` narrow
          *     the list (`team` matches the PRIMARY team, case-insensitively); an unknown `status` is a `400`.
-         *     `latest`, `freshUntil`, `dueOn` and `waiver` are always present: `latest` is the newest result of the rule's mode (an
-         *     attestation, or the runner's PASS/FAIL of the rule's current check, or its newest `ERROR` when it has no PASS/FAIL; `null` until one
+         *     `latest`, `freshUntil`, `dueOn` and `waiver` are always present: `latest` is the newest result of the record's mode (an
+         *     attestation, or the runner's PASS/FAIL of the record's check id in force, or its newest `ERROR` when it has no PASS/FAIL; `null` until one
          *     exists), `dueOn` is a UTC date (`YYYY-MM-DD`) on a MANUAL row, `freshUntil` is the instant an AUTOMATED row's newest PASS/FAIL
          *     stops being fresh (`null` until one exists) and `waiver` is always `null` in this release;
-         *     `mode` is the rule's (per-entity overrides are not honoured yet). `404` if the key was never pushed.
+         *     `mode` is the mode in force for the row's entity: the rule's, or the entity's override's (an override is applied at the push for
+         *     entities already in scope, and at the next reconciliation for those that enter). `404` if the key was never pushed.
          */
         get: operations["listConformanceRuleRecords"];
         put?: never;
@@ -3195,7 +3199,8 @@ export interface paths {
         };
         /**
          * A runner's due work
-         * @description Scope `report` (a CI runner's key). The OPEN records of the ACTIVE AUTOMATED rules whose `automated.checkId` equals `checkId` that
+         * @description Scope `report` (a CI runner's key). The OPEN records of the ACTIVE rules whose enforcement in force for the entity (the rule's own,
+         *     or the entity's override's) is AUTOMATED with a `checkId` equal to the one asked, that
          *     have no PASS or FAIL of that check, or whose newest one is no longer fresh, plus every record a person flagged for a re-check
          *     (`POST /api/v1/entities/{id}/conformance/{key}/recheck`). Oldest result first: the record whose newest attempt of any verdict
          *     (an `ERROR` included) is oldest, never-attempted records first, so a record whose check keeps erroring rotates to the back instead
@@ -3236,7 +3241,7 @@ export interface paths {
          *     a wrong type) is that row's `INVALID`.
          *
          *     Statuses, in the precedence a row is judged by: `INVALID`, `UNKNOWN_RULE`, `RULE_NOT_ACTIVE`, `UNKNOWN_ENTITY`,
-         *     `AMBIGUOUS_ENTITY`, `NOT_IN_SCOPE`, `MODE_MISMATCH` (the rule is MANUAL, or `checkId` is not the rule's current check id),
+         *     `AMBIGUOUS_ENTITY`, `NOT_IN_SCOPE`, `MODE_MISMATCH` (the rule is MANUAL for this entity, or `checkId` is not the check id in force for it: the rule's, or its override's),
          *     `DUPLICATE`, `ACCEPTED`. `DUPLICATE` means THIS key already stored a result with this `runId` on the entity's current record of the
          *     rule (another key may reuse a run id; after the entity re-enters scope a retry lands on the new record; of two rows of one batch
          *     naming one record the first is judged and the later is a duplicate), so a retry of a whole batch is safe. An entity named by
@@ -5043,17 +5048,19 @@ export interface components {
             url: string;
             status: components["schemas"]["ConformanceRecordStatus"];
             /**
-             * @description The rule's mode (per-entity overrides are not honoured yet).
+             * @description The mode in force for THIS entity (the rule's, or the entity's override's: see `overridden`).
              * @enum {string}
              */
             mode: "AUTOMATED" | "MANUAL";
-            /** @description The newest result of the rule's mode (an attestation, or the runner's); null until one exists. */
+            /** @description Toadie's own member (6.7's row has none): true when `mode` (and its check id, freshness window or cadence) is the entity's override's rather than the rule's. */
+            overridden: boolean;
+            /** @description The newest result of the entity's mode (an attestation, or the runner's); null until one exists. */
             latest: components["schemas"]["ConformanceLatest"] | null;
-            /** @description A MANUAL rule's next review, a UTC date (`YYYY-MM-DD`); null for an AUTOMATED rule. */
+            /** @description A MANUAL row's next review, a UTC date (`YYYY-MM-DD`); null for an AUTOMATED row. */
             dueOn: string | null;
             /**
              * Format: int64
-             * @description Epoch millis an AUTOMATED row's newest PASS or FAIL stops being fresh (its `checkedAt` plus the rule's `freshnessDays` days; an instant, not a UTC date). The row is STALE once it is in the past. Null until a PASS or FAIL exists and for a MANUAL row.
+             * @description Epoch millis an AUTOMATED row's newest PASS or FAIL stops being fresh (its `checkedAt` plus the freshness window in force, the rule's or its override's, in days; an instant, not a UTC date). The row is STALE once it is in the past. Null until a PASS or FAIL exists and for a MANUAL row.
              */
             freshUntil: number | null;
             /** @description Toadie's own member (6.7's `latest` has none): the runner's message of `latest`, plain text, on an AUTOMATED row; null otherwise and when the runner sent none. */
@@ -5613,6 +5620,7 @@ export interface components {
             supersededBy?: string | null;
             scope: components["schemas"]["ConformanceScopeQuery"];
             enforcement: components["schemas"]["ConformanceEnforcement"];
+            /** @description Per-entity enforcement that replaces the rule's own mode AND its mode's block for the named entity (`complyBy` stays the rule's). An override applies to the records already open at this push and, for an entity that enters the scope or is renamed onto the identity, at the next reconciliation. An override naming no entity is kept. Overrides stored before 2.42.0 apply from that release without a re-push. */
             overrides?: components["schemas"]["ConformanceOverride"][];
         };
         ConformancePushResult: {
@@ -5802,7 +5810,7 @@ export interface components {
             /** @description Entities of the blueprints the scope query labels that are not in scope and leave a property it reads unset (a count only). */
             undetermined: number;
         };
-        /** @description A record's newest result of its rule's mode: an attestation by a person (MANUAL), or the runner's newest PASS or FAIL of the rule's current check (AUTOMATED), or its newest `ERROR` when it has no PASS or FAIL (the record is then UNKNOWN). */
+        /** @description A record's newest result of its mode in force: an attestation by a person (MANUAL), or the runner's newest PASS or FAIL of the record's check id in force (AUTOMATED), or its newest `ERROR` when it has no PASS or FAIL (the record is then UNKNOWN). */
         ConformanceLatest: {
             /**
              * @description `ERROR` only on an AUTOMATED row whose results are all errors: the check could not run, so nothing judges the record.
@@ -5831,7 +5839,7 @@ export interface components {
             };
             status: components["schemas"]["ConformanceRecordStatus"];
             /**
-             * @description The rule's mode (per-entity overrides are not honoured yet).
+             * @description The mode in force for this record's entity (the rule's, or the entity's override's).
              * @enum {string}
              */
             mode: "AUTOMATED" | "MANUAL";
@@ -5840,14 +5848,14 @@ export interface components {
              * @description Epoch millis the entity entered the rule's scope.
              */
             enteredAt: number;
-            /** @description The newest result of the rule's mode (an attestation, or the runner's); null until one exists. */
+            /** @description The newest result of the record's mode (an attestation, or the runner's); null until one exists. */
             latest: components["schemas"]["ConformanceLatest"] | null;
             /**
              * Format: int64
-             * @description Epoch millis an AUTOMATED row's newest PASS or FAIL stops being fresh: its `checkedAt` plus the rule's `freshnessDays` days, an instant (not a UTC date like `dueOn`). The row is STALE once it is in the past. Null until a PASS or FAIL exists, and for a MANUAL row.
+             * @description Epoch millis an AUTOMATED row's newest PASS or FAIL stops being fresh: its `checkedAt` plus the freshness window in force (the rule's `freshnessDays`, or its override's) in days, an instant (not a UTC date like `dueOn`). The row is STALE once it is in the past. Null until a PASS or FAIL exists, and for a MANUAL row.
              */
             freshUntil: number | null;
-            /** @description A MANUAL row's next review, a UTC date (`YYYY-MM-DD`): the first review is due on the later of `complyBy` and the day the entity entered scope plus the rule's cadence, every later one the newest attestation's day plus the cadence; the row is STALE from the day after. Null for an AUTOMATED row. */
+            /** @description A MANUAL row's next review, a UTC date (`YYYY-MM-DD`): the first review is due on the later of `complyBy` and the day the entity entered scope plus the cadence in force (the rule's, or its override's), every later one the newest attestation's day plus the cadence; the row is STALE from the day after. Null for an AUTOMATED row. */
             dueOn: string | null;
             /** @description The entity's approved waiver. Always null in this release. */
             waiver: Record<string, never> | null;

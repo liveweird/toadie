@@ -44,7 +44,10 @@ private class LiveEntity(val id: UInt, val blueprint: String, val identifier: St
     fun toWire() = ConformanceReportedEntity(id.toLong(), blueprint, identifier)
 }
 
-private class StoredRule(val id: UInt, val status: String, val mode: ConformanceMode, val checkId: String?)
+private class StoredRule(val id: UInt, val status: String)
+
+/** An OPEN record with the enforcement in force for its entity (V55): the rule's own, or the entity's override's. */
+private class OpenRecord(val id: UInt, val mode: ConformanceMode, val checkId: String?)
 
 /** What a batch's judging reads, loaded once (see the statement list above). */
 private class BatchFacts(
@@ -52,8 +55,8 @@ private class BatchFacts(
     /** Keyed by the DATABASE's lower-cased `(blueprint, identifier)`, the spelling `findByIdentity` compares. */
     val byIdentity: Map<Pair<String, String>, LiveEntity>,
     val byRepository: Map<String, List<LiveEntity>>,
-    /** The OPEN record of each `(rule id, entity id)` pair. */
-    val records: Map<Pair<UInt, UInt>, UInt>,
+    /** The OPEN record of each `(rule id, entity id)` pair, with its mode and check id in force. */
+    val records: Map<Pair<UInt, UInt>, OpenRecord>,
     /** The records that already hold a result of this reporting key's run id. */
     val stored: Set<UInt>,
 ) {
@@ -118,21 +121,21 @@ private fun judge(row: ValidRow, facts: BatchFacts, claimed: MutableSet<UInt>): 
     val matches = facts.matching(row.target)
     val entity = matches.singleOrNull()
     val rule = facts.rules[row.rule]
-    val recordId = if (rule != null && entity != null) facts.records[rule.id to entity.id] else null
+    val record = if (rule != null && entity != null) facts.records[rule.id to entity.id] else null
     val refusal: Pair<ResultRowStatus, String>? = when {
         rule == null -> ResultRowStatus.UNKNOWN_RULE to ResultDetail.UNKNOWN_RULE
         rule.status != ACTIVE_STATUS -> ResultRowStatus.RULE_NOT_ACTIVE to ResultDetail.RULE_NOT_ACTIVE
         matches.isEmpty() -> ResultRowStatus.UNKNOWN_ENTITY to ResultDetail.UNKNOWN_ENTITY
         matches.size > 1 -> ResultRowStatus.AMBIGUOUS_ENTITY to ResultDetail.AMBIGUOUS_ENTITY
-        recordId == null -> ResultRowStatus.NOT_IN_SCOPE to ResultDetail.NOT_IN_SCOPE
-        rule.mode != ConformanceMode.AUTOMATED -> ResultRowStatus.MODE_MISMATCH to ResultDetail.MODE_MANUAL
-        row.checkId != rule.checkId -> ResultRowStatus.MODE_MISMATCH to ResultDetail.CHECK_ID_DIFFERS
-        recordId in facts.stored -> ResultRowStatus.DUPLICATE to ResultDetail.DUPLICATE_STORED
-        !claimed.add(recordId) -> ResultRowStatus.DUPLICATE to ResultDetail.DUPLICATE_IN_BATCH
+        record == null -> ResultRowStatus.NOT_IN_SCOPE to ResultDetail.NOT_IN_SCOPE
+        record.mode != ConformanceMode.AUTOMATED -> ResultRowStatus.MODE_MISMATCH to ResultDetail.MODE_MANUAL
+        row.checkId != record.checkId -> ResultRowStatus.MODE_MISMATCH to ResultDetail.CHECK_ID_DIFFERS
+        record.id in facts.stored -> ResultRowStatus.DUPLICATE to ResultDetail.DUPLICATE_STORED
+        !claimed.add(record.id) -> ResultRowStatus.DUPLICATE to ResultDetail.DUPLICATE_IN_BATCH
         else -> null
     }
     return if (refusal == null) {
-        Judgement(ResultRowStatus.ACCEPTED, entity, null, recordId)
+        Judgement(ResultRowStatus.ACCEPTED, entity, null, record?.id)
     } else {
         Judgement(refusal.first, entity, refusal.second, null)
     }
@@ -152,19 +155,16 @@ private suspend fun loadFacts(rows: List<ValidRow>, reporterId: UInt, runId: Str
         if (rule != null && entity != null) rule.id to entity.id else null
     }.toSet()
     val records = if (pairs.isEmpty()) emptyMap() else openRecords(pairs)
-    val stored = if (records.isEmpty()) emptySet() else recordsWithRun(reporterId, runId, records.values.toSet())
+    val stored = if (records.isEmpty()) emptySet() else recordsWithRun(reporterId, runId, records.values.mapTo(HashSet()) { it.id })
     return BatchFacts(rules, byIdentity, byRepository, records, stored)
 }
 
 private suspend fun storedRules(keys: Set<String>): Map<String, StoredRule> {
     val rules = ConformanceService.Rules
     return keys.chunked(IN_CHUNK).flatMap { chunk ->
-        rules.select(rules.id, rules.key, rules.status, rules.mode, rules.checkId)
+        rules.select(rules.id, rules.key, rules.status)
             .where { rules.key inList chunk }
-            .map {
-                val mode = ConformanceMode.valueOf(it[rules.mode])
-                it[rules.key] to StoredRule(it[rules.id].value, it[rules.status], mode, it[rules.checkId])
-            }
+            .map { it[rules.key] to StoredRule(it[rules.id].value, it[rules.status]) }
             .toList()
     }.toMap()
 }
@@ -226,14 +226,17 @@ private suspend fun entitiesByRepository(addresses: Set<String>): Map<String, Li
         }?.toList().orEmpty().filterNotNull()
     }.groupBy({ it.first }, { it.second })
 
-/** The OPEN records of exactly these `(rule id, entity id)` pairs (a row-value `IN`), by pair. */
-private suspend fun openRecords(pairs: Set<Pair<UInt, UInt>>): Map<Pair<UInt, UInt>, UInt> {
+/** The OPEN records of exactly these `(rule id, entity id)` pairs (a row-value `IN`), by pair, with their mode and check id in force. */
+private suspend fun openRecords(pairs: Set<Pair<UInt, UInt>>): Map<Pair<UInt, UInt>, OpenRecord> {
     val records = ConformanceService.Records
     return pairs.chunked(IN_CHUNK).flatMap { chunk ->
         val wanted = chunk.map { (rule, entity) -> EntityID(rule, ConformanceService.Rules) to EntityID(entity, EntityService.Entities) }
-        records.select(records.id, records.ruleId, records.entityId)
+        records.select(records.id, records.ruleId, records.entityId, records.mode, records.checkId)
             .where { ((records.ruleId to records.entityId) inList wanted) and records.leftAt.isNull() }
-            .map { (it[records.ruleId].value to it[records.entityId].value) to it[records.id].value }
+            .map {
+                (it[records.ruleId].value to it[records.entityId].value) to
+                    OpenRecord(it[records.id].value, ConformanceMode.valueOf(checkNotNull(it[records.mode])), it[records.checkId])
+            }
             .toList()
     }.toMap()
 }

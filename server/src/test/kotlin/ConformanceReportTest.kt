@@ -160,7 +160,7 @@ class ConformanceReportTest {
                     "No active entity matches (a repository address is matched as of the last reconciliation).",
                     "More than one entity matches this repository address.", "The entity is not in the rule's scope.",
                     "The entity is not in the rule's scope.", "The rule is MANUAL for this entity: only a person attests it.",
-                    "checkId differs from the rule's current check id.", "verdict must be PASS, FAIL or ERROR.",
+                    "checkId differs from the check id in force for this entity.", "verdict must be PASS, FAIL or ERROR.",
                 ),
                 sentences,
             )

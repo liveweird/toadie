@@ -37,9 +37,10 @@ internal class RecordFacts(val leftAt: Long?, val enteredAt: Long)
 internal const val MILLIS_PER_DAY = 86_400_000L
 
 /**
- * The enforcement that applies to ONE record. Until per-entity overrides are honoured (a later phase substitutes them here) it is the
- * rule's own: [mode] is the rule's mode, [cadenceDays] the rule's stored review cadence (a MANUAL rule's, null otherwise) and
- * [freshnessDays] the rule's stored freshness window (an AUTOMATED rule's, null otherwise).
+ * The enforcement that applies to ONE record, built per record (V55 stores the enforcement in force on the open record): [mode] is the
+ * record's mode (the rule's own, or its entity's override's), [cadenceDays] its review cadence (a MANUAL record's, null otherwise) and
+ * [freshnessDays] its freshness window (an AUTOMATED record's, null otherwise). [status] and [complyBy] are always the RULE's: an
+ * override never changes the rule's own status or its grace period.
  */
 internal class RuleFacts(
     val status: String,
@@ -59,9 +60,10 @@ internal class ConformanceStanding(val status: ConformanceStatus, val dueOn: Loc
 internal fun utcDate(epochMillis: Long): LocalDate = Instant.ofEpochMilli(epochMillis).atZone(ZoneOffset.UTC).toLocalDate()
 
 /**
- * The ONE status function (section 5.4), derived at read time and never stored; [now] is the feature clock's instant. Phase 3 has no
- * waivers or overrides, so: a closed record (left scope, or its rule no longer ACTIVE) is [ConformanceStatus.CLOSED]; an AUTOMATED record
- * is judged by its newest PASS/FAIL of the rule's current check and the rule's freshness window (see [automatedStanding]); a MANUAL
+ * The ONE status function (section 5.4), derived at read time and never stored; [now] is the feature clock's instant. Overrides arrive
+ * through [rule] (built per record, from the enforcement in force) and the waiver's branch arrives with its phase, so: a closed record
+ * (left scope, or its rule no longer ACTIVE) is [ConformanceStatus.CLOSED]; an AUTOMATED record is judged by its newest PASS/FAIL of the
+ * record's current check and its freshness window (see [automatedStanding]); a MANUAL
  * record is judged by its newest attestation and its review clock (see [manualStanding]). Later phases insert their branches in section
  * 5.4's order (the waiver before the mode).
  *

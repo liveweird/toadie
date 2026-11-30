@@ -68,15 +68,17 @@ private class DueRow(
 )
 
 /**
- * `GET …/due` (6.8): the OPEN records of the ACTIVE AUTOMATED rules whose `checkId` is [checkId] that have no PASS/FAIL of the rule's
- * current check, or whose newest one is no longer fresh, or that a person flagged for a re-check (`recheck_requested_at`); at most
- * [limit], the one whose newest attempt of any verdict is OLDEST first (never-attempted first, the record id breaking a tie), so a
- * record that keeps erroring rotates to the back instead of starving the rest (6.8 has no cursor). An unknown check id is an empty list.
+ * `GET …/due` (6.8): the OPEN records of ACTIVE rules whose enforcement IN FORCE (the rule's, or the entity's override's, stored on the
+ * record since V55) is AUTOMATED with the check id [checkId] that have no PASS/FAIL of that check, or whose newest one is no longer
+ * fresh, or that a person flagged for a re-check (`recheck_requested_at`); at most [limit], the one whose newest attempt of any verdict
+ * is OLDEST first (never-attempted first, the record id breaking a tie), so a record that keeps erroring rotates to the back instead of
+ * starving the rest (6.8 has no cursor). An unknown check id is an empty list.
  * `reason` is the record's status (`UNKNOWN`, `ADOPTING`, `STALE`) when it is due by status, else `RECHECK`.
  *
  * One read-only repeatable-read snapshot, small tuples only and never `entities.document` (the repository is the index's value, so
- * this is not a content read and takes no ledger reservation). Cost: two index-ordered top-1 probes per open record of the matching
- * rules (the runner head's two partial indexes, V54), then a top-N sort: a `report` key cannot lengthen it by writing results. The SQL
+ * this is not a content read and takes no ledger reservation). Cost: the records are found by ONE partial index of V55
+ * (`idx_conformance_records_due`, the check id), then two index-ordered top-1 probes per such record (the runner head's two partial
+ * indexes, V54), then a top-N sort: a `report` key cannot lengthen it by writing results. The SQL
  * predicate "no PASS/FAIL, or `checked_at + freshness_days` days before now" is the status function's STALE test and is the same
  * instant arithmetic ([MILLIS_PER_DAY]); the reason is derived through [conformanceStatus], the one status function.
  */
@@ -114,28 +116,28 @@ internal fun dueSql(): String {
     val error = ConformanceVerdict.ERROR.name
     return """
         SELECT u.key, e.id, b.identifier, e.identifier, p.repository,
-               d.verdict, d.checked_at, x.checked_at, r.entered_at, u.comply_by, u.freshness_days
-        FROM conformance_rules u
-        JOIN conformance_records r ON r.rule_id = u.id AND r.left_at IS NULL
+               d.verdict, d.checked_at, x.checked_at, r.entered_at, u.comply_by, r.freshness_days
+        FROM conformance_records r
+        JOIN conformance_rules u ON u.id = r.rule_id AND u.status = '$ACTIVE_STATUS' AND u.deleted = false
         JOIN entities e ON e.id = r.entity_id AND e.marked_as_deleted = false
         JOIN blueprints b ON b.id = e.blueprint_id AND b.marked_as_deleted = false
         LEFT JOIN conformance_repositories p ON p.entity_id = e.id
         LEFT JOIN LATERAL (
             SELECT y.verdict, y.checked_at
             FROM conformance_results y
-            WHERE y.record_id = r.id AND y.check_id = u.check_id AND y.source = '$SOURCE_RUNNER' AND y.verdict IN ($decisive)
+            WHERE y.record_id = r.id AND y.check_id = r.check_id AND y.source = '$SOURCE_RUNNER' AND y.verdict IN ($decisive)
             ORDER BY y.checked_at DESC, y.id DESC
             LIMIT 1
         ) d ON TRUE
         LEFT JOIN LATERAL (
             SELECT y.checked_at
             FROM conformance_results y
-            WHERE y.record_id = r.id AND y.check_id = u.check_id AND y.source = '$SOURCE_RUNNER' AND y.verdict = '$error'
+            WHERE y.record_id = r.id AND y.check_id = r.check_id AND y.source = '$SOURCE_RUNNER' AND y.verdict = '$error'
             ORDER BY y.checked_at DESC, y.id DESC
             LIMIT 1
         ) x ON TRUE
-        WHERE u.check_id = ? AND u.status = '$ACTIVE_STATUS' AND u.deleted = false AND u.mode = '${ConformanceMode.AUTOMATED.name}'
-          AND (d.checked_at IS NULL OR d.checked_at + u.freshness_days * ${MILLIS_PER_DAY}::bigint < ? OR r.recheck_requested_at IS NOT NULL)
+        WHERE r.check_id = ? AND r.mode = '${ConformanceMode.AUTOMATED.name}' AND r.left_at IS NULL
+          AND (d.checked_at IS NULL OR d.checked_at + r.freshness_days * ${MILLIS_PER_DAY}::bigint < ? OR r.recheck_requested_at IS NOT NULL)
         ORDER BY GREATEST(d.checked_at, x.checked_at) ASC NULLS FIRST, r.id ASC
         LIMIT ?
     """.trimIndent()

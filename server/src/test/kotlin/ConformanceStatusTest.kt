@@ -287,7 +287,10 @@ class ConformanceStatusTest {
     // -- The record order of 6.7 ---------------------------------------------------------------------
 
     private fun record(identifier: String, status: ConformanceStatus, blueprint: String = "bp", id: Long = 1) =
-        CurrentRecord(1u, id, blueprint, identifier, identifier, 0, emptyList(), status, dueOn = null, freshUntil = null, latest = null)
+        CurrentRecord(
+            1u, id, blueprint, identifier, identifier, 0, emptyList(), ConformanceMode.MANUAL, ConformanceStanding(status, null, null),
+            latest = null,
+        )
 
     @Test
     fun `records are ordered worst status first, then by identifier`() {

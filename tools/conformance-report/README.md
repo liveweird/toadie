@@ -40,7 +40,7 @@ Name the entity by repository address (`--repository`) or by identity (`--bluepr
 | Option | Meaning |
 |---|---|
 | `--rule` | The rule key, such as `ADR-0042`. |
-| `--check` | The rule's check id. A different one is `MODE_MISMATCH`. |
+| `--check` | The check id in force for the entity (the rule's, or its override's). A different one is `MODE_MISMATCH`. |
 | `--repository` | The entity's repository address. |
 | `--blueprint`, `--identifier` | The entity's identity. |
 | `--verdict` | `pass`, `fail` or `error` (any case). Use `error` when the check could not run. |
@@ -70,7 +70,7 @@ one-sentence reason.
 | `UNKNOWN_RULE` | The rule was never pushed. | 2 |
 | `UNKNOWN_ENTITY` | No active entity matches. | 2 |
 | `AMBIGUOUS_ENTITY` | More than one entity matches the repository address. | 2 |
-| `MODE_MISMATCH` | The rule is manual for this entity, or the check id is not the rule's. | 2 |
+| `MODE_MISMATCH` | The rule is manual for this entity, or the check id is not the one in force for it (the rule's, or its override's). | 2 |
 
 | Exit | Meaning |
 |---|---|
