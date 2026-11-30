@@ -17,8 +17,22 @@ private const val MAX_NOTE_LENGTH = 2000
 private const val MAX_EVIDENCE_URL_LENGTH = 2000
 private val EVIDENCE_URL_SCHEMES = setOf("https")
 
-/** The bidirectional embedding, override and isolate controls (U+202A-U+202E, U+2066-U+2069): they can reorder how a note reads. */
-private val BIDI_CONTROLS: Set<Char> = ('\u202A'..'\u202E').toSet() + ('\u2066'..'\u2069').toSet()
+/**
+ * The characters that can reorder or break how a text reads: the Unicode `Bidi_Control` set (U+061C, U+200E, U+200F, U+202A-U+202E,
+ * U+2066-U+2069) and the line and paragraph separators (U+2028, U+2029, which `Char.isISOControl` does not catch).
+ */
+private val BIDI_CONTROLS: Set<Char> =
+    setOf('\u061C', '\u200E', '\u200F', '\u2028', '\u2029') + ('\u202A'..'\u202E').toSet() + ('\u2066'..'\u2069').toSet()
+
+/**
+ * The evidence-link rule an attestation and a runner's result share: an absolute ASCII `https` URL of at most 2000 characters without
+ * credentials, stored and shown and never fetched (`.claude/docs/security.md` "Stored evidence URLs"); anything else is a `400`.
+ */
+internal fun requireEvidenceUrl(url: String) =
+    requireWebUrl(url, "evidenceUrl", EVIDENCE_URL_SCHEMES, MAX_EVIDENCE_URL_LENGTH, shownSchemes = "https", asciiOnly = true)
+
+/** Whether [text] holds a bidirectional control or a line or paragraph separator ([BIDI_CONTROLS]): it can reorder how the text reads. */
+internal fun hasBidiControl(text: String): Boolean = text.any { it in BIDI_CONTROLS }
 
 /**
  * `POST /api/v1/entities/{id}/conformance/{key}/attestations`. The verdict is a string (not the internal enum) so a body naming
@@ -48,11 +62,9 @@ data class ConformanceAttestation(
 internal fun sanitizeAttestation(request: AttestationRequest): AttestationRequest {
     if (request.verdict !in ATTESTABLE_VERDICTS) throw BadRequestException("verdict must be PASS or FAIL")
     val note = sanitizeMultiLine(request.note, "note")
-    if (note.any { it in BIDI_CONTROLS }) throw BadRequestException("note must not contain bidirectional control characters")
+    if (hasBidiControl(note)) throw BadRequestException("note must not contain bidirectional control characters")
     if (note.length !in 1..MAX_NOTE_LENGTH) throw BadRequestException("note must be 1-$MAX_NOTE_LENGTH characters")
     val evidenceUrl = request.evidenceUrl?.let { sanitizeSingleLine(it, "evidenceUrl") }
-    evidenceUrl?.let {
-        requireWebUrl(it, "evidenceUrl", EVIDENCE_URL_SCHEMES, MAX_EVIDENCE_URL_LENGTH, shownSchemes = "https", asciiOnly = true)
-    }
+    evidenceUrl?.let(::requireEvidenceUrl)
     return request.copy(note = note, evidenceUrl = evidenceUrl)
 }

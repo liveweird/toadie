@@ -6,6 +6,7 @@ import ch.nokillswit.authz.TooManyRequestsException
 import ch.nokillswit.authz.UnauthorizedException
 import ch.nokillswit.authz.ForbiddenException
 import ch.nokillswit.blueprints.BlueprintServiceKey
+import ch.nokillswit.conformance.ConformanceConfig
 import ch.nokillswit.conformance.ConformanceConfigKey
 import ch.nokillswit.conformance.ConformanceReconcilerKey
 import ch.nokillswit.conformance.ConformanceServiceKey
@@ -55,6 +56,7 @@ fun Application.configureIntegration() {
     }
 
     val clients = attributes[IntegrationClientServiceKey]
+    val conformanceConfig = attributes[ConformanceConfigKey]
     val services = IntegrationServices(attributes[BlueprintServiceKey], attributes[EntityServiceKey])
     val sdl = checkNotNull(javaClass.getResource("/graphql/schema.graphqls")) {
         "graphql/schema.graphqls missing from the classpath"
@@ -66,7 +68,8 @@ fun Application.configureIntegration() {
     val limits = environment.config.propertyOrNull("integration.admissionPermits")?.getString()?.toInt()
         ?.takeIf { developmentMode }
         ?.also { require(it >= 0) { "integration.admissionPermits must be >= 0" } }
-        ?.let { IntegrationLimits(concurrentRequests = it) } ?: IntegrationLimits()
+        ?.let { limitsWith(conformanceConfig, concurrentRequests = it) }
+        ?: limitsWith(conformanceConfig)
     val retainedLedger = IntegrationRetainedLedger()
     // The telemetry sampler's seam (a function, so it reads live figures); absent when the API is disabled (the early return above).
     attributes.put(IntegrationPressureKey) {
@@ -74,7 +77,7 @@ fun Application.configureIntegration() {
     }
     val executor = IntegrationExecutor()
     monitor.subscribe(ApplicationStopped) { executor.close() }
-    val conformance = if (attributes[ConformanceConfigKey].enabled) attributes[ConformanceServiceKey] else null
+    val conformance = if (conformanceConfig.enabled) attributes[ConformanceServiceKey] else null
     // The conformance request deadline is a test seam like the permits above (never set in application.yaml; development mode only).
     val conformanceTimeoutMillis = environment.config.propertyOrNull("conformance.requestTimeoutMillis")?.getString()?.toLong()
         ?.takeIf { developmentMode }?.also { require(it >= 0) { "conformance.requestTimeoutMillis must not be negative" } }
@@ -119,6 +122,13 @@ fun Application.configureIntegration() {
         }
     }
 }
+
+/** The integration limits with the conformance result-row budgets of [config] (a `concurrentRequests` of null keeps the shipped four). */
+private fun limitsWith(config: ConformanceConfig, concurrentRequests: Int? = null) = IntegrationLimits(
+    concurrentRequests = concurrentRequests ?: DEFAULT_CONCURRENT_REQUESTS,
+    resultRowsPerMinute = config.resultRowsPerMinute,
+    resultRowsPerDay = config.resultRowsPerDay,
+)
 
 private const val GRAPHQL_SURFACE = "graphql"
 private const val MCP_SURFACE = "mcp"

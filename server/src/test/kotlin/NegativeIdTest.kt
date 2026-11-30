@@ -10,6 +10,7 @@ import ch.nokillswit.plugins.ProblemDetail
 import io.ktor.client.call.body
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
+import io.ktor.client.request.post
 import io.ktor.client.statement.HttpResponse
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
@@ -49,6 +50,7 @@ class NegativeIdTest {
         assertNegative400(client.get("/api/v1/entities/-1/conformance"))
         assertNegative400(client.get("/api/v1/entities/-1/conformance/ADR-0042/attestations"))
         assertNegative400(client.postJson("/api/v1/entities/-1/conformance/ADR-0042/attestations", AttestationRequest("PASS", "n")))
+        assertNegative400(client.post("/api/v1/entities/-1/conformance/ADR-0042/recheck"))
         assertNegative400(
             client.postJson(
                 "/api/v1/entities/-1/sync",

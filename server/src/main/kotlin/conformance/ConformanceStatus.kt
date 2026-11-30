@@ -20,47 +20,107 @@ internal val SUMMARY_STATUS_ORDER: List<ConformanceStatus> = listOf(
     ConformanceStatus.EXEMPT, ConformanceStatus.UNKNOWN, ConformanceStatus.STALE,
 )
 
-/** A result's verdict. A later phase adds `ERROR`; the compiler then flags every `when` over it. */
-internal enum class ConformanceVerdict { PASS, FAIL }
+/**
+ * A result's verdict. An attestation is only ever [PASS] or [FAIL]; a runner may also report [ERROR] (the check itself could not run),
+ * which never judges a record: a record with only `ERROR` results is UNKNOWN. Every `when` over it is exhaustive on purpose (no
+ * `else`), so a new value is a compile error where it matters, never a silent FAIL.
+ */
+internal enum class ConformanceVerdict { PASS, FAIL, ERROR }
 
-/** The newest result of a record from the source its mode reads (an attestation for MANUAL): what the status derivation needs of it. */
+/** The newest result of a record from the source its mode reads (an attestation, or the runner's): what the status derivation needs. */
 internal class LatestVerdict(val verdict: ConformanceVerdict, val checkedAt: Long)
 
 /** What the status derivation needs of the record itself. */
 internal class RecordFacts(val leftAt: Long?, val enteredAt: Long)
 
+/** The length of a UTC day: the unit of `freshnessDays` and `cadenceDays`. */
+internal const val MILLIS_PER_DAY = 86_400_000L
+
 /**
  * The enforcement that applies to ONE record. Until per-entity overrides are honoured (a later phase substitutes them here) it is the
- * rule's own: [mode] is the rule's mode and [cadenceDays] the rule's stored cadence (null for an AUTOMATED rule).
+ * rule's own: [mode] is the rule's mode, [cadenceDays] the rule's stored review cadence (a MANUAL rule's, null otherwise) and
+ * [freshnessDays] the rule's stored freshness window (an AUTOMATED rule's, null otherwise).
  */
-internal class RuleFacts(val status: String, val mode: ConformanceMode, val complyBy: LocalDate?, val cadenceDays: Int?)
+internal class RuleFacts(
+    val status: String,
+    val mode: ConformanceMode,
+    val complyBy: LocalDate?,
+    val cadenceDays: Int?,
+    val freshnessDays: Int?,
+)
 
-/** A derived status with the date a MANUAL record's next review is due (null for any other mode and for a closed record). */
-internal class ConformanceStanding(val status: ConformanceStatus, val dueOn: LocalDate?)
+/**
+ * A derived status with the date a MANUAL record's next review is due ([dueOn], null for any other mode and for a closed record) and the
+ * instant an AUTOMATED record's newest PASS or FAIL stops being fresh ([freshUntil], null until one exists and for any other mode).
+ */
+internal class ConformanceStanding(val status: ConformanceStatus, val dueOn: LocalDate?, val freshUntil: Long?)
 
 /** The UTC calendar date of an epoch-millis instant: every conformance date (`today`, `dueOn`, `complyBy`) is a UTC date. */
 internal fun utcDate(epochMillis: Long): LocalDate = Instant.ofEpochMilli(epochMillis).atZone(ZoneOffset.UTC).toLocalDate()
 
 /**
- * The ONE status function (section 5.4), derived at read time and never stored. Phase 2 has no waivers, overrides or runner results, so:
- * a closed record (left scope, or its rule no longer ACTIVE) is [ConformanceStatus.CLOSED]; an AUTOMATED record has nothing to judge it
- * by yet ([ConformanceStatus.ADOPTING] until `complyBy` (inclusive) passes, [ConformanceStatus.UNKNOWN] after) and never reads
- * [latest]; a MANUAL record is judged by its newest attestation and its review clock.
+ * The ONE status function (section 5.4), derived at read time and never stored; [now] is the feature clock's instant. Phase 3 has no
+ * waivers or overrides, so: a closed record (left scope, or its rule no longer ACTIVE) is [ConformanceStatus.CLOSED]; an AUTOMATED record
+ * is judged by its newest PASS/FAIL of the rule's current check and the rule's freshness window (see [automatedStanding]); a MANUAL
+ * record is judged by its newest attestation and its review clock (see [manualStanding]). Later phases insert their branches in section
+ * 5.4's order (the waiver before the mode).
  *
- * The review clock is in UTC calendar days. `dueOn` is `max(complyBy, enteredAt + cadence)` until the first review (just
- * `enteredAt + cadence` without a `complyBy`) and `checkedAt + cadence` after it; a record is overdue ([ConformanceStatus.STALE]) when
- * `today > dueOn`, so the due day itself is still on time and STALE starts at 00:00 UTC the day after. Later phases insert their
- * branches in section 5.4's order (the waiver before the mode).
+ * [latest] is the head the caller read for the rule's mode: for AUTOMATED the newest runner PASS/FAIL, or, when there is none, the newest
+ * runner `ERROR`; for MANUAL the newest attestation.
  */
-internal fun conformanceStatus(record: RecordFacts, rule: RuleFacts, latest: LatestVerdict?, today: LocalDate): ConformanceStanding {
-    if (record.leftAt != null || rule.status != ACTIVE_STATUS) return ConformanceStanding(ConformanceStatus.CLOSED, null)
+internal fun conformanceStatus(record: RecordFacts, rule: RuleFacts, latest: LatestVerdict?, now: Long): ConformanceStanding {
+    if (record.leftAt != null || rule.status != ACTIVE_STATUS) return ConformanceStanding(ConformanceStatus.CLOSED, null, null)
+    val today = utcDate(now)
     val grace = rule.complyBy != null && today <= rule.complyBy
     return when (rule.mode) {
-        ConformanceMode.AUTOMATED -> ConformanceStanding(if (grace) ConformanceStatus.ADOPTING else ConformanceStatus.UNKNOWN, null)
+        ConformanceMode.AUTOMATED -> automatedStanding(rule, latest, now, grace)
         ConformanceMode.MANUAL -> manualStanding(record, rule, latest, today, grace)
     }
 }
 
+/** The status of a record nothing has judged: inside the grace period it is still being adopted, otherwise it is unknown. */
+private fun unjudged(grace: Boolean) = if (grace) ConformanceStatus.ADOPTING else ConformanceStatus.UNKNOWN
+
+/**
+ * An AUTOMATED record. No result at all is [ConformanceStatus.ADOPTING] inside the grace period (`today <= complyBy`, the day itself
+ * included) and [ConformanceStatus.UNKNOWN] outside it; a record with only `ERROR` results is UNKNOWN, the grace period included (the check
+ * never produced a verdict). Otherwise the newest PASS/FAIL's `freshUntil` is `checkedAt + freshnessDays` days, an INSTANT (not a UTC
+ * date): the record is [ConformanceStatus.STALE] once `freshUntil < now` (exactly at it is still fresh, one millisecond later is not),
+ * even inside the grace period; a fresh PASS is COMPLIANT and a fresh FAIL is ADOPTING inside the grace period and NON_COMPLIANT
+ * outside it.
+ * A rule without a freshness window is a programming error (V54's CHECK keeps the column filled).
+ */
+private fun automatedStanding(rule: RuleFacts, latest: LatestVerdict?, now: Long, grace: Boolean): ConformanceStanding {
+    val window = checkNotNull(rule.freshnessDays) { "an AUTOMATED rule always has a freshness window" } * MILLIS_PER_DAY
+    if (latest == null) return ConformanceStanding(unjudged(grace), null, null)
+    return when (latest.verdict) {
+        ConformanceVerdict.ERROR -> ConformanceStanding(ConformanceStatus.UNKNOWN, null, null)
+        ConformanceVerdict.PASS, ConformanceVerdict.FAIL -> {
+            val freshUntil = latest.checkedAt + window
+            val status = when {
+                freshUntil < now -> ConformanceStatus.STALE
+                latest.verdict == ConformanceVerdict.PASS -> ConformanceStatus.COMPLIANT
+                grace -> ConformanceStatus.ADOPTING
+                else -> ConformanceStatus.NON_COMPLIANT
+            }
+            ConformanceStanding(status, null, freshUntil)
+        }
+    }
+}
+
+/** A MANUAL record's standing: the verdict of its newest attestation. An `ERROR` is never an attestation (a programming error). */
+private fun reviewed(verdict: ConformanceVerdict, grace: Boolean) = when (verdict) {
+    ConformanceVerdict.PASS -> ConformanceStatus.COMPLIANT
+    ConformanceVerdict.FAIL -> if (grace) ConformanceStatus.ADOPTING else ConformanceStatus.NON_COMPLIANT
+    ConformanceVerdict.ERROR -> error("an attestation is never an ERROR")
+}
+
+/**
+ * A MANUAL record, judged by its newest attestation and a review clock in UTC calendar days. `dueOn` is `max(complyBy, enteredAt +
+ * cadence)` until the first review (just `enteredAt + cadence` without a `complyBy`) and `checkedAt + cadence` after it; a record is
+ * overdue ([ConformanceStatus.STALE]) when `today > dueOn`, so the due day itself is still on time and STALE starts at 00:00 UTC the day
+ * after. A MANUAL rule without a cadence is a programming error (V53's CHECK keeps the column filled).
+ */
 private fun manualStanding(
     record: RecordFacts,
     rule: RuleFacts,
@@ -74,11 +134,12 @@ private fun manualStanding(
         rule.complyBy != null -> maxOf(rule.complyBy, utcDate(record.enteredAt).plusDays(cadence))
         else -> utcDate(record.enteredAt).plusDays(cadence)
     }
+    // Evaluated before the clock is consulted, so an ERROR attestation fails even on an overdue record.
+    val judgement = latest?.let { reviewed(it.verdict, grace) }
     val status = when {
         today > dueOn -> ConformanceStatus.STALE
-        latest == null -> if (grace) ConformanceStatus.ADOPTING else ConformanceStatus.UNKNOWN
-        latest.verdict == ConformanceVerdict.PASS -> ConformanceStatus.COMPLIANT
-        else -> if (grace) ConformanceStatus.ADOPTING else ConformanceStatus.NON_COMPLIANT
+        judgement == null -> unjudged(grace)
+        else -> judgement
     }
-    return ConformanceStanding(status, dueOn)
+    return ConformanceStanding(status, dueOn, null)
 }

@@ -32,8 +32,9 @@ data class ConformanceRecordEntity(val id: Long, val blueprint: String, val iden
 
 /**
  * One row of `GET …/rules/{key}/records` (6.7). `latest`, `freshUntil`, `dueOn` and `waiver` are always present: `latest` is the newest
- * attestation (null until one exists), `dueOn` a `YYYY-MM-DD` UTC date for a MANUAL row, `freshUntil` and `waiver` still always `null`
- * (the runner's and the waivers' phases fill them).
+ * result of the rule's mode (an attestation for MANUAL, the runner's for AUTOMATED; null until one exists), `dueOn` a `YYYY-MM-DD` UTC
+ * date for a MANUAL row, `freshUntil` the instant an AUTOMATED row's newest PASS/FAIL stops being fresh (null until one exists), and
+ * `waiver` still always `null` (the waivers' phase fills it).
  */
 @Serializable
 data class ConformanceRecordRow(
@@ -87,6 +88,7 @@ internal class CurrentRecord(
     val team: List<String>,
     val status: ConformanceStatus,
     val dueOn: LocalDate?,
+    val freshUntil: Long?,
     val latest: ResultHead?,
 ) {
     val primaryTeam: String? get() = team.firstOrNull()
@@ -112,20 +114,20 @@ fun parseStatusFilter(raw: String?): ConformanceStatus? {
  * join selects identity columns only, so it is not a content read and takes no ledger reservation; the rows are bounded by
  * `conformance.maxScope`. Null = the key was never pushed. A rule that is not ACTIVE has no current records (every one is closed).
  *
- * A MANUAL rule's records also carry the head of their newest attestation (one index-ordered top-1 per record, small tuples only, in the
- * same snapshot); an AUTOMATED rule never reads results here. [detailsFor] picks the records whose evidence URL and reporter the caller
- * will show (a page), and their details are loaded in this same transaction.
+ * A rule's records also carry the head of their newest result of the rule's mode (an attestation for MANUAL, the runner's for AUTOMATED:
+ * one index-ordered top-1 per record, small tuples only, in the same snapshot). [detailsFor] picks the records whose evidence URL and
+ * reporter the caller will show (a page), and their details are loaded in this same transaction.
  */
 private suspend fun ConformanceService.currentView(
     key: String,
     detailsFor: ((List<CurrentRecord>) -> List<CurrentRecord>)? = null,
 ): RuleView? {
     requireRuleKey(key, "path key")
-    val today = utcDate(clock())
+    val now = clock()
     return ontologyReadTransaction(database) {
         val rules = ConformanceService.Rules
         val rule = rules.select(
-            rules.id, rules.key, rules.revision, rules.status, rules.mode, rules.complyBy, rules.cadenceDays,
+            rules.id, rules.key, rules.revision, rules.status, rules.mode, rules.complyBy, rules.cadenceDays, rules.freshnessDays,
             rules.scopeHealth, rules.lastReconciledAt, rules.undeterminedCount,
         ).where { rules.key eq key }.singleOrNull() ?: return@ontologyReadTransaction null
         val ruleStatus = rule[rules.status]
@@ -134,6 +136,7 @@ private suspend fun ConformanceService.currentView(
             mode = ConformanceMode.valueOf(rule[rules.mode]),
             complyBy = rule[rules.complyBy]?.let(LocalDate::parse),
             cadenceDays = rule[rules.cadenceDays],
+            freshnessDays = rule[rules.freshnessDays],
         )
         val ruleId = rule[rules.id].value
         val records = if (ruleStatus == ACTIVE_STATUS) {
@@ -149,15 +152,14 @@ private suspend fun ConformanceService.currentView(
                         (entities.markedAsDeleted eq false) and (blueprints.markedAsDeleted eq false)
                 }
                 .toList()
-            val heads = if (ruleFacts.mode == ConformanceMode.MANUAL) {
-                latestHeadsOfOpenRecords(ruleId)
-            } else {
-                emptyMap()
+            val heads = when (ruleFacts.mode) {
+                ConformanceMode.MANUAL -> latestHeadsOfOpenRecords(ruleId)
+                ConformanceMode.AUTOMATED -> latestRunnerHeadsOfOpenRecords(ruleId)
             }
             rows.map {
                 val head = heads[it[stored.id].value]
                 val standing = conformanceStatus(
-                    RecordFacts(leftAt = null, enteredAt = it[stored.enteredAt]), ruleFacts, head?.toLatestVerdict(), today,
+                    RecordFacts(leftAt = null, enteredAt = it[stored.enteredAt]), ruleFacts, head?.toLatestVerdict(), now,
                 )
                 CurrentRecord(
                     recordId = it[stored.id].value,
@@ -169,6 +171,7 @@ private suspend fun ConformanceService.currentView(
                     team = Json.decodeFromString(teamSerializer, it[stored.team]),
                     status = standing.status,
                     dueOn = standing.dueOn,
+                    freshUntil = standing.freshUntil,
                     latest = head,
                 )
             }
@@ -237,7 +240,7 @@ suspend fun ConformanceService.records(
                 mode = view.mode,
                 enteredAt = it.enteredAt,
                 latest = view.details[it.recordId],
-                freshUntil = null,
+                freshUntil = it.freshUntil,
                 dueOn = it.dueOn?.toString(),
                 waiver = null,
             )

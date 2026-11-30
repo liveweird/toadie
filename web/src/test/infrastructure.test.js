@@ -1,8 +1,10 @@
-import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { dirname, resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { delimiter, dirname, join, resolve } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { lockfiles } from "./repoLockfiles.js";
 
@@ -452,6 +454,9 @@ describe("deployment and verification safety defaults", () => {
       "CONFORMANCE_MAX_RULES",
       "CONFORMANCE_MAX_SCOPE",
       "CONFORMANCE_RECONCILE_INTERVAL_SECONDS",
+      "CONFORMANCE_REPOSITORY_PROPERTY",
+      "CONFORMANCE_RESULT_ROWS_PER_DAY",
+      "CONFORMANCE_RESULT_ROWS_PER_MINUTE",
     ]);
     for (const entry of conformance) {
       const ref = entry.valueFrom.configMapKeyRef;
@@ -681,4 +686,446 @@ describe("Dependabot Gradle fix-up", () => {
     expect(cli).toContain("--print-allow-list"); // the file list is the validator's, not a third hard-coded copy
     expect(cli).toContain("core.hooksPath=/dev/null"); // no repository hook runs on the PR head's files
   });
+});
+
+describe("the conformance runner kit", () => {
+  const kitDir = resolve(repoRoot, "tools/conformance-report");
+  const reportPath = resolve(kitDir, "report.sh");
+  const report = readFileSync(reportPath, "utf8");
+  const action = parse(readFileSync(resolve(kitDir, "action.yml"), "utf8"));
+  const step = action.runs.steps[0];
+  const codeLines = (source) => source.split("\n").filter((line) => !/^\s*#/.test(line));
+
+  // --- static pins, each with hostile samples proving the predicate is not bypassable ------------------------------------
+
+  // Every `set` command in a source: the text after the word, for commands in command position.
+  const setInvocations = (source) =>
+    codeLines(source).flatMap((line) =>
+      [...line.matchAll(/(?:^|[;&|({]\s*|\b(?:then|do|else|elif)\s+)\s*set(?:\s+([^;&|)\n]*))?/g)].map((match) => (match[1] ?? "").trim()),
+    );
+  const unsafeSets = (source, isAllowed) => setInvocations(source).filter((args) => !isAllowed(args));
+  const reportSetAllowed = (args) => args === "+x" || args === "-eu";
+  const actionSetAllowed = (args) => args === "-eu" || args === "--" || args.startsWith("-- ");
+
+  // Every line naming the key is one of the known-safe lines, compared whole (a substring allow-rule let
+  // `curl --oauth2-bearer "${TOADIE_CONFORMANCE_KEY:-}"` through).
+  const KEY_LINES = [
+    "TOADIE_CONFORMANCE_KEY  the `report` scope key (required; never echoed, never an argument)",
+    '[ -n "${TOADIE_CONFORMANCE_KEY:-}" ] || die3 "TOADIE_CONFORMANCE_KEY is not set"',
+    "case $TOADIE_CONFORMANCE_KEY in",
+    String.raw`*[![:graph:]]* | *'"'* | *\\*) die3 "TOADIE_CONFORMANCE_KEY holds a character that is not allowed in a key" ;;`,
+    String.raw`printf 'header = "Authorization: Bearer %s"\n' "$TOADIE_CONFORMANCE_KEY" |`,
+    "unset TOADIE_CONFORMANCE_KEY",
+  ];
+  const keyLineViolations = (source) =>
+    codeLines(source)
+      .map((line) => line.trim())
+      .filter((line) => line.includes("TOADIE_CONFORMANCE_KEY") && !KEY_LINES.includes(line));
+
+  // -L / --location (also clustered, `-sL`) on any line of the script, continuation lines joined, comments included.
+  const followsRedirects = (source) => /(^|\s)(-[A-Za-z]*L[A-Za-z]*|--location(-trusted)?)(\s|=|$)/m.test(source.replace(/\\\n\s*/g, " "));
+
+  // Text outside double quotes: a `$INPUT_*` or a bare `$@` left in it is an unquoted expansion.
+  const unquotedPart = (line) => line.replace(/"[^"]*"/g, '""');
+  const unquotedExpansions = (source) =>
+    codeLines(source).filter((line) => /\$\{?INPUT_|\$@|\$\{@\}/.test(unquotedPart(line)));
+
+  it("is a POSIX sh script whose first commands are `set +x` and `set -eu` and that never traces", () => {
+    expect(report.startsWith("#!/bin/sh\n")).toBe(true);
+    const commands = codeLines(report).map((line) => line.trim()).filter(Boolean);
+    expect(commands.slice(0, 2)).toEqual(["set +x", "set -eu"]);
+    expect(unsafeSets(report, reportSetAllowed)).toEqual([]);
+    expect(report).not.toMatch(/xtrace|\bsh\s+-\w*x\b|\bPS4\b/);
+    expect(report).not.toMatch(/\[\[ |\bfunction\s+\w+|\bpipefail\b|<<<|\bsource\s/); // no bash-isms
+    execFileSync("sh", ["-n", reportPath]);
+    expect(execFileSync("sh", [reportPath, "--help"], { encoding: "utf8" })).toContain("Exit codes");
+    // The predicate catches every way of switching tracing on.
+    for (const hostile of ["set -x", "set -u -x", "set -eux", "set -o xtrace", "set ${DEBUG:+-x}", "if a; then set -x; fi", "a && set -x"]) {
+      expect(unsafeSets(`${hostile}\n`, reportSetAllowed), hostile).not.toEqual([]);
+    }
+    expect(unsafeSets("set +x\nset -eu\n", reportSetAllowed)).toEqual([]);
+  });
+
+  it("keeps the key out of every process argument and every output", () => {
+    expect(codeLines(report).some((line) => line.includes("TOADIE_CONFORMANCE_KEY"))).toBe(true);
+    expect(keyLineViolations(report)).toEqual([]);
+    // The line that prints the key feeds a pipe into curl's subshell, and curl reads its configuration from stdin.
+    expect(report).toContain("curl -q --config -");
+    expect(report).not.toMatch(/(-H|--header)[ =]+["']?Authorization/);
+    expect(report).not.toMatch(/(curl|--header|-H)[^\n]*Bearer/);
+    expect(report).not.toMatch(/--data(-\w+)?[ =]+["']?\$/); // the body is a file, never an argument value
+    expect(report).toContain("--data-binary");
+    for (const hostile of [
+      'curl --oauth2-bearer "$TOADIE_CONFORMANCE_KEY" "$url"',
+      'curl -u "x:${TOADIE_CONFORMANCE_KEY:-}" "$url"',
+      'curl -H "Authorization: Bearer $TOADIE_CONFORMANCE_KEY" "$url"',
+      'echo "$TOADIE_CONFORMANCE_KEY"',
+      "printf '%s\\n' \"$TOADIE_CONFORMANCE_KEY\"",
+      'k=$TOADIE_CONFORMANCE_KEY',
+      '[ -n "${TOADIE_CONFORMANCE_KEY:-}" ] || echo "$TOADIE_CONFORMANCE_KEY"',
+    ]) {
+      expect(keyLineViolations(`${hostile}\n`), hostile).not.toEqual([]);
+    }
+  });
+
+  it("allows plain http only for local stacks, never follows redirects and never lets a proxy see the key", () => {
+    expect(report).toContain("--proto =https,http");
+    expect(report).toContain("--noproxy localhost,127.0.0.1"); // plain http is local only, so no proxy ever sees a bearer
+    expect(report).toContain("--max-filesize 1048576");
+    expect(followsRedirects(report)).toBe(false);
+    for (const hostile of ["curl -L url", "curl -sL url", "curl --location url", "curl --location-trusted url", "curl -s \\\n  -L url"]) {
+      expect(followsRedirects(hostile), hostile).toBe(true);
+    }
+    expect(followsRedirects("curl -q --config - --silent --show-error --globoff")).toBe(false);
+  });
+
+  it("is a composite action whose single step is sh and takes every input through env", () => {
+    expect(action.runs.using).toBe("composite");
+    expect(action.runs.steps).toHaveLength(1);
+    expect(step.shell).toBe("sh");
+    expect(step.env.TOADIE_CONFORMANCE_KEY).toBe("${{ inputs.key }}");
+    expect(action.inputs.key.required).toBe(true);
+    for (const name of Object.keys(action.inputs).filter((input) => input !== "key")) {
+      expect(step.env[`INPUT_${name.toUpperCase().replaceAll("-", "_")}`]).toBe(`\${{ inputs.${name} }}`);
+    }
+  });
+
+  it("never interpolates an expression into the run script and expands every input quoted (script injection)", () => {
+    expect(step.run).not.toContain("${{");
+    expect(step.run).not.toMatch(/\binputs\./);
+    expect(step.run).toContain('exec sh "$GITHUB_ACTION_PATH/report.sh" "$@"'); // no dependency on the exec bit
+    expect(step.run).not.toMatch(/\$\{?TOADIE_CONFORMANCE_KEY/);
+    expect(step.run).not.toMatch(/\beval\b|\b(?:ba|da)?sh\s+-c\b|`/);
+    expect(unsafeSets(step.run, actionSetAllowed)).toEqual([]);
+    expect(unquotedExpansions(step.run)).toEqual([]);
+    for (const hostile of ["curl $INPUT_URL", "curl ${INPUT_URL}", "set -- $@", "x=$INPUT_MESSAGE", 'a "$INPUT_X" $INPUT_Y']) {
+      expect(unquotedExpansions(`${hostile}\n`), hostile).not.toEqual([]);
+    }
+    expect(unquotedExpansions('exec sh "$GITHUB_ACTION_PATH/report.sh" "$@"\nset -- "$@" --message "${INPUT_MESSAGE}"\n')).toEqual([]);
+    for (const hostile of ["set -x", "set -u -x", "set ${DEBUG:+-x}"]) expect(unsafeSets(`${hostile}\n`, actionSetAllowed), hostile).not.toEqual([]);
+  });
+
+  // --- behavioural tests: the real script, a fake Toadie on loopback and a curl stub ------------------------------------
+
+  const KEY_MARK = "TKEYMARK-7f3a9c1e2b4d5a6f";
+  const FAKE_KEY = `${KEY_MARK}-0123456789`;
+  const RESULTS_PATH = "/integration/conformance/v1/results";
+  const REPOSITORY = "https://github.com/acme/payments-api";
+  // Always `sh` (bash in POSIX mode on macOS, dash on Debian); `dash` too where it is installed.
+  const SHELLS = ["sh", "dash"].filter((shell) => spawnSync(shell, ["-c", "exit 0"]).status === 0);
+  const BASE_ARGS = ["--rule", "ADR-0042", "--check", "chk-1", "--repository", REPOSITORY, "--verdict", "pass", "--run-id", "run-1", "--checked-at", "1700000000000"];
+
+  const NO_RUN_ID_ARGS = BASE_ARGS.slice(0, 8); // rule, check, repository and verdict only
+
+  let scratch;
+  let stubBin;
+  let fake;
+  let answer = { status: 200, body: "" };
+
+  const startFake = () => {
+    const requests = [];
+    const server = createServer((request, response) => {
+      const chunks = [];
+      request.on("data", (chunk) => chunks.push(chunk));
+      request.on("end", () => {
+        requests.push({ method: request.method, url: request.url, headers: request.headers, rawHeaders: request.rawHeaders, body: Buffer.concat(chunks).toString("utf8") });
+        response.writeHead(answer.status, answer.headers ?? { "Content-Type": "application/json" });
+        response.end(answer.body ?? "");
+      });
+    });
+    return new Promise((done) => {
+      server.listen(0, "127.0.0.1", () =>
+        done({
+          url: `http://127.0.0.1:${server.address().port}`,
+          requests,
+          close: () => new Promise((closed) => { server.closeAllConnections(); server.close(closed); }),
+        }),
+      );
+    });
+  };
+
+  // curl stand-in: records its argv, environment, stdin and the request body file, then answers 200 ACCEPTED.
+  const CURL_STUB = `#!/bin/sh
+out=$STUB_OUT
+: > "$out/argv"
+env > "$out/env"
+cat > "$out/stdin"
+answer=
+headers=
+prev=
+for a in "$@"; do
+  printf '%s\\n' "$a" >> "$out/argv"
+  case $prev in
+    --output) answer=$a ;;
+    --dump-header) headers=$a ;;
+    --data-binary) cp "\${a#@}" "$out/body" ;;
+  esac
+  prev=$a
+done
+[ -z "$headers" ] || : > "$headers"
+[ -z "$answer" ] || printf '%s' '{"results":[{"index":0,"status":"ACCEPTED","entity":null}]}' > "$answer"
+printf '200'
+`;
+
+  beforeAll(async () => {
+    scratch = mkdtempSync(join(tmpdir(), "toadie-kit-test-"));
+    stubBin = join(scratch, "bin");
+    mkdirSync(stubBin);
+    writeFileSync(join(stubBin, "curl"), CURL_STUB, { mode: 0o755 });
+    fake = await startFake();
+  });
+
+  afterAll(async () => {
+    await fake.close();
+    rmSync(scratch, { recursive: true, force: true });
+  });
+
+  const freshDir = () => mkdtempSync(join(scratch, "run-"));
+
+  // Run `<shell> <script> <args>` under an EXPLICIT environment. The key never reaches the arguments, and neither
+  // stream may ever hold it (every run of this suite is checked, refusals included).
+  const runKit = ({ shell = "sh", script = reportPath, args = BASE_ARGS, env = {}, stubOut } = {}) =>
+    new Promise((done, fail) => {
+      const environment = { PATH: process.env.PATH, HOME: scratch, TMPDIR: scratch, TOADIE_CONFORMANCE_KEY: FAKE_KEY, ...env };
+      if (stubOut) {
+        environment.PATH = `${stubBin}${delimiter}${process.env.PATH}`;
+        environment.STUB_OUT = stubOut;
+      }
+      for (const [name, value] of Object.entries(environment)) if (value === undefined) delete environment[name];
+      const child = spawn(shell, [script, ...args], { env: environment, stdio: ["ignore", "pipe", "pipe"] });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => (stdout += chunk));
+      child.stderr.on("data", (chunk) => (stderr += chunk));
+      child.on("error", fail);
+      child.on("close", (code) => {
+        try {
+          expect(`${stdout}${stderr}`, "the key must never be printed").not.toContain(KEY_MARK);
+          done({ code, stdout, stderr });
+        } catch (error) {
+          fail(error);
+        }
+      });
+    });
+
+  const rowAnswer = (status, detail) => JSON.stringify({ results: [{ index: 0, status, entity: null, ...(detail ? { detail } : {}) }] });
+  const problem = (status, detail) => JSON.stringify({ type: "urn:toadie:test", title: "Problem", status, detail });
+  const PROBLEM_JSON = { "Content-Type": "application/problem+json" };
+  const DETAIL = "One bound was broken.";
+
+  const SCENARIOS = [
+    ...["ACCEPTED", "DUPLICATE", "NOT_IN_SCOPE", "RULE_NOT_ACTIVE"].map((status) => ({
+      name: `200 ${status}`,
+      response: { status: 200, body: rowAnswer(status, status === "ACCEPTED" ? undefined : DETAIL) },
+      code: 0,
+      stdout: `ADR-0042 chk-1: ${status}`,
+    })),
+    ...["INVALID", "UNKNOWN_RULE", "UNKNOWN_ENTITY", "AMBIGUOUS_ENTITY", "MODE_MISMATCH"].map((status) => ({
+      name: `200 ${status}`,
+      response: { status: 200, body: rowAnswer(status, DETAIL) },
+      code: 2,
+      stdout: `ADR-0042 chk-1: ${status} (${DETAIL})`,
+    })),
+    ...[400, 401, 403, 404, 413].map((status) => ({
+      name: `HTTP ${status}`,
+      response: { status, headers: PROBLEM_JSON, body: problem(status, DETAIL) },
+      code: 3,
+      stderr: `Toadie answered HTTP ${status}`,
+      detail: DETAIL,
+    })),
+    ...[408, 500, 503].map((status) => ({ name: `HTTP ${status}`, response: { status, headers: PROBLEM_JSON, body: problem(status, DETAIL) }, code: 4, stderr: `Toadie answered HTTP ${status}` })),
+    { name: "HTTP 429 with Retry-After", response: { status: 429, headers: { ...PROBLEM_JSON, "Retry-After": "17" }, body: problem(429, DETAIL) }, code: 4, stderr: "Retry-After: 17 seconds" },
+    { name: "an unreadable body", response: { status: 200, body: "<html>not json</html>" }, code: 4, stderr: "could not be read" },
+    { name: "an empty body", response: { status: 200, body: "" }, code: 4, stderr: "could not be read", quiet: true },
+    { name: "an unknown status in the answer", response: { status: 200, body: rowAnswer("SOMETHING_NEW") }, code: 4, stderr: "unknown status SOMETHING_NEW" },
+    { name: "an unexpected HTTP status (a redirect is never followed)", response: { status: 302, headers: { Location: "/elsewhere" }, body: "" }, code: 4, stderr: "unexpected HTTP status 302", quiet: true },
+  ];
+
+  it("maps every Toadie answer to its documented exit code, with one bearer header and one request", async () => {
+    for (const shell of SHELLS) {
+      for (const scenario of SCENARIOS) {
+        const label = `${scenario.name} under ${shell}`;
+        fake.requests.length = 0;
+        answer = scenario.response;
+        const result = await runKit({ shell, env: { TOADIE_URL: fake.url } });
+        expect(result.code, `${label}: ${result.stdout}${result.stderr}`).toBe(scenario.code);
+        if (scenario.stdout) expect(result.stdout, label).toContain(scenario.stdout);
+        if (scenario.stderr) expect(result.stderr, label).toContain(scenario.stderr);
+        if (scenario.detail) expect(result.stderr, label).toContain(scenario.detail);
+        if (scenario.quiet) expect(result.stderr, `${label}: no shell noise`).not.toMatch(/No such file|cannot open|Permission denied/i);
+        expect(fake.requests, `${label}: exactly one request, no redirect followed`).toHaveLength(1);
+        const [received] = fake.requests;
+        expect(received.method, label).toBe("POST");
+        expect(received.url, label).toBe(RESULTS_PATH);
+        const bearers = received.rawHeaders.filter((name, index) => index % 2 === 0 && name.toLowerCase() === "authorization");
+        expect(bearers, `${label}: one Authorization header`).toHaveLength(1);
+        expect(received.headers.authorization, label).toBe(`Bearer ${FAKE_KEY}`);
+        expect(received.headers["content-type"], label).toBe("application/json");
+      }
+    }
+    // The script removes its scratch directory on every path.
+    expect(readdirSync(scratch).filter((name) => name.startsWith("toadie-report."))).toEqual([]);
+  }, 60_000);
+
+  it("reports a transport failure (nothing listening) as exit 4", async () => {
+    const result = await runKit({ env: { TOADIE_URL: "http://127.0.0.1:1" } });
+    expect(result.code).toBe(4);
+    expect(result.stderr).toContain("the request failed");
+  }, 30_000);
+
+  it("sends a JSON body with the expected fields, escaping quotes and backslashes", async () => {
+    answer = { status: 200, headers: { "Content-Type": "application/json" }, body: rowAnswer("ACCEPTED") };
+    const message = String.raw`say "hi" \ back \" and \\ done`;
+    const check = String.raw`chk"\1`;
+    fake.requests.length = 0;
+    const result = await runKit({
+      env: { TOADIE_URL: `${fake.url}//` },
+      args: ["--rule", "ADR-0042", "--check", check, "--repository", REPOSITORY, "--verdict", "FAIL", "--run-id", "run-1",
+        "--checked-at", "0", "--evidence", "https://ci.example.com/run/1?x=1", "--message", message],
+    });
+    expect(result.code, result.stderr).toBe(0);
+    expect(fake.requests[0].url).toBe(RESULTS_PATH); // trailing slashes of the base URL are trimmed
+    expect(JSON.parse(fake.requests[0].body)).toEqual({
+      runId: "run-1",
+      results: [{ rule: "ADR-0042", checkId: check, entity: { repository: REPOSITORY }, verdict: "FAIL", checkedAt: 0, evidenceUrl: "https://ci.example.com/run/1?x=1", message }],
+    });
+
+    // The identity form, the default checkedAt and the CI run-id defaults.
+    fake.requests.length = 0;
+    const before = Date.now();
+    const byIdentity = await runKit({
+      env: { TOADIE_URL: fake.url, GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "2" },
+      args: ["--rule", "ADR-0042", "--check", "chk-1", "--blueprint", "service", "--identifier", "payments", "--verdict", "error"],
+    });
+    expect(byIdentity.code, byIdentity.stderr).toBe(0);
+    const body = JSON.parse(fake.requests[0].body);
+    expect(body.runId).toBe("123-2");
+    expect(body.results[0].entity).toEqual({ blueprint: "service", identifier: "payments" });
+    expect(body.results[0].verdict).toBe("ERROR");
+    expect(body.results[0].checkedAt).toBeGreaterThanOrEqual(before - 1000);
+    expect(body.results[0].checkedAt).toBeLessThanOrEqual(Date.now() + 1000);
+    expect(body.results[0]).not.toHaveProperty("message");
+
+    fake.requests.length = 0;
+    await runKit({ env: { TOADIE_URL: fake.url, CI_PIPELINE_ID: "77", CI_JOB_ID: "9" }, args: NO_RUN_ID_ARGS });
+    expect(JSON.parse(fake.requests[0].body).runId).toBe("77-9");
+  }, 30_000);
+
+  it("hands the key to curl on stdin only: never an argument, never the environment", async () => {
+    for (const shell of SHELLS) {
+      const out = freshDir();
+      const result = await runKit({ shell, stubOut: out, env: { TOADIE_URL: "https://toadie.example.test" } });
+      expect(result.code, result.stderr).toBe(0);
+      const argv = readFileSync(join(out, "argv"), "utf8");
+      expect(argv).not.toContain(KEY_MARK);
+      expect(readFileSync(join(out, "env"), "utf8")).not.toContain(KEY_MARK);
+      expect(readFileSync(join(out, "stdin"), "utf8")).toBe(`header = "Authorization: Bearer ${FAKE_KEY}"\n`);
+      const args = argv.split("\n");
+      expect(args.slice(0, 3)).toEqual(["-q", "--config", "-"]);
+      expect(args).toContain("--noproxy");
+      expect(args).toContain("localhost,127.0.0.1");
+      expect(args).toContain("--max-filesize");
+      expect(args).not.toContain("--location");
+      expect(args.filter((arg) => /^-[A-Za-z]*L/.test(arg))).toEqual([]);
+      expect(args.at(-2)).toBe("https://toadie.example.test/integration/conformance/v1/results");
+      expect(readFileSync(join(out, "body"), "utf8")).not.toContain(KEY_MARK);
+    }
+  }, 30_000);
+
+  const REFUSALS = [
+    ["plain http to a lookalike host", { env: { TOADIE_URL: "http://localhost.evil.com" } }],
+    ["plain http with userinfo", { env: { TOADIE_URL: "http://127.0.0.1@evil" } }],
+    ["an upper-case http scheme", { env: { TOADIE_URL: "HTTP://example.com" } }],
+    ["plain http to an IPv6 literal", { env: { TOADIE_URL: "http://[::1]:1" } }],
+    ["plain http to a lookalike with a port", { env: { TOADIE_URL: "http://127.0.0.1.evil.com:8081" } }],
+    ["plain http to localhost with a bad port", { env: { TOADIE_URL: "http://localhost:80a" } }],
+    ["a non-http scheme", { env: { TOADIE_URL: "ftp://example.com" } }],
+    ["https with userinfo", { env: { TOADIE_URL: "https://user:pw@example.com" } }],
+    ["a URL with a query", { env: { TOADIE_URL: "https://example.com/?x=1" } }],
+    ["no URL at all", { env: { TOADIE_URL: undefined } }],
+    ["a key with a double quote", { env: { TOADIE_CONFORMANCE_KEY: `${FAKE_KEY}"x` } }],
+    ["a key with a backslash", { env: { TOADIE_CONFORMANCE_KEY: `${FAKE_KEY}\\x` } }],
+    ["a key with a space", { env: { TOADIE_CONFORMANCE_KEY: `${FAKE_KEY} x` } }],
+    ["a key with a newline", { env: { TOADIE_CONFORMANCE_KEY: `${FAKE_KEY}\nheader = "X: y"` } }],
+    ["a key with a tab", { env: { TOADIE_CONFORMANCE_KEY: `${FAKE_KEY}\tx` } }],
+    ["a key with a non-ASCII character", { env: { TOADIE_CONFORMANCE_KEY: `${FAKE_KEY}é` } }],
+    ["no key", { env: { TOADIE_CONFORMANCE_KEY: undefined } }],
+    ["an empty key", { env: { TOADIE_CONFORMANCE_KEY: "" } }],
+    ["both --repository and --blueprint", { args: [...BASE_ARGS, "--blueprint", "service"] }],
+    ["both --repository and --identifier", { args: [...BASE_ARGS, "--identifier", "payments"] }],
+    ["neither --repository nor --blueprint", { args: ["--rule", "ADR-0042", "--check", "chk-1", "--verdict", "pass", "--run-id", "r"] }],
+    ["--blueprint without --identifier", { args: ["--rule", "ADR-0042", "--check", "chk-1", "--blueprint", "service", "--verdict", "pass", "--run-id", "r"] }],
+    ["a repeated --rule", { args: [...BASE_ARGS, "--rule", "ADR-0099"] }],
+    ["a repeated --verdict", { args: [...BASE_ARGS, "--verdict", "fail"] }],
+    ["a repeated --url with the same value", { args: [...BASE_ARGS, "--url", "https://a.example.test", "--url", "https://a.example.test"] }],
+    ["a --checked-at with a leading zero", { args: [...BASE_ARGS.slice(0, -1), "0123"] }],
+    ["a --checked-at with letters", { args: [...BASE_ARGS.slice(0, -1), "12ab"] }],
+    ["a negative --checked-at", { args: [...BASE_ARGS.slice(0, -1), "-5"] }],
+    ["an unknown verdict", { args: [...BASE_ARGS.slice(0, 6), "--verdict", "maybe", "--run-id", "r"] }],
+    ["a missing --rule", { args: BASE_ARGS.slice(2) }],
+    ["an option without a value", { args: [...BASE_ARGS, "--message"] }],
+    ["an unknown option", { args: [...BASE_ARGS, "--frobnicate", "x"] }],
+    ["a newline in the message", { args: [...BASE_ARGS, "--message", "one\ntwo"] }],
+    ["a control character in the evidence", { args: [...BASE_ARGS, "--evidence", "https://x.example.com/\u0007"] }],
+    ["a non-ASCII message", { args: [...BASE_ARGS, "--message", "café"] }],
+    ["a run id with a space", { args: [...BASE_ARGS.slice(0, 8), "--run-id", "a b"] }],
+    ["a run id over 128 characters", { args: [...BASE_ARGS.slice(0, 8), "--run-id", "r".repeat(129)] }],
+    ["no run id outside CI", { args: NO_RUN_ID_ARGS }],
+  ];
+
+  it("refuses bad input with exit 3 before curl ever runs", async () => {
+    for (const shell of SHELLS) {
+      for (const [name, options] of REFUSALS) {
+        const out = freshDir();
+        const result = await runKit({ shell, stubOut: out, env: { TOADIE_URL: "https://toadie.example.test" }, ...options, ...(options.env ? { env: { TOADIE_URL: "https://toadie.example.test", ...options.env } } : {}) });
+        expect(result.code, `${name} under ${shell}: ${result.stdout}${result.stderr}`).toBe(3);
+        expect(existsSync(join(out, "argv")), `${name} under ${shell}: curl must never run`).toBe(false);
+      }
+    }
+    expect(readdirSync(scratch).filter((name) => name.startsWith("toadie-report."))).toEqual([]);
+  }, 60_000);
+
+  it("still accepts the local http forms and a leading --checked-at of exactly 0", async () => {
+    answer = { status: 200, headers: { "Content-Type": "application/json" }, body: rowAnswer("ACCEPTED") };
+    for (const base of [fake.url, fake.url.replace("127.0.0.1", "localhost")]) {
+      const result = await runKit({ env: { TOADIE_URL: base }, args: [...BASE_ARGS.slice(0, -1), "0"] });
+      expect(result.code, `${base}: ${result.stderr}`).toBe(0);
+    }
+  }, 30_000);
+
+  it("runs the action's script with hostile input as plain values, never as options or commands", async () => {
+    const actionDir = freshDir();
+    copyFileSync(reportPath, join(actionDir, "report.sh")); // deliberately not executable: the action runs it with sh
+    const runScript = join(actionDir, "run.sh");
+    writeFileSync(runScript, step.run);
+    const hostileMessage = "ok --url https://attacker.example";
+    const hostileRule = "$(touch " + join(actionDir, "pwned") + ")`touch " + join(actionDir, "pwned2") + "`";
+    const out = freshDir();
+    const inputs = {
+      INPUT_URL: "https://toadie.example.test",
+      INPUT_RULE: hostileRule,
+      INPUT_CHECK: "chk-1",
+      INPUT_VERDICT: "pass",
+      INPUT_REPOSITORY: REPOSITORY,
+      INPUT_BLUEPRINT: "",
+      INPUT_IDENTIFIER: "",
+      INPUT_EVIDENCE: "",
+      INPUT_MESSAGE: hostileMessage,
+      INPUT_RUN_ID: "run-9",
+      GITHUB_ACTION_PATH: actionDir,
+    };
+    for (const shell of SHELLS) {
+      const result = await runKit({ shell, script: runScript, args: [], stubOut: out, env: inputs });
+      expect(result.code, `${shell}: ${result.stdout}${result.stderr}`).toBe(0);
+      const argv = readFileSync(join(out, "argv"), "utf8");
+      expect(argv.trimEnd().split("\n").at(-1)).toBe("https://toadie.example.test/integration/conformance/v1/results");
+      expect(argv).not.toContain("attacker.example");
+      const body = JSON.parse(readFileSync(join(out, "body"), "utf8"));
+      expect(body.results[0].message).toBe(hostileMessage);
+      expect(body.results[0].rule).toBe(hostileRule);
+      expect(body.runId).toBe("run-9");
+      expect(existsSync(join(actionDir, "pwned"))).toBe(false);
+      expect(existsSync(join(actionDir, "pwned2"))).toBe(false);
+    }
+  }, 30_000);
 });

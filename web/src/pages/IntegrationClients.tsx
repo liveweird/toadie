@@ -173,9 +173,14 @@ export default function IntegrationClients() {
               data={[
                 { value: "read", label: t("integration.scopeRead") },
                 { value: "write", label: t("integration.scopeWrite") },
-                // `rules` (Hammurabi's key) only while ADR conformance is on; `report` (a conformance
-                // runner's key) is storable but admits nothing yet, so it is never offered.
-                ...(conformanceEnabled ? [{ value: "rules", label: t("integration.scopeRules") }] : []),
+                // `rules` (Hammurabi's key) and `report` (a conformance runner's key, 2.41.0) only while
+                // ADR conformance is on.
+                ...(conformanceEnabled
+                  ? [
+                      { value: "rules", label: t("integration.scopeRules") },
+                      { value: "report", label: t("integration.scopeReport") },
+                    ]
+                  : []),
               ]}
               value={scope}
               onChange={(value) => setScope((value as IntegrationScope | null) ?? "read")}

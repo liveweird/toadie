@@ -73,6 +73,7 @@ class MigrationChecksumTest {
         "V51__create_entity_events.sql" to -667490293,
         "V52__create_conformance.sql" to 1931997550,
         "V53__conformance_results.sql" to -99551288,
+        "V54__conformance_runner.sql" to -1678851711,
     )
 
     @Test

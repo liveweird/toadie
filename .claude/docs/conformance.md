@@ -5,8 +5,10 @@ lifecycle and its approvals; **Toadie** owns the assets. Hammurabi pushes a *rul
 through a machine surface under `/integration/conformance/v1`; Toadie evaluates each ACTIVE rule's scope over the entity workspace
 and keeps a *record* per entity that is in scope. Phase 1 ("Applicability", 2.39.0) is the rule mirror, the scope preview,
 the reconciler that keeps the records, the status derivation and the summary and records reads; the `/api/v1` reads for the SPA
-("The people reads"). Phase 2 ("Manual", 2.40.0, in progress) adds the results table (V53), the MANUAL status with its review clock
-and `dueOn`, the attestation write and its history read; the runner's results, the waivers and the overrides arrive in later releases. The shared design is the `ADR-CONFORMANCE-DESIGN.md` of the repository root (untracked, owned by the maintainer); this
+("The people reads"). Phase 2 ("Manual", 2.40.0) adds the results table (V53), the MANUAL status with its review clock
+and `dueOn`, the attestation write and its history read. Phase 3 ("Automated", 2.41.0, in progress) adds the runner's side: V54 (the runner members of a
+result, the check id and freshness window of an AUTOMATED rule, a re-check flag, the repository index), the AUTOMATED status with its freshness instant and the reconciler's
+repository index, and the `report` surface — a runner's due work and its result report ("Due work", "Reporting results") — with a person's re-check request ("Re-check"). The waivers and the overrides arrive in later releases. The shared design is the `ADR-CONFORMANCE-DESIGN.md` of the repository root (untracked, owned by the maintainer); this
 page is the canonical home of what Toadie actually does. The wire shapes are pinned by the fixtures under
 `server/src/test/resources/conformance-contract/v1/` (`ConformanceContractFixturesTest`).
 
@@ -19,24 +21,35 @@ WARN saying the conformance routes are inactive. `conformance.*` is validated on
 (`ConformanceConfig.kt`): `reconcileIntervalSeconds` 60..86400 (default 900, `CONFORMANCE_RECONCILE_INTERVAL_SECONDS`) and
 `maxScope` 1..10000 (default 5000, `CONFORMANCE_MAX_SCOPE`; the reconciler's cap) and `maxRules` 1..10000 (default 1000,
 `CONFORMANCE_MAX_RULES`; see "The mirror") and `attestationsPerMinute` 1..600 (default 30, `CONFORMANCE_ATTESTATIONS_PER_MINUTE`; the per-user
-ceiling on the attestation write, see "The attestation write").
+ceiling on the attestation write, see "The attestation write") and `repositoryProperty` (default `repository`, `CONFORMANCE_REPOSITORY_PROPERTY`; the entity string
+property the repository index reads, `[A-Za-z0-9_]{1,100}` so it is a legal JSON path segment, see "The repository index") and `resultRowsPerMinute` 200..24000 (default 1200,
+`CONFORMANCE_RESULT_ROWS_PER_MINUTE`; the per-`report`-key row budget per minute) and `resultRowsPerDay` 1000..1000000 (default 20000, `CONFORMANCE_RESULT_ROWS_PER_DAY`; the per-key budget per 24 hours, never below the per-minute value, see "Reporting results").
 
 ## Keys
 
 - **Applies when:** a caller uses `/integration/conformance/v1/*`.
-- **Requirement:** the key's scope is `rules` (Hammurabi's, one per deployment). Authentication comes first (the per-key allowance
-  included), then `requireIntegrationScope`, then the admission permit and the body: a key of another scope is `403` whatever it
-  sends, audited as `integration.scope_denied` with `surface=conformance`. A `rules` key is `403` on GraphQL and MCP (every
-  surface now states the scopes it admits). `report` is the runner scope of a later phase: it can be minted through the API and
-  stored, and admits nothing yet. Both new scopes need a paired service account like `write` (V42's CHECK covers them).
+- **Requirement:** every route names ONE scope and no other key may call it. The rule routes (scope preview, rule push and read, summary, records) need
+  `rules` (Hammurabi's, one per deployment); `GET …/due` and `POST …/results` need `report` (a CI runner's, one per runner so a result is attributable and
+  a runner revocable). Authentication comes first (the per-key allowance included), then `requireIntegrationScope`, then the parameters (`due`) or the
+  admission permit and the body: a key of another scope is `403` whatever it sends, audited as `integration.scope_denied` with `surface=conformance`. A
+  `rules` or `report` key is `403` on GraphQL and MCP (every surface states the scopes it admits), a `read`/`write` key is `403` on every conformance route,
+  and a `rules` key is `403` on the runner routes as a `report` key is on the rule routes. Both new scopes need a paired service account like `write` (V42's
+  CHECK covers them); the runner's results are attributed to it (`reporter_id`) and the client's name is snapshotted into `reporter_name`.
 - **What a `rules` key can read:** through the scope preview it can read identifiers, titles and primary teams of entities across the
   whole workspace (the sample and the per-blueprint and per-team counts), and a `WHERE` predicate acts as a yes/no oracle on any stored
   property (a count of 0 or not). That is a strict subset of what a `read` key gets from GraphQL, which returns whole documents; it
   is why the key is Hammurabi's alone and the scope is its own value rather than a flag on `read`. The preview's evaluation is bounded
   like every query read (one `entity-query` permit, the ledger, the 2 s evaluation budget).
+- **What a `report` key can read and write:** for ANY check id, `due` lists the due entities' ids, identities and indexed repository addresses with their rule
+  keys (a work list across every AUTOMATED rule of that check, with no per-check binding of the key: a `BACKLOG.md` item, "Bind a `report` key to its check ids"), and `results` answers, per row, whether
+  an identity or a repository address exists, is ambiguous, is in a rule's scope and which of the rule's modes applies. It writes append-only result rows, bounded
+  by the per-key request allowance and the per-key ROW budgets (`conformance.resultRowsPerMinute` and `conformance.resultRowsPerDay`), so runner traffic is bounded in both windows; retention of the stored rows is still a standing `BACKLOG.md` item.
+  **Accepted risk: a `report` key's authority over statuses (2.41.0, decided by the user).** A `report` key may report a result for ANY AUTOMATED rule (no per-check binding); its results stay in force after the key is revoked (a revoked key writes nothing more, but its stored rows keep deciding statuses until a fresher result arrives or the freshness window passes); and a `checkedAt` up to 5 minutes ahead of the server clock ranks above honest results of the same moment. Nothing here can be repaired without a feature (the two `BACKLOG.md` items "Bind a `report` key to its check ids" and "An ADMIN switch that discounts a revoked (or chosen) `report` key's results from status"); the mitigation for now is operational: ONE key per runner, so a result is attributable, and prompt revocation of a leaked or retired key.
+  A runner's evidence link and message are stored and shown to every signed-in Toadie user and to Hammurabi ("Reporting results").
 - **Reference:** `integration/Integration.kt` (`requireIntegrationScope`), `integration/ConformanceIntegration.kt`,
   `.claude/docs/integration-api.md` "Scopes".
-- **Enforcement:** `ConformanceIntegrationTest` (every scope on every surface, 403 before 400, both flags), `IntegrationClientTest`.
+- **Enforcement:** `ConformanceIntegrationTest` (the per-operation sweep: 401 without a key and 403 for every scope but the operation's own; 403 before 400 on every
+  route; both flags), `IntegrationClientTest`.
 - **Exception:** none.
 
 ## The surface (all JSON; problems are RFC 9457; declared in `documentation.yaml` under tag `conformance-integration`)
@@ -58,6 +71,9 @@ The test suite validates these interactions against the spec like `/api/` (`Open
 - `GET /integration/conformance/v1/rules/{key}/summary` (6.6) and `…/records` (6.7) — see "Summary and records". Both keep the scope
   gate (`rules` only, 403 before any parameter is read), the integration's admission permit and the same 30-second deadline
   (`respondWithin`, `408`) as the three above, and answer `404` for a key that was never pushed.
+
+- `GET /integration/conformance/v1/due?checkId=&limit=` (6.8, scope `report`) and `POST /integration/conformance/v1/results` (6.9, scope `report`) — see "Due work"
+  and "Reporting results". Admission, the 5 s body deadline and the 30 s service deadline are the rule routes'; `results` has its own 2 MiB body cap (`413`).
 
 ## The mirror
 
@@ -144,6 +160,10 @@ first cycle waits 10 seconds so boot's own work is not competing with a workspac
 - **Failures** are logged per rule (WARN, the rule key and `safeForLog()` only — never a query text) and do not stop the other rules or the
   loop. Cycles never overlap (one `Mutex`); the state (pending-key set, conflated wake-up channel, mutex) is per instance, an item of
   `BACKLOG.md`'s scaling constraint.
+- **The repository index is refreshed after the rules:** every cycle that has an ACTIVE rule and is ADMITTED (it got its `entity-query` permit and its ledger room) refreshes
+  `conformance_repositories` once the rules are reconciled and the permit and reservation are released ("The repository index"); a cycle with no ACTIVE rule, or one
+  that is skipped under contention, projects nothing, so a retry never repeats the whole-workspace projection. A failed refresh is logged (WARN, `safeForLog()` only),
+  the rules are still reconciled, and the cycle ends `FAILED` so the loop retries it.
 - **Primary team:** a multi-team entity is shown, bucketed and filtered by its FIRST effective team value; the record stores the whole
   list as JSON (`team`), refreshed while the record is open.
 - **Enforcement:** `ConformanceReconcilerTest` (injected clock, `runCycle` called directly), `ConformanceLifecycleTest`,
@@ -164,17 +184,31 @@ scalar columns only: the rule's, never its `document`, and the join of `conforma
   `sort` parameter (any value is a `400`). `status` is one of the six (`CLOSED` and anything else is a `400`); `team` matches the PRIMARY team
   case-insensitively. Every row carries `latest`, `freshUntil`, `dueOn` and `waiver`, explicit `null`s when they do not apply, and `mode` is the
   RULE's (overrides are not honoured until the phase that has them). `total` counts the matching records across all pages. Since 2.40.0:
-  `latest` is `{verdict, checkedAt, evidenceUrl, reporter}` — the record's newest ATTESTATION (`evidenceUrl` null without evidence, `reporter`
-  the attesting person's name as it was at attest time) or `null` until one exists; `dueOn` is a `YYYY-MM-DD` UTC date string on a MANUAL row
-  (it was typed as an integer in 2.39.0, where it was always `null`, so no client could have depended on it); `freshUntil` and `waiver` stay
+  `latest` is `{verdict, checkedAt, evidenceUrl, reporter}` — the record's newest result of its rule's mode or `null` until one exists: the newest
+  ATTESTATION of a MANUAL rule (`evidenceUrl` null without evidence, `reporter` the attesting person's name as it was at attest time), the runner's
+  newest PASS/FAIL of an AUTOMATED rule's CURRENT check id (`reporter` the runner's client name), or, since 2.41.0 and only when that record has no PASS/FAIL,
+  its newest `ERROR` (`verdict` `ERROR`; the record is then UNKNOWN); `dueOn` is a `YYYY-MM-DD` UTC date string on a MANUAL row
+  (it was typed as an integer in 2.39.0, where it was always `null`, so no client could have depended on it); `freshUntil` is the INSTANT an AUTOMATED
+  row's newest PASS/FAIL stops being fresh (`checkedAt` plus `freshnessDays` times 86 400 000; `null` until a PASS/FAIL exists and on a MANUAL row); `waiver` stays
   `null`. The rows are pinned by the fixtures `records-page` (AUTOMATED) and `records-page-manual` (MANUAL, T-CR-3).
-- **The latest result:** `newestAttestationSql` (`ConformanceResults.kt`; callers `latestHeadsOfOpenRecords` and `latestHeadsOf`) is the ONE place that
-  selects it, for every MANUAL rule's open records and no other: for each record, an index-ordered top-1 of its `ATTESTATION` rows with a known
-  verdict (`CROSS JOIN LATERAL (… ORDER BY checked_at DESC, id DESC LIMIT 1)`, so O(records) whatever the number of results; the full text is in "The
-  attestation write"), in the SAME repeatable-read snapshot as the rule and its records and outside the ledger (small tuples, at most `maxScope`).
-  Newest means greatest `checked_at`, the greater id breaking a tie; a result of another `source` is ignored. The evidence URL (up to 2000 characters) and the reporter name are loaded by
-  `latestDetails`, by result id, for the page's rows only; `note` and `document` are never selected. The summary needs only the heads. The
-  runner's phase changes this one predicate (and ranks an `ERROR` behind an older PASS/FAIL), nothing else.
+- **The latest result:** two statements select it, each the ONE place for its mode (`ConformanceResults.kt`), in the SAME repeatable-read snapshot as the
+  rule and its records and outside the ledger (small tuples, at most `maxScope`). `newestAttestationSql` (callers `latestHeadsOfOpenRecords` and
+  `latestHeadsOf`) serves every MANUAL rule's open records: for each record, an index-ordered top-1 of its `ATTESTATION` rows whose verdict is PASS or FAIL
+  (`ATTESTATION_VERDICTS`, pinned to those two: an `ERROR` is a runner's verdict and is never an attestation's)
+  (`CROSS JOIN LATERAL (… ORDER BY checked_at DESC, id DESC LIMIT 1)`, so O(records) whatever the number of results; the full text is in "The
+  attestation write"). `newestRunnerHeadSql` (callers `latestRunnerHeadsOfOpenRecords` and `latestRunnerHeadsOf`) serves every AUTOMATED rule's: two lateral
+  top-1 probes per record over the rule's CURRENT `check_id` (the join on `conformance_rules.check_id`, so an amended check id resets the status while the old
+  results are kept and ignored) and `source = 'RUNNER'`, the newest PASS/FAIL first (V54's `idx_conformance_results_runner_decisive`) and the newest `ERROR`
+  only when there is none (`idx_conformance_results_runner_error`, a one-time filter on the first probe's miss). An `ERROR` therefore ranks behind an older
+  PASS/FAIL without any scan of the errors, however many a `report` key (the least trusted credential) wrote; the literals `'RUNNER'`, `'ERROR'`, `'PASS'`
+  and `'FAIL'` are in the SQL text, never bound parameters, because a generic plan cannot prove a partial index's predicate from a parameter.
+  `ConformanceLatestHeadTest` pins the attestation statement's plan (a `Limit` over an index scan of `idx_conformance_results_record`, no sequential scan) and, on skewed
+  data after `ANALYZE` (20,000 results on one record), the runner statement's: both `idx_conformance_results_runner_decisive` and `idx_conformance_results_runner_error` are
+  index-scanned, with no `Sort` and no sequential scan of `conformance_results` (sequential scans disabled for the probe, so the pin is about the plan shape the query allows).
+  Newest means greatest `checked_at`, the greater id breaking a tie; a result of another `source` or check id, and a verdict this build does not know, is ignored.
+  The evidence URL (up to 2000 characters) and the reporter name are loaded by
+  `latestDetails`, by result id, for the page's rows only; `note` and `document` are never selected, except the runner's `message` (`note`, an AUTOMATED row's) for the
+  ONE page of an entity's Rules section (`runnerMessages`). The summary needs only the heads.
 
 ## The people reads
 
@@ -197,8 +231,10 @@ Section 6.10's read half: `/api/v1`, any authenticated user (bare `call.caller()
 - `GET /api/v1/conformance/rules/{key}`, `…/summary`, `…/records` answer exactly what their integration counterparts answer: the same
   `ConformanceService` calls, the same `$ref` schemas, so `ConformanceRoutesTest` compares the two bodies for equality (errors included).
 - `GET /api/v1/entities/{id}/conformance` — the entity's CURRENT records across rules in the page envelope, worst status first then rule key (no `sort`
-  parameter, any value is a `400`): `{key, name, url, status, mode, latest, dueOn}`, `status` derived exactly like a record row's (`conformanceStatus`), `mode` the
-  rule's, `latest` the newest attestation or `null`, and (2.40.0) `dueOn` the same date string as a record row's (`null` for an AUTOMATED rule). An unknown or soft-deleted entity is a `404`; an entity in no scope is an empty page. It is its
+  parameter, any value is a `400`): `{key, name, url, status, mode, latest, dueOn, freshUntil, message, recheckRequestedAt}`, `status` derived exactly like a record row's (`conformanceStatus`), `mode` the
+  rule's, `latest` the newest result of the rule's mode or `null`, (2.40.0) `dueOn` the same date string as a record row's (`null` for an AUTOMATED rule) and
+  (2.41.0) `freshUntil` the same instant as a record row's. `message` (Toadie's own member; 6.7's `latest` has none) is the runner's message of `latest`
+  and `recheckRequestedAt` the instant of a pending re-check request: both only on an AUTOMATED row, `null` otherwise and when absent. An unknown or soft-deleted entity is a `404`; an entity in no scope is an empty page. It is its
   own `@Resource` in this package so `entities/` does not import it.
 - **Bounds:** unlike the integration routes the `/api/v1` twins take no admission permit and have no 30-second request deadline; they are bounded
   by the connection pool and the 45-second response deadline (`persistence.md` "Response deadline"), and each materializes scalar rows only: at most `maxScope` for a rule's summary and records, at most `maxRules` for an entity's
@@ -259,7 +295,7 @@ Section 6.10's write half: a person's review of an entity against a MANUAL rule,
   the status, counted again if the rule returns to MANUAL); only a rule that is not `ACTIVE` or an entity out of scope has no current record and
   answers an EMPTY page, never a `409`. It is the one read that returns the `note` (the status reads never select it).
 - **Reference:** `persistence.md` (the cooperating-writer protocol, never a second transaction), `observability.md` (`conformance.attested`),
-  `authorization.md`, `list-endpoints.md`, `security.md` ("Stored evidence URLs").
+  `authorization.md`, `list-endpoints.md`, `security.md` ("Stored evidence URLs"). The runner's side of the same table is "Reporting results".
 - **Enforcement:** `ConformanceAttestationValidationTest` (each bound, the URL matrix), `ConformanceAttestationTest` (the ladder in order with nothing
   stored, the row and the name snapshot, the audit without the note or the URL, history paging and sort, the disabled `404`s, credentials that are not
   an access token, the body cap, the in-process S3 loop through the real routes), `ConformanceAttestationRateLimitTest` (the bucket),
@@ -267,6 +303,106 @@ Section 6.10's write half: a person's review of an entity against a MANUAL rule,
   with no row; an invalid body never waits), `ConformanceLatestHeadTest` (5000 results, the plan shape), `ConformanceConfigTest`, `NegativeIdTest`,
   `ConformanceRoutesTest` (disabled list), `AnonymousAccessTest` (the `401` sweep), `AuditCatalogTest`.
 - **Exception:** none. Attestations of a record that is no longer open are not writable and not listed (a BACKLOG item).
+
+## Due work
+
+`GET /integration/conformance/v1/due?checkId=<id>&limit=<1..200>` (6.8, `conformance/ConformanceDue.kt`, operation `listConformanceDueWork`, scope `report`).
+
+- **Applies when:** a runner asks what to check, or anything changes what makes a record due.
+- **Requirement:** the answer is `{items: [{rule, entity: {id, blueprint, identifier, repository}, reason}]}` — an unpaged list bounded by `limit` (1..200, default 100; a value
+  outside the range, a repeated parameter or a non-number is a `400`, never clamped), with no cursor (a runner polls again after reporting). `checkId` is required and follows
+  the push grammar (`^[a-z0-9][a-z0-9._-]{0,63}$`); an unknown check id is a `200` with no items, never a `404`. **Which records:** the OPEN records of live entities of the
+  ACTIVE, non-deleted AUTOMATED rules whose `check_id` equals `checkId`, that are due by status (no PASS/FAIL of the rule's current check, or the newest one has
+  `checked_at + freshness_days` days before now — the status function's STALE test, the same instant arithmetic) or flagged by a re-check request. A MANUAL rule, a rule that is
+  not ACTIVE, another check id, a closed record and a soft-deleted entity or blueprint are never listed. **`reason`** is the record's status (`UNKNOWN`, `ADOPTING`, `STALE`,
+  derived through `conformanceStatus`, the one status function) when it is due by status, else `RECHECK` (a record with a fresh result due only because of the flag, a fresh
+  FAIL inside the grace period included). **The order** is the record whose newest attempt of ANY verdict (an `ERROR` too) is OLDEST first, never-attempted first, the record
+  id breaking a tie: a record whose check keeps erroring therefore rotates to the back instead of starving the rest. `entity.repository` is the index's NORMALISED address (as of
+  the last reconciliation) or an explicit `null`; a document is never read. **Cost:** one read-only repeatable-read snapshot, two index-ordered top-1 probes per open record of the
+  matching rules (V54's two partial indexes, `'RUNNER'`/`'PASS'`/`'FAIL'`/`'ERROR'` literals in the SQL so a generic plan can prove them) and a top-N sort: results written by a `report`
+  key never lengthen it. The read is never audited and takes no ledger reservation (small tuples, never content). Polling is the ONLY way Toadie triggers a check; it never calls a runner.
+- **Reference:** "Status" (the freshness instant), "The repository index", `integration-api.md`, `list-endpoints.md` (not a paged list).
+- **Enforcement:** `ConformanceDueTest` (each inclusion and exclusion, the reasons against the rule's own records read, the order and the rotation, `limit` and the parameter `400`s,
+  the grace period and the one-millisecond freshness edge, both plans under a flood of one verdict), `ConformanceReportValidationTest` (the parameter grammar),
+  `ConformanceIntegrationTest` (the scope sweep and `due.json` against the real server with a pinned clock).
+- **Exception:** none.
+
+## Reporting results
+
+`POST /integration/conformance/v1/results` (6.9, `conformance/ConformanceReport.kt` and `ConformanceReportWrite.kt`, operation `reportConformanceResults`, scope `report`).
+
+- **Applies when:** a runner reports check results, or anything reads or writes the runner rows of `conformance_results`.
+- **Requirement:** a batch `{runId, results: [1..200 rows]}` that REPORTS AND SKIPS per row (the entity import's idiom); `200` answers every row in request order as
+  `{index, status, entity, detail?}`. **Request-level `400`s are only:** a malformed body or content type, an unknown or missing top-level member, a `runId` outside 1-128
+  printable ASCII characters without whitespace, and 0 or more than 200 rows; every fault inside a row is that row's `INVALID` (rows are decoded one at a time). **Row bounds**
+  (`sanitizeResultRow`, pure; the first broken bound in the contract's member order wins): `rule` the key grammar, `checkId` the push grammar, `entity` EXACTLY one form
+  (`{blueprint, identifier}` by the entity-write grammar, or `{repository}` of 1-500 characters AS WRITTEN that normalises: not a `user:password@` shape, a readable host for a URL, printable ASCII without whitespace or control characters, no leading `-`; "The repository index"), `verdict`
+  `PASS`/`FAIL`/`ERROR`, `checkedAt` required, from 30 days before to 5 minutes after the feature clock (inclusive), `evidenceUrl` optional (the attestation's evidence rule:
+  an absolute ASCII `https` URL of at most 2000 characters without credentials; trimmed), `message` optional (at most 500 characters, one line, no control or bidirectional
+  character, blank = none — the single-line and bidirectional check is the shared `Bidi_Control` set (U+061C, U+200E, U+200F, U+202A-U+202E, U+2066-U+2069) plus U+2028/U+2029, which the attestation note uses too; stored in `note`, shown as plain text). **The body is structurally scanned first** (at most 8 levels and 10,000 JSON values, `integration-api.md`): a breach is a request-level `400` before any tree is built.
+
+  **Row statuses, in the order they are judged** (the first that applies wins): `INVALID`, `UNKNOWN_RULE` (never pushed), `RULE_NOT_ACTIVE`, `UNKNOWN_ENTITY`, `AMBIGUOUS_ENTITY`
+  (a repository naming more than one live entity of ANY blueprint declaring the property, in scope or not), `NOT_IN_SCOPE` (no OPEN record of the rule), `MODE_MISMATCH` (the rule
+  is MANUAL for the entity, or `checkId` is not the rule's current one), `DUPLICATE`, `ACCEPTED`. **DUPLICATE is per `(reporter, runId, record)`** (T-CR-5, V54's partial unique
+  index): the same key already stored a result with this run id on the entity's CURRENT record of the rule, so a whole-batch retry is safe; another key may reuse a run id; after
+  the entity re-enters scope the retry lands on the new record; of two rows of one batch naming one record the first that can be accepted is, the later is a DUPLICATE (a row
+  refused for another reason never claims the record). `entity` is `{id, blueprint, identifier}` in STORED spelling whenever the row's reference resolves to exactly one live entity,
+  whatever the status of a row that passed its own bounds, else an explicit `null`; **an `INVALID` row ALWAYS has `entity: null`** (it is never resolved). **`detail`** (T-CR-4) is present on every row that is not `ACCEPTED` and absent on an `ACCEPTED` one
+  (`@EncodeDefault(NEVER)`: the server's JSON encodes defaults): ONE fixed sentence naming the broken bound or the reason, never a submitted value. The sentences are the constants of
+  `ResultDetail` (INVALID: one per member — the shape, `rule`, `checkId`, the entity form, `entity.blueprint`, `entity.identifier`, `entity.repository`, `verdict`, `checkedAt`,
+  `evidenceUrl`, `message`; the others: no rule pushed, the rule is not active, no active entity matches, more than one entity matches this repository address, the entity is
+  not in the rule's scope, the rule is MANUAL for this entity, `checkId` differs from the rule's current check id, the key already stored this run id on the current
+  record, an earlier row of this batch already reports it).
+
+  **Writing:** the batch checks every row's own bounds BEFORE the lock (a batch of invalid rows never takes it), then runs ONE `lockingTransaction(LOCK_CONFORMANCE_RULES)` (never a second
+  transaction inside it): the rules by key, the entities by identity (ONE superset query on the database's own `lower(...)`, exactly what `findByIdentity` compares — never 200
+  per-row lookups) and by repository (the index joined to live entities), the open records of the (rule, entity) pairs, the stored results of this key's run id, ONE multi-row insert (`insertRows`)
+  of the accepted rows (a plain insert, never `ON CONFLICT DO NOTHING`: under the lock a conflict cannot happen and must fail loudly rather than report `ACCEPTED` for a row that was
+  not stored), and the re-check flag's read and clear — a CONSTANT number of statements whatever the batch size (five reads, at most seven insert chunks — `insertRows`, the binary decomposition of at most 200 rows — and two flag statements; never one per row; `ConformanceReportTest` pins the chunk bound). The repository read resolves at most TWO entities per address (a window function) and the identity and record reads are exact row-value `IN` lists (no cross product), every list chunked at 1000. A rule withdrawn, or a record closed, while the batch
+  waited for the lock is seen: every row is judged against the state the batch found. An accepted row is a `RUNNER` result: `reporter_id` the key's service account,
+  `reporter_name` the client's name (a snapshot), `check_id`, `run_id`, `checked_at` the runner's, `created_at` the server's clock, `note` the message, `evidence_url`. A `PASS` or `FAIL` clears the
+  record's pending re-check request when its `checkedAt` is at or after it; an `ERROR` never does, and never judges a record (UNKNOWN, or behind an older PASS/FAIL, "Status").
+
+  **Limits (the machine surface's, plus two):** ONE admitted runner request in flight per `report` key (a second is a `429`, `Retry-After: 5`, `integration.rate_limited` with `budget=runner_concurrency`; taken after the scope gate, before admission and the body, on `due` and `results` only), the integration admission permit, the 2 MiB body cap (`413`, streamed), the 5 s body deadline and the 30 s service deadline (`408`),
+  the per-key request allowance, and **the per-key ROW budgets**, `conformance.resultRowsPerMinute` (200..24000, default 1200) and `conformance.resultRowsPerDay` (1000..1000000, default 20000, never below the minute value — a boot refusal naming both keys): the batch's row count (INVALID rows included) is spent from
+  the key's one-minute AND 24-hour windows ALL OR NOTHING across the two (both are checked, the day first, and only then both taken) after the body is decoded and BEFORE any database work; a batch over the remainder of either is a whole-batch `429` with `Retry-After` (1..60 for the minute, up to 86400 for the day), spends none
+  of either and is audited as `integration.rate_limited` with `budget=result_rows` (the minute) or `budget=result_rows_day` (a refusal counts into the telemetry refusals figure). `ClientBudget` serves both windows (one class, a window length); each window map is bounded (1024 keys, LRU) and
+  **per process, like the minute's** (several instances multiply the day's allowance by their number: the `BACKLOG.md` scaling constraint). **Order of answers:** `401`, the per-key `429`, `403`, the admission `429`, the body `408`/`413`/`400`, the row-budget `429`, the service `408`, `200`.
+  **Audit:** one `conformance.results_reported` per batch that reaches the service, emitted in a `finally` (counts only — never a run id, a URL, a message or an entity), so a service deadline or disconnect that cancels the call around the commit still leaves the event, with `completed=false` and no counts; a body that misses its five-second deadline leaves `integration.request_timed_out` with the client id.
+- **Reference:** `observability.md` (the two events), `security.md` ("Stored evidence URLs", "What a `report` key can read" in "Keys"), `persistence.md` "V54 — conformance runner".
+- **Enforcement:** `ConformanceReportValidationTest` (every bound, both entity forms, the URL matrix, no echo), `ConformanceReportTest` (each status by identity and by repository, the
+  precedence, the retry key, in-batch duplicates, the stored row, the ERROR ranking, the flag, the audit, the request-level `400`s, `413`, `408`, the row budget), `ConformanceReportConcurrencyTest`
+  (the batch observed waiting; a record closed or a rule withdrawn meanwhile; an invalid batch never waits), `ClientBudgetTest`, `IntegrationLimitsTest` (unchanged), `ConformanceIntegrationTest`
+  (`results-request.json`/`results-response.json` against the real server with a pinned clock), `ConformanceConfigTest`.
+- **Exception:** none. The evidence link is shown to every signed-in user and to Hammurabi; a runner must not put a secret in it or in the message. **Accepted risk** (a `report` key may report for any AUTOMATED rule; its results outlive its revocation until a fresher result or the freshness window; a `checkedAt` up to 5 minutes ahead outranks honest results; mitigation: one key per runner and prompt revocation): "Keys", `security.md`.
+
+## Re-check
+
+`POST /api/v1/entities/{id}/conformance/{key}/recheck` (6.10, `conformance/ConformanceRecheck.kt`, operation `requestEntityConformanceRecheck`, tag `conformance`).
+
+- **Applies when:** a person asks for an automated record to be checked again.
+- **Requirement:** ANY authenticated user (the shared-workspace rule, as for attestations), no body; the route sits in the attestation bucket's `rateLimit` block, so it SHARES the per-user
+  `conformance.attestationsPerMinute` bucket and the attestation's order of answers up to the body: `400` for a malformed `{id}` (even signed out), `401`, `429`, `404 Conformance is not
+  enabled`, `400` for the path key, `404` (entity, then rule), `409` for a rule that is not `ACTIVE`, an entity not in scope, then a rule whose mode is MANUAL (the answer names that it is
+  not automated), then `200 {recheckRequestedAt}`. One `lockingTransaction(LOCK_CONFORMANCE_RULES)` resolves the record (`resolveRecord`) and sets
+  `conformance_records.recheck_requested_at` to the feature clock. **Idempotent:** while a request is pending a repeat writes nothing, audits nothing and answers the ORIGINAL instant. The
+  flag is read by `GET …/due` (reason `RECHECK`, or the record's status when it is due anyway), shown as `recheckRequestedAt` on the entity's Rules row, and cleared when a `PASS` or `FAIL`
+  checked at or after it is accepted ("Reporting results"); an `ERROR` never clears it. It stores no result and Toadie never calls a runner. A push that CHANGES the rule's mode (AUTOMATED to MANUAL and back) drops every pending request of the rule's records in the push's own transaction, so an old request never revives. Audited as `conformance.recheck_requested`
+  (`byUserId`, `key`, `entityId`) only when the request set the flag.
+- **Reference:** "The attestation write" (the bucket and the ladder), `observability.md`, `authorization.md`.
+- **Enforcement:** `ConformanceRecheckTest` (the ladder in order with nothing flagged, idempotence and the audit only on change, the instant on `due` and the entity read, the shared bucket, the
+  disabled `404`), `NegativeIdTest`, `AnonymousAccessTest`, `ConformanceReportTest` (the clearing rule).
+- **Exception:** none.
+
+## Runner kit
+
+`tools/conformance-report/` is the CI side of "Reporting results": `report.sh` (POSIX `sh` plus `curl`, no other dependency), a composite GitHub Action `action.yml` that wraps it, and a README (the user-facing how-to, including the two-job Actions shape and "Keeping the key safe"). It is not built by Gradle or npm.
+
+- **Applies when:** editing anything under `tools/conformance-report/`, or changing the results or due contract it speaks.
+- **Requirement:** the key is read from `TOADIE_CONFORMANCE_KEY` only and reaches `curl` on stdin as a config line (never an argument, never curl's environment, never printed or traced); the URL is `https`, plus `http` for `localhost` and `127.0.0.1` only, with no proxy for those hosts; redirects are never followed and the response is size-capped; inputs are printable ASCII and every option may be given once. Exit codes: `0` stored or not applicable (`ACCEPTED`, `DUPLICATE`, `NOT_IN_SCOPE`, `RULE_NOT_ACTIVE`), `2` the row was refused (`INVALID`, `UNKNOWN_RULE`, `UNKNOWN_ENTITY`, `AMBIGUOUS_ENTITY`, `MODE_MISMATCH`), `3` misconfiguration (bad arguments, URL or key, HTTP `400`/`401`/`403`/`404`/`413`), `4` transport or server trouble (curl failure, `408`, `429` with `Retry-After`, `5xx`, an unreadable answer, an unknown status). The action passes every input through the environment, quoted, to `sh report.sh`.
+- **Reference:** `tools/conformance-report/README.md`; the key rule in `security.md` ("Report-key handling in the runner kit").
+- **Enforcement:** the "conformance runner kit" suite in `web/src/test/infrastructure.test.js`: static pins (first commands `set +x` and `set -eu`, a whole-line allow-list for every line naming the key, no `-L`/`--location`, quoted `"$@"` and `$INPUT_*` in the action, no `eval`) and BEHAVIOURAL tests that run the real script under `sh` (and `dash` when present) against a loopback fake Toadie (every answer's exit code, one bearer header, the JSON body with quote/backslash escaping), a `curl` stub on `PATH` (the key only on stdin, absent from argv and environment) and a refusal matrix where `curl` must never run, plus the action's `run:` block with hostile input. The end-to-end journey is `e2e/tests/conformance-runner.spec.ts`.
+- **Exception:** none.
 
 ## The SPA
 
@@ -276,29 +412,48 @@ flag from `GET /api/v1/conformance/status` (`hooks/useConformanceEnabled.ts`, hi
 enabled, the Port-world **Conformance** nav leaf, the rules list `/ontology/conformance`, the rule drill-down `/ontology/conformance/:key`
 (summary plus the paged, status- and team-filterable records, each with a **Review** column), a **Rules** section in the entity editor (above History, key
 `["entities","conformance",id]`) whose MANUAL rows carry an **Attest** button opening the Attest dialog (verdict, note, optional https evidence link, the
-earlier reviews of the entity; a refusal shows inline), `rules` rows on the Port Errors report and a **Rules** option on the Integration clients create form (not
-`report`). Values from Hammurabi or typed by people (`name`, `url`, keys, team names, instructions, notes, reporters) are plain text, never Markdown or `<Trans>`;
+earlier reviews of the entity; a refusal shows inline) and whose AUTOMATED rows show the runner's newest result (verdict chip, the freshness line, its message) with a
+**Request re-check** button (or "Re-check requested {time}" while one is pending; the `404`/`409`/`429` refusals show inline), `rules` rows on the Port Errors report and
+**Rules** and **Report** options on the Integration clients create form. Values from Hammurabi, a runner or typed by people (`name`, `url`, keys, team names,
+instructions, notes, reporters, a runner's `message`) are plain text, never Markdown or `<Trans>`;
 a `url` and an evidence link are only ever an anchor's `href`, only when http(s) / https (the evidence anchor shows its host, never the address).
+
+- **Applies when:** a route of the SPA changes, is renamed or is removed — in particular `/entities/:id/edit` (the entity editor, whose **Rules** section is what Hammurabi's
+  entity links open) and `/ontology/conformance/:key` (the rule's drill-down page).
+- **Requirement:** these two addresses are a contract with Hammurabi, which links to them: renaming either route is a contract change (design 6.12, H-CR-2) and needs its
+  own decision and a migration (an alias or a redirect), never a quiet edit. Rename the route and its link builder (`utils/conformanceLinks.ts`, `utils/entityLinks.ts` `editEntityPath`) together
+  only through that decision.
+- **Reference:** `web/src/App.tsx` (the two `<Route>`s), `web/CLAUDE.md` "Conformance".
+- **Enforcement:** the two literal-URL tests of `web/src/App.test.tsx` ("ADR conformance"): each renders `<App />` at the literal address (never through a link builder, so a
+  route and its builder renamed together still fail), asserts the page's own heading and the page's own read (`GET /api/v1/entities/311`, `GET /api/v1/conformance/rules/ADR-0042`)
+  and that the not-found page is absent.
+- **Exception:** none.
 
 ## Status
 
-`conformanceStatus(record, rule, latest, today)` (`ConformanceStatus.kt`) is the one pure function of section 5.4 and answers a
-`ConformanceStanding(status, dueOn)`. `today` is the UTC date of **the one feature clock**: `Application.conformanceClock()` (`Conformance.kt`)
+`conformanceStatus(record, rule, latest, now)` (`ConformanceStatus.kt`) is the one pure function of section 5.4 and answers a
+`ConformanceStanding(status, dueOn, freshUntil)`. `now` is the instant of **the one feature clock**: `Application.conformanceClock()` (`Conformance.kt`)
 resolves `ConformanceOverrides.clock` on every call, so the service the reads use (`Database.kt`) and the reconciler (`entered_at`) share a
-clock a test can move; every conformance date (`today`, `dueOn`, `complyBy`) is a UTC calendar date (`utcDate`). Branches, in order:
+clock a test can move; every conformance DATE (`today`, `dueOn`, `complyBy`) is a UTC calendar date (`utcDate(now)`), while `freshUntil` is an instant. Branches, in order:
 
 - **CLOSED** — the record left scope, or its rule is not ACTIVE (history, never in a current view). `dueOn` null.
-- **AUTOMATED** — nothing judges it until the runner's phase: `ADOPTING` while `today <= complyBy` (the day itself included), else `UNKNOWN`;
-  it never reads an attestation, `dueOn` null.
+- **AUTOMATED** — judged by the runner's newest PASS/FAIL of the rule's CURRENT check id and the rule's `freshnessDays`; it never reads an attestation, `dueOn`
+  null. With no result at all: `ADOPTING` while `today <= complyBy` (the day itself included), else `UNKNOWN`. With ONLY `ERROR` results (the check never produced a
+  verdict): `UNKNOWN`, the grace period included, and `freshUntil` null. Otherwise `freshUntil = checkedAt + freshnessDays x 86 400 000` is an INSTANT (not a UTC
+  date like `dueOn`) and the row is `STALE` when `freshUntil < now` (exactly at it is still fresh, one millisecond later is not), a stale FAIL inside the grace period
+  included; fresh, a PASS is `COMPLIANT` and a FAIL `ADOPTING` inside the grace period and `NON_COMPLIANT` outside it. A rule without a freshness window is a
+  programming error (`IllegalStateException`; V54's CHECK keeps the column filled).
 - **MANUAL** — judged by its newest attestation and a review clock in UTC days: `dueOn` is `max(complyBy, enteredAt + cadenceDays)` until the
   first review (`enteredAt + cadenceDays` without a `complyBy`) and `checkedAt + cadenceDays` after it. `today > dueOn` is `STALE` (the due day
   is on time; STALE starts at 00:00 UTC the next day, a late PASS inside the grace period included); otherwise no review is `ADOPTING` inside the
   grace period and `UNKNOWN` outside it, a PASS is `COMPLIANT`, a FAIL `ADOPTING` inside the grace period and `NON_COMPLIANT` outside it.
-  A MANUAL rule without a cadence is a programming error (`IllegalStateException`; V53's CHECK keeps the column filled).
+  A MANUAL rule without a cadence is a programming error (`IllegalStateException`; V53's CHECK keeps the column filled), and so is an `ERROR` attestation: the
+  verdict `when` is exhaustive on purpose (adding a verdict is a compile error where it matters, never a silent FAIL).
 
-The waiver and override branches arrive with their phase, in section 5.4's order. `ConformanceStatusTest` pins every branch and the UTC-midnight
+The waiver and override branches arrive with their phase, in section 5.4's order. `ConformanceStatusTest` pins every branch (the AUTOMATED ones table-driven, at the instant boundary and at both freshness bounds) and the UTC-midnight
 edges; `ConformanceManualStatusTest` runs the whole loop (UNKNOWN, attest, COMPLIANT/NON_COMPLIANT, the due day, STALE, re-attest) over real rows
-with a moved clock and compares the `/api/v1` twins with the integration answers. Re-entry into a scope opens a NEW record, so its review clock
+with a moved clock and compares the `/api/v1` twins with the integration answers, and `ConformanceAutomatedStatusTest` does the same for the runner's results
+(fresh, exactly at `freshUntil`, one millisecond after, renewed, an amended check id, MANUAL to AUTOMATED to MANUAL, the contract fixture's key sets). Re-entry into a scope opens a NEW record, so its review clock
 restarts and the earlier record's attestations stay with it; `dueOn` is derived from the CURRENT cadence, so an amendment moves every due date. A rule that goes MANUAL, then AUTOMATED, then MANUAL again revives its open records' earlier attestations: they set the verdict and `dueOn` again (an attestation is kept and ignored, never deleted, while the rule is AUTOMATED).
 
 ## Undetermined entities
@@ -311,12 +466,48 @@ mentions — `$` metas, other variables and `OPTIONAL MATCH` conditions are not 
 A row counts when at least one read key its blueprint declares is absent or JSON `null`; `[]` is a value, so a determinate "no
 frameworks". They are a count only, never a list, and get no record.
 
-## Tables (V52, V53)
+## The repository index
 
-`conformance_results` (V53, 2.40.0) is the append-only evidence of a record: `record_id`, `source` (`ATTESTATION` now, `RUNNER` later — no
-CHECK, the Kotlin constant is the whitelist), `verdict` (`PASS`/`FAIL`, `ERROR` joins with the runner), `checked_at`, `evidence_url`, `note`,
+- **Applies when:** a result is reported by repository address instead of `(blueprint, identifier)` (`POST …/results`), or anything reads or writes
+  `conformance_repositories`.
+- **Requirement:** `conformance_repositories` (V54) maps every ACTIVE entity whose blueprint declares the configured string property
+  (`conformance.repositoryProperty`, default `repository`) to its NORMALISED address, so a report by repository is an indexed lookup and the due-work read never
+  touches an entity document. The reconciler keeps it: every admitted cycle that has an ACTIVE rule reads the property for the whole workspace through
+  `EntityService.stringPropertyValues` (`entities/EntityPropertyProjection.kt`), then, in ONE `lockingTransaction(LOCK_CONFORMANCE_RULES)` (never a second
+  transaction inside the write), deletes the rows whose entity is gone or whose address changed and inserts the new and changed ones (`refreshRepositoryIndex`,
+  `ConformanceRepository.kt`). The index is therefore as fresh as the last reconciliation, exactly like scope membership. The projection reads only JSON STRING values
+  (`jsonb_typeof = 'string'`: a stale entity's number, object or array is not indexed) and never casts a document that holds a `\u0000` or a surrogate escape, which
+  `jsonb` refuses (22P05): entity property values are not control-character sanitised, so ONE such entity, which any user can create, would otherwise fail every refresh;
+  it is simply not indexed (the guard sits in the `CASE` of the SELECT list, evaluated in order, not in the `WHERE`). `normalizeRepository` (pure):
+  a value longer than 500 characters as written, or blank, is not matchable (not indexed); `scheme://authority…` has its scheme and host lowercased and its userinfo
+  DROPPED (a credential in an address is never stored or served), the path, query and fragment as written; then on the whole string a trailing `/`, one trailing `.git`
+  and a trailing `/` again are stripped. **The normalised value never has an `@` in its authority**: an `@` inside the authority (the text up to the first `/`, `?` or `#`)
+  ends the userinfo at the LAST one, and an empty host after it is refused; an `@` only AFTER the authority is read as part of a path or query when the authority is a
+  plain host with an optional numeric port (`https://github.com/@scope/pkg` is matchable) and is otherwise refused, because a userinfo holding `/`, `?` or `#`
+  (`https://ci:pa/ss@host/x`) is indistinguishable from a host followed by such a path; an empty host (`https:///x`) and a non-URL value containing `://` are refused.
+  A refused value is simply not indexed. Any other value (an `ssh` `git@host:path`, a bare name) is compared as an opaque trimmed string with the same clean-up, so the
+  SSH and HTTPS forms of one repository are NOT unified (a `BACKLOG.md` item, "Unify the SSH and HTTPS forms of one repository address"). **A URL-shaped value's query and fragment are DROPPED** from the indexed and served form (a token placed there is never stored or served; the path is kept as written), an opaque value with a `:` before its first `@` (`ci:pw@acme`: a `user:password@` shape) is refused, and the result must be printable ASCII without whitespace or any control character (a NUL would make PostgreSQL refuse the statement and fail a whole result batch) and must not start with `-`: a repository address must still never carry a secret in its path.
+- **Reference:** `persistence.md` "V54 — conformance runner" (the table, a derived index on the hard-delete exceptions list), `security.md` (the projection is on the
+  read ledger rule's exception list).
+- **Enforcement:** `ConformanceRepositoryTest` (the normaliser table, the refresh's insert/replace/delete, only declaring blueprints are indexed, a failing refresh
+  still reconciles the rules and ends FAILED), `ConformanceConfigTest` (the property's grammar), `StorageCollectorsTest` (the table is in a storage group).
+- **Exception:** none. The index is entity content visible to a `report` key only through the due-work and results answers of "Due work" and "Reporting results". A result reported by repository applies the SAME
+  `normalizeRepository` to the request value (bounded at 500 characters before the trim) that the index applied to the entity's, so lookup and index agree; a value that does not normalise is `INVALID`.
+
+## Tables (V52, V53, V54)
+
+`conformance_results` (V53, 2.40.0) is the append-only evidence of a record: `record_id`, `source` (`ATTESTATION` or `RUNNER` — no
+CHECK, the Kotlin constant is the whitelist), `verdict` (`PASS`/`FAIL`, and `ERROR` for a runner; no CHECK), `checked_at`, `evidence_url`, `note` (an attestation's text, a
+runner's message),
 `reporter_id` and the `reporter_name` SNAPSHOT, `created_at`. Never updated or deleted, no soft delete, both foreign keys RESTRICT, kept with
-its record after the record closes (`persistence.md` exceptions list, "V53"); the runner-only members arrive with its migration. V53 also adds
+its record after the record closes (`persistence.md` exceptions list, "V53"). V54 (2.41.0) adds the runner members `check_id` and `run_id` (both set on a runner
+result, both null otherwise: `ck_conformance_results_runner_members`), the partial unique `uq_conformance_results_run (reporter_id, run_id, record_id) WHERE run_id IS NOT
+NULL` (one row per reporter, run and record: the same key retrying a run stores it once, another key reusing the run id is not suppressed, and a record re-opened after
+the entity re-entered scope is a different record; its `409` wording is in `plugins/ErrorHandling.kt`) and the two partial head indexes above;
+`conformance_rules.check_id`/`freshness_days` (an AUTOMATED rule's, written by every push — a push that turns the rule MANUAL clears them — and backfilled from the stored
+document, with the named `ck_conformance_rules_automated_check`; `ConformanceRunnerBackfillTest` runs the migration's own UPDATE over wrong sentinels);
+`conformance_records.recheck_requested_at` (a pending re-check request: set by "Re-check", cleared by "Reporting results"); and `conformance_repositories` ("The repository
+index"). V53 also adds
 `conformance_rules.cadence_days` (a MANUAL rule's cadence beside `document`, backfilled from the stored documents, with the named CHECK
 `ck_conformance_rules_manual_cadence`: a MANUAL rule has one). `ConformanceCadenceBackfillTest` runs the migration's own UPDATE over wrong
 sentinels.
@@ -329,5 +520,5 @@ are on `persistence.md`'s hard-delete exceptions list with their justification t
 
 ## Configuration summary
 
-`CONFORMANCE_ENABLED` (false), `CONFORMANCE_RECONCILE_INTERVAL_SECONDS` (900), `CONFORMANCE_MAX_SCOPE` (5000), `CONFORMANCE_MAX_RULES` (1000), `CONFORMANCE_ATTESTATIONS_PER_MINUTE` (30); `docker-compose.yaml`
-passes `CONFORMANCE_ENABLED` (default false), `k8s/app-deployment.yaml` reads the five keys as optional `toadie-config` ConfigMap entries and `.github/workflows/e2e.yml` turns the flag on for `e2e/tests/conformance.spec.ts` (`testing.md` "Conformance e2e"). `CONFORMANCE_REPOSITORY_PROPERTY` arrives with the runner surface that needs it.
+`CONFORMANCE_ENABLED` (false), `CONFORMANCE_RECONCILE_INTERVAL_SECONDS` (900), `CONFORMANCE_MAX_SCOPE` (5000), `CONFORMANCE_MAX_RULES` (1000), `CONFORMANCE_ATTESTATIONS_PER_MINUTE` (30; the re-check shares it), `CONFORMANCE_REPOSITORY_PROPERTY` (`repository`), `CONFORMANCE_RESULT_ROWS_PER_MINUTE` (1200, per `report` key), `CONFORMANCE_RESULT_ROWS_PER_DAY` (20000, per `report` key, never below the minute value); `docker-compose.yaml`
+passes `CONFORMANCE_ENABLED` (default false), `k8s/app-deployment.yaml` reads all eight keys as optional `toadie-config` ConfigMap entries (`web/src/test/infrastructure.test.js` pins the list) and `.github/workflows/e2e.yml` turns the flag on for `e2e/tests/conformance.spec.ts` (`testing.md` "Conformance e2e").

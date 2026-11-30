@@ -44,6 +44,11 @@ private val RULE_URL_SCHEMES = setOf("http", "https")
 internal const val DEFAULT_PREVIEW_SAMPLE_SIZE = 20
 private const val MAX_PREVIEW_SAMPLE_SIZE = 50
 
+/** Validates a check id (a rule's `automated.checkId`, a result row's, a `/due` request's): `^[a-z0-9][a-z0-9._-]{0,63}$`. */
+internal fun requireCheckId(value: String, field: String) {
+    if (!CHECK_ID_REGEX.matches(value)) throw BadRequestException("$field must match ^[a-z0-9][a-z0-9._-]{0,63}\$")
+}
+
 /** Validates a rule key's grammar: `^ADR-\d{4,}$`, at most 40 characters. */
 internal fun requireRuleKey(key: String, field: String = "key") {
     if (key.length > MAX_RULE_KEY_LENGTH || !RULE_KEY_REGEX.matches(key)) {
@@ -136,9 +141,7 @@ private fun sanitizeModeBody(
         if (automated == null || manual != null) {
             throw BadRequestException("$field.automated is required, and $field.manual must be null, for mode AUTOMATED")
         }
-        if (!CHECK_ID_REGEX.matches(automated.checkId)) {
-            throw BadRequestException("$field.automated.checkId must match ^[a-z0-9][a-z0-9._-]{0,63}\$")
-        }
+        requireCheckId(automated.checkId, "$field.automated.checkId")
         if (automated.freshnessDays !in MIN_FRESHNESS_DAYS..MAX_FRESHNESS_DAYS) {
             throw BadRequestException("$field.automated.freshnessDays must be $MIN_FRESHNESS_DAYS-$MAX_FRESHNESS_DAYS")
         }

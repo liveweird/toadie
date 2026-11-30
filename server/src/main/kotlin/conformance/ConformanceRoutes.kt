@@ -69,6 +69,11 @@ class EntityConformanceRoute(val id: UInt) {
     @Serializable
     @Resource("{key}/attestations")
     class Attestations(val parent: EntityConformanceRoute, val key: String)
+
+    /** A person's re-check request against an AUTOMATED rule (2.41.0): flags the record for the runner's next `/due` poll. */
+    @Serializable
+    @Resource("{key}/recheck")
+    class Recheck(val parent: EntityConformanceRoute, val key: String)
 }
 
 /** `GET /api/v1/conformance/status`. */
@@ -97,21 +102,28 @@ private suspend fun ApplicationCall.receiveAttestation(): AttestationRequest {
 /** The history's order (the sub-collection rule of `list-endpoints.md`): newest first, the id breaking a tie. */
 private val ATTESTATION_DEFAULT_SORT = listOf(SortField("checkedAt", descending = true), SortField("id", descending = true))
 
-/** The done value, or the refusal's status: 404 for an unknown entity or rule, 409 for the three states of the request. */
-private fun <T> RecordOutcome<T>.orRefused(): T = when (this) {
+private const val MANUAL_ONLY_MISMATCH = "The rule is not manual: only the runner reports its results"
+private const val AUTOMATED_ONLY_MISMATCH = "The rule is not automated: only a runner's result can be re-checked"
+
+/**
+ * The done value, or the refusal's status: 404 for an unknown entity or rule, 409 for the three states of the request.
+ * [modeMismatch] is the `409`'s wording for a rule of the wrong mode (an attestation needs MANUAL, a re-check AUTOMATED).
+ */
+private fun <T> RecordOutcome<T>.orRefused(modeMismatch: String = MANUAL_ONLY_MISMATCH): T = when (this) {
     is RecordOutcome.Done -> value
     is RecordOutcome.Refused -> when (reason) {
         RecordRefusal.UNKNOWN_ENTITY -> throw NotFoundException("Entity not found")
         RecordRefusal.UNKNOWN_RULE -> throw NotFoundException("Rule not found")
         RecordRefusal.RULE_NOT_ACTIVE -> throw ConflictException("The rule is not active")
         RecordRefusal.NOT_IN_SCOPE -> throw ConflictException("The entity is not in the rule's scope")
-        RecordRefusal.MODE_MISMATCH -> throw ConflictException("The rule is not manual: only the runner reports its results")
+        RecordRefusal.MODE_MISMATCH -> throw ConflictException(modeMismatch)
     }
 }
 
 /**
- * The people's routes of the conformance feature (`.claude/docs/conformance.md` "The people reads" and "The attestation write",
- * section 6.10): the reads, and the one write — a person's attestation of a MANUAL rule.
+ * The people's routes of the conformance feature (`.claude/docs/conformance.md` "The people reads", "The attestation write" and
+ * "Re-check", section 6.10): the reads, and the two writes — a person's attestation of a MANUAL rule and a person's re-check request
+ * against an AUTOMATED one.
  */
 fun Application.configureConformanceRoutes() {
     val config = attributes[ConformanceConfigKey]
@@ -167,7 +179,7 @@ fun Application.configureConformanceRoutes() {
                 val paging = call.parsePaging(sortable = CONFORMANCE_ATTESTATION_SORT_FIELDS, defaultSort = ATTESTATION_DEFAULT_SORT)
                 call.respond(HttpStatusCode.OK, service.attestations(route.parent.id, route.key, paging).orRefused())
             }
-            // The one write, behind the per-user attestation bucket (auth/AuthRoutes.kt, `conformance.attestationsPerMinute`): the bucket
+            // The two writes, behind the per-user attestation bucket (auth/AuthRoutes.kt, `conformance.attestationsPerMinute`): the bucket
             // is a route interceptor, so it runs AFTER `authenticate` (a 401 still comes first) and BEFORE this handler — a throttled
             // caller gets the 429 before the disabled 404, the path or body 400s or any database read, and every POST counts, refused
             // ones too. Order of answers after it: the disabled 404, 400 (path, then body), 404 (entity, then rule), 409 (rule not
@@ -192,6 +204,25 @@ fun Application.configureConformanceRoutes() {
                     // No member GET exists: the Location is the collection the new row is listed in.
                     call.response.header(HttpHeaders.Location, call.application.href(route))
                     call.respond(HttpStatusCode.Created, attestation)
+                }
+                // The re-check shares the attestation bucket (any authenticated user, per user): same interceptor, so the same order —
+                // 401, 429, the disabled 404, the path 400, then 404 (entity, rule) and 409 (not ACTIVE, not in scope, rule MANUAL).
+                // No body is read.
+                post<EntityConformanceRoute.Recheck> { route ->
+                    val caller = call.caller()
+                    call.requireEnabled()
+                    requireRuleKey(route.key, "path key")
+                    val request = service.requestRecheck(route.parent.id, route.key).orRefused(AUTOMATED_ONLY_MISMATCH)
+                    // Only a request that set the flag is a mutation: a repeat while pending writes and audits nothing.
+                    if (request.changed) {
+                        audit(
+                            "conformance.recheck_requested",
+                            "byUserId" to caller.userId.toLong(),
+                            "key" to route.key,
+                            "entityId" to route.parent.id.toLong(),
+                        )
+                    }
+                    call.respond(HttpStatusCode.OK, ConformanceRecheckResponse(request.requestedAt))
                 }
             }
             get<EntityConformanceRoute> { route ->

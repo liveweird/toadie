@@ -38,6 +38,9 @@ internal fun conformanceRule(
     complyBy: String? = null,
     /** A MANUAL rule with this review cadence (7..730) instead of the automated check. */
     manualCadence: Int? = null,
+    /** The AUTOMATED rule's check id and freshness window (ignored for a MANUAL rule). */
+    checkId: String = "archunit-di",
+    freshnessDays: Int = 7,
 ) = ConformanceRulePush(
     key = key,
     adrId = 42,
@@ -50,7 +53,7 @@ internal fun conformanceRule(
     enforcement = if (manualCadence == null) {
         ConformanceEnforcement(
             mode = ConformanceMode.AUTOMATED,
-            automated = AutomatedEnforcement(checkId = "archunit-di", freshnessDays = 7),
+            automated = AutomatedEnforcement(checkId = checkId, freshnessDays = freshnessDays),
             complyBy = complyBy,
         )
     } else {
@@ -88,6 +91,12 @@ object TestConformance {
         }
     }
 
+    /** The rule's stored `check_id` and `freshness_days` (both null for a MANUAL rule). */
+    suspend fun automatedColumns(ruleKey: String): Pair<String?, Int?> = suspendTransaction(sharedDatabaseForTests()) {
+        val t = ConformanceService.Rules
+        t.selectAll().where { t.key eq ruleKey }.map { it[t.checkId] to it[t.freshnessDays] }.toList().single()
+    }
+
     /** The rule's stored `cadence_days` (null for an AUTOMATED rule). */
     suspend fun cadenceDays(ruleKey: String): Int? = suspendTransaction(sharedDatabaseForTests()) {
         val t = ConformanceService.Rules
@@ -114,6 +123,9 @@ object TestConformance {
         evidenceUrl: String? = null,
         note: String? = "note",
         reporterName: String = "Test Reporter",
+        /** A runner result's check id and run id: set together (V54's CHECK), or both null. */
+        checkId: String? = null,
+        runId: String? = null,
     ): UInt = suspendTransaction(sharedDatabaseForTests()) {
         ConformanceService.Results.insert {
             it[this.recordId] = recordId
@@ -125,7 +137,50 @@ object TestConformance {
             it[this.reporterId] = reporter
             it[this.reporterName] = reporterName
             it[this.createdAt] = checkedAt
+            it[this.checkId] = checkId
+            it[this.runId] = runId
         }[ConformanceService.Results.id].value
+    }
+
+    /** A RUNNER result of [checkId] stored the way the runner surface will: both runner members set, the message in `note`. */
+    suspend fun runnerResult(
+        recordId: UInt,
+        reporter: UInt,
+        verdict: String,
+        checkedAt: Long,
+        checkId: String = "archunit-di",
+        runId: String = "run-" + Random.nextLong(1, Long.MAX_VALUE),
+        message: String? = null,
+        reporterName: String = "ci-archunit",
+    ): UInt = result(
+        recordId, reporter, verdict, checkedAt,
+        source = "RUNNER", note = message, reporterName = reporterName, checkId = checkId, runId = runId,
+    )
+
+    /** Sets (or clears, with null) the record's pending re-check request. */
+    suspend fun setRecheck(recordId: UInt, requestedAt: Long?) {
+        suspendTransaction(sharedDatabaseForTests()) {
+            val t = ConformanceService.Records
+            t.update({ t.id eq recordId }) { it[recheckRequestedAt] = requestedAt }
+        }
+    }
+
+    /** Writes one repository index row raw (a test never waits for a reconciliation to get one). */
+    suspend fun setRepository(entityId: UInt, repository: String) {
+        suspendTransaction(sharedDatabaseForTests()) {
+            val t = ConformanceService.Repositories
+            t.deleteWhere { t.entityId eq entityId }
+            t.insert {
+                it[this.entityId] = entityId
+                it[this.repository] = repository
+            }
+        }
+    }
+
+    /** The repository index rows of [entityIds], as `entity id -> address`. */
+    suspend fun repositories(entityIds: Collection<UInt>): Map<UInt, String> = suspendTransaction(sharedDatabaseForTests()) {
+        val t = ConformanceService.Repositories
+        t.selectAll().where { t.entityId inList entityIds }.map { it[t.entityId].value to it[t.repository] }.toList().toMap()
     }
 
     /** One stored result row's raw columns. */
@@ -139,6 +194,8 @@ object TestConformance {
         val reporterId: UInt,
         val reporterName: String,
         val createdAt: Long,
+        val checkId: String?,
+        val runId: String?,
     )
 
     /** Every result of every record of the rule (closed records too), oldest id first. */
@@ -151,6 +208,7 @@ object TestConformance {
                 ResultRow(
                     it[results.id].value, it[results.resultSource], it[results.verdict], it[results.checkedAt], it[results.evidenceUrl],
                     it[results.note], it[results.reporterId].value, it[results.reporterName], it[results.createdAt],
+                    it[results.checkId], it[results.runId],
                 )
             }
             .toList()

@@ -27,6 +27,9 @@ class ConformanceConfigTest {
         assertEquals(5000, config.maxScope)
         assertEquals(1000, config.maxRules)
         assertEquals(30, config.attestationsPerMinute)
+        assertEquals("repository", config.repositoryProperty)
+        assertEquals(1200, config.resultRowsPerMinute)
+        assertEquals(20_000, config.resultRowsPerDay)
     }
 
     @Test
@@ -39,6 +42,15 @@ class ConformanceConfigTest {
         assertEquals(10_000, parsed("conformance.maxRules" to "10000").maxRules)
         assertEquals(1, parsed("conformance.attestationsPerMinute" to "1").attestationsPerMinute)
         assertEquals(600, parsed("conformance.attestationsPerMinute" to "600").attestationsPerMinute)
+        assertEquals(200, parsed("conformance.resultRowsPerMinute" to "200").resultRowsPerMinute)
+        val maximal = parsed("conformance.resultRowsPerMinute" to "24000", "conformance.resultRowsPerDay" to "24000")
+        assertEquals(24_000, maximal.resultRowsPerMinute)
+        assertEquals(1_000_000, parsed("conformance.resultRowsPerDay" to "1000000").resultRowsPerDay)
+        // The day cap may equal the minute cap but never sit below it.
+        assertEquals(1_000, parsed("conformance.resultRowsPerDay" to "1000", "conformance.resultRowsPerMinute" to "1000").resultRowsPerDay)
+        for (property in listOf("a", "repo_url", "Repo9", "x".repeat(100))) {
+            assertEquals(property, parsed("conformance.repositoryProperty" to property).repositoryProperty)
+        }
         for (spelling in listOf("true", "TRUE", "True")) assertTrue(parsed("conformance.enabled" to spelling).enabled, spelling)
     }
 
@@ -49,7 +61,11 @@ class ConformanceConfigTest {
             "conformance.maxScope" to listOf("0", "10001", "-5", "abc", ""),
             "conformance.maxRules" to listOf("0", "10001", "-5", "abc", ""),
             "conformance.attestationsPerMinute" to listOf("0", "601", "-5", "abc", ""),
+            "conformance.resultRowsPerMinute" to listOf("0", "199", "24001", "-5", "abc", ""),
+            "conformance.resultRowsPerDay" to listOf("0", "999", "1000001", "-5", "abc", ""),
             "conformance.enabled" to listOf("yes", "1", "", "TRUE "),
+            // The `jsonTextAt` path-segment guard: letters, digits and `_`, 1..100.
+            "conformance.repositoryProperty" to listOf("", "repo-url", "repo.url", "repo url", "x".repeat(101), "a'b", "ünïcode"),
         )
         for ((key, values) in bad) {
             for (value in values) {
@@ -66,12 +82,30 @@ class ConformanceConfigTest {
             "conformance.maxScope" to "0",
             "conformance.maxRules" to "0",
             "conformance.attestationsPerMinute" to "0",
+            "conformance.repositoryProperty" to "repo-url",
+            "conformance.resultRowsPerMinute" to "199",
+            "conformance.resultRowsPerDay" to "999",
             "conformance.enabled" to "maybe",
         ).forEach { (key, value) ->
             testApplication {
                 configureApp(key to value)
                 assertStartupFails(key) { startApplication() }
             }
+        }
+    }
+
+    @Test
+    fun `a day cap below the minute cap refuses the boot naming both keys`() {
+        val failure = assertFailsWith<IllegalArgumentException> {
+            parsed("conformance.resultRowsPerMinute" to "2000", "conformance.resultRowsPerDay" to "1999")
+        }
+        val message = failure.message.orEmpty()
+        assertTrue("conformance.resultRowsPerDay" in message && "conformance.resultRowsPerMinute" in message, message)
+        // The shipped minute default (1200) is above the lowest day cap (1000): that pair is refused too.
+        assertFailsWith<IllegalArgumentException> { parsed("conformance.resultRowsPerDay" to "1000") }
+        testApplication {
+            configureApp("conformance.resultRowsPerMinute" to "2000", "conformance.resultRowsPerDay" to "1500")
+            assertStartupFails("conformance.resultRowsPerDay") { startApplication() }
         }
     }
 }

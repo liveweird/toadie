@@ -18,8 +18,8 @@ export interface paths {
          *     contract is the committed SDL, not this document) and, since 2.15.0, the MCP endpoint
          *     `POST /integration/mcp`. A key's immutable `scope` (`read` or `write`) decides whether
          *     the MCP entity write tools are available; GraphQL is read-only for every scope. Since 2.39.0 a
-         *     `rules` key (Hammurabi's) may call only the machine conformance surface and a `report` key only
-         *     the runner surface of a later release: neither may use GraphQL or MCP. ADMIN only, reads included. Uses the standard page envelope, ordered by id
+         *     `rules` key (Hammurabi's) may call only the rule routes of the machine conformance surface and a `report` key (a CI
+         *     runner's, 2.41.0) only its two runner routes, due work and results: neither may use GraphQL or MCP. ADMIN only, reads included. Uses the standard page envelope, ordered by id
          *     ascending by default (only `id` is sortable; `-id` reverses the order). Revoked clients stay listed (`revoked: true`) as the audit
          *     trail; keys themselves are never returned (only the one-time create response carries
          *     the plaintext key). Every client also owns its own service account (never listed under
@@ -2711,9 +2711,11 @@ export interface paths {
          * List an entity's conformance records
          * @description Any authenticated user. The rules the entity is CURRENTLY in scope of, each with the rule's `key`, `name` and `url`, the
          *     entity's derived `status` against it and the rule's `mode`, worst status first (`NON_COMPLIANT`, `STALE`, `UNKNOWN`,
-         *     `ADOPTING`, `EXEMPT`, `COMPLIANT`) and then by rule key, in the standard page envelope. `latest` is the newest
-         *     attestation (`null` until one exists) and `dueOn` the next review's UTC date (`YYYY-MM-DD`) for a MANUAL rule, `null`
-         *     otherwise. There is no `sort` parameter (any value is a `400`). A missing or soft-deleted entity is a `404`, and so is
+         *     `ADOPTING`, `EXEMPT`, `COMPLIANT`) and then by rule key, in the standard page envelope. `latest` is the newest result of
+         *     the rule's mode (an attestation for a MANUAL rule, the runner's for an AUTOMATED one; `null` until one exists), `dueOn` the
+         *     next review's UTC date (`YYYY-MM-DD`) for a MANUAL rule, `null` otherwise, and `freshUntil` the instant an AUTOMATED
+         *     rule's newest PASS or FAIL stops being fresh (`null` until one exists). On an AUTOMATED row, `message` is the runner's message of
+         *     `latest` and `recheckRequestedAt` the instant of a pending re-check request; both are `null` otherwise. There is no `sort` parameter (any value is a `400`). A missing or soft-deleted entity is a `404`, and so is
          *     any request while conformance is not enabled. A pure read: no audit event.
          */
         get: operations["listEntityConformance"];
@@ -2767,6 +2769,40 @@ export interface paths {
          *     The caller is throttled per user (`429`, `Retry-After`); the history read is not.
          */
         post: operations["createEntityConformanceAttestation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/entities/{id}/conformance/{key}/recheck": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+                /** @description The rule's key — Hammurabi's ADR key. */
+                key: components["parameters"]["ConformanceRuleKey"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request a re-check of an entity against an AUTOMATED rule
+         * @description Any authenticated user (Toadie's shared-workspace rule), on the same per-user bucket as the attestation write. Flags the entity's
+         *     current record of an AUTOMATED rule as due: the runner's next `GET /integration/conformance/v1/due` poll lists it with the reason
+         *     `RECHECK` (or its status, when it was already due). Toadie never calls a runner and stores no result. The flag clears when a `PASS`
+         *     or `FAIL` checked at or after the request is accepted; an `ERROR` never clears it. No request body is read.
+         *
+         *     Idempotent: while a request is pending a repeat writes nothing, audits nothing and answers the original instant. Order of
+         *     answers (canonical list: `.claude/docs/conformance.md` "Re-check"): a malformed `{id}` is a `400` even signed out; then `401`; `429`
+         *     from the per-user bucket; `404` while conformance is not enabled; `400` for a malformed path key; `404` for an unknown or
+         *     soft-deleted entity, then for a key that was never pushed; `409` for a rule that is not `ACTIVE`, an entity that is not in the
+         *     rule's scope, and a rule whose mode is `MANUAL` (a manual rule is attested, not re-checked). Audited as
+         *     `conformance.recheck_requested`, only when the request set the flag.
+         */
+        post: operations["requestEntityConformanceRecheck"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3103,9 +3139,11 @@ export interface paths {
          *     `ACTIVE`) counted by derived status and by PRIMARY team (the first effective team value; `null` =
          *     unowned), plus the reconciler's figures: `scopeHealth`, `lastReconciledAt` (null = never reconciled
          *     since the scope was last amended) and `undetermined`. `byStatus` always carries all six statuses;
-         *     `byTeam` omits zero counts, in its entries' `byStatus` too. In this release AUTOMATED records are
-         *     `ADOPTING` (until `complyBy`, inclusive) or `UNKNOWN`; MANUAL records are judged by their newest attestation
-         *     (`COMPLIANT`, `NON_COMPLIANT`, `STALE`, `ADOPTING` or `UNKNOWN`); waivers and the runner's results arrive later.
+         *     `byTeam` omits zero counts, in its entries' `byStatus` too. AUTOMATED records are judged by the runner's newest PASS or FAIL
+         *     of the rule's current check and the rule's freshness window (`COMPLIANT`, `NON_COMPLIANT`, `STALE`, or `ADOPTING` inside the grace
+         *     period; a record with no result is `ADOPTING` until `complyBy`, inclusive, and `UNKNOWN` after, and one with only `ERROR` results is
+         *     `UNKNOWN`); MANUAL records are judged by their newest attestation (`COMPLIANT`, `NON_COMPLIANT`, `STALE`, `ADOPTING` or
+         *     `UNKNOWN`); waivers arrive later.
          *     `404` if the key was never pushed.
          */
         get: operations["getConformanceRuleSummary"];
@@ -3133,13 +3171,95 @@ export interface paths {
          *     first (`NON_COMPLIANT`, `STALE`, `UNKNOWN`, `ADOPTING`, `EXEMPT`, `COMPLIANT`), then by identifier.
          *     The order is fixed: there is no `sort` parameter (any value is a `400`). `status` and `team` narrow
          *     the list (`team` matches the PRIMARY team, case-insensitively); an unknown `status` is a `400`.
-         *     `latest`, `freshUntil`, `dueOn` and `waiver` are always present: `latest` is the newest attestation (`null` until one
-         *     exists), `dueOn` is a UTC date (`YYYY-MM-DD`) on a MANUAL row, `freshUntil` and `waiver` are always `null` in this release;
+         *     `latest`, `freshUntil`, `dueOn` and `waiver` are always present: `latest` is the newest result of the rule's mode (an
+         *     attestation, or the runner's PASS/FAIL of the rule's current check, or its newest `ERROR` when it has no PASS/FAIL; `null` until one
+         *     exists), `dueOn` is a UTC date (`YYYY-MM-DD`) on a MANUAL row, `freshUntil` is the instant an AUTOMATED row's newest PASS/FAIL
+         *     stops being fresh (`null` until one exists) and `waiver` is always `null` in this release;
          *     `mode` is the rule's (per-entity overrides are not honoured yet). `404` if the key was never pushed.
          */
         get: operations["listConformanceRuleRecords"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/integration/conformance/v1/due": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A runner's due work
+         * @description Scope `report` (a CI runner's key). The OPEN records of the ACTIVE AUTOMATED rules whose `automated.checkId` equals `checkId` that
+         *     have no PASS or FAIL of that check, or whose newest one is no longer fresh, plus every record a person flagged for a re-check
+         *     (`POST /api/v1/entities/{id}/conformance/{key}/recheck`). Oldest result first: the record whose newest attempt of any verdict
+         *     (an `ERROR` included) is oldest, never-attempted records first, so a record whose check keeps erroring rotates to the back instead
+         *     of starving the rest. At most `limit` items (1-200, default 100; a value outside the range is a `400`), unpaged (there is no cursor): a
+         *     runner polls again after reporting. An unknown `checkId` is a `200` with no items.
+         *
+         *     `reason` is the record's status (`UNKNOWN`, `ADOPTING` or `STALE`) when it is due by status, or `RECHECK` for a record that has a
+         *     fresh result and is due only because of a re-check request. `entity.repository` is the entity's NORMALISED repository address as of the
+         *     last reconciliation (lower-cased scheme and host, no credentials, query or fragment, no trailing `/` or `.git`), or `null` when it has none.
+         *     Polling is the only way Toadie "triggers" a check; it never calls a runner. A pure read: never audited. A `report` key can learn,
+         *     for any check id, the due entities' ids, identities and repository addresses with their rule keys. The key's scope is checked
+         *     after authentication and before the parameters, so a key of another scope gets `403` whatever it sends.
+         */
+        get: operations["listConformanceDueWork"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/integration/conformance/v1/results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report a batch of check results
+         * @description Scope `report`. A batch of 1-200 rows that REPORTS AND SKIPS per row (the entity import's idiom): the `200` answers every row, in
+         *     request order, with a `status`; only an `ACCEPTED` row was stored, as the newest runner result of its record (the reporter is the
+         *     key's client name, snapshotted). A request-level `400` is only a malformed body, an unknown top-level member, a `runId` outside 1-128
+         *     printable ASCII characters without whitespace, or 0 or more than 200 rows; every fault in a row (a bound, a missing or unknown member,
+         *     a wrong type) is that row's `INVALID`.
+         *
+         *     Statuses, in the precedence a row is judged by: `INVALID`, `UNKNOWN_RULE`, `RULE_NOT_ACTIVE`, `UNKNOWN_ENTITY`,
+         *     `AMBIGUOUS_ENTITY`, `NOT_IN_SCOPE`, `MODE_MISMATCH` (the rule is MANUAL, or `checkId` is not the rule's current check id),
+         *     `DUPLICATE`, `ACCEPTED`. `DUPLICATE` means THIS key already stored a result with this `runId` on the entity's current record of the
+         *     rule (another key may reuse a run id; after the entity re-enters scope a retry lands on the new record; of two rows of one batch
+         *     naming one record the first is judged and the later is a duplicate), so a retry of a whole batch is safe. An entity named by
+         *     `repository` is matched against the normalised repository index as of the last reconciliation, and every active entity whose
+         *     blueprint declares the repository property counts toward `AMBIGUOUS_ENTITY`, in scope or not. A row that is not `ACCEPTED` may carry
+         *     `detail`: one fixed sentence naming the broken bound or the reason, never a submitted value. `entity` is the one live entity the
+         *     row's reference resolved to, whatever the status of a row that passed its own bounds, else `null`; an `INVALID` row is never
+         *     resolved, so its `entity` is always `null`.
+         *
+         *     A `PASS` or `FAIL` clears a pending re-check request of its record when its `checkedAt` is at or after the request; an `ERROR`
+         *     never judges a record (it stays UNKNOWN, or keeps its older verdict) and never clears the request. The evidence link is stored
+         *     and shown to every signed-in user and to Hammurabi, never fetched: never put a secret in it.
+         *
+         *     Limits: the 2 MiB body cap (`413`), the integration's five-second body deadline and thirty-second service deadline (`408`), the
+         *     per-key request allowance, and per-key ROW budgets (`conformance.resultRowsPerMinute`, 1200 by default, and `conformance.resultRowsPerDay`, 20000 by
+         *     default over a 24-hour window, both per process): a batch over the remainder of EITHER is refused whole with `429` and `Retry-After`
+         *     (hours, for a full day), before any database work, spending none of either budget. Order of answers: `401`, the
+         *     per-key `429`, `403`, the runner-slot `429` (a `report` key may have ONE runner request in flight, `Retry-After` 5), the admission `429`, the body
+         *     `408`/`413`/`400` (a body nested deeper than 8 levels or holding more than 10,000 JSON values is a `400` before it is parsed), the row-budget `429`,
+         *     `408`, `200`. Audited once per batch as `conformance.results_reported` (counts only: never the run id, a URL or a message; also when the
+         *     service deadline fires, then with `completed: false`).
+         */
+        post: operations["reportConformanceResults"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3154,7 +3274,7 @@ export interface components {
             /** @description Single-line display label for the client (trimmed; control characters rejected; blank rejected). */
             name: string;
             /**
-             * @description `read` grants the GraphQL API and the MCP read tools; `write` additionally grants the MCP entity write tools; `rules` grants only the machine conformance surface (`/integration/conformance/v1`, Hammurabi's key); `report` is a conformance runner's key (its surface arrives in a later release; the SPA does not offer it yet). Immutable — rotate by creating a new client.
+             * @description `read` grants the GraphQL API and the MCP read tools; `write` additionally grants the MCP entity write tools; `rules` grants only the machine conformance surface (`/integration/conformance/v1`, Hammurabi's key); `report` grants only a conformance runner's two routes (`GET …/due` and `POST …/results`, 2.41.0), one key per runner. Immutable — rotate by creating a new client.
              * @default read
              * @enum {string}
              */
@@ -3177,7 +3297,7 @@ export interface components {
             /** Format: int64 */
             revokedAt?: number | null;
             /**
-             * @description `read` grants the GraphQL API and the MCP read tools; `write` additionally grants the MCP entity write tools; `rules` and `report` grant only the conformance surfaces. Immutable.
+             * @description `read` grants the GraphQL API and the MCP read tools; `write` additionally grants the MCP entity write tools; `rules` and `report` grant only their own conformance routes. Immutable.
              * @enum {string}
              */
             scope: "read" | "write" | "rules" | "report";
@@ -4927,10 +5047,22 @@ export interface components {
              * @enum {string}
              */
             mode: "AUTOMATED" | "MANUAL";
-            /** @description The newest attestation; null until one exists. */
+            /** @description The newest result of the rule's mode (an attestation, or the runner's); null until one exists. */
             latest: components["schemas"]["ConformanceLatest"] | null;
             /** @description A MANUAL rule's next review, a UTC date (`YYYY-MM-DD`); null for an AUTOMATED rule. */
             dueOn: string | null;
+            /**
+             * Format: int64
+             * @description Epoch millis an AUTOMATED row's newest PASS or FAIL stops being fresh (its `checkedAt` plus the rule's `freshnessDays` days; an instant, not a UTC date). The row is STALE once it is in the past. Null until a PASS or FAIL exists and for a MANUAL row.
+             */
+            freshUntil: number | null;
+            /** @description Toadie's own member (6.7's `latest` has none): the runner's message of `latest`, plain text, on an AUTOMATED row; null otherwise and when the runner sent none. */
+            message: string | null;
+            /**
+             * Format: int64
+             * @description Epoch millis of a pending re-check request on an AUTOMATED row; null unless one is pending.
+             */
+            recheckRequestedAt: number | null;
         };
         EntityConformancePage: {
             items: components["schemas"]["EntityConformanceRow"][];
@@ -5550,6 +5682,82 @@ export interface components {
              */
             evaluatedAt: number;
         };
+        ConformanceRecheckResponse: {
+            /**
+             * Format: int64
+             * @description Epoch millis of the pending re-check request (the original instant when one was already pending).
+             */
+            recheckRequestedAt: number;
+        };
+        ConformanceDueEntity: {
+            /** Format: int64 */
+            id: number;
+            blueprint: string;
+            identifier: string;
+            /** @description The entity's NORMALISED repository address as of the last reconciliation (no credentials, query or fragment); null when it has none. */
+            repository: string | null;
+        };
+        ConformanceDueItem: {
+            /** @description The rule's key. */
+            rule: string;
+            entity: components["schemas"]["ConformanceDueEntity"];
+            /**
+             * @description The record's status when it is due by status (no PASS or FAIL of the current check, or the newest one is stale), or `RECHECK` when it has a fresh result and is due only because a person asked for a re-check.
+             * @enum {string}
+             */
+            reason: "UNKNOWN" | "ADOPTING" | "STALE" | "RECHECK";
+        };
+        ConformanceDueResponse: {
+            items: components["schemas"]["ConformanceDueItem"][];
+        };
+        /** @description Exactly one form, the identity (`blueprint` and `identifier`) or a `repository`. */
+        ConformanceResultEntityRef: {
+            blueprint?: string;
+            /** @description The entity identifier grammar: 1-200 characters, not `.` or `..`. */
+            identifier?: string;
+            /** @description A repository address of printable ASCII without whitespace, not starting with `-`; matched against the normalised repository index (lower-cased scheme and host, userinfo, query and fragment dropped, no trailing `/` or `.git`). A value carrying credentials (`user:password@`) is `INVALID`. */
+            repository?: string;
+        };
+        /** @description One result of a check. A row that breaks any bound is answered `INVALID` (never a request-level `400`). */
+        ConformanceResultRow: {
+            rule: string;
+            checkId: string;
+            entity: components["schemas"]["ConformanceResultEntityRef"];
+            /** @enum {string} */
+            verdict: "PASS" | "FAIL" | "ERROR";
+            /**
+             * Format: int64
+             * @description Epoch millis the check ran; at most 5 minutes ahead of Toadie's clock and at most 30 days old.
+             */
+            checkedAt: number;
+            /** @description An absolute ASCII `https` URL without credentials. Stored and shown IN FULL to every signed-in Toadie user and to Hammurabi, never fetched: never put a secret in it (a pre-signed link, a token). */
+            evidenceUrl?: string;
+            /** @description One line of plain text (no control or bidirectional characters); blank means none. Shown as plain text. */
+            message?: string;
+        };
+        ConformanceResultsRequest: {
+            /** @description 1-128 printable ASCII characters without whitespace. A retry reuses it; the same key never stores two results of one run id on one record. */
+            runId: string;
+            results: components["schemas"]["ConformanceResultRow"][];
+        };
+        ConformanceResultAnswer: {
+            /** @description The row's position in the request. */
+            index: number;
+            /** @enum {string} */
+            status: "ACCEPTED" | "DUPLICATE" | "UNKNOWN_RULE" | "RULE_NOT_ACTIVE" | "UNKNOWN_ENTITY" | "AMBIGUOUS_ENTITY" | "NOT_IN_SCOPE" | "MODE_MISMATCH" | "INVALID";
+            /** @description The one live entity the row's reference resolved to (whatever the status), else null. */
+            entity: {
+                /** Format: int64 */
+                id: number;
+                blueprint: string;
+                identifier: string;
+            } | null;
+            /** @description Present only on a row that is not `ACCEPTED`: one fixed sentence naming the broken bound or the reason. It never echoes a submitted value. */
+            detail?: string;
+        };
+        ConformanceResultsResponse: {
+            results: components["schemas"]["ConformanceResultAnswer"][];
+        };
         /**
          * @description A record's derived status (never stored). `CLOSED` is history only and never appears in a current view.
          * @enum {string}
@@ -5594,18 +5802,21 @@ export interface components {
             /** @description Entities of the blueprints the scope query labels that are not in scope and leave a property it reads unset (a count only). */
             undetermined: number;
         };
-        /** @description A record's newest result (in this release always an attestation by a person). */
+        /** @description A record's newest result of its rule's mode: an attestation by a person (MANUAL), or the runner's newest PASS or FAIL of the rule's current check (AUTOMATED), or its newest `ERROR` when it has no PASS or FAIL (the record is then UNKNOWN). */
         ConformanceLatest: {
-            /** @enum {string} */
-            verdict: "PASS" | "FAIL";
+            /**
+             * @description `ERROR` only on an AUTOMATED row whose results are all errors: the check could not run, so nothing judges the record.
+             * @enum {string}
+             */
+            verdict: "PASS" | "FAIL" | "ERROR";
             /**
              * Format: int64
-             * @description Epoch millis the attestation was written (the server's clock).
+             * @description Epoch millis the attestation was written (the server's clock), or the runner's own time of the check.
              */
             checkedAt: number;
-            /** @description The https address of the evidence, when the attester gave one. */
+            /** @description The https address of the evidence, when the attester or runner gave one. */
             evidenceUrl: string | null;
-            /** @description The attesting person's display name as it was when they attested. */
+            /** @description The attesting person's display name, or the runner's client name, as it was when the result was written. */
             reporter: string;
         };
         ConformanceRecord: {
@@ -5629,11 +5840,11 @@ export interface components {
              * @description Epoch millis the entity entered the rule's scope.
              */
             enteredAt: number;
-            /** @description The newest attestation; null until one exists. */
+            /** @description The newest result of the rule's mode (an attestation, or the runner's); null until one exists. */
             latest: components["schemas"]["ConformanceLatest"] | null;
             /**
              * Format: int64
-             * @description Always null in this release.
+             * @description Epoch millis an AUTOMATED row's newest PASS or FAIL stops being fresh: its `checkedAt` plus the rule's `freshnessDays` days, an instant (not a UTC date like `dueOn`). The row is STALE once it is in the past. Null until a PASS or FAIL exists, and for a MANUAL row.
              */
             freshUntil: number | null;
             /** @description A MANUAL row's next review, a UTC date (`YYYY-MM-DD`): the first review is due on the later of `complyBy` and the day the entity entered scope plus the rule's cadence, every later one the newest attestation's day plus the cadence; the row is STALE from the day after. Null for an AUTOMATED row. */
@@ -5743,7 +5954,16 @@ export interface components {
                 "application/problem+json": components["schemas"]["ProblemDetail"];
             };
         };
-        /** @description Throttled — the per-IP bucket, the per-key allowance (120 requests a minute per key), the integration admission limit (four concurrent requests) or, on the preview, contention for the query permits or the read memory budget. The per-key refusal carries `Retry-After`. */
+        /** @description The results batch exceeds this route's own 2 MiB limit. */
+        ConformanceResultsTooLarge: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["ProblemDetail"];
+            };
+        };
+        /** @description Throttled — the per-IP bucket, the per-key allowance (120 requests a minute per key), the integration admission limit (four concurrent requests), a second in-flight runner request of one `report` key (`Retry-After` 5), on the preview, contention for the query permits or the read memory budget, or, on `POST …/results`, the key's row budget (`conformance.resultRowsPerMinute` or `conformance.resultRowsPerDay`: the whole batch is refused when it does not fit either). The per-key refusals carry `Retry-After`. */
         IntegrationTooManyRequests: {
             headers: {
                 /** @description Whole seconds until the key's allowance window reopens (per-key refusals only). */
@@ -9070,6 +9290,46 @@ export interface operations {
             500: components["responses"]["InternalServerError"];
         };
     };
+    requestEntityConformanceRecheck: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+                /** @description The rule's key — Hammurabi's ADR key. */
+                key: components["parameters"]["ConformanceRuleKey"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pending request's instant (the existing one's, on a repeat) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConformanceRecheckResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            /** @description The caller's bucket (`conformance.attestationsPerMinute`, per user, shared with the attestation write) is empty. Every POST of the caller counts, a refused one included. */
+            429: {
+                headers: {
+                    /** @description Whole seconds until the bucket refills. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            500: components["responses"]["InternalServerError"];
+        };
+    };
     getEntitySyncState: {
         parameters: {
             query?: never;
@@ -9489,6 +9749,70 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             408: components["responses"]["RequestTimeout"];
+            429: components["responses"]["IntegrationTooManyRequests"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    listConformanceDueWork: {
+        parameters: {
+            query: {
+                /** @description The check id of the AUTOMATED rules to list (the push grammar). */
+                checkId: string;
+                /** @description The most items to return. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The due work (possibly empty) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConformanceDueResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            429: components["responses"]["IntegrationTooManyRequests"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    reportConformanceResults: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConformanceResultsRequest"];
+            };
+        };
+        responses: {
+            /** @description One answer per row, in request order */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConformanceResultsResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            413: components["responses"]["ConformanceResultsTooLarge"];
             429: components["responses"]["IntegrationTooManyRequests"];
             500: components["responses"]["InternalServerError"];
         };

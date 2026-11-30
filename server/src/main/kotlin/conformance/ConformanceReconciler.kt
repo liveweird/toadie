@@ -115,6 +115,8 @@ class ConformanceReconciler(
     private val intervalMillis: Long = DEFAULT_INTERVAL_MILLIS,
     private val firstCycleDelayMillis: Long = DEFAULT_FIRST_CYCLE_DELAY_MILLIS,
     private val retryBaseMillis: Long = DEFAULT_RETRY_BASE_MILLIS,
+    /** The entity property that holds an entity's repository address (`conformance.repositoryProperty`), see [refreshRepositoryIndex]. */
+    private val repositoryProperty: String = DEFAULT_REPOSITORY_PROPERTY,
 ) {
     private val cycleLock = Mutex()
     private val pending: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -228,8 +230,10 @@ class ConformanceReconciler(
 
     /**
      * One reconciliation cycle over the ACTIVE rules (only those whose key is in [only] when given), the least recently reconciled first.
-     * Cycles never overlap. [CycleResult.SKIPPED] = contention (no permit, or ledger contention at load), nothing changed;
-     * [CycleResult.FAILED] = at least one rule could not be written.
+     * Cycles never overlap. Every cycle that has an ACTIVE rule and is admitted (it got its permit and its ledger room) refreshes the
+     * repository index (V54) after the rules are reconciled, so a skipped cycle does no whole-workspace projection on its retry.
+     * [CycleResult.SKIPPED] = contention (no permit, or ledger contention at load), nothing changed; [CycleResult.FAILED] = at least one
+     * rule could not be written, or the index could not be refreshed.
      */
     suspend fun runCycle(only: Set<String>? = null): CycleResult {
         if (only != null && only.isEmpty()) return CycleResult.COMPLETED
@@ -241,7 +245,10 @@ class ConformanceReconciler(
                 val ok = entities.withScopeWorkspace(background = true) { workspace ->
                     heads.map { reconcileRule(workspace, it) }.all { it }
                 }
-                if (ok) CycleResult.COMPLETED else CycleResult.FAILED
+                // Admitted and reconciled; the permit and the ledger room are released. The refresh runs in its own short transactions:
+                // a failure ends the cycle FAILED (retried) after the rules were reconciled.
+                val indexed = refreshIndex()
+                if (ok && indexed) CycleResult.COMPLETED else CycleResult.FAILED
             } catch (_: TooManyRequestsException) {
                 log.debug("conformance reconcile skipped: no free entity-query permit")
                 CycleResult.SKIPPED
@@ -256,6 +263,13 @@ class ConformanceReconciler(
             }
         }
     }
+
+    /** False when the repository index could not be refreshed (logged; the rules are still reconciled). */
+    private suspend fun refreshIndex(): Boolean =
+        catchingFailures(
+            { refreshRepositoryIndex(database, entities, repositoryProperty); true },
+            { log.warn("conformance repository index was not refreshed: {}", it.safeForLog()); false },
+        )
 
     private suspend fun readActiveHeads(only: Set<String>?): List<RuleHead> = suspendTransaction(database) {
         val rules = ConformanceService.Rules

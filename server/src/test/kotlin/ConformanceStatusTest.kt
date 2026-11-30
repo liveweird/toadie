@@ -20,15 +20,18 @@ import kotlin.test.assertFailsWith
 /** An arbitrary instant for a record whose entry time the case does not read. */
 private const val DAY0 = 1_000L
 
-/** The status function (section 5.4, phase 2's MANUAL branch included) branch by branch, and the record order of 6.7. Pure. */
+/**
+ * The status function (section 5.4, the MANUAL and AUTOMATED branches included) branch by branch, and the record order of 6.7. Pure.
+ * The clock is an instant: the MANUAL clock reads its UTC date, the AUTOMATED one the instant itself.
+ */
 class ConformanceStatusTest {
     private fun open(enteredAt: Long = DAY0) = RecordFacts(leftAt = null, enteredAt = enteredAt)
 
-    private fun automated(complyBy: String? = null, status: String = "ACTIVE") =
-        RuleFacts(status, ConformanceMode.AUTOMATED, complyBy?.let(LocalDate::parse), cadenceDays = null)
+    private fun automated(complyBy: String? = null, status: String = "ACTIVE", freshnessDays: Int? = 7) =
+        RuleFacts(status, ConformanceMode.AUTOMATED, complyBy?.let(LocalDate::parse), cadenceDays = null, freshnessDays = freshnessDays)
 
     private fun manual(cadence: Int = 90, complyBy: String? = null, status: String = "ACTIVE") =
-        RuleFacts(status, ConformanceMode.MANUAL, complyBy?.let(LocalDate::parse), cadence)
+        RuleFacts(status, ConformanceMode.MANUAL, complyBy?.let(LocalDate::parse), cadence, freshnessDays = null)
 
     private fun at(date: String, millisIntoDay: Long = 0): Long =
         LocalDate.parse(date).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() + millisIntoDay
@@ -37,14 +40,26 @@ class ConformanceStatusTest {
 
     private val pass = ConformanceVerdict.PASS
     private val fail = ConformanceVerdict.FAIL
+    private val error = ConformanceVerdict.ERROR
+    private val day = 86_400_000L
 
-    /** The standing on [on] (default: 2026-12-01). */
+    /** The standing at the start of the UTC day [on] (default: 2026-12-01). */
     private fun standing(record: RecordFacts, rule: RuleFacts, latest: LatestVerdict?, on: String = "2026-12-01") =
-        conformanceStatus(record, rule, latest, LocalDate.parse(on))
+        conformanceStatus(record, rule, latest, at(on))
 
-    private fun assertStanding(status: ConformanceStatus, dueOn: String?, actual: ConformanceStanding, message: String? = null) {
+    /** The standing at the instant [now]. */
+    private fun standingAt(rule: RuleFacts, latest: LatestVerdict?, now: Long) = conformanceStatus(open(), rule, latest, now)
+
+    private fun assertStanding(
+        status: ConformanceStatus,
+        dueOn: String?,
+        actual: ConformanceStanding,
+        message: String? = null,
+        freshUntil: Long? = null,
+    ) {
         assertEquals(status, actual.status, message)
         assertEquals(dueOn?.let(LocalDate::parse), actual.dueOn, message)
+        assertEquals(freshUntil, actual.freshUntil, message)
     }
 
     // -- Closed -------------------------------------------------------------------------------------
@@ -65,7 +80,7 @@ class ConformanceStatusTest {
         }
     }
 
-    // -- AUTOMATED: nothing judges it yet ------------------------------------------------------------
+    // -- AUTOMATED ------------------------------------------------------------------------------------
 
     @Test
     fun `an open AUTOMATED record with no results is UNKNOWN without a grace period`() {
@@ -73,7 +88,7 @@ class ConformanceStatusTest {
     }
 
     @Test
-    fun `an open AUTOMATED record is ADOPTING until complyBy, the day itself included, and UNKNOWN after`() {
+    fun `an open AUTOMATED record with no results is ADOPTING until complyBy, the day itself included, and UNKNOWN after`() {
         assertStanding(ConformanceStatus.ADOPTING, null, standing(open(), automated("2026-12-02"), null))
         val onTheDay = standing(open(), automated("2026-12-01"), null)
         assertStanding(ConformanceStatus.ADOPTING, null, onTheDay, "today == complyBy is still grace")
@@ -81,9 +96,104 @@ class ConformanceStatusTest {
     }
 
     @Test
-    fun `an AUTOMATED record never reads an attestation, and never has a due date`() {
-        assertStanding(ConformanceStatus.UNKNOWN, null, standing(open(), automated(), verdict(fail, "2026-12-01")))
-        assertStanding(ConformanceStatus.UNKNOWN, null, standing(open(), automated(), verdict(pass, "2026-12-01")))
+    fun `an AUTOMATED record with only ERROR results is UNKNOWN, inside the grace period too, with no freshness`() {
+        for (complyBy in listOf(null, "2026-11-30", "2026-12-01", "2027-12-31")) {
+            val label = "complyBy=$complyBy"
+            assertStanding(ConformanceStatus.UNKNOWN, null, standing(open(), automated(complyBy), verdict(error, "2026-12-01")), label)
+            // An ERROR is never judged by age: a long-ago one reads the same.
+            assertStanding(ConformanceStatus.UNKNOWN, null, standing(open(), automated(complyBy), verdict(error, "2025-01-01")), label)
+        }
+    }
+
+    @Test
+    fun `a fresh PASS is COMPLIANT and carries its freshUntil instant, whatever the grace period says`() {
+        val checked = at("2026-12-01", 3_600_000L)
+        val until = checked + 7 * day
+        for (complyBy in listOf(null, "2026-11-30", "2027-12-31")) {
+            val result = standing(open(), automated(complyBy), LatestVerdict(pass, checked), "2026-12-05")
+            assertStanding(ConformanceStatus.COMPLIANT, null, result, "complyBy=$complyBy", freshUntil = until)
+        }
+    }
+
+    @Test
+    fun `a fresh FAIL is NON_COMPLIANT, ADOPTING inside the grace period, and always carries its freshUntil`() {
+        val checked = at("2026-12-01")
+        val until = checked + 7 * day
+        val failed = LatestVerdict(fail, checked)
+        assertStanding(ConformanceStatus.NON_COMPLIANT, null, standing(open(), automated(), failed, "2026-12-05"), freshUntil = until)
+        val inGrace = standing(open(), automated("2026-12-05"), failed, "2026-12-05")
+        assertStanding(ConformanceStatus.ADOPTING, null, inGrace, "the last day of grace", freshUntil = until)
+        val outOfGrace = standing(open(), automated("2026-12-04"), failed, "2026-12-05")
+        assertStanding(ConformanceStatus.NON_COMPLIANT, null, outOfGrace, "the day after grace", freshUntil = until)
+    }
+
+    @Test
+    fun `freshUntil is an instant, still fresh exactly at it and STALE one millisecond later`() {
+        val checked = at("2026-12-01", 1_234L)
+        val until = checked + 7 * day
+        for (verdict in listOf(pass, fail)) {
+            val latest = LatestVerdict(verdict, checked)
+            val fresh = if (verdict == pass) ConformanceStatus.COMPLIANT else ConformanceStatus.NON_COMPLIANT
+            assertStanding(fresh, null, standingAt(automated(), latest, until - 1), "$verdict just before", freshUntil = until)
+            assertStanding(fresh, null, standingAt(automated(), latest, until), "$verdict exactly at it", freshUntil = until)
+            val after = standingAt(automated(), latest, until + 1)
+            assertStanding(ConformanceStatus.STALE, null, after, "$verdict one ms after", freshUntil = until)
+        }
+    }
+
+    @Test
+    fun `a stale PASS or FAIL is STALE even inside the grace period`() {
+        val checked = at("2026-12-01")
+        val until = checked + 7 * day
+        for (verdict in listOf(pass, fail)) {
+            val stale = standing(open(), automated("2027-12-31"), LatestVerdict(verdict, checked), "2026-12-09")
+            assertStanding(ConformanceStatus.STALE, null, stale, "$verdict", freshUntil = until)
+        }
+    }
+
+    @Test
+    fun `the freshness window is a plain day count at both bounds, a day and a year`() {
+        val checked = at("2026-12-01")
+        assertStanding(
+            ConformanceStatus.COMPLIANT, null,
+            standingAt(automated(freshnessDays = 1), LatestVerdict(pass, checked), checked + day), freshUntil = checked + day,
+        )
+        assertStanding(
+            ConformanceStatus.STALE, null,
+            standingAt(automated(freshnessDays = 1), LatestVerdict(pass, checked), checked + day + 1), freshUntil = checked + day,
+        )
+        assertStanding(
+            ConformanceStatus.COMPLIANT, null,
+            standingAt(automated(freshnessDays = 365), LatestVerdict(pass, checked), checked + 365 * day), freshUntil = checked + 365 * day,
+        )
+        val year = automated(freshnessDays = 365)
+        assertStanding(
+            ConformanceStatus.STALE, null, standingAt(year, LatestVerdict(pass, checked), checked + 365 * day + 1),
+            freshUntil = checked + 365 * day,
+        )
+    }
+
+    @Test
+    fun `an AUTOMATED record never has a due date, and a closed one has neither date`() {
+        val passed = standing(open(), automated(), verdict(pass, "2026-12-01"))
+        assertStanding(ConformanceStatus.COMPLIANT, null, passed, freshUntil = at("2026-12-08"))
+        val left = RecordFacts(leftAt = 5, enteredAt = DAY0)
+        assertStanding(ConformanceStatus.CLOSED, null, standing(left, automated(), verdict(pass, "2026-12-01")))
+        assertStanding(ConformanceStatus.CLOSED, null, standing(open(), automated(status = "WITHDRAWN"), verdict(pass, "2026-12-01")))
+    }
+
+    @Test
+    fun `an AUTOMATED rule without a freshness window is a programming error, never a silent default`() {
+        assertFailsWith<IllegalStateException> { standing(open(), automated(freshnessDays = null), null) }
+        assertFailsWith<IllegalStateException> { standing(open(), automated(freshnessDays = null), verdict(pass, "2026-12-01")) }
+    }
+
+    @Test
+    fun `a MANUAL record is never judged by an ERROR, and has no freshUntil`() {
+        assertFailsWith<IllegalStateException> { standing(open(), manual(), verdict(error, "2026-12-01")) }
+        // Even overdue: the guard does not depend on the review clock.
+        assertFailsWith<IllegalStateException> { standing(open(), manual(), verdict(error, "2025-01-01")) }
+        assertStanding(ConformanceStatus.COMPLIANT, "2027-03-01", standing(open(), manual(90), verdict(pass, "2026-12-01")))
     }
 
     // -- MANUAL: the first review --------------------------------------------------------------------
@@ -163,7 +273,7 @@ class ConformanceStatusTest {
     @Test
     fun `a MANUAL rule without a cadence is a programming error, never a silent default`() {
         assertFailsWith<IllegalStateException> {
-            standing(open(), RuleFacts("ACTIVE", ConformanceMode.MANUAL, null, null), null)
+            standing(open(), RuleFacts("ACTIVE", ConformanceMode.MANUAL, null, null, null), null)
         }
     }
 
@@ -177,7 +287,7 @@ class ConformanceStatusTest {
     // -- The record order of 6.7 ---------------------------------------------------------------------
 
     private fun record(identifier: String, status: ConformanceStatus, blueprint: String = "bp", id: Long = 1) =
-        CurrentRecord(1u, id, blueprint, identifier, identifier, 0, emptyList(), status, dueOn = null, latest = null)
+        CurrentRecord(1u, id, blueprint, identifier, identifier, 0, emptyList(), status, dueOn = null, freshUntil = null, latest = null)
 
     @Test
     fun `records are ordered worst status first, then by identifier`() {

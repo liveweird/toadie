@@ -73,6 +73,7 @@ fun Application.configureConformance() {
             intervalMillis = overrides.intervalMillis ?: (config.reconcileIntervalSeconds * 1000L),
             firstCycleDelayMillis = overrides.firstCycleDelayMillis,
             retryBaseMillis = overrides.retryBaseMillis,
+            repositoryProperty = config.repositoryProperty,
         )
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         reconciler.start(scope)

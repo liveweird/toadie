@@ -6,6 +6,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import App from "./App";
 import { APP_VERSION } from "./changelog/version";
+import { blueprintResponse, conformanceRule, conformanceSummary, entityResponse, pageOf } from "./test/fixtures";
 import { mockFetch, type MockRoute } from "./test/http";
 import { currentFixture, historyFixture } from "./test/telemetryFixtures";
 
@@ -312,6 +313,39 @@ describe("App shell", () => {
       const ontology = screen.getByRole("group", { name: "Ontology" });
       expect(within(ontology).queryByRole("link", { name: "Conformance" })).not.toBeInTheDocument();
       expect(screen.queryByText("No rules yet — Hammurabi has not pushed any ADR.")).not.toBeInTheDocument();
+    });
+
+    // Hammurabi links to these two addresses (design 6.12, H-CR-2): they are a contract. The URLs below are
+    // deliberately LITERAL strings, never the link builders, so renaming a route and its builder together still fails here.
+    test("the entity editor deep link /entities/311/edit renders the editor, not the not-found page", async () => {
+      const fetchStub = stubWorldFetches([
+        { match: "/api/v1/conformance/status", respond: { status: 200, body: { enabled: true } } },
+        { match: "/api/v1/entities/311", respond: { status: 200, body: entityResponse({ id: 311, identifier: "payments-api" }) } },
+        { match: "/api/v1/entities/311/conformance", respond: { status: 200, body: pageOf([]) } },
+        { match: "/api/v1/entities/311/events", respond: { status: 200, body: pageOf([]) } },
+        { match: "/api/v1/blueprints", respond: { status: 200, body: pageOf([blueprintResponse()]) } },
+      ]);
+      vi.stubGlobal("fetch", fetchStub);
+      renderApp("/entities/311/edit");
+
+      expect(await screen.findByRole("heading", { level: 2, name: "Edit entity" })).toBeInTheDocument();
+      await waitFor(() => expect(fetchStub).toHaveBeenCalledWith("/api/v1/entities/311", expect.anything()));
+      expect(screen.queryByRole("heading", { name: "Page not found" })).not.toBeInTheDocument();
+    });
+
+    test("the rule deep link /ontology/conformance/ADR-0042 renders the rule page, not the not-found page", async () => {
+      const fetchStub = stubWorldFetches([
+        { match: "/api/v1/conformance/status", respond: { status: 200, body: { enabled: true } } },
+        { match: "/api/v1/conformance/rules/ADR-0042", respond: { status: 200, body: conformanceRule({ key: "ADR-0042" }) } },
+        { match: "/api/v1/conformance/rules/ADR-0042/summary", respond: { status: 200, body: conformanceSummary() } },
+        { match: "/api/v1/conformance/rules/ADR-0042/records", respond: { status: 200, body: pageOf([]) } },
+      ]);
+      vi.stubGlobal("fetch", fetchStub);
+      renderApp("/ontology/conformance/ADR-0042");
+
+      expect(await screen.findByRole("heading", { level: 2, name: "ADR-0042" })).toBeInTheDocument();
+      await waitFor(() => expect(fetchStub).toHaveBeenCalledWith("/api/v1/conformance/rules/ADR-0042", expect.anything()));
+      expect(screen.queryByRole("heading", { name: "Page not found" })).not.toBeInTheDocument();
     });
 
     test("the Backstage world never lists it", async () => {

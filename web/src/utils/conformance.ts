@@ -1,5 +1,5 @@
 import type { ParseKeys, TFunction } from "i18next";
-import type { ConformanceRecordStatus } from "../api/conformance";
+import type { ConformanceLatest, ConformanceRecordStatus } from "../api/conformance";
 
 /** The record statuses, worst first — the server's own sort order, so the summary tiles and the
  *  status filter read in the order the records table does. `CLOSED` is history and never appears. */
@@ -31,6 +31,26 @@ export const STATUS_COLORS: Record<ConformanceRecordStatus, string> = {
   UNKNOWN: "gray",
   STALE: "orange",
 };
+
+/** A result's verdict: a person's attestation is PASS/FAIL; an automated row can also be ERROR (the check could not run). */
+type ConformanceVerdict = ConformanceLatest["verdict"];
+
+const VERDICT_LABEL_KEYS: Record<ConformanceVerdict, ParseKeys> = {
+  PASS: "conformance.review.verdict.PASS",
+  FAIL: "conformance.review.verdict.FAIL",
+  ERROR: "conformance.review.verdict.ERROR",
+};
+
+/** Teal = fine, red = failing, orange = needs attention (the check itself could not run). */
+const VERDICT_COLORS: Record<ConformanceVerdict, string> = { PASS: "teal", FAIL: "red", ERROR: "orange" };
+
+/** A verdict in the viewer's language and colour; a verdict this build does not know reads as itself, gray (forward-compat). */
+export function verdictChip(verdict: string, t: TFunction): { label: string; color: string } {
+  // Own keys only: "constructor" or "__proto__" must read as the raw text, not an inherited member.
+  if (!Object.hasOwn(VERDICT_LABEL_KEYS, verdict)) return { label: verdict, color: "gray" };
+  const known = verdict as ConformanceVerdict;
+  return { label: t(VERDICT_LABEL_KEYS[known]), color: VERDICT_COLORS[known] };
+}
 
 const SCOPE_HEALTH_KEYS: Record<string, { label: ParseKeys; explain: ParseKeys }> = {
   SCOPE_INVALID: { label: "conformance.scopeHealth.SCOPE_INVALID", explain: "conformance.scopeHealthExplain.SCOPE_INVALID" },
@@ -123,4 +143,23 @@ export function reviewDue(
     return { text: days < 0 ? t("conformance.review.overdue", { count: -days }) : t("conformance.review.overdueNoCount"), overdue: true };
   }
   return { text: days <= 0 ? t("conformance.review.dueToday") : t("conformance.review.due", { count: days }), overdue: false };
+}
+
+/**
+ * The freshness line of an AUTOMATED row, chosen by the status FIRST (the `reviewDue` precedent, so the chip and the
+ * text never contradict each other and a viewer's clock cannot flip a row): STALE reads "Stale since {when}", every
+ * other status "Fresh until {when}". `freshUntil` is an INSTANT (epoch millis, not a UTC date like `dueOn`) and is null
+ * until a PASS or FAIL exists — then there is nothing to say. `format` renders the instant for the viewer.
+ */
+export function freshnessLine(
+  status: ConformanceRecordStatus,
+  freshUntil: number | null,
+  t: TFunction,
+  format: (instant: number) => string,
+): { text: string; stale: boolean } | null {
+  if (freshUntil === null) return null;
+  const when = format(freshUntil);
+  return status === "STALE"
+    ? { text: t("conformance.review.staleSince", { when }), stale: true }
+    : { text: t("conformance.review.freshUntil", { when }), stale: false };
 }

@@ -21,6 +21,7 @@ export type ConformanceLatest = components["schemas"]["ConformanceLatest"];
 export type ConformanceAttestation = components["schemas"]["ConformanceAttestation"];
 export type ConformanceAttestationPage = components["schemas"]["ConformanceAttestationPage"];
 export type ConformanceAttestationRequest = components["schemas"]["ConformanceAttestationRequest"];
+type ConformanceRecheckResponse = components["schemas"]["ConformanceRecheckResponse"];
 export type ConformanceRulesQuery = NonNullable<paths["/api/v1/conformance/rules"]["get"]["parameters"]["query"]>;
 
 const BASE = "/api/v1/conformance";
@@ -68,6 +69,17 @@ export async function listEntityConformanceAttestations(
   pageSize: number,
 ): Promise<ConformanceAttestationPage> {
   return jsonRequest<ConformanceAttestationPage>(`${attestationsPath(entityId, key)}?${buildQuery({ page, pageSize })}`);
+}
+
+/**
+ * A person's request that an AUTOMATED record be checked again (2.41.0): no body, `200` with the pending request's
+ * instant (the original one when a request was already pending). It stores no result — the runner picks it up.
+ */
+export async function requestEntityConformanceRecheck(entityId: number, key: string): Promise<ConformanceRecheckResponse> {
+  return jsonRequest<ConformanceRecheckResponse>(
+    `/api/v1/entities/${entityId}/conformance/${encodeURIComponent(key)}/recheck`,
+    { method: "POST" },
+  );
 }
 
 /** A person's review of an entity against a MANUAL rule (`201` with the stored attestation). */

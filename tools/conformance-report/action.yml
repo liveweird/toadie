@@ -1,0 +1,79 @@
+name: Report an ADR conformance result to Toadie
+description: Reports one check result (PASS, FAIL or ERROR) for one entity to Toadie's conformance runner API.
+author: Toadie
+branding:
+  icon: check-circle
+  color: green
+
+inputs:
+  url:
+    description: The Toadie base URL (https; plain http only for localhost).
+    required: true
+  key:
+    description: A Toadie `report` scope key. Pass it from a secret, never as plain text.
+    required: true
+  rule:
+    description: The rule key, for example ADR-0042.
+    required: true
+  check:
+    description: The check id of the rule (its automated.checkId).
+    required: true
+  verdict:
+    description: pass, fail or error.
+    required: true
+  repository:
+    description: The repository address of the entity (matched against the entity's repository property). Give this, or blueprint and identifier.
+    required: false
+    default: ${{ github.server_url }}/${{ github.repository }}
+  blueprint:
+    description: The blueprint identifier of the entity, together with identifier. Leave the repository empty when you use it.
+    required: false
+    default: ""
+  identifier:
+    description: The identifier of the entity, together with blueprint.
+    required: false
+    default: ""
+  evidence:
+    description: An https link to the evidence. It is visible to every Toadie user and to Hammurabi, so never put a secret or a pre-signed URL in it.
+    required: false
+    default: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+  message:
+    description: One line of plain text.
+    required: false
+    default: ""
+  run-id:
+    description: The run id of this report. Defaults to the workflow run id and attempt. A re-run of a job (a new attempt) reports a NEW result, and only invoking the action again within the same attempt is a DUPLICATE.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Report the result
+      shell: sh
+      env:
+        TOADIE_CONFORMANCE_KEY: ${{ inputs.key }}
+        INPUT_URL: ${{ inputs.url }}
+        INPUT_RULE: ${{ inputs.rule }}
+        INPUT_CHECK: ${{ inputs.check }}
+        INPUT_VERDICT: ${{ inputs.verdict }}
+        INPUT_REPOSITORY: ${{ inputs.repository }}
+        INPUT_BLUEPRINT: ${{ inputs.blueprint }}
+        INPUT_IDENTIFIER: ${{ inputs.identifier }}
+        INPUT_EVIDENCE: ${{ inputs.evidence }}
+        INPUT_MESSAGE: ${{ inputs.message }}
+        INPUT_RUN_ID: ${{ inputs.run-id }}
+      run: |
+        set -eu
+        # An entity named by blueprint and identifier replaces the repository default.
+        if [ -n "$INPUT_BLUEPRINT" ] || [ -n "$INPUT_IDENTIFIER" ]; then
+          INPUT_REPOSITORY=
+        fi
+        set -- --url "$INPUT_URL" --rule "$INPUT_RULE" --check "$INPUT_CHECK" --verdict "$INPUT_VERDICT"
+        if [ -n "$INPUT_REPOSITORY" ]; then set -- "$@" --repository "$INPUT_REPOSITORY"; fi
+        if [ -n "$INPUT_BLUEPRINT" ]; then set -- "$@" --blueprint "$INPUT_BLUEPRINT"; fi
+        if [ -n "$INPUT_IDENTIFIER" ]; then set -- "$@" --identifier "$INPUT_IDENTIFIER"; fi
+        if [ -n "$INPUT_EVIDENCE" ]; then set -- "$@" --evidence "$INPUT_EVIDENCE"; fi
+        if [ -n "$INPUT_MESSAGE" ]; then set -- "$@" --message "$INPUT_MESSAGE"; fi
+        if [ -n "$INPUT_RUN_ID" ]; then set -- "$@" --run-id "$INPUT_RUN_ID"; fi
+        exec sh "$GITHUB_ACTION_PATH/report.sh" "$@"

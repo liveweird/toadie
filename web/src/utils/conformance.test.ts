@@ -3,6 +3,7 @@ import i18n from "../i18n";
 import {
   CONFORMANCE_STATUSES,
   daysUntilDue,
+  freshnessLine,
   httpsHost,
   isEvidenceUrl,
   isHttpUrl,
@@ -10,6 +11,7 @@ import {
   scopeHealthText,
   STATUS_COLORS,
   STATUS_LABEL_KEYS,
+  verdictChip,
 } from "./conformance";
 
 describe("conformance helpers", () => {
@@ -62,6 +64,18 @@ describe("conformance helpers", () => {
       ["Stale", "Nieaktualna"],
     ]);
     expect([i18n.t("conformance.mode.MANUAL"), pl("conformance.mode.MANUAL")]).toEqual(["Manual review", "Przegląd ręczny"]);
+  });
+
+  test("every verdict reads and colours literally, in both languages; an unknown one reads as itself in gray", () => {
+    const pl = i18n.getFixedT("pl");
+    expect(verdictChip("PASS", i18n.t)).toEqual({ label: "Passed", color: "teal" });
+    expect(verdictChip("FAIL", i18n.t)).toEqual({ label: "Failed", color: "red" });
+    expect(verdictChip("ERROR", i18n.t)).toEqual({ label: "Check error", color: "orange" });
+    expect(verdictChip("ERROR", pl as never)).toEqual({ label: "Błąd sprawdzenia", color: "orange" });
+    expect(verdictChip("SKIPPED", i18n.t)).toEqual({ label: "SKIPPED", color: "gray" });
+    for (const verdict of ["constructor", "__proto__", "toString"]) {
+      expect(verdictChip(verdict, i18n.t)).toEqual({ label: verdict, color: "gray" });
+    }
   });
 
   test("an evidence address links only as https without credentials, and shows only its host", () => {
@@ -122,6 +136,33 @@ describe("conformance helpers", () => {
       expect(reviewDue("UNKNOWN", null, t)).toBeNull();
       expect(reviewDue("EXEMPT", "2026-03-10", t)).toBeNull();
       expect(reviewDue("UNKNOWN", "soon", t)).toBeNull();
+    });
+
+    test("the freshness line is chosen by the status first, at and around the instant boundary", () => {
+      const t = i18n.t.bind(i18n);
+      const now = at("2026-03-10T08:00:00Z");
+      const format = (instant: number) => `@${instant - now}`;
+      // freshUntil == now is NOT stale (the server's `freshUntil < now` test); one millisecond before it is.
+      expect(freshnessLine("COMPLIANT", now, t, format)).toEqual({ text: "Fresh until @0", stale: false });
+      expect(freshnessLine("STALE", now - 1, t, format)).toEqual({ text: "Stale since @-1", stale: true });
+      // The viewer's clock never flips a row: the status decides, whichever side of `now` the instant is.
+      expect(freshnessLine("COMPLIANT", now - 1, t, format)).toEqual({ text: "Fresh until @-1", stale: false });
+      expect(freshnessLine("STALE", now + 1, t, format)).toEqual({ text: "Stale since @1", stale: true });
+      for (const status of ["NON_COMPLIANT", "ADOPTING", "UNKNOWN"] as const) {
+        expect(freshnessLine(status, now, t, format)?.stale).toBe(false);
+      }
+    });
+
+    test("no freshness line without an instant (nothing has passed or failed yet)", () => {
+      const t = i18n.t.bind(i18n);
+      expect(freshnessLine("UNKNOWN", null, t, String)).toBeNull();
+      expect(freshnessLine("STALE", null, t, String)).toBeNull();
+    });
+
+    test("the freshness lines read in Polish", () => {
+      const pl = i18n.getFixedT("pl");
+      expect(freshnessLine("COMPLIANT", 1, pl as never, () => "X")?.text).toBe("Aktualne do X");
+      expect(freshnessLine("STALE", 1, pl as never, () => "X")?.text).toBe("Nieaktualne od X");
     });
 
     test("the Polish plural forms follow one / few / many", () => {

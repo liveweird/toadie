@@ -57,6 +57,8 @@ time and never stored, so there is no SQL `ORDER BY` to push down; `inMemoryPage
 contract (worst status first, then identifier), so `sort` is not offered and any value is a `400`. The `status` filter takes the six current statuses
 (unknown value or `CLOSED` is a `400`) and `team` matches the primary team case-insensitively. The sibling `…/summary` is a single document, not a list.
 
+**The runner's due work and result report (2.41.0).** `GET /integration/conformance/v1/due` answers an unpaged `{items}` bounded by its own `limit` (1..200, default 100, a value outside the range is a `400`, never clamped; no `page`, `sort` or cursor: the order is fixed, oldest attempt first, and a runner polls again after reporting) and `POST /integration/conformance/v1/results` answers an unpaged `{results}` per-row report, one row per submitted row (at most 200), the ontology import's shape — neither is a list endpoint (`.claude/docs/conformance.md` "Due work", "Reporting results").
+
 **An entity's attestations (2.40.0).** `GET /api/v1/entities/{id}/conformance/{key}/attestations` is the "Sub-collections" shape — a standard SQL-paged list, sortable `checkedAt` and `id`, default `-checkedAt,-id`; its refusals and empty-page rule live in `.claude/docs/conformance.md` "The attestation write".
 
 **Conformance rule list and an entity's conformance (2.39.0).** `GET /api/v1/conformance/rules` is the standard SQL-paged list over `conformance_rules`

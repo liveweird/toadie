@@ -206,27 +206,37 @@ describe("IntegrationClients page", () => {
     expect(scopeOf("runner").map((el) => el.textContent)).toEqual(["Report"]);
   });
 
-  test("the create form offers Rules only while conformance is enabled, never Report, and a Rules key posts its scope", async () => {
+  test.each([
+    ["Rules", "rules", "hammurabi"],
+    ["Report", "report", "runner"],
+  ])("the create form offers Rules and Report while conformance is enabled, and a %s key posts its scope", async (label, scope, name) => {
     serve({ conformance: true });
     const user = userEvent.setup();
     renderWithProviders(<IntegrationClients />);
     await screen.findByText("warehouse-sync");
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/v1/conformance/status", expect.anything()));
 
-    await user.type(screen.getByLabelText("Client name"), "hammurabi");
+    await user.type(screen.getByLabelText("Client name"), name);
     await user.click(screen.getByLabelText("Scope", { selector: "input" }));
     await waitFor(() =>
-      expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["Read", "Write", "Rules"]),
+      expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["Read", "Write", "Rules", "Report"]),
     );
-    await user.click(screen.getByRole("option", { name: "Rules" }));
+    await user.click(screen.getByRole("option", { name: label }));
     await user.click(screen.getByRole("button", { name: "Add client" }));
 
     await screen.findByText("API key for “bi-export” — shown only once");
     const post = fetchMock.mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === "POST");
-    expect(JSON.parse((post?.[1] as RequestInit).body as string)).toEqual({ name: "hammurabi", scope: "rules" });
+    expect(JSON.parse((post?.[1] as RequestInit).body as string)).toEqual({ name, scope });
   });
 
-  test("without conformance the create form offers only Read and Write", async () => {
+  test("the scope hint names the Report scope", async () => {
+    serve({ conformance: true });
+    renderWithProviders(<IntegrationClients />);
+    await screen.findByText("warehouse-sync");
+    expect(screen.getByText(/Report: only the conformance runner's/)).toBeInTheDocument();
+  });
+
+  test("without conformance the create form offers only Read and Write, never Rules or Report", async () => {
     serve();
     const user = userEvent.setup();
     renderWithProviders(<IntegrationClients />);

@@ -10,7 +10,7 @@ internal val STORAGE_GROUPS: Map<String, List<String>> = linkedMapOf(
     "catalog" to listOf("catalog_files", "catalog_file_events"),
     "ontology" to listOf(
         "blueprints", "entities", "entity_events", "conversion_mappings", "ontology_revision", "conformance_rules", "conformance_records",
-        "conformance_results",
+        "conformance_results", "conformance_repositories",
     ),
     "registries" to listOf("dictionary_entries", "labels", "annotation_keys", "tag_categories", "entity_types"),
     "views" to listOf("lenses", "entity_queries", "graph_layouts", "entity_graph_layouts"),

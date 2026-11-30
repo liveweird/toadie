@@ -17,9 +17,11 @@ import org.jetbrains.exposed.v1.core.CustomFunction
 import org.jetbrains.exposed.v1.core.Expression
 import org.jetbrains.exposed.v1.core.LongColumnType
 import org.jetbrains.exposed.v1.core.ResultRow
+import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.dao.id.UIntIdTable
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.isNotNull
 import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.core.neq
 import org.jetbrains.exposed.v1.core.sum
@@ -93,6 +95,11 @@ class ConformanceService(
         // document; null for an AUTOMATED rule (the database's CHECK pins that a MANUAL one has it).
         val cadenceDays = integer("cadence_days").nullable()
 
+        // An AUTOMATED rule's check id and freshness window (V54), stored beside `document` for the same reason; null for a MANUAL rule
+        // (the database's CHECK pins that an AUTOMATED one has both).
+        val checkId = varchar("check_id", length = 64).nullable()
+        val freshnessDays = integer("freshness_days").nullable()
+
         // The scope/enforcement/overrides as one JSON text (ConformanceRuleBody): TEXT, not JSONB, like every
         // stored document here (the Exposed setup has no JSONB support).
         val document = text("document")
@@ -112,11 +119,14 @@ class ConformanceService(
 
         // The entity's effective team list as JSON text, refreshed by the reconciler while the record is open.
         val team = text("team").default("[]")
+
+        // Epoch millis of a pending re-check request (V54); null = none. Cleared by an accepted PASS/FAIL at or after it.
+        val recheckRequestedAt = long("recheck_requested_at").nullable()
     }
 
     /**
-     * The append-only evidence of a record (V53): one row per attestation, a later phase adds the runner's. Never updated or deleted.
-     * `reporterName` is a snapshot of the reporter's name at write time.
+     * The append-only evidence of a record (V53): one row per attestation or runner result. Never updated or deleted. `reporterName` is a
+     * snapshot of the reporter's name at write time; `checkId` and `runId` (V54) are set together on a runner result and null otherwise.
      */
     object Results : UIntIdTable("conformance_results") {
         val recordId = reference("record_id", Records)
@@ -128,6 +138,18 @@ class ConformanceService(
         val reporterId = reference("reporter_id", UserService.Users)
         val reporterName = varchar("reporter_name", length = 100)
         val createdAt = long("created_at")
+        val checkId = varchar("check_id", length = 64).nullable()
+        val runId = varchar("run_id", length = 128).nullable()
+    }
+
+    /**
+     * The repository index (V54): entity -> its normalised repository address, kept by the reconciler (`ConformanceRepository.kt`) and
+     * read to resolve a result reported by repository. A DERIVED table: its rows die with their entity.
+     */
+    object Repositories : Table("conformance_repositories") {
+        val entityId = reference("entity_id", EntityService.Entities)
+        val repository = varchar("repository", length = MAX_REPOSITORY_LENGTH)
+        override val primaryKey = PrimaryKey(entityId)
     }
 
     private val json = Json
@@ -144,7 +166,7 @@ class ConformanceService(
         readHead(rule.key)?.takeIf { rule.revision <= it.revision }?.let { return it.unchanged(rule.key) }
         val health = if (rule.status == ACTIVE_STATUS && entities.checkQuery(rule.scope.query).isNotEmpty()) SCOPE_INVALID else null
         return lockingTransaction(database, LOCK_CONFORMANCE_RULES) {
-            val existing = Rules.select(Rules.id, Rules.revision, Rules.scopeHealth, Rules.scopeQuery, Rules.status)
+            val existing = Rules.select(Rules.id, Rules.revision, Rules.scopeHealth, Rules.scopeQuery, Rules.status, Rules.mode)
                 .where { Rules.key eq rule.key }.singleOrNull()
             val head = existing?.let { StoredRuleHead(it[Rules.revision], it[Rules.scopeHealth]) }
             if (head != null && rule.revision <= head.revision) return@lockingTransaction head.unchanged(rule.key)
@@ -156,6 +178,11 @@ class ConformanceService(
             } else {
                 val id = existing[Rules.id].value
                 Rules.update({ Rules.id eq id }) { writeRule(it, rule, amend, pushedBy, now) }
+                // A pending re-check request belongs to the AUTOMATED mode it was made under: a push that changes the mode drops it, in the
+                // same transaction, so AUTOMATED -> MANUAL -> AUTOMATED never revives an old request.
+                if (existing[Rules.mode] != rule.enforcement.mode.name) {
+                    Records.update({ (Records.ruleId eq id) and Records.recheckRequestedAt.isNotNull() }) { it[recheckRequestedAt] = null }
+                }
                 id
             }
             if (rule.status != ACTIVE_STATUS) {
@@ -222,6 +249,9 @@ class ConformanceService(
         statement[Rules.mode] = rule.enforcement.mode.name
         statement[Rules.complyBy] = rule.enforcement.complyBy
         statement[Rules.cadenceDays] = rule.enforcement.manual?.cadenceDays
+        // Both cleared by a push that turns the rule MANUAL: only the mode's own block is ever stored in its columns.
+        statement[Rules.checkId] = rule.enforcement.automated?.checkId
+        statement[Rules.freshnessDays] = rule.enforcement.automated?.freshnessDays
         statement[Rules.document] = documentOf(rule)
         statement[Rules.scopeHealth] = amend.health
         if (rule.status != ACTIVE_STATUS || amend.resetsReconciliation) statement[Rules.undeterminedCount] = 0

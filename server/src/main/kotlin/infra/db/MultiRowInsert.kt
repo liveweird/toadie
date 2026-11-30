@@ -39,8 +39,8 @@ class InsertRow {
 /**
  * `batchInsert`'s call shape - `table.insertRowsIgnoringConflicts(rows) { this[Col] = it.value }` - executed as multi-row
  * `INSERT ... VALUES (...), (...) ON CONFLICT DO NOTHING` statements (one per power-of-two chunk, all in the caller's transaction)
- * instead of one statement execution per row. Ported from Flow's `infra/db/MultiRowInsert.kt` (its non-ignoring `insertRows` and
- * `upsertRows` left behind: nothing here writes in bulk but the telemetry sampler, and that write is append-only).
+ * instead of one statement execution per row. Ported from Flow's `infra/db/MultiRowInsert.kt` (its `upsertRows` left behind; the
+ * non-ignoring `insertRows` was ported back in 2.41.0 for the conformance result batch).
  *
  * Why it exists: `exposed-r2dbc`'s `batchInsert` runs every row as its own bound execution of the prepared statement, ~0.15 ms
  * per row however small the row. The telemetry sampler writes ~100 rows every tick (`TelemetryStore.kt`), where the per-row
@@ -68,11 +68,22 @@ class InsertRow {
  * does not grow with the rows it writes. That empties the transaction's WHOLE list - the caller's earlier statements too.
  */
 suspend fun <T : Table, E> T.insertRowsIgnoringConflicts(rows: Iterable<E>, body: InsertRow.(E) -> Unit) {
-    writeRows("insertRowsIgnoringConflicts", rows, body)
+    writeRows("insertRowsIgnoringConflicts", " ON CONFLICT DO NOTHING", rows, body)
+}
+
+/**
+ * [insertRowsIgnoringConflicts] WITHOUT the `ON CONFLICT` clause (2.41.0, the conformance result batch): the same multi-row, quantized,
+ * chunk-released statements, but a row that violates a unique constraint FAILS the statement loudly, so a writer that must not report a
+ * row as stored when it was not (under a lock a conflict cannot happen, and if one did it is a bug) never loses one silently. The
+ * number of statements is the binary decomposition of the row count (at most `log2(rows) + 1`), never one per row.
+ */
+suspend fun <T : Table, E> T.insertRows(rows: Iterable<E>, body: InsertRow.(E) -> Unit) {
+    writeRows("insertRows", "", rows, body)
 }
 
 private suspend fun <T : Table, E> T.writeRows(
     caller: String,
+    suffix: String,
     rows: Iterable<E>,
     body: InsertRow.(E) -> Unit,
 ) {
@@ -90,7 +101,6 @@ private suspend fun <T : Table, E> T.writeRows(
     val columns = this.columns.filter { it in setColumns || it.defaultValueFun != null }
     val tx = TransactionManager.current()
     val header = "INSERT INTO ${tx.identity(this)} (${columns.joinToString(", ") { tx.identity(it) }}) VALUES "
-    val suffix = " ON CONFLICT DO NOTHING"
     val maxRows = (MAX_BIND_PARAMETERS / columns.size).coerceAtLeast(1)
     var offset = 0
     for (size in chunkSizes(allRows.size, maxRows)) {
