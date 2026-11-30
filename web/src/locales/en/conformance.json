@@ -90,10 +90,14 @@
   },
   "review": {
     "never": "Not reviewed yet",
+    "notChecked": "Not checked yet",
     "verdict": {
       "PASS": "Passed",
-      "FAIL": "Failed"
+      "FAIL": "Failed",
+      "ERROR": "Check error"
     },
+    "freshUntil": "Fresh until {{when}}",
+    "staleSince": "Stale since {{when}}",
     "byLine": "by {{reporter}}, {{when}}",
     "evidence": "Evidence ({{host}})",
     "evidenceAria": "Evidence ({{host}}), opens in a new tab",
@@ -103,6 +107,19 @@
     "overdue_one": "Review overdue by {{count}} day",
     "overdue_other": "Review overdue by {{count}} days",
     "overdueNoCount": "Review overdue"
+  },
+  "recheck": {
+    "button": "Request re-check",
+    "aria": "Request re-check {{key}}",
+    "pending": "Re-check requested {{when}}",
+    "toast": "Re-check requested",
+    "error": {
+      "notFound": "This entity or rule no longer exists, or ADR conformance is switched off, so a re-check cannot be requested.",
+      "conflict": "A re-check cannot be requested: the rule is not checked automatically (any more), or the entity has left its scope.",
+      "tooManyRequests": "Too many requests — wait a moment and try again.",
+      "failedStatus": "The re-check could not be requested (status {{status}}).",
+      "failed": "The re-check could not be requested. Check your connection and try again."
+    }
   },
   "attest": {
     "button": "Attest",

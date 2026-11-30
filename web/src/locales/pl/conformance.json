@@ -90,10 +90,14 @@
   },
   "review": {
     "never": "Jeszcze nie przeglądano",
+    "notChecked": "Jeszcze nie sprawdzano",
     "verdict": {
       "PASS": "Zaliczono",
-      "FAIL": "Nie zaliczono"
+      "FAIL": "Nie zaliczono",
+      "ERROR": "Błąd sprawdzenia"
     },
+    "freshUntil": "Aktualne do {{when}}",
+    "staleSince": "Nieaktualne od {{when}}",
     "byLine": "przez {{reporter}}, {{when}}",
     "evidence": "Dowód ({{host}})",
     "evidenceAria": "Dowód ({{host}}), otwiera się w nowej karcie",
@@ -107,6 +111,19 @@
     "overdue_many": "Przegląd spóźniony o {{count}} dni",
     "overdue_other": "Przegląd spóźniony o {{count}} dnia",
     "overdueNoCount": "Przegląd spóźniony"
+  },
+  "recheck": {
+    "button": "Poproś o ponowne sprawdzenie",
+    "aria": "Poproś o ponowne sprawdzenie: {{key}}",
+    "pending": "Ponowne sprawdzenie zlecono {{when}}",
+    "toast": "Zlecono ponowne sprawdzenie",
+    "error": {
+      "notFound": "Ta encja lub reguła już nie istnieje albo zgodność z ADR jest wyłączona, więc nie można zlecić ponownego sprawdzenia.",
+      "conflict": "Nie można zlecić ponownego sprawdzenia: reguła nie jest (już) sprawdzana automatycznie albo encja opuściła jej zakres.",
+      "tooManyRequests": "Zbyt wiele żądań — poczekaj chwilę i spróbuj ponownie.",
+      "failedStatus": "Nie udało się zlecić ponownego sprawdzenia (status {{status}}).",
+      "failed": "Nie udało się zlecić ponownego sprawdzenia. Sprawdź połączenie i spróbuj ponownie."
+    }
   },
   "attest": {
     "button": "Poświadcz",

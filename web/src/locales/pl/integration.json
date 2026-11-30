@@ -7,7 +7,7 @@
   "scopeWrite": "Zapis",
   "scopeRules": "Reguły",
   "scopeReport": "Raport",
-  "scopeHint": "Odczyt: GraphQL i narzędzia MCP tylko do odczytu. Zapis: dodatkowo tworzenie, zastępowanie i usuwanie encji przez MCP. Reguły: wyłącznie powierzchnia zgodności z ADR, dla Hammurabiego.",
+  "scopeHint": "Odczyt: GraphQL i narzędzia MCP tylko do odczytu. Zapis: dodatkowo tworzenie, zastępowanie i usuwanie encji przez MCP. Reguły: wyłącznie powierzchnia zgodności z ADR, dla Hammurabiego. Raport: wyłącznie punkty końcowe zadań i wyników automatycznych sprawdzeń zgodności — jeden klucz na każde narzędzie sprawdzające.",
   "addClient": "Dodaj klienta",
   "copyKey": "Kopiuj klucz API",
   "keyPanelTitle": "Klucz API dla „{{name}}” — wyświetlany tylko raz",

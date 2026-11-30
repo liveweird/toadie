@@ -2,7 +2,7 @@ import { Anchor, Badge, Group, Stack, Text } from "@mantine/core";
 import { IconExternalLink } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import type { ConformanceLatest, ConformanceRecordStatus } from "../api/conformance";
-import { httpsHost, reviewDue } from "../utils/conformance";
+import { freshnessLine, httpsHost, reviewDue, verdictChip } from "../utils/conformance";
 import { formatDateTime, relativeTimeAgo } from "../utils/relativeTime";
 
 /**
@@ -12,23 +12,39 @@ import { formatDateTime, relativeTimeAgo } from "../utils/relativeTime";
  * interpolation is unescaped here), the note pre-wrapped. The evidence address is used ONLY as the
  * `href` of an anchor, and only for an `https` address without credentials; the anchor shows a fixed
  * label plus the host, never the raw URL (which may be long, or carry a query the reviewer pasted).
- * An AUTOMATED row (no attestation, no `dueOn`) reads as a dash.
+ *
+ * An AUTOMATED row (2.41.0, `mode`) shows the runner's newest result the same way — the verdict chip (an
+ * `ERROR` is orange: the check could not run), the runner's client name as the reporter, the freshness line
+ * ("Fresh until" / "Stale since", chosen by the status) and the runner's plain-text `message` — or "Not checked
+ * yet" while there is none. Without `mode` a result-less, due-less row is a dash (the pre-2.41.0 shape).
  */
 export default function ConformanceReviewCell({
   latest,
   dueOn = null,
   status,
   note,
+  mode,
+  freshUntil = null,
+  message = null,
 }: {
   latest: ConformanceLatest | null;
   dueOn?: string | null;
   status?: ConformanceRecordStatus;
   /** An attestation's own note — the history list passes it, the table cells do not. */
   note?: string;
+  /** The rule's mode: an AUTOMATED row without a result reads "Not checked yet" instead of a dash. */
+  mode?: "AUTOMATED" | "MANUAL";
+  /** An AUTOMATED row's freshness instant (epoch millis); null until a PASS or FAIL exists. */
+  freshUntil?: number | null;
+  /** The runner's own message of `latest` — plain text, only the entity's Rules section passes it. */
+  message?: string | null;
 }) {
   const { t, i18n } = useTranslation();
   const due = status !== undefined ? reviewDue(status, dueOn, t) : null;
-  if (latest === null && dueOn === null) {
+  const fresh =
+    status !== undefined ? freshnessLine(status, freshUntil, t, (instant) => formatDateTime(instant, i18n.language)) : null;
+  const automated = mode === "AUTOMATED";
+  if (latest === null && dueOn === null && !automated) {
     return (
       <Text size="sm" c="dimmed">
         —
@@ -36,17 +52,18 @@ export default function ConformanceReviewCell({
     );
   }
   const host = latest?.evidenceUrl ? httpsHost(latest.evidenceUrl) : null;
+  const chip = latest !== null ? verdictChip(latest.verdict, t) : null;
   return (
     <Stack gap={2} align="flex-start">
       {latest === null ? (
         <Text size="xs" c="dimmed">
-          {t("conformance.review.never")}
+          {t(automated ? "conformance.review.notChecked" : "conformance.review.never")}
         </Text>
       ) : (
         <>
           <Group gap={6} wrap="wrap">
-            <Badge variant="light" color={latest.verdict === "PASS" ? "teal" : "red"} size="sm" tt="none">
-              {t(latest.verdict === "PASS" ? "conformance.review.verdict.PASS" : "conformance.review.verdict.FAIL")}
+            <Badge variant="light" color={chip?.color} size="sm" tt="none">
+              {chip?.label}
             </Badge>
             <Text size="xs" c="dimmed" title={formatDateTime(latest.checkedAt, i18n.language)}>
               {t("conformance.review.byLine", {
@@ -74,6 +91,16 @@ export default function ConformanceReviewCell({
             </Text>
           )}
         </>
+      )}
+      {message !== null && message !== "" && (
+        <Text size="sm" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+          {message}
+        </Text>
+      )}
+      {fresh !== null && (
+        <Text size="xs" c={fresh.stale ? "orange.8" : "dimmed"}>
+          {fresh.text}
+        </Text>
       )}
       {due !== null && (
         <Text size="xs" c={due.overdue ? "orange.8" : "dimmed"}>

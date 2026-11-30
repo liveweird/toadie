@@ -8,6 +8,7 @@ import {
   listConformanceRules,
   listEntityConformance,
   listEntityConformanceAttestations,
+  requestEntityConformanceRecheck,
 } from "./conformance";
 import { jsonResponse } from "../test/http";
 
@@ -81,5 +82,17 @@ describe("conformance API", () => {
     expect(init.method).toBe("POST");
     expect(JSON.parse(init.body as string)).toEqual({ verdict: "PASS", note: "ok", evidenceUrl: "https://e.example/x" });
     expect(new Headers(init.headers).get("Content-Type")).toBe("application/json");
+  });
+
+  test("a re-check is a bodyless POST to the rule's recheck path, the key encoded, and answers the pending instant", async () => {
+    const fetchMock = vi.fn(() => Promise.resolve(jsonResponse(200, { recheckRequestedAt: 1700000000000 })));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(requestEntityConformanceRecheck(5, "ADR-0042/../x")).resolves.toEqual({ recheckRequestedAt: 1700000000000 });
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/v1/entities/5/conformance/ADR-0042%2F..%2Fx/recheck");
+    expect(init.method).toBe("POST");
+    expect(init.body).toBeUndefined();
   });
 });

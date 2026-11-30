@@ -119,8 +119,9 @@ describe("ConformanceRule page", () => {
     expect(within(checkout).getByText("Unknown")).toBeInTheDocument();
     const billing = within(table).getByRole("link", { name: "billing-api" }).closest("tr")!;
     expect(within(billing).getByText("api")).toBeInTheDocument();
-    // Two dashes: the unowned team and the automated row's (absent) review.
-    expect(within(billing).getAllByText("—")).toHaveLength(2);
+    // One dash (the unowned team); the automated row has no result yet.
+    expect(within(billing).getAllByText("—")).toHaveLength(1);
+    expect(within(billing).getByText("Not checked yet")).toBeInTheDocument();
     expect(within(billing).getByText("Adopting")).toBeInTheDocument();
 
     await user.click(within(table).getByRole("link", { name: "checkout" }));
@@ -311,6 +312,34 @@ describe("ConformanceRule page", () => {
     expect(within(stale).getByText(/Review overdue by \d+ days/)).toBeInTheDocument();
     expect(within(table).queryByRole("button", { name: /Attest/ })).not.toBeInTheDocument();
     const automated = within(table).getByRole("link", { name: "billing-api" }).closest("tr")!;
-    expect(within(automated).getAllByText("—")).toHaveLength(2);
+    expect(within(automated).getByText("Not checked yet")).toBeInTheDocument();
+    expect(within(automated).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  test("an AUTOMATED record shows the runner's result and its freshness, but neither a message nor a re-check button", async () => {
+    renderRule([
+      {
+        match: "/api/v1/conformance/rules/ADR-0042/records",
+        respond: {
+          status: 200,
+          body: pageOf([
+            conformanceRecord({
+              entity: { id: 5, identifier: "checkout", title: "Checkout", team: "platform" },
+              status: "STALE",
+              mode: "AUTOMATED",
+              latest: conformanceLatest({ verdict: "ERROR", reporter: "runner-ci" }),
+              freshUntil: Date.now() - 86_400_000,
+            }),
+          ]),
+        },
+      },
+    ]);
+
+    const table = await screen.findByRole("table", { name: "Entities in scope" });
+    const row = (await within(table).findByRole("link", { name: "checkout" })).closest("tr")!;
+    expect(within(row).getByText("Check error")).toBeInTheDocument();
+    expect(within(row).getByText(/by runner-ci/)).toBeInTheDocument();
+    expect(within(row).getByText(/^Stale since /)).toBeInTheDocument();
+    expect(within(row).queryByRole("button")).not.toBeInTheDocument();
   });
 });

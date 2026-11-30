@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Anchor, Badge, Button, Group, Pagination, Stack, Table, Text } from "@mantine/core";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
-import { listEntityConformance } from "../api/conformance";
+import { listEntityConformance, requestEntityConformanceRecheck } from "../api/conformance";
+import { ApiError } from "../api/http";
 import { conformanceRulePath } from "../utils/conformanceLinks";
-import { loadErrorMessage } from "../utils/saveError";
+import { formatDateTime, relativeTimeAgo } from "../utils/relativeTime";
+import { loadErrorMessage, saveErrorMessage, type SaveErrorKeys } from "../utils/saveError";
+import { showSuccessToast } from "../utils/toast";
 import AdrLink from "./AdrLink";
 import ConformanceAttestModal from "./ConformanceAttestModal";
 import ConformanceReviewCell from "./ConformanceReviewCell";
@@ -14,6 +17,15 @@ import DataTable from "./DataTable";
 import LoadingBlock from "./LoadingBlock";
 
 const PAGE_SIZE = 10;
+
+/** A refused re-check, in the section's fixed vocabulary (404 / 409 / 429 each have their own wording). */
+const RECHECK_ERROR_KEYS: SaveErrorKeys = {
+  notFound: "conformance.recheck.error.notFound",
+  conflict: "conformance.recheck.error.conflict",
+  tooManyRequests: "conformance.recheck.error.tooManyRequests",
+  failedStatus: "conformance.recheck.error.failedStatus",
+  failed: "conformance.recheck.error.failed",
+};
 
 /**
  * The entity editor's **Rules** section (2.39.0): one row per ADR rule whose scope the entity is
@@ -28,9 +40,15 @@ const PAGE_SIZE = 10;
  * can never unmount it — and with it the inline error of a refused review. Closing it puts focus
  * back on the row's Attest button, or, when a refused review has removed the row, on the section
  * itself, never on the page body.
+ *
+ * An AUTOMATED row (2.41.0) never offers Attest: it offers **Request re-check** — or, while a request is
+ * pending (`recheckRequestedAt`), the text "Re-check requested {time}". The mutation and its refusal Alert (404,
+ * 409, 429) are held here too, outside the list's branches; its own `onSettled` refreshes exactly the entity's
+ * conformance rows and focus moves to the section when the button has been replaced.
  */
 export default function EntityRules({ entityId }: { entityId: number }) {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const [attesting, setAttesting] = useState<string | null>(null);
   const sectionRef = useRef<HTMLDivElement>(null);
   const attestedKey = useRef<string | null>(null);
@@ -45,6 +63,25 @@ export default function EntityRules({ entityId }: { entityId: number }) {
     attestedKey.current = attesting;
   }, [attesting]);
 
+  // The re-check lives HERE, outside the list's loading/failed/empty branches: the refresh it triggers can never
+  // unmount its own refusal, and the section (not the body) is where focus lands when the button is replaced.
+  const recheck = useMutation({
+    mutationFn: (key: string) => requestEntityConformanceRecheck(entityId, key),
+    onSuccess: () => {
+      showSuccessToast(t("conformance.recheck.toast"));
+      // The button is about to be replaced by the pending text: focus moves to the section now, not to the body later.
+      sectionRef.current?.focus();
+    },
+    onError: (error) => {
+      // A 404 or 409 means the row is gone or no longer automated (its button is replaced); another failure keeps the button for a retry.
+      if (error instanceof ApiError && (error.status === 404 || error.status === 409)) sectionRef.current?.focus();
+    },
+    onSettled: () =>
+      // Exactly the entity's own rows (and history, by prefix): nothing else changed, and the entity read is budgeted. Returned, so the
+      // mutation stays pending (the button disabled) until the rows are fresh and a second click cannot spend the per-user bucket again.
+      queryClient.invalidateQueries({ queryKey: ["entities", "conformance", entityId] }),
+  });
+
   return (
     <>
       <div
@@ -54,7 +91,19 @@ export default function EntityRules({ entityId }: { entityId: number }) {
         aria-label={t("conformance.entityRules.title")}
         style={{ outline: "none" }}
       >
-        <EntityRulesList entityId={entityId} onAttest={setAttesting} />
+        <Stack gap="sm">
+          {recheck.isError && (
+            <Alert color="red" variant="light">
+              {saveErrorMessage(recheck.error, t, RECHECK_ERROR_KEYS)}
+            </Alert>
+          )}
+          <EntityRulesList
+            entityId={entityId}
+            onAttest={setAttesting}
+            onRecheck={(key) => recheck.mutate(key)}
+            rechecking={recheck.isPending ? (recheck.variables ?? null) : null}
+          />
+        </Stack>
       </div>
       {attesting !== null && (
         <ConformanceAttestModal entityId={entityId} ruleKey={attesting} onClose={() => setAttesting(null)} />
@@ -63,8 +112,19 @@ export default function EntityRules({ entityId }: { entityId: number }) {
   );
 }
 
-function EntityRulesList({ entityId, onAttest }: { entityId: number; onAttest: (key: string) => void }) {
-  const { t } = useTranslation();
+function EntityRulesList({
+  entityId,
+  onAttest,
+  onRecheck,
+  rechecking,
+}: {
+  entityId: number;
+  onAttest: (key: string) => void;
+  onRecheck: (key: string) => void;
+  /** The key of the re-check in flight, if any. */
+  rechecking: string | null;
+}) {
+  const { t, i18n } = useTranslation();
   const [page, setPage] = useState(1);
   const { data, isLoading, isError, error } = useQuery({
     queryKey: ["entities", "conformance", entityId, page],
@@ -118,7 +178,31 @@ function EntityRulesList({ entityId, onAttest }: { entityId: number; onAttest: (
                 </Table.Td>
                 <Table.Td>
                   <Stack gap={4} align="flex-start">
-                    <ConformanceReviewCell latest={row.latest} dueOn={row.dueOn} status={row.status} />
+                    <ConformanceReviewCell
+                      latest={row.latest}
+                      dueOn={row.dueOn}
+                      status={row.status}
+                      mode={row.mode}
+                      freshUntil={row.freshUntil}
+                      message={row.message}
+                    />
+                    {row.mode === "AUTOMATED" &&
+                      (typeof row.recheckRequestedAt === "number" ? (
+                        <Text size="xs" c="dimmed" title={formatDateTime(row.recheckRequestedAt, i18n.language)}>
+                          {t("conformance.recheck.pending", { when: relativeTimeAgo(row.recheckRequestedAt, i18n.language) })}
+                        </Text>
+                      ) : (
+                        <Button
+                          size="compact-xs"
+                          variant="light"
+                          aria-label={t("conformance.recheck.aria", { key: row.key })}
+                          loading={rechecking === row.key}
+                          disabled={rechecking !== null}
+                          onClick={() => onRecheck(row.key)}
+                        >
+                          {t("conformance.recheck.button")}
+                        </Button>
+                      ))}
                     {row.mode === "MANUAL" && (
                       <Button
                         size="compact-xs"

@@ -311,7 +311,13 @@ function ConformanceRuleView({ ruleKey: key }: { ruleKey: string }) {
                       <ConformanceStatusBadge status={record.status} />
                     </Table.Td>
                     <Table.Td>
-                      <ConformanceReviewCell latest={record.latest} dueOn={record.dueOn} status={record.status} />
+                      <ConformanceReviewCell
+                        latest={record.latest}
+                        dueOn={record.dueOn}
+                        status={record.status}
+                        mode={record.mode}
+                        freshUntil={record.freshUntil}
+                      />
                     </Table.Td>
                     <Table.Td>
                       <Text size="sm" title={formatDateTime(record.enteredAt, i18n.language)}>

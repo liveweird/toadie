@@ -402,9 +402,22 @@ flag from `GET /api/v1/conformance/status` (`hooks/useConformanceEnabled.ts`, hi
 enabled, the Port-world **Conformance** nav leaf, the rules list `/ontology/conformance`, the rule drill-down `/ontology/conformance/:key`
 (summary plus the paged, status- and team-filterable records, each with a **Review** column), a **Rules** section in the entity editor (above History, key
 `["entities","conformance",id]`) whose MANUAL rows carry an **Attest** button opening the Attest dialog (verdict, note, optional https evidence link, the
-earlier reviews of the entity; a refusal shows inline), `rules` rows on the Port Errors report and a **Rules** option on the Integration clients create form (not
-`report`). Values from Hammurabi or typed by people (`name`, `url`, keys, team names, instructions, notes, reporters) are plain text, never Markdown or `<Trans>`;
+earlier reviews of the entity; a refusal shows inline) and whose AUTOMATED rows show the runner's newest result (verdict chip, the freshness line, its message) with a
+**Request re-check** button (or "Re-check requested {time}" while one is pending; the `404`/`409`/`429` refusals show inline), `rules` rows on the Port Errors report and
+**Rules** and **Report** options on the Integration clients create form. Values from Hammurabi, a runner or typed by people (`name`, `url`, keys, team names,
+instructions, notes, reporters, a runner's `message`) are plain text, never Markdown or `<Trans>`;
 a `url` and an evidence link are only ever an anchor's `href`, only when http(s) / https (the evidence anchor shows its host, never the address).
+
+- **Applies when:** a route of the SPA changes, is renamed or is removed — in particular `/entities/:id/edit` (the entity editor, whose **Rules** section is what Hammurabi's
+  entity links open) and `/ontology/conformance/:key` (the rule's drill-down page).
+- **Requirement:** these two addresses are a contract with Hammurabi, which links to them: renaming either route is a contract change (design 6.12, H-CR-2) and needs its
+  own decision and a migration (an alias or a redirect), never a quiet edit. Rename the route and its link builder (`utils/conformanceLinks.ts`, `utils/entityLinks.ts` `editEntityPath`) together
+  only through that decision.
+- **Reference:** `web/src/App.tsx` (the two `<Route>`s), `web/CLAUDE.md` "Conformance".
+- **Enforcement:** the two literal-URL tests of `web/src/App.test.tsx` ("ADR conformance"): each renders `<App />` at the literal address (never through a link builder, so a
+  route and its builder renamed together still fail), asserts the page's own heading and the page's own read (`GET /api/v1/entities/311`, `GET /api/v1/conformance/rules/ADR-0042`)
+  and that the not-found page is absent.
+- **Exception:** none.
 
 ## Status
 

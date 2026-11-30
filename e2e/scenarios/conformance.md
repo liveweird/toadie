@@ -28,14 +28,15 @@
 6. The admin opens the in-scope entity's editor.
    - *Expected*: the **Rules** section lists both rules (key, name, mode) — the first with an
      **Adopting** chip, the second with an **Unknown** chip.
-7. In the manual rule's row the admin clicks **Attest** (the automated row has no such button),
+7. In the manual rule's row the admin clicks **Attest** (the automated row has no **Attest** button, only
+   **Request re-check ADR-…**, which is not clicked),
    waits for the **Attest ADR-…** dialog, chooses **Passes — the entity meets the rule**, types a
    note and a unique `https` evidence link and submits (the `POST` is registered before the click).
    - *Expected*: the instructions ("Look at it.") are shown; `201`; the dialog closes; the row's
      chip reads **Compliant** (no longer Unknown); the evidence link carries the typed `href` and
      `target="_blank"` and reads **Evidence (evidence.example.com)**; the due text matches
      `Review due in N days` (never an exact N — a run may cross UTC midnight); the automated row
-     still has no button.
+     still has no **Attest** button.
 8. The admin opens the out-of-scope entity's editor.
    - *Expected*: the Rules section shows **"No ADR rule applies to this entity."** and neither rule.
 9. The admin opens `/ontology/conformance`.

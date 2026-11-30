@@ -6,6 +6,10 @@ import EntityRules from "./EntityRules";
 import { conformanceAttestation, conformanceLatest, conformanceRule, entityConformanceRow, pageOf } from "../test/fixtures";
 import { jsonResponse, mockFetch } from "../test/http";
 import { renderWithProviders } from "../test/render";
+import i18n from "../i18n";
+
+const toast = vi.hoisted(() => vi.fn());
+vi.mock("../utils/toast", () => ({ showSuccessToast: toast }));
 
 const ROUTE = "/api/v1/entities/5/conformance";
 
@@ -20,9 +24,11 @@ describe("EntityRules", () => {
     localStorage.setItem("toadie.auth.token", "fake-token");
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     vi.unstubAllGlobals();
     localStorage.clear();
+    toast.mockClear();
+    await i18n.changeLanguage("en");
   });
 
   test("one row per rule: the key links to its page, the status chip, the mode and the link out to the ADR", async () => {
@@ -153,7 +159,7 @@ describe("EntityRules", () => {
       expect(within(manual).getByText("Review due in 4 days")).toBeInTheDocument();
       expect(within(manual).getByRole("button", { name: "Attest ADR-0007" })).toBeInTheDocument();
       const automated = within(table).getByRole("link", { name: "ADR-0042" }).closest("tr")!;
-      expect(within(automated).queryByRole("button")).not.toBeInTheDocument();
+      expect(within(automated).queryByRole("button", { name: /^Attest/ })).not.toBeInTheDocument();
     });
 
     test("Attest opens the dialog for that rule; a recorded review closes it and refetches the rows and nothing else of the entity", async () => {
@@ -213,6 +219,177 @@ describe("EntityRules", () => {
       await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
       await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
       await waitFor(() => expect(screen.getByRole("group", { name: "Rules" })).toHaveFocus());
+    });
+  });
+
+  describe("re-check (2.41.0)", () => {
+    const RECHECK = "/api/v1/entities/5/conformance/ADR-0042/recheck";
+    const NOW = Date.parse("2026-03-10T08:00:00Z");
+
+    function serveRecheck(post: () => Response, initial = entityConformanceRow({ key: "ADR-0042", mode: "AUTOMATED" })) {
+      let row = initial;
+      const fetchStub = mockFetch([
+        { match: ROUTE, respond: () => jsonResponse(200, pageOf([row])) },
+        {
+          method: "POST",
+          match: RECHECK,
+          respond: () => {
+            const response = post();
+            if (response.status === 200) row = { ...row, recheckRequestedAt: NOW };
+            return response;
+          },
+        },
+      ]);
+      vi.stubGlobal("fetch", fetchStub);
+      return fetchStub;
+    }
+
+    test("an AUTOMATED row offers a re-check button named by its key and never Attest; a MANUAL row keeps Attest and gets no re-check", async () => {
+      serve(() =>
+        jsonResponse(
+          200,
+          pageOf([
+            entityConformanceRow({ key: "ADR-0042", mode: "AUTOMATED" }),
+            entityConformanceRow({ key: "ADR-0007", mode: "MANUAL", dueOn: "2099-01-01" }),
+          ]),
+        ),
+      );
+      renderWithProviders(<EntityRules entityId={5} />);
+
+      const table = await screen.findByRole("table", { name: "Rules" });
+      const automated = within(table).getByRole("link", { name: "ADR-0042" }).closest("tr")!;
+      expect(within(automated).getByRole("button", { name: "Request re-check ADR-0042" })).toHaveTextContent("Request re-check");
+      expect(within(automated).queryByRole("button", { name: /Attest/ })).not.toBeInTheDocument();
+      const manual = within(table).getByRole("link", { name: "ADR-0007" }).closest("tr")!;
+      expect(within(manual).getByRole("button", { name: "Attest ADR-0007" })).toBeInTheDocument();
+      expect(within(manual).queryByRole("button", { name: /re-check/i })).not.toBeInTheDocument();
+    });
+
+    test("the AUTOMATED row shows the result of the runner, its freshness and message in the Review cell", async () => {
+      serve(() =>
+        jsonResponse(
+          200,
+          pageOf([
+            entityConformanceRow({
+              status: "COMPLIANT",
+              latest: conformanceLatest({ reporter: "runner-ci", checkedAt: Date.now() - 3_600_000 }),
+              freshUntil: Date.now() + 86_400_000,
+              message: "all 12 checks passed",
+            }),
+          ]),
+        ),
+      );
+      renderWithProviders(<EntityRules entityId={5} />);
+      expect(await screen.findByText("Passed")).toBeInTheDocument();
+      expect(screen.getByText(/by runner-ci/)).toBeInTheDocument();
+      expect(screen.getByText(/^Fresh until /)).toBeInTheDocument();
+      expect(screen.getByText("all 12 checks passed")).toBeInTheDocument();
+    });
+
+    test("a pending request replaces the button with its time", async () => {
+      serve(() => jsonResponse(200, pageOf([entityConformanceRow({ recheckRequestedAt: Date.now() - 5 * 60_000 })])));
+      renderWithProviders(<EntityRules entityId={5} />);
+      expect(await screen.findByText("Re-check requested 5 minutes ago")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /re-check/i })).not.toBeInTheDocument();
+    });
+
+    test("requesting posts bodyless, toasts, refreshes exactly the entity's conformance rows, shows the pending text and focuses the section", async () => {
+      const user = userEvent.setup();
+      const fetchStub = serveRecheck(() => jsonResponse(200, { recheckRequestedAt: NOW }));
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+      renderWithProviders(<EntityRules entityId={5} />, { queryClient });
+
+      await user.click(await screen.findByRole("button", { name: "Request re-check ADR-0042" }));
+
+      expect(await screen.findByText(/^Re-check requested /)).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /re-check/i })).not.toBeInTheDocument();
+      expect(toast).toHaveBeenCalledWith("Re-check requested");
+      expect(invalidate).toHaveBeenCalledTimes(1);
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ["entities", "conformance", 5] });
+      const post = fetchStub.mock.calls.find(([, init]) => init?.method === "POST");
+      expect(post?.[0]).toBe(RECHECK);
+      expect(post?.[1]?.body).toBeUndefined();
+      const urls = fetchStub.mock.calls.map((call) => String(call[0]).split("?")[0]);
+      expect(urls.filter((url) => url === ROUTE)).toHaveLength(2);
+      expect(urls.some((url) => url === "/api/v1/entities/5")).toBe(false);
+      await waitFor(() => expect(screen.getByRole("group", { name: "Rules" })).toHaveFocus());
+    });
+
+    test.each([
+      [404, "no longer exists, or ADR conformance is switched off"],
+      [409, "the rule is not checked automatically"],
+      [429, "Too many requests"],
+      [500, "(status 500)"],
+    ])("a %i refusal is an inline red alert, no toast, and the row stays for a retry", async (status, message) => {
+      const user = userEvent.setup();
+      serveRecheck(() => jsonResponse(status, { title: "x", status }));
+      renderWithProviders(<EntityRules entityId={5} />);
+
+      await user.click(await screen.findByRole("button", { name: "Request re-check ADR-0042" }));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(message);
+      expect(toast).not.toHaveBeenCalled();
+      await waitFor(() => expect(screen.getByRole("button", { name: "Request re-check ADR-0042" })).toBeEnabled());
+    });
+
+    test("a refusal that removes the row keeps its alert (held outside the list) and focuses the section", async () => {
+      const user = userEvent.setup();
+      let rows = pageOf([entityConformanceRow({ key: "ADR-0042", mode: "AUTOMATED" })]);
+      vi.stubGlobal(
+        "fetch",
+        mockFetch([
+          { match: ROUTE, respond: () => jsonResponse(200, rows) },
+          {
+            method: "POST",
+            match: RECHECK,
+            respond: () => {
+              rows = pageOf([]);
+              return jsonResponse(409, { title: "Conflict", status: 409 });
+            },
+          },
+        ]),
+      );
+      renderWithProviders(<EntityRules entityId={5} />);
+
+      await user.click(await screen.findByRole("button", { name: "Request re-check ADR-0042" }));
+
+      expect(await screen.findByText("No ADR rule applies to this entity.")).toBeInTheDocument();
+      expect(screen.getByRole("alert")).toHaveTextContent("the rule is not checked automatically");
+      await waitFor(() => expect(screen.getByRole("group", { name: "Rules" })).toHaveFocus());
+    });
+
+    test("a new attempt clears the previous refusal", async () => {
+      const user = userEvent.setup();
+      let answer = 429;
+      serveRecheck(() =>
+        answer === 200 ? jsonResponse(200, { recheckRequestedAt: NOW }) : jsonResponse(answer, { title: "x", status: answer }),
+      );
+      renderWithProviders(<EntityRules entityId={5} />);
+
+      await user.click(await screen.findByRole("button", { name: "Request re-check ADR-0042" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("Too many requests");
+      answer = 200;
+      await user.click(await screen.findByRole("button", { name: "Request re-check ADR-0042" }));
+      await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    });
+
+    test("the button, its name and the pending text read in Polish", async () => {
+      await i18n.changeLanguage("pl");
+      serve(() =>
+        jsonResponse(
+          200,
+          pageOf([
+            entityConformanceRow({ key: "ADR-0042" }),
+            entityConformanceRow({ key: "ADR-0043", recheckRequestedAt: Date.now() - 60_000 }),
+          ]),
+        ),
+      );
+      renderWithProviders(<EntityRules entityId={5} />);
+      expect(await screen.findByRole("button", { name: "Poproś o ponowne sprawdzenie: ADR-0042" })).toHaveTextContent(
+        "Poproś o ponowne sprawdzenie",
+      );
+      expect(screen.getByText(/^Ponowne sprawdzenie zlecono /)).toBeInTheDocument();
     });
   });
 });

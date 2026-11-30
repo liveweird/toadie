@@ -198,9 +198,10 @@ test("pushed ADR rules reconcile into the Rules section and the Conformance page
     await expect(unknownRow.getByText("Unknown", { exact: true })).toBeVisible();
     await expect(unknownRow.getByText("Manual review", { exact: true })).toBeVisible();
 
-    // 4b. The AUTOMATED row offers no Attest button; the MANUAL one does. The admin attests it:
-    // the POST is registered BEFORE the click and its status asserted outside the predicate.
-    await expect(adoptingRow.getByRole("button")).toHaveCount(0);
+    // 4b. The AUTOMATED row offers no Attest button (only the re-check request); the MANUAL one does. The admin
+    // attests it: the POST is registered BEFORE the click and its status asserted outside the predicate.
+    await expect(adoptingRow.getByRole("button", { name: /^Attest/ })).toHaveCount(0);
+    await expect(adoptingRow.getByRole("button", { name: `Request re-check ${adoptingKey}` })).toBeVisible();
     const evidenceHost = "evidence.example.com";
     const evidenceUrl = `https://${evidenceHost}/${uniqueText("review")}`;
     const reviewNote = `Checked ${blueprintIdentifier} by hand`;
@@ -224,7 +225,7 @@ test("pushed ADR rules reconcile into the Rules section and the Conformance page
     await expect(evidenceLink).toHaveText(`Evidence (${evidenceHost})`);
     // Never an exact N: a run may cross UTC midnight.
     await expect(unknownRow.getByText(/Review due in \d+ days/)).toBeVisible();
-    await expect(adoptingRow.getByRole("button")).toHaveCount(0);
+    await expect(adoptingRow.getByRole("button", { name: /^Attest/ })).toHaveCount(0);
 
     // 5. The out-of-scope entity shows the empty state, not a table.
     await page.goto(`/entities/${outOfScopeId}/edit`);
