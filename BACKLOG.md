@@ -154,6 +154,16 @@ promotes it. A finished item is removed, not ticked.
 
 ## Housekeeping
 
+- [new] **Move off the deprecated OpenTelemetry Ktor and logback-appender options.** `plugins/OpenTelemetry.kt`
+  calls `capturedRequestHeaders(HttpHeaders.UserAgent)`, deprecated in opentelemetry-ktor-3.0
+  2.34.0-alpha ("may be removed in the next minor release") in favour of
+  `requestHeaders(IncludeExclude)`. Port it, keeping only `User-Agent` captured, before the next
+  instrumentation minor, together with `logback.xml`'s OTel appender settings
+  `captureMdcAttributes`/`captureKeyValuePairAttributes` (deprecated in the same release for
+  `mdcAttributesIncluded`/`keyValuePairAttributesIncluded`; logback prints the warning at boot). The
+  compile also warns on `Mcp.kt` `readRemaining`, `AuthRoutes.kt`
+  `receiveNullable` and Gradle's `registering` (deprecated since 9.6).
+
 - [new] **Check request decompression against the body limit.** `plugins/Http.kt` installs
   `Compression` with Ktor's defaults: request bodies are decoded and `maxDecodedContentLength` is
   unlimited. Unverified whether the 10 MiB `RequestBodyLimit` counts compressed or decoded bytes; if
@@ -167,8 +177,3 @@ promotes it. A finished item is removed, not ticked.
   MiB per request and a deeply nested one is a stack-depth question. The integration readers
   (`scanMcpBody`, `scanJsonShape`) cap nesting depth and value count over the raw text before any
   tree exists; review the authenticated `/api/v1` write routes for the same bound.
-
-- [new] **Re-check the MCP transport facts on the first MCP Kotlin SDK bump.** The SDK is pinned
-  at 0.15.0; `integration/Mcp.kt` relies on its stateless mode needing no `initialize`, on the
-  Accept-header pair and on unknown tools being tool results. Re-verify those with the real
-  TypeScript MCP client before merging the bump.
