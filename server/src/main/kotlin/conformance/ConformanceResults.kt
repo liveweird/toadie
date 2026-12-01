@@ -263,7 +263,7 @@ internal enum class RecordRefusal { UNKNOWN_ENTITY, UNKNOWN_RULE, RULE_NOT_ACTIV
 
 /**
  * What [resolveRecord] found. `MODE_MISMATCH` is never produced here: the record is found, and the caller judges its [Found.mode]
- * against the work it came to do (an attestation needs MANUAL; a later phase's result report needs AUTOMATED).
+ * against the work it came to do (an attestation needs MANUAL; a runner's result report needs AUTOMATED).
  */
 internal sealed interface RecordResolution {
     /** The entity's OPEN record of the rule and its mode in force: the rule's own, or the entity's override's. */

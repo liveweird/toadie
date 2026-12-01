@@ -25,7 +25,7 @@ import kotlinx.serialization.json.jsonObject
 @Serializable
 enum class ConformanceMode { AUTOMATED, MANUAL }
 
-/** A rule or override names an entity by `blueprint` + `identifier` only; `repository` is a result-reporting form (a later phase). */
+/** A rule or override names an entity by `blueprint` + `identifier` only; `repository` belongs to the runner's results. */
 @Serializable
 data class ConformanceEntityRef(val blueprint: String, val identifier: String)
 

@@ -424,7 +424,9 @@ ch.nokillswit
 │                       and, since 2.15.0, the MCP endpoint `POST /integration/mcp` (Mcp.kt — a
 │                       per-request stateless Streamable HTTP `Server` behind the SAME guard chain;
 │                       McpReadTools.kt/McpWriteTools.kt — ten tools for every key, the three
-│                       entity write tools refused with FORBIDDEN for read-scope keys; McpTools.kt —
+│                       entity write tools refused with FORBIDDEN for read-scope keys, plus
+│                       McpConformanceTools.kt (2.42.0: `rules_for_entity`, `rule_summary`, registered
+│                       only while CONFORMANCE_ENABLED); McpTools.kt —
 │                       `guarded`, the one exception→tool-result mapper, the request-local scope/
 │                       rate-limit gate, + `integration.mcp_call` audit; McpSchemas.kt);
 │                       IntegrationClientService/Routes manage revocable keys with an immutable

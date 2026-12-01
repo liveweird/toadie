@@ -663,6 +663,15 @@ the same commit** — this list is the coverage map, the scenario file is the de
   (DUPLICATE), the twins' repository (AMBIGUOUS_ENTITY, exit 2) and the out-of-scope one (NOT_IN_SCOPE); **Request re-check**
   shows "Re-check requested", the due work lists the entity as RECHECK and a new PASS answers it. Rule withdrawn, clients
   revoked in a `finally`. Skips locally without `CONFORMANCE_ENABLED`; fails in CI.
+- [`conformance-waivers.spec.ts`](scenarios/conformance-waivers.md) — ADR conformance, waivers and overrides (2.42.0): a
+  throwaway blueprint with two in-scope entities, a `rules` integration client and one AUTOMATED rule whose override makes one
+  entity a manual review; its Rules row reads Manual review with Attest and the dialog shows the override's own instructions
+  (the admin attests a failure: Non-compliant) while the other reads Automated with Request re-check; a pushed waiver (`200`
+  applied, the same revision again not applied) turns that entity's row Exempt with "Waived until", the days left, the
+  reason, the approver and the waiver link, the rule page's Exempt tile reads 1 and the Exempt filter lists it, its **In
+  scope** and **Violations** links open the Entity graph on 2 and then 1 entities, the scope preview of a `$rules` query
+  answers an `UNSUPPORTED` diagnostic, and an empty waiver set puts the row back to Unknown. Waiver set emptied, rule
+  withdrawn and client revoked in a `finally`. Skips locally without `CONFORMANCE_ENABLED`; fails in CI.
 - [`integration-clients.spec.ts`](scenarios/integration-clients.md) — an administrator creates an
   integration client with the **Write** scope and captures its one-time API key, with full
   key/reveal/copy access on a narrow screen; the key reads the paged blueprint
