@@ -53,7 +53,26 @@
     "notFound": "Nie przekazano reguły o tym kluczu.",
     "mode": "Tryb",
     "complyBy": "Zgodność do",
-    "noComplyBy": "Brak daty"
+    "noComplyBy": "Brak daty",
+    "overrides": "Nadpisania",
+    "graph": {
+      "label": "Pokaż na grafie encji",
+      "inScope": "W zakresie",
+      "inScopeAria": "W zakresie {{key}}, pokazane na grafie encji",
+      "violations": "Naruszenia",
+      "violationsAria": "Naruszenia {{key}}, pokazane na grafie encji"
+    }
+  },
+  "waiver": {
+    "until": "Zwolnienie do {{date}}",
+    "endsToday": "kończy się dziś",
+    "daysLeft_one": "został {{count}} dzień",
+    "daysLeft_few": "zostały {{count}} dni",
+    "daysLeft_many": "zostało {{count}} dni",
+    "daysLeft_other": "zostało {{count}} dnia",
+    "approvedBy": "Zatwierdził/a:",
+    "open": "Otwórz zwolnienie ({{host}})",
+    "openAria": "Otwórz zwolnienie ({{host}}), otwiera się w nowej karcie"
   },
   "summary": {
     "title": "Podsumowanie",

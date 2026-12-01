@@ -53,7 +53,24 @@
     "notFound": "No rule with this key has been pushed.",
     "mode": "Mode",
     "complyBy": "Comply by",
-    "noComplyBy": "No date"
+    "noComplyBy": "No date",
+    "overrides": "Overrides",
+    "graph": {
+      "label": "Show in the Entity graph",
+      "inScope": "In scope",
+      "inScopeAria": "In scope of {{key}}, shown in the Entity graph",
+      "violations": "Violations",
+      "violationsAria": "Violations of {{key}}, shown in the Entity graph"
+    }
+  },
+  "waiver": {
+    "until": "Waived until {{date}}",
+    "endsToday": "ends today",
+    "daysLeft_one": "{{count}} day left",
+    "daysLeft_other": "{{count}} days left",
+    "approvedBy": "Approved by",
+    "open": "Open waiver ({{host}})",
+    "openAria": "Open waiver ({{host}}), opens in a new tab"
   },
   "summary": {
     "title": "Summary",

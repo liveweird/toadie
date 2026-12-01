@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState, type MouseEvent, type ReactNode } from "react";
 import { Alert, Anchor, Badge, Group, Paper, Select, Stack, Table, Text, Title } from "@mantine/core";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { IconShieldCheck } from "@tabler/icons-react";
@@ -14,6 +14,7 @@ import { ApiError } from "../api/http";
 import AdrLink from "../components/AdrLink";
 import ConformanceReviewCell from "../components/ConformanceReviewCell";
 import ConformanceStatusBadge from "../components/ConformanceStatusBadge";
+import ConformanceWaiverNote from "../components/ConformanceWaiverNote";
 import DataTable from "../components/DataTable";
 import EmptyState from "../components/EmptyState";
 import LoadingBlock from "../components/LoadingBlock";
@@ -21,13 +22,15 @@ import PageHeader from "../components/PageHeader";
 import PaginationBar from "../components/PaginationBar";
 import ScopeHealthBadge from "../components/ScopeHealthBadge";
 import TableLoadingRow from "../components/TableLoadingRow";
+import { useEntityQuery } from "../hooks/useEntityQuery";
 import { CONFORMANCE_STATUSES, scopeHealthText, STATUS_COLORS, STATUS_LABEL_KEYS } from "../utils/conformance";
 import { conformancePath, conformanceRulePath } from "../utils/conformanceLinks";
-import { editEntityPath } from "../utils/entityLinks";
+import { editEntityPath, entityGraphPath } from "../utils/entityLinks";
+import { ruleScopeQuery, ruleViolationsQuery } from "../utils/queryTemplates";
 import { formatDateTime, relativeTimeAgo } from "../utils/relativeTime";
 import { loadErrorMessage } from "../utils/saveError";
 
-const RECORD_COLUMN_COUNT = 6;
+const RECORD_COLUMN_COUNT = 7;
 const INITIAL_PAGE_SIZE = 20;
 
 /**
@@ -37,7 +40,10 @@ const INITIAL_PAGE_SIZE = 20;
  * in its scope, filterable by status and team. Read-only; every string from the rule (name, url,
  * team names) is rendered as text through React, the url only as an anchor's href. The Review
  * column (2.40.0) shows a MANUAL record's newest attestation and due text; attesting itself
- * happens in the entity editor, never here.
+ * happens in the entity editor, never here. Since 2.42.0 the header counts the rule's overrides, the records table has a
+ * Mode column (a record's mode is the one in force for ITS entity, which an override may change), an exempt record
+ * carries its waiver note, and two links ("In scope", "Violations") run the matching `$rules` / `$violations` query in the
+ * Entity graph through the shared query bar.
  */
 export default function ConformanceRule() {
   const { key = "" } = useParams<{ key: string }>();
@@ -52,6 +58,7 @@ function ConformanceRuleView({ ruleKey: key }: { ruleKey: string }) {
   const [team, setTeam] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(INITIAL_PAGE_SIZE);
+  const query = useEntityQuery();
 
   const rule = useQuery({
     queryKey: ["conformance", "rule", key],
@@ -97,13 +104,46 @@ function ConformanceRuleView({ ruleKey: key }: { ruleKey: string }) {
     .filter((entry) => entry.team !== null)
     .map((entry) => ({ value: entry.team as string, label: entry.team as string }));
 
+  const runScope = () => query.runText(ruleScopeQuery(ruleData.key));
+  const runViolations = () => query.runText(ruleViolationsQuery(ruleData.key));
+
   return (
     <Stack gap="md">
       <PageHeader
         title={ruleData.key}
         description={ruleData.name}
         backTo={back}
-        actions={<AdrLink url={ruleData.url} adrKey={ruleData.key} />}
+        actions={
+          <>
+            {/* Only an ACTIVE rule has records, so only then does either query show anything. The link runs the query in the
+                shared bar BEFORE the navigation; the Entity graph reads the bar's stored state when it mounts. */}
+            {ruleData.status === "ACTIVE" && (
+              <Group gap="md" wrap="nowrap" role="group" aria-label={t("conformance.rule.graph.label")}>
+                <Anchor
+                  component={RouterLink}
+                  to={entityGraphPath}
+                  size="sm"
+                  aria-label={t("conformance.rule.graph.inScopeAria", { key: ruleData.key })}
+                  onClick={runScope}
+                  onAuxClick={middleClick(runScope)}
+                >
+                  {t("conformance.rule.graph.inScope")}
+                </Anchor>
+                <Anchor
+                  component={RouterLink}
+                  to={entityGraphPath}
+                  size="sm"
+                  aria-label={t("conformance.rule.graph.violationsAria", { key: ruleData.key })}
+                  onClick={runViolations}
+                  onAuxClick={middleClick(runViolations)}
+                >
+                  {t("conformance.rule.graph.violations")}
+                </Anchor>
+              </Group>
+            )}
+            <AdrLink url={ruleData.url} adrKey={ruleData.key} />
+          </>
+        }
       />
 
       <Paper withBorder p="md" radius="md">
@@ -119,6 +159,11 @@ function ConformanceRuleView({ ruleKey: key }: { ruleKey: string }) {
           <Fact label={t("conformance.rule.mode")}>
             <Text size="sm">
               {ruleData.enforcement.mode === "AUTOMATED" ? t("conformance.mode.AUTOMATED") : t("conformance.mode.MANUAL")}
+            </Text>
+          </Fact>
+          <Fact label={t("conformance.rule.overrides")}>
+            <Text size="sm" c={ruleData.overrides.length === 0 ? "dimmed" : undefined} style={{ fontVariantNumeric: "tabular-nums" }}>
+              {ruleData.overrides.length}
             </Text>
           </Fact>
           <Fact label={t("conformance.rule.complyBy")}>
@@ -275,6 +320,7 @@ function ConformanceRuleView({ ruleKey: key }: { ruleKey: string }) {
                 <Table.Th>{t("conformance.records.column.blueprint")}</Table.Th>
                 <Table.Th>{t("conformance.records.column.team")}</Table.Th>
                 <Table.Th>{t("conformance.column.status")}</Table.Th>
+                <Table.Th>{t("conformance.rule.mode")}</Table.Th>
                 <Table.Th>{t("conformance.column.review")}</Table.Th>
                 <Table.Th>{t("conformance.records.column.entered")}</Table.Th>
               </Table.Tr>
@@ -311,13 +357,21 @@ function ConformanceRuleView({ ruleKey: key }: { ruleKey: string }) {
                       <ConformanceStatusBadge status={record.status} />
                     </Table.Td>
                     <Table.Td>
-                      <ConformanceReviewCell
-                        latest={record.latest}
-                        dueOn={record.dueOn}
-                        status={record.status}
-                        mode={record.mode}
-                        freshUntil={record.freshUntil}
-                      />
+                      <Badge variant="outline" color="gray" size="sm" tt="none">
+                        {record.mode === "AUTOMATED" ? t("conformance.mode.AUTOMATED") : t("conformance.mode.MANUAL")}
+                      </Badge>
+                    </Table.Td>
+                    <Table.Td>
+                      <Stack gap={4} align="flex-start">
+                        <ConformanceReviewCell
+                          latest={record.latest}
+                          dueOn={record.dueOn}
+                          status={record.status}
+                          mode={record.mode}
+                          freshUntil={record.freshUntil}
+                        />
+                        {record.waiver !== null && <ConformanceWaiverNote waiver={record.waiver} />}
+                      </Stack>
                     </Table.Td>
                     <Table.Td>
                       <Text size="sm" title={formatDateTime(record.enteredAt, i18n.language)}>
@@ -350,6 +404,13 @@ function ConformanceRuleView({ ruleKey: key }: { ruleKey: string }) {
       </Stack>
     </Stack>
   );
+}
+
+/** A middle click opens the link in a new tab without a `click` event: it runs the query too (a right click does not). */
+function middleClick(run: () => void) {
+  return (event: MouseEvent) => {
+    if (event.button === 1) run();
+  };
 }
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {

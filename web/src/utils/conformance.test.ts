@@ -3,10 +3,13 @@ import i18n from "../i18n";
 import {
   CONFORMANCE_STATUSES,
   daysUntilDue,
+  formatUtcDate,
   freshnessLine,
+  httpLink,
   httpsHost,
   isEvidenceUrl,
   isHttpUrl,
+  overrideInstructions,
   reviewDue,
   scopeHealthText,
   STATUS_COLORS,
@@ -84,6 +87,62 @@ describe("conformance helpers", () => {
     for (const bad of ["http://a.example", "javascript:alert(1)", "https://u:p@a.example", "https://u@a.example", "//a.example", "", "not a url", "https:foo", "https:/foo", "https:example.com/x"]) {
       expect(httpsHost(bad)).toBeNull();
     }
+  });
+
+  test("a waiver address links only when the RAW text starts http:// or https://, and only the host is ever shown", () => {
+    expect(httpLink("https://hammurabi.example/waivers/7?x=1")).toEqual({ href: "https://hammurabi.example/waivers/7?x=1", host: "hammurabi.example" });
+    expect(httpLink("HTTP://hammurabi.example:8080/w")).toEqual({ href: "http://hammurabi.example:8080/w", host: "hammurabi.example:8080" });
+    // `isHttpUrl` accepts the scheme without slashes (a same-origin relative link as an href): the raw-prefix gate refuses it.
+    expect(isHttpUrl("https:foo")).toBe(true);
+    for (const bad of ["https:foo", "http:/foo", "https:example.com/x", "//a.example", "javascript:alert(1)", " https://a.example", "\u200bhttps://a.example", "https://u:p@a.example", "https://u@a.example", "ftp://a.example", "https://", "", "not a url"]) {
+      expect(httpLink(bad), bad).toBeNull();
+    }
+  });
+
+  test("an invisible character in a waiver address never reaches the href", () => {
+    const link = httpLink("https://hammurabi.example/w\u200b/\u202e7");
+    expect(link?.host).toBe("hammurabi.example");
+    expect(link?.href).toMatch(/^[\x21-\x7e]+$/);
+  });
+
+  test("a UTC date renders without a time-zone shift, and anything else reads as itself", () => {
+    expect(formatUtcDate("2026-03-10", "en")).toBe("Mar 10, 2026");
+    expect(formatUtcDate("2026-03-10", "pl")).toBe("10 mar 2026");
+    expect(formatUtcDate("2026-02-30", "en")).toBe("2026-02-30");
+    expect(formatUtcDate("soon", "en")).toBe("soon");
+  });
+
+  describe("overrideInstructions", () => {
+    const rule = {
+      overrides: [
+        { entity: { blueprint: "Service", identifier: "Checkout" }, mode: "MANUAL" as const, automated: null, manual: { cadenceDays: 30, instructions: "Ask." } },
+        { entity: { blueprint: "service", identifier: "billing" }, mode: "AUTOMATED" as const, automated: { checkId: "c", freshnessDays: 3 }, manual: null },
+      ],
+    };
+
+    test("matches blueprint and identifier case-insensitively", () => {
+      expect(overrideInstructions(rule, { blueprint: "SERVICE", identifier: "checkout" })).toBe("Ask.");
+    });
+
+    test("folds per code point like PostgreSQL lower(): no contextual final sigma, a dotted capital I is a plain i", () => {
+      const named = (blueprint: string, identifier: string) => ({
+        overrides: [{ entity: { blueprint, identifier }, mode: "MANUAL" as const, automated: null, manual: { cadenceDays: 1, instructions: "Hit." } }],
+      });
+      // V8's toLowerCase turns the final capital sigma of ΟΔΟΣ into ς (and so "οδος"); PostgreSQL gives σ ("οδοσ").
+      expect(overrideInstructions(named("service", "οδοσ"), { blueprint: "service", identifier: "ΟΔΟΣ" })).toBe("Hit.");
+      expect(overrideInstructions(named("service", "ΟΔΟΣ"), { blueprint: "service", identifier: "οδοσ" })).toBe("Hit.");
+      expect(overrideInstructions(named("service", "οδος"), { blueprint: "service", identifier: "ΟΔΟΣ" })).toBeNull();
+      // `İ` (U+0130) lower-cases to "i" plus a combining dot in JS; the libc fold is a plain "i".
+      expect(overrideInstructions(named("service", "istanbul"), { blueprint: "service", identifier: "İSTANBUL" })).toBe("Hit.");
+      expect(overrideInstructions(named("service", "İSTANBUL"), { blueprint: "service", identifier: "istanbul" })).toBe("Hit.");
+    });
+
+    test("null for an entity no override names, a non-MANUAL override, or a different blueprint", () => {
+      expect(overrideInstructions(rule, { blueprint: "service", identifier: "other" })).toBeNull();
+      expect(overrideInstructions(rule, { blueprint: "service", identifier: "billing" })).toBeNull();
+      expect(overrideInstructions(rule, { blueprint: "api", identifier: "checkout" })).toBeNull();
+      expect(overrideInstructions({ overrides: [] }, { blueprint: "service", identifier: "checkout" })).toBeNull();
+    });
   });
 
   test("the form's evidence check mirrors the server: https, plain ASCII, no credentials, at most 2000 characters", () => {

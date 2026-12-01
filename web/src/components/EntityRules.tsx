@@ -13,6 +13,7 @@ import AdrLink from "./AdrLink";
 import ConformanceAttestModal from "./ConformanceAttestModal";
 import ConformanceReviewCell from "./ConformanceReviewCell";
 import ConformanceStatusBadge from "./ConformanceStatusBadge";
+import ConformanceWaiverNote from "./ConformanceWaiverNote";
 import DataTable from "./DataTable";
 import LoadingBlock from "./LoadingBlock";
 
@@ -46,22 +47,32 @@ const RECHECK_ERROR_KEYS: SaveErrorKeys = {
  * 409, 429) are held here too, outside the list's branches; its own `onSettled` refreshes exactly the entity's
  * conformance rows and focus moves to the section when the button has been replaced.
  */
-export default function EntityRules({ entityId }: { entityId: number }) {
+export default function EntityRules({
+  entityId,
+  blueprint,
+  identifier,
+}: {
+  entityId: number;
+  /** The entity's blueprint and identifier: the Attest dialog matches them against the rule's overrides (2.42.0). */
+  blueprint: string;
+  identifier: string;
+}) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const [attesting, setAttesting] = useState<string | null>(null);
+  const [attesting, setAttesting] = useState<{ key: string; overridden: boolean } | null>(null);
+  const attestingKey = attesting?.key ?? null;
   const sectionRef = useRef<HTMLDivElement>(null);
   const attestedKey = useRef<string | null>(null);
 
   useEffect(() => {
     // The dialog does not return focus itself (its trigger may be gone): the row's own button, else the section.
-    if (attesting === null && attestedKey.current !== null) {
+    if (attestingKey === null && attestedKey.current !== null) {
       const key = attestedKey.current;
       const buttons = Array.from(sectionRef.current?.querySelectorAll<HTMLElement>("[data-attest-key]") ?? []);
       (buttons.find((button) => button.dataset.attestKey === key) ?? sectionRef.current)?.focus();
     }
-    attestedKey.current = attesting;
-  }, [attesting]);
+    attestedKey.current = attestingKey;
+  }, [attestingKey]);
 
   // The re-check lives HERE, outside the list's loading/failed/empty branches: the refresh it triggers can never
   // unmount its own refusal, and the section (not the body) is where focus lands when the button is replaced.
@@ -106,7 +117,12 @@ export default function EntityRules({ entityId }: { entityId: number }) {
         </Stack>
       </div>
       {attesting !== null && (
-        <ConformanceAttestModal entityId={entityId} ruleKey={attesting} onClose={() => setAttesting(null)} />
+        <ConformanceAttestModal
+          entityId={entityId}
+          ruleKey={attesting.key}
+          entity={{ blueprint, identifier, overridden: attesting.overridden }}
+          onClose={() => setAttesting(null)}
+        />
       )}
     </>
   );
@@ -119,7 +135,7 @@ function EntityRulesList({
   rechecking,
 }: {
   entityId: number;
-  onAttest: (key: string) => void;
+  onAttest: (target: { key: string; overridden: boolean }) => void;
   onRecheck: (key: string) => void;
   /** The key of the re-check in flight, if any. */
   rechecking: string | null;
@@ -186,6 +202,7 @@ function EntityRulesList({
                       freshUntil={row.freshUntil}
                       message={row.message}
                     />
+                    {row.waiver !== null && <ConformanceWaiverNote waiver={row.waiver} />}
                     {row.mode === "AUTOMATED" &&
                       (typeof row.recheckRequestedAt === "number" ? (
                         <Text size="xs" c="dimmed" title={formatDateTime(row.recheckRequestedAt, i18n.language)}>
@@ -209,7 +226,7 @@ function EntityRulesList({
                         variant="light"
                         data-attest-key={row.key}
                         aria-label={t("conformance.attest.title", { key: row.key })}
-                        onClick={() => onAttest(row.key)}
+                        onClick={() => onAttest({ key: row.key, overridden: row.overridden })}
                       >
                         {t("conformance.attest.button")}
                       </Button>

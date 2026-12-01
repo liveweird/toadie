@@ -10,7 +10,7 @@ import {
   type ConformanceAttestationRequest,
 } from "../api/conformance";
 import { ApiError } from "../api/http";
-import { isEvidenceUrl, NOTE_MAX } from "../utils/conformance";
+import { isEvidenceUrl, NOTE_MAX, overrideInstructions } from "../utils/conformance";
 import { loadErrorMessage, saveErrorMessage } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
 import ConformanceReviewCell from "./ConformanceReviewCell";
@@ -41,10 +41,13 @@ type Verdict = ConformanceAttestationRequest["verdict"];
 export default function ConformanceAttestModal({
   entityId,
   ruleKey,
+  entity,
   onClose,
 }: {
   entityId: number;
   ruleKey: string;
+  /** The entity under review: for an `overridden` row the instructions are the override's, matched by identity (2.42.0). */
+  entity: { blueprint: string; identifier: string; overridden: boolean };
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -125,7 +128,11 @@ export default function ConformanceAttestModal({
     );
   }
 
-  const instructions = rule.data?.enforcement.manual?.instructions ?? "";
+  // An override REPLACES the rule's own mode block, so an overridden row never shows the rule's instructions: with no matching
+  // MANUAL override (a stale row, an override since removed) the dialog says the instructions could not be loaded.
+  const overrideText = entity.overridden && rule.data ? overrideInstructions(rule.data, entity) : null;
+  const instructionsUnavailable = rule.isError || (entity.overridden && rule.data !== undefined && overrideText === null);
+  const instructions = entity.overridden ? (overrideText ?? "") : (rule.data?.enforcement.manual?.instructions ?? "");
   const earlier = history.data;
 
   return (
@@ -138,7 +145,7 @@ export default function ConformanceAttestModal({
           </Text>
           {rule.isPending ? (
             <LoadingBlock py="xs" />
-          ) : rule.isError ? (
+          ) : instructionsUnavailable ? (
             <Text size="sm" c="dimmed">
               {t("conformance.attest.instructionsFailed")}
             </Text>

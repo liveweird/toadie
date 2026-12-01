@@ -15,8 +15,10 @@ const RULE = conformanceRule({
 });
 const ATTEST = "/api/v1/entities/5/conformance/ADR-0007/attestations";
 
+const ENTITY = { blueprint: "service", identifier: "checkout", overridden: false };
+
 function setup(
-  overrides: { post?: MockRoute["respond"]; history?: unknown; rule?: MockRoute["respond"] } = {},
+  overrides: { post?: MockRoute["respond"]; history?: unknown; rule?: MockRoute["respond"]; entity?: Partial<typeof ENTITY> } = {},
 ) {
   const posted: unknown[] = [];
   const fetchMock = mockFetch([
@@ -36,7 +38,7 @@ function setup(
   const onClose = vi.fn();
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const invalidate = vi.spyOn(queryClient, "invalidateQueries");
-  renderWithProviders(<ConformanceAttestModal entityId={5} ruleKey="ADR-0007" onClose={onClose} />, { queryClient });
+  renderWithProviders(<ConformanceAttestModal entityId={5} ruleKey="ADR-0007" entity={{ ...ENTITY, ...overrides.entity }} onClose={onClose} />, { queryClient });
   return { posted, onClose, invalidate, fetchMock };
 }
 
@@ -164,6 +166,61 @@ describe("ConformanceAttestModal", () => {
   test("no earlier review reads as the empty note", async () => {
     setup();
     expect(await screen.findByText("No earlier reviews.")).toBeInTheDocument();
+  });
+
+  describe("an overridden row (2.42.0)", () => {
+    const withOverride = (override: Partial<ReturnType<typeof conformanceRule>["overrides"][number]>) =>
+      conformanceRule({
+        key: "ADR-0007",
+        enforcement: { mode: "AUTOMATED", automated: { checkId: "tls", freshnessDays: 30 }, manual: null, complyBy: null },
+        overrides: [
+          {
+            entity: { blueprint: "Service", identifier: "CHECKOUT" },
+            mode: "MANUAL",
+            automated: null,
+            manual: { cadenceDays: 30, instructions: "Ask the owner for the audit export.\n<b>x</b>" },
+            ...override,
+          },
+        ],
+      });
+
+    test("shows the override's instructions, matched case-insensitively, as plain text", async () => {
+      setup({ rule: { status: 200, body: withOverride({}) }, entity: { overridden: true } });
+      const region = await screen.findByRole("region", { name: "Review instructions" });
+      expect(within(region).getByText(/Ask the owner/).textContent).toBe("Ask the owner for the audit export.\n<b>x</b>");
+      expect(region.querySelector("b")).toBeNull();
+    });
+
+    test("falls back to the could-not-be-loaded text when no override names the entity, never the rule's own instructions", async () => {
+      setup({
+        rule: { status: 200, body: { ...RULE, overrides: [] } },
+        entity: { overridden: true },
+      });
+      expect(await screen.findByText(/instructions could not be loaded/)).toBeInTheDocument();
+      expect(screen.queryByText(/Check the TLS config/)).not.toBeInTheDocument();
+    });
+
+    test("an override that is not a MANUAL one falls back the same way", async () => {
+      setup({
+        rule: { status: 200, body: withOverride({ mode: "AUTOMATED", automated: { checkId: "x", freshnessDays: 3 }, manual: null }) },
+        entity: { overridden: true },
+      });
+      expect(await screen.findByText(/instructions could not be loaded/)).toBeInTheDocument();
+    });
+
+    test("a blank override instruction reads as no instructions", async () => {
+      setup({
+        rule: { status: 200, body: withOverride({ manual: { cadenceDays: 30, instructions: "  " } }) },
+        entity: { overridden: true },
+      });
+      expect(await screen.findByText("This rule has no instructions.")).toBeInTheDocument();
+    });
+
+    test("a row that is not overridden keeps the rule's instructions even when an override names the entity", async () => {
+      setup({ rule: { status: 200, body: { ...withOverride({}), enforcement: RULE.enforcement } } });
+      const region = await screen.findByRole("region", { name: "Review instructions" });
+      expect(within(region).getByText(/Check the TLS config/)).toBeInTheDocument();
+    });
   });
 
   test("a failed instructions load does not block the review", async () => {

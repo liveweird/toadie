@@ -98,7 +98,11 @@ function EditEntityForm({ entity, blueprint }: { entity: Entity; blueprint: Blue
         computedTeam={teamValuesOf(entity.team)}
         computed={computedValuesOf(entity, blueprint)}
         actions={actions}
-        rules={conformanceEnabled ? <EntityRules entityId={entity.id} /> : undefined}
+        rules={
+          conformanceEnabled ? (
+            <EntityRules entityId={entity.id} blueprint={entity.blueprint} identifier={entity.identifier} />
+          ) : undefined
+        }
         history={<EntityHistory entity={entity} blueprint={blueprint} />}
       />
       <SyncEntityModal
