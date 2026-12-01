@@ -315,7 +315,7 @@ describe("App shell", () => {
       expect(screen.queryByText("No rules yet — Hammurabi has not pushed any ADR.")).not.toBeInTheDocument();
     });
 
-    // Hammurabi links to these two addresses (design 6.12, H-CR-2): they are a contract. The URLs below are
+    // Hammurabi links to these two addresses (contract 6.12, H-CR-2): they are a contract. The URLs below are
     // deliberately LITERAL strings, never the link builders, so renaming a route and its builder together still fails here.
     test("the entity editor deep link /entities/311/edit renders the editor, not the not-found page", async () => {
       const fetchStub = stubWorldFetches([

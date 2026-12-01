@@ -17,7 +17,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 /**
- * The `conformance/v1` contract fixtures: the shared design's section 6.11 examples copied verbatim, with two
+ * The `conformance/v1` contract fixtures: `CONTRACT.md` section 6.11's examples copied verbatim, with two
  * approved change requests — T-CR-2 wraps `records-page` in the standard page envelope, and H-CR-1 adds
  * `rule-deleted` (`rule` as the soft-delete push: WITHDRAWN, `deleted: true`, revision 8).
  */
@@ -50,7 +50,8 @@ class ConformanceContractFixturesTest {
     fun `the fixture directory holds exactly the contract's files`() {
         val dir = File(assertNotNull(object {}.javaClass.getResource("/conformance-contract/v1")).toURI())
         val present = dir.listFiles().orEmpty().map { it.name }.sorted()
-        assertEquals(CONFORMANCE_FIXTURES.map { "$it.json" }.sorted(), present)
+        // CONTRACT.md is the contract itself, kept byte-identical with Hammurabi's copy (its "Changing the contract").
+        assertEquals((CONFORMANCE_FIXTURES.map { "$it.json" } + "CONTRACT.md").sorted(), present)
     }
 
     @Test

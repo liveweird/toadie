@@ -8,7 +8,10 @@ the reconciler that keeps the records, the status derivation and the summary and
 ("The people reads"). Phase 2 ("Manual", 2.40.0) adds the results table (V53), the MANUAL status with its review clock
 and `dueOn`, the attestation write and its history read. Phase 3 ("Automated", 2.41.0) adds the runner's side: V54 (the runner members of a
 result, the check id and freshness window of an AUTOMATED rule, a re-check flag, the repository index), the AUTOMATED status with its freshness instant and the reconciler's
-repository index, and the `report` surface — a runner's due work and its result report ("Due work", "Reporting results") — with a person's re-check request ("Re-check"). Phase 4 ("Waivers & reach", 2.42.0) adds V55: the per-entity overrides are HONOURED ("Overrides") and Hammurabi's waivers are mirrored — a record whose entity has a waiver in force reads `EXEMPT` ("Waivers") — and it reaches further: the entity query language reads `$rules`/`$violations` ("Query metas") and two MCP read tools serve conformance to agents (`.claude/docs/integration-api.md` "MCP endpoint"). The shared design is the `ADR-CONFORMANCE-DESIGN.md` of the repository root (untracked, owned by the maintainer); this
+repository index, and the `report` surface — a runner's due work and its result report ("Due work", "Reporting results") — with a person's re-check request ("Re-check"). Phase 4 ("Waivers & reach", 2.42.0) adds V55: the per-entity overrides are HONOURED ("Overrides") and Hammurabi's waivers are mirrored — a record whose entity has a waiver in force reads `EXEMPT` ("Waivers") — and it reaches further: the entity query language reads `$rules`/`$violations` ("Query metas") and two MCP read tools serve conformance to agents (`.claude/docs/integration-api.md` "MCP endpoint"). The cross-repository contract is
+`server/src/test/resources/conformance-contract/v1/CONTRACT.md` (vocabulary, ownership, domain model, the wire contract,
+decisions and risks — kept byte-identical with Hammurabi's copy; a change is a change request the users approve, applied to
+both copies and the fixtures together, its "Changing the contract"), where "section 6.x" in this page points; this
 page is the canonical home of what Toadie actually does. The wire shapes are pinned by the fixtures under
 `server/src/test/resources/conformance-contract/v1/` (`ConformanceContractFixturesTest`).
 
@@ -504,7 +507,7 @@ a `url` and an evidence link are only ever an anchor's `href`, only when http(s)
 
 - **Applies when:** a route of the SPA changes, is renamed or is removed — in particular `/entities/:id/edit` (the entity editor, whose **Rules** section is what Hammurabi's
   entity links open) and `/ontology/conformance/:key` (the rule's drill-down page).
-- **Requirement:** these two addresses are a contract with Hammurabi, which links to them: renaming either route is a contract change (design 6.12, H-CR-2) and needs its
+- **Requirement:** these two addresses are a contract with Hammurabi, which links to them: renaming either route is a contract change (contract 6.12, H-CR-2) and needs its
   own decision and a migration (an alias or a redirect), never a quiet edit. Rename the route and its link builder (`utils/conformanceLinks.ts`, `utils/entityLinks.ts` `editEntityPath`) together
   only through that decision.
 - **Reference:** `web/src/App.tsx` (the two `<Route>`s), `web/CLAUDE.md` "Conformance".
