@@ -170,6 +170,8 @@ private val UNIQUE_CONSTRAINT_DETAILS = mapOf(
     "uq_conformance_rules_key" to "A conformance rule with this key already exists",
     "uq_conformance_records_open" to "This entity already has an open record for this rule",
     "uq_conformance_results_run" to "This run has already reported a result for this record",
+    "pk_conformance_overrides" to "This rule already has an override for this entity",
+    "uq_conformance_waivers_entity" to "This rule already has a waiver for this entity",
 )
 
 // Internal (not private) only so UniqueConstraintDetailsTest can pin the whole map without a database.

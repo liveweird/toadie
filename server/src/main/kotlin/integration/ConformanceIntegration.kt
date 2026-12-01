@@ -8,17 +8,20 @@ import ch.nokillswit.conformance.ConformanceResultsRequest
 import ch.nokillswit.conformance.ConformanceResultsResponse
 import ch.nokillswit.conformance.ConformanceRulePush
 import ch.nokillswit.conformance.ConformanceService
+import ch.nokillswit.conformance.ConformanceWaiverSet
 import ch.nokillswit.conformance.ResultRowStatus
 import ch.nokillswit.conformance.ScopePreviewRequest
 import ch.nokillswit.conformance.due
 import ch.nokillswit.conformance.parseDueLimit
 import ch.nokillswit.conformance.parseStatusFilter
 import ch.nokillswit.conformance.records
+import ch.nokillswit.conformance.replaceWaivers
 import ch.nokillswit.conformance.reportResults
 import ch.nokillswit.conformance.requireDueCheckId
 import ch.nokillswit.conformance.requirePreviewRequest
 import ch.nokillswit.conformance.requireResultsRequest
 import ch.nokillswit.conformance.sanitizeRulePush
+import ch.nokillswit.conformance.sanitizeWaiverSet
 import ch.nokillswit.conformance.summary
 import ch.nokillswit.infra.paging.optionalString
 import ch.nokillswit.infra.paging.parsePaging
@@ -58,13 +61,19 @@ private const val MAX_PREVIEW_BODY_BYTES = 256L * 1024
 /** A rule carries a query, up to 200 overrides and up to 201 instruction texts of 4000 characters: well under 4 MiB. */
 private const val MAX_RULE_BODY_BYTES = 4L * 1024 * 1024
 
+/**
+ * A waiver set is up to 1000 waivers; one at the field maximums (2000-unit reason and URL) is ~4.5 KiB, so a contract-maximal set does not
+ * fit and the per-push limit is 1000 waivers within 4 MiB (T-CR-7).
+ */
+private const val MAX_WAIVERS_BODY_BYTES = 4L * 1024 * 1024
+
 /** A results batch is up to 200 rows of up to ~3 KiB each (a 2000-character evidence link, a 500-character message): 2 MiB is generous. */
 private const val MAX_RESULTS_BODY_BYTES = 2L * 1024 * 1024
 
 /**
  * `POST …/scope/preview` (6.3), `PUT …/rules/{key}` and `GET …/rules/{key}` (6.4), `GET …/rules/{key}/summary` (6.6) and
- * `GET …/rules/{key}/records` (6.7) — the `rules` scope's — and `GET …/due` (6.8) and `POST …/results` (6.9), the `report` scope's —
- * registered inside the integration
+ * `GET …/rules/{key}/records` (6.7) and `PUT …/rules/{key}/waivers` (6.5, 2.42.0) — the `rules` scope's — and `GET …/due` (6.8) and
+ * `POST …/results` (6.9), the `report` scope's — registered inside the integration
  * module's per-IP `rateLimit` block ONLY when `conformance.enabled` (`integration/Integration.kt`), so a disabled
  * deployment answers the catch-all 404. Each route authenticates first (the per-key bucket included, under the
  * integration deadline), then requires its scope, and only then takes an admission permit and reads the
@@ -96,19 +105,22 @@ internal fun Route.conformanceIntegrationRoutes(
             val received = call.receiveJsonBody<ConformanceRulePush>(MAX_RULE_BODY_BYTES) ?: return@withAdmission
             // Validated here as well as in the service (route AND service); nothing precedes it that must win over a 400.
             val push = sanitizeRulePush(call.pathKey(), received)
-            val result = withTimeoutOrNull(requestTimeoutMillis) { service.pushRule(call.pathKey(), push, principal.writerId()) }
-                ?: return@withAdmission call.respondProblem(HttpStatusCode.RequestTimeout, "Integration request timed out")
-            // Applied or not: a retried or stale push is still a security-relevant call. Never the query text.
-            audit(
-                "conformance.rule_pushed",
-                "key" to result.key,
-                "revision" to push.revision,
-                "status" to push.status,
-                "deleted" to push.deleted,
-                "applied" to result.applied,
-                "clientId" to principal.clientId.toLong(),
-                "byUserId" to principal.writerId().toLong(),
-            )
+            // Applied or not: a retried or stale push is still a security-relevant call, and so is one the service deadline or a
+            // disconnect cut around the commit (`completed=false`, `applied` unknown: the push may be stored). Never the query text.
+            val result = auditedServiceCall(requestTimeoutMillis, { outcome ->
+                audit(
+                    "conformance.rule_pushed",
+                    "key" to push.key,
+                    "revision" to push.revision,
+                    "status" to push.status,
+                    "deleted" to push.deleted,
+                    "applied" to outcome?.applied,
+                    "completed" to (outcome != null),
+                    "clientId" to principal.clientId.toLong(),
+                    "byUserId" to principal.writerId().toLong(),
+                )
+            }) { service.pushRule(call.pathKey(), push, principal.writerId()) }
+            if (result == null) return@withAdmission call.respondProblem(HttpStatusCode.RequestTimeout, "Integration request timed out")
             // Any applied push (a status change closes records, a query amendment needs a fresh scope) wakes the reconciler for this rule.
             if (result.applied) requestReconcile(result.key)
             call.respond(ConformancePushResponse(result.key, result.revision, result.applied, result.scopeHealth))
@@ -142,7 +154,46 @@ internal fun Route.conformanceIntegrationRoutes(
             }
         }
     }
+    conformanceWaiverRoute(clients, limits, service, requestTimeoutMillis)
     conformanceRunnerRoutes(clients, limits, service, requestTimeoutMillis)
+}
+
+/**
+ * The waiver push (`PUT …/rules/{key}/waivers`, 6.5, 2.42.0, the `rules` scope). Order of answers: 401, the per-key 429, 403, the
+ * admission 429, the body 408/413/400 (a malformed body is a 400 BEFORE the rule is looked up), the service 408, 404 (a key never
+ * pushed), 200.
+ */
+private fun Route.conformanceWaiverRoute(
+    clients: IntegrationClientService,
+    limits: IntegrationLimits,
+    service: ConformanceService,
+    requestTimeoutMillis: Long,
+) {
+    put("$CONFORMANCE_PATH/rules/{key}/waivers") {
+        val principal = call.authenticateIntegration(clients, limits) ?: return@put
+        call.requireIntegrationScope(principal, CONFORMANCE_SURFACE, IntegrationScope.RULES)
+        withAdmission(limits) {
+            val received = call.receiveJsonBody<ConformanceWaiverSet>(MAX_WAIVERS_BODY_BYTES, ::scanWaiversBody) ?: return@withAdmission
+            // Validated here as well as in the service (route AND service); a body 400 precedes the 404 of a key never pushed.
+            val set = sanitizeWaiverSet(call.pathKey(), received)
+            // Applied, stale, or cut by the deadline or a disconnect (`completed=false`, `applied` unknown: the set may be stored).
+            // Counts only: never a reason, an approver, a URL or an entity. A `400` or `404` from the service emits nothing.
+            val result = auditedServiceCall(requestTimeoutMillis, { outcome ->
+                audit(
+                    "conformance.waivers_replaced",
+                    "key" to call.pathKey(),
+                    "revision" to set.revision,
+                    "count" to set.waivers.size,
+                    "applied" to outcome?.applied,
+                    "completed" to (outcome != null),
+                    "clientId" to principal.clientId.toLong(),
+                    "byUserId" to principal.writerId().toLong(),
+                )
+            }) { service.replaceWaivers(call.pathKey(), set) }
+            if (result == null) return@withAdmission call.respondProblem(HttpStatusCode.RequestTimeout, "Integration request timed out")
+            call.respond(result)
+        }
+    }
 }
 
 /**
@@ -267,6 +318,15 @@ private const val RESULTS_MAX_JSON_VALUES = 10_000
 private fun scanResultsBody(bytes: ByteArray) = scanJsonShape(bytes, RESULTS_MAX_JSON_DEPTH, RESULTS_MAX_JSON_VALUES)
 
 /**
+ * The waiver set's structural caps, the same scan: the documented shape is four levels deep (set, array, waiver, entity) and holds 9 values
+ * a waiver (a thousand are ~9,000), so 8 levels and 12,000 values leave headroom. A breach is a `400`.
+ */
+private const val WAIVERS_MAX_JSON_DEPTH = 8
+private const val WAIVERS_MAX_JSON_VALUES = 12_000
+
+private fun scanWaiversBody(bytes: ByteArray) = scanJsonShape(bytes, WAIVERS_MAX_JSON_DEPTH, WAIVERS_MAX_JSON_VALUES)
+
+/**
  * Spends [rows] of the key's result-row budgets (`conformance.resultRowsPerMinute` and `conformance.resultRowsPerDay`, both or neither)
  * or answers the whole batch `429` with `Retry-After`, audited as `integration.rate_limited` with `budget=result_rows` or
  * `result_rows_day`.
@@ -281,6 +341,28 @@ private fun ApplicationCall.requireResultRowAllowance(limits: IntegrationLimits,
     )
     response.headers.append(HttpHeaders.RetryAfter, limits.resultRowsRetryAfterSeconds(principal.clientId, refused).toString())
     throw TooManyRequestsException("Result row budget exceeded — retry later")
+}
+
+/**
+ * Runs [call] under [timeoutMillis] and emits the route's audit event through [emit] whatever happens around the commit — the answer
+ * (`emit(result)`), the service deadline (`emit(null)`, returned as null) and a cancelled request (`emit(null)`, rethrown), the
+ * `conformance.results_reported` shape. A REFUSED call (the service threw a `400` or `404`, nothing stored) emits nothing.
+ */
+private suspend fun <T : Any> auditedServiceCall(timeoutMillis: Long, emit: (T?) -> Unit, call: suspend () -> T): T? {
+    var result: T? = null
+    var refused = false
+    try {
+        result = withTimeoutOrNull(timeoutMillis) { call() }
+    } catch (refusal: BadRequestException) {
+        refused = true
+        throw refusal
+    } catch (refusal: NotFoundException) {
+        refused = true
+        throw refusal
+    } finally {
+        if (!refused) emit(result)
+    }
+    return result
 }
 
 /** Runs [block] under [timeoutMillis] and answers its result; a miss answers `408` itself. */
@@ -301,13 +383,14 @@ private suspend inline fun <reified T> ApplicationCall.receiveJsonBody(
 ): T? {
     val body = withTimeoutOrNull(EXECUTION_TIMEOUT_MILLIS) {
         requireJsonContentType()
-        val raw = receiveBoundedBody(limit)
-        // A structural breach is a 400 before any tree is built (the message is fixed: nothing of the body is echoed).
-        if (scan != null && scan(raw.toByteArray(Charsets.UTF_8)) != McpBodyScan.Ok) {
+        val raw = receiveBoundedBytes(limit)
+        // A structural breach is a 400 before any String or tree is built (the MCP pre-read's order; the message is fixed: nothing of
+        // the body is echoed).
+        if (scan != null && scan(raw) != McpBodyScan.Ok) {
             throw BadRequestException("Request body is too deeply nested or holds too many values")
         }
         try {
-            Json.decodeFromString<T>(raw)
+            Json.decodeFromString<T>(raw.toString(Charsets.UTF_8))
         } catch (_: SerializationException) {
             throw BadRequestException("Request body is missing or not valid JSON")
         }

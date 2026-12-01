@@ -46,3 +46,13 @@ export function descendantsQuery(node: QueryNodeRef, hierarchyId: string): strin
 export function ownedByQuery(teamIdentifier: string): string {
   return `MATCH (t:${TEAM_BLUEPRINT} {$identifier: ${stringLiteral(teamIdentifier)}}) OPTIONAL MATCH (e)-[:$team]->(t) RETURN t, e`;
 }
+
+/** Every entity in the scope of one ADR rule (2.42.0 `$rules`; the records of ACTIVE rules, EXEMPT ones included). */
+export function ruleScopeQuery(ruleKey: string): string {
+  return `MATCH (n) WHERE ${stringLiteral(ruleKey)} IN n.$rules RETURN n`;
+}
+
+/** Every entity violating one ADR rule (2.42.0 `$violations`: its record is NON_COMPLIANT or STALE). */
+export function ruleViolationsQuery(ruleKey: string): string {
+  return `MATCH (n) WHERE ${stringLiteral(ruleKey)} IN n.$violations RETURN n`;
+}

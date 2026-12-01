@@ -59,7 +59,7 @@
   suite; a STALE record needs a cadence to elapse, so it is checked by hand
   (`.claude/docs/testing.md` "Conformance S3 time travel").
 - **Ordering, bounds, scope health codes, the reconciler's schedule and retries, the status
-  derivation, automated results/waivers (later phases) and every `403`/`404`/`400` of the machine surface** —
+  derivation, automated results and waivers (their own journeys: `conformance-runner.md`, `conformance-waivers.md`) and every `403`/`404`/`400` of the machine surface** —
   pinned by the server suite (`ConformanceIntegrationTest`, `ConformanceReconcilerTest`,
   `ConformanceStatusTest`, `ConformanceRoutesTest`, …) against owned fixtures; the SPA's states
   (failed loads, the flag off, paging, filters) by the co-located Vitest suites. E2E sticks to the

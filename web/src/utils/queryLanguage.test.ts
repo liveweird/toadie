@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { StringStream } from "@codemirror/language";
-import { cypherStream, EDGE_METAS, METAS, quoteIfNeeded, stringLiteral, type CypherStreamState } from "./queryLanguage";
+import { CONFORMANCE_METAS, cypherStream, EDGE_METAS, METAS, quoteIfNeeded, stringLiteral, type CypherStreamState } from "./queryLanguage";
 
 /** Tokenizes one line through the real `StreamParser`, returning `{text, tag}` per token
  *  (`tag` is `cypherStream.token`'s own return value, i.e. the token-table key). */
@@ -70,6 +70,13 @@ describe("cypherStream", () => {
     expect([...METAS]).toHaveLength(9);
     expect([...METAS.slice(-2)]).toEqual(["tier", "fillTier"]);
     expect([...EDGE_METAS]).toEqual(["tier"]);
+  });
+
+  test("tokenizes the conformance metas, which are listed apart from the nine node metas", () => {
+    expect(tokenize("n.$rules")[2]).toEqual({ text: "$rules", tag: "meta" });
+    expect(tokenize("'ADR-0042' IN n.$violations")[6]).toEqual({ text: "$violations", tag: "meta" });
+    expect([...CONFORMANCE_METAS]).toEqual(["rules", "violations"]);
+    expect([...METAS]).not.toContain("rules");
   });
 
   test("tokenizes $team as a meta (edge type position)", () => {

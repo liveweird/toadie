@@ -173,8 +173,9 @@ class ConformanceRuleValidationTest {
     fun `overrides are at most 200, unique by entity and name a blueprint and an identifier`() {
         sanitizeRulePush(key, valid().copy(overrides = (1..200).map { override(identifier = "svc-$it") }))
         assertRejected(valid().copy(overrides = (1..201).map { override(identifier = "svc-$it") }), fragment = "at most 200")
-        assertRejected(valid().copy(overrides = listOf(override(identifier = "a"), override(identifier = "a"))), fragment = "twice")
-        assertRejected(valid().copy(overrides = listOf(override("service", "Legacy"), override("SERVICE", "legacy"))), fragment = "twice")
+        // "Twice" is NOT judged by this pure pass: entities are matched by PostgreSQL's lower(), so the push service judges it
+        // (`ConformanceOverridesTest`, the ASCII and the Greek spellings).
+        sanitizeRulePush(key, valid().copy(overrides = listOf(override("service", "Legacy"), override("SERVICE", "legacy"))))
         sanitizeRulePush(key, valid().copy(overrides = listOf(override("service", "a"), override("library", "a"))))
         assertRejected(valid().copy(overrides = listOf(override(blueprint = ""))))
         assertRejected(valid().copy(overrides = listOf(override(identifier = ""))))

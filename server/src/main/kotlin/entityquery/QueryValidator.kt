@@ -38,17 +38,21 @@ private enum class VariableKind { NODE, EDGE }
 private data class VariableBinding(val kind: VariableKind, val labels: List<String>, val variableLength: Boolean = false)
 
 /** Every finding [validateEntityQuery] can report, discarding the [VariableSlots] a caller doesn't need. */
-fun validateEntityQuery(query: Query, schema: QuerySchema): List<QueryDiagnostic> = validateAndBind(query, schema).first
+fun validateEntityQuery(query: Query, schema: QuerySchema, use: QueryUse = QueryUse.READ): List<QueryDiagnostic> =
+    validateAndBind(query, schema, use).first
 
 /** [validateEntityQuery] plus the variable-slot assignment the evaluator needs — one pass produces both. */
-internal fun validateAndBind(query: Query, schema: QuerySchema): Pair<List<QueryDiagnostic>, VariableSlots> =
-    QueryValidation(schema).run(query)
+internal fun validateAndBind(
+    query: Query,
+    schema: QuerySchema,
+    use: QueryUse = QueryUse.READ,
+): Pair<List<QueryDiagnostic>, VariableSlots> = QueryValidation(schema, use).run(query)
 
 /**
  * One validation run's mutable state. A fresh instance per call — nothing here survives past
  * [run], so the class carries no thread-safety concerns despite the mutable fields.
  */
-private class QueryValidation(private val schema: QuerySchema) {
+private class QueryValidation(private val schema: QuerySchema, private val use: QueryUse) {
     private val diagnostics = mutableListOf<QueryDiagnostic>()
     private val nodeSlots = LinkedHashMap<String, Int>()
     private val edgeSlots = LinkedHashMap<String, Int>()
@@ -195,6 +199,15 @@ private class QueryValidation(private val schema: QuerySchema) {
     }
 
     private fun validatePropertyKey(key: String, labels: List<String>, span: Span) {
+        if (key in QUERY_CONFORMANCE_META_PROPERTIES && use == QueryUse.SCOPE) {
+            // A scope must not depend on conformance (design section 10, "Phase 4 extras"): its own records would feed its membership.
+            diagnostics += diag(
+                QueryDiagnosticCodes.UNSUPPORTED,
+                "`$key` cannot be read by a scope query — a rule's scope must not depend on conformance",
+                span,
+            )
+            return
+        }
         if (key in QUERY_NODE_META_PROPERTIES) return
         // A label that failed to resolve already carries its own UNKNOWN_LABEL — skip the
         // property check rather than piling on a guaranteed-wrong "unknown property" too.
@@ -204,10 +217,14 @@ private class QueryValidation(private val schema: QuerySchema) {
                 QueryDiagnosticCodes.UNKNOWN_PROPERTY,
                 "Unknown property `$key`",
                 span,
-                suggestion = suggest(key, candidates + QUERY_NODE_META_PROPERTIES),
+                suggestion = suggest(key, candidates + suggestibleMetas()),
             )
         }
     }
+
+    /** The metas a "did you mean" may offer: under [QueryUse.SCOPE] never the conformance ones (a scope may not read them). */
+    private fun suggestibleMetas(): Set<String> =
+        if (use == QueryUse.SCOPE) QUERY_NODE_META_PROPERTIES - QUERY_CONFORMANCE_META_PROPERTIES else QUERY_NODE_META_PROPERTIES
 
     // --- relations -------------------------------------------------------------------------
 

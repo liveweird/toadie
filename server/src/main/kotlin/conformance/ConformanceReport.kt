@@ -79,7 +79,7 @@ internal object ResultDetail {
     const val AMBIGUOUS_ENTITY = "More than one entity matches this repository address."
     const val NOT_IN_SCOPE = "The entity is not in the rule's scope."
     const val MODE_MANUAL = "The rule is MANUAL for this entity: only a person attests it."
-    const val CHECK_ID_DIFFERS = "checkId differs from the rule's current check id."
+    const val CHECK_ID_DIFFERS = "checkId differs from the check id in force for this entity."
     const val DUPLICATE_STORED = "This reporting key already stored a result with this runId for the entity's current record."
     const val DUPLICATE_IN_BATCH = "An earlier row of this batch already reports this entity's current record."
 }

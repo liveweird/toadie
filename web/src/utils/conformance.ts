@@ -1,5 +1,5 @@
 import type { ParseKeys, TFunction } from "i18next";
-import type { ConformanceLatest, ConformanceRecordStatus } from "../api/conformance";
+import type { ConformanceLatest, ConformanceRecordStatus, ConformanceRule } from "../api/conformance";
 
 /** The record statuses, worst first — the server's own sort order, so the summary tiles and the
  *  status filter read in the order the records table does. `CLOSED` is history and never appears. */
@@ -98,6 +98,22 @@ export function httpsHost(value: string): string | null {
   }
 }
 
+/**
+ * A waiver's link, for an anchor: `{ href, host }` only when the RAW text starts `http://` or `https://` and the address
+ * has a host and no credentials — otherwise null (nothing to link to). `isHttpUrl` alone is not enough: `new URL` also
+ * accepts `https:foo`, which as an `href` is a same-origin relative link. The `href` is the parser's normalised form
+ * (ASCII, an invisible character percent-encoded) and the `host` is what the viewer is shown: the raw text itself is never displayed.
+ */
+export function httpLink(value: string): { href: string; host: string } | null {
+  if (!/^https?:\/\//i.test(value)) return null;
+  try {
+    const { protocol, username, password, host, href } = new URL(value);
+    return (protocol === "http:" || protocol === "https:") && username === "" && password === "" && host !== "" ? { href, host } : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The evidence-link bounds the server enforces (`ConformanceAttestation.kt`): https, no credentials, plain ASCII, at most 2000 characters. */
 const EVIDENCE_URL_MAX = 2000;
 export function isEvidenceUrl(value: string): boolean {
@@ -122,6 +138,40 @@ export function daysUntilDue(dueOn: string, now = Date.now()): number | null {
   if (due.getUTCFullYear() !== year || due.getUTCMonth() !== month - 1 || due.getUTCDate() !== day) return null;
   const today = Math.floor(now / DAY_MS) * DAY_MS;
   return Math.round((due.getTime() - today) / DAY_MS);
+}
+
+/** A UTC calendar date (`YYYY-MM-DD`) rendered for the viewer's language without a time-zone shift; anything that is not a real date reads as itself. */
+export function formatUtcDate(value: string, locale: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match || daysUntilDue(value) === null) return value;
+  const instant = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).format(instant);
+}
+
+/**
+ * An identity folded the way the server's PostgreSQL `lower()` folds it: per code point, so V8's contextual Final_Sigma
+ * rule (`ΟΔΟΣ` -> `οδος`; PostgreSQL gives `οδοσ`) never applies, and the dotted capital I (U+0130, which
+ * `toLowerCase` turns into `i` plus a combining dot) is a plain `i`, as the libc fold has it.
+ */
+function foldIdentity(value: string): string {
+  return Array.from(value, (c) => (c === "\u0130" ? "i" : c.toLowerCase())).join("");
+}
+
+/**
+ * The MANUAL instructions of the override that names an entity, matched on `blueprint` and `identifier` folded as the
+ * server folds identities (`foldIdentity`). `null` when no override names it or the match is not a
+ * MANUAL one — the caller must not fall back to the rule's own instructions then, an override replaces them.
+ */
+export function overrideInstructions(
+  rule: Pick<ConformanceRule, "overrides">,
+  entity: { blueprint: string; identifier: string },
+): string | null {
+  const blueprint = foldIdentity(entity.blueprint);
+  const identifier = foldIdentity(entity.identifier);
+  const match = rule.overrides.find(
+    (candidate) => foldIdentity(candidate.entity.blueprint) === blueprint && foldIdentity(candidate.entity.identifier) === identifier,
+  );
+  return match?.mode === "MANUAL" && match.manual ? match.manual.instructions : null;
 }
 
 /**

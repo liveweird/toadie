@@ -9,6 +9,7 @@ import ch.nokillswit.entities.requireValidEntityQuery
 import ch.nokillswit.entities.withScopeWorkspace
 import ch.nokillswit.entityquery.EntityQueryInvalidException
 import ch.nokillswit.entityquery.QueryBudgetExceeded
+import ch.nokillswit.entityquery.QueryUse
 import ch.nokillswit.entityquery.subjectReads
 import ch.nokillswit.infra.catchingFailures
 import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
@@ -67,6 +68,9 @@ private fun teamJson(team: List<String>): String = Json.encodeToString(teamSeria
 
 /** One ACTIVE rule's head as a cycle read it — never the `document`, which can be megabytes. */
 private class RuleHead(val id: UInt, val key: String, val revision: Long, val scopeQuery: String)
+
+/** The rule's own enforcement as the reconciler's write read it under the lock: what a joiner's record opens with. */
+private class RuleEnforcement(val mode: String, val checkId: String?, val freshnessDays: Int?, val cadenceDays: Int?)
 
 /** What evaluating one rule's scope produced; only [Members] may change a rule's membership. */
 private sealed interface ScopeOutcome {
@@ -292,7 +296,7 @@ class ConformanceReconciler(
 
     private suspend fun evaluate(workspace: ScopeWorkspace, head: RuleHead): ScopeOutcome {
         val (query, slots) = try {
-            requireValidEntityQuery(head.scopeQuery, workspace.schema)
+            requireValidEntityQuery(head.scopeQuery, workspace.schema, QueryUse.SCOPE)
         } catch (_: EntityQueryInvalidException) {
             return ScopeOutcome.Invalid
         }
@@ -315,7 +319,8 @@ class ConformanceReconciler(
     /** One rule's write: skipped (false) when a newer push changed the rule since [head] was read. */
     private suspend fun write(head: RuleHead, outcome: ScopeOutcome): Boolean = lockingTransaction(database, LOCK_CONFORMANCE_RULES) {
         val rules = ConformanceService.Rules
-        val current = rules.select(rules.revision, rules.status).where { rules.id eq head.id }.singleOrNull()
+        val current = rules.select(rules.revision, rules.status, rules.mode, rules.checkId, rules.freshnessDays, rules.cadenceDays)
+            .where { rules.id eq head.id }.singleOrNull()
         if (current == null || current[rules.revision] != head.revision || current[rules.status] != ACTIVE_STATUS) {
             return@lockingTransaction false
         }
@@ -323,9 +328,29 @@ class ConformanceReconciler(
             ScopeOutcome.Invalid -> setHealth(head.id, SCOPE_INVALID)
             ScopeOutcome.Failed -> setHealth(head.id, SCOPE_EVALUATION_FAILED)
             is ScopeOutcome.Members ->
-                if (outcome.members.size > maxScope) setHealth(head.id, SCOPE_TOO_LARGE) else applyMembership(head.id, outcome, clock())
+                if (outcome.members.size > maxScope) {
+                    setHealth(head.id, SCOPE_TOO_LARGE)
+                } else {
+                    // The rule's OWN enforcement: a joiner opens with it, and the sync below swaps in an override's where one names it.
+                    val own = RuleEnforcement(
+                        mode = current[rules.mode],
+                        checkId = current[rules.checkId],
+                        freshnessDays = current[rules.freshnessDays],
+                        cadenceDays = current[rules.cadenceDays],
+                    )
+                    applyMembership(head.id, outcome, own, clock())
+                }
         }
+        // EVERY outcome syncs, not only a membership write: a scope that is invalid, too large or failed keeps its open records, and an
+        // entity renamed onto (or off) an override's identity meanwhile takes it at this reconciliation all the same.
+        if (hasOverrides(head.id)) syncRecordEnforcement(head.id)
         true
+    }
+
+    /** True when the rule has at least one override row: only then can a record's enforcement differ from the rule's own. */
+    private suspend fun hasOverrides(ruleId: UInt): Boolean {
+        val overrides = ConformanceService.Overrides
+        return overrides.select(overrides.ruleId).where { overrides.ruleId eq ruleId }.limit(1).toList().isNotEmpty()
     }
 
     private suspend fun setHealth(ruleId: UInt, health: String) {
@@ -336,9 +361,11 @@ class ConformanceReconciler(
     /**
      * Closes the records of entities that left, opens one for each that entered (a returning entity gets a NEW record), refreshes
      * the stored team list of those that stayed, and stamps the rule: the reconciliation time, the undetermined count and the
-     * health (`SCOPE_EMPTY` when nothing is in scope, else `SCOPE_DROPPED` when the scope more than halved, else none).
+     * health (`SCOPE_EMPTY` when nothing is in scope, else `SCOPE_DROPPED` when the scope more than halved, else none). A joiner is
+     * inserted with the rule's own enforcement ([own]); the caller's [syncRecordEnforcement] (every outcome, when the rule has overrides)
+     * then gives every open record the enforcement in force, so an entity that entered the scope takes its override.
      */
-    private suspend fun applyMembership(ruleId: UInt, outcome: ScopeOutcome.Members, now: Long) {
+    private suspend fun applyMembership(ruleId: UInt, outcome: ScopeOutcome.Members, own: RuleEnforcement, now: Long) {
         val records = ConformanceService.Records
         val rules = ConformanceService.Rules
         val open = records.select(records.entityId, records.team)
@@ -358,6 +385,10 @@ class ConformanceReconciler(
             this[records.entityId] = joiner.id
             this[records.enteredAt] = now
             this[records.team] = teamJson(joiner.team)
+            this[records.mode] = own.mode
+            this[records.checkId] = own.checkId
+            this[records.freshnessDays] = own.freshnessDays
+            this[records.cadenceDays] = own.cadenceDays
         }
         outcome.members.forEach { member ->
             val stored = open[member.id] ?: return@forEach

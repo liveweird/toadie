@@ -36,6 +36,12 @@ class UniqueConstraintDetailsTest {
         assertEquals("This entity already has an open record for this rule", detailFor("uq_conformance_records_open"))
 
     @Test
+    fun `a second override or waiver for one entity of a rule names the clash`() {
+        assertEquals("This rule already has an override for this entity", detailFor("pk_conformance_overrides"))
+        assertEquals("This rule already has a waiver for this entity", detailFor("uq_conformance_waivers_entity"))
+    }
+
+    @Test
     fun `a second result of one run for one record names the clash`() =
         assertEquals("This run has already reported a result for this record", detailFor("uq_conformance_results_run"))
 

@@ -1,0 +1,14 @@
+{
+  "items": [
+    {
+      "entity": { "id": 312, "blueprint": "service", "identifier": "legacy-billing", "title": "Legacy Billing", "team": "payments" },
+      "status": "EXEMPT", "mode": "MANUAL", "enteredAt": 1790000000000,
+      "latest": null, "freshUntil": null, "dueOn": null,
+      "waiver": { "waiverId": 5, "until": "2027-06-30", "reason": "Replaced by billing-v2 in Q2", "approvedBy": "Ada Lovelace",
+                  "url": "https://hammurabi.example.com/adrs/42/waivers/5" }
+    }
+  ],
+  "page": 1,
+  "pageSize": 50,
+  "total": 1
+}

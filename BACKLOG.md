@@ -117,7 +117,7 @@ promotes it. A finished item is removed, not ticked.
   because another class migrated the shared container first. Start the application first, then count.
 
 - [new] **An MCP `get_entity_history` tool.** 2.37.0 serves entity history over REST only
-  (`GET /api/v1/entities/{id}/events`); the MCP catalogue is a fixed ten tools. Add a read-scope tool
+  (`GET /api/v1/entities/{id}/events`); the MCP catalogue is ten tools (twelve while conformance is enabled). Add a read-scope tool
   returning the same paged events when an agent needs to ask who changed what.
 
 - [new] **Bulk change over more than 200 entities.** 2.38.0 caps one bulk change at 200
@@ -135,9 +135,24 @@ promotes it. A finished item is removed, not ticked.
   (2.39.0) is last-writer-wins on Hammurabi's `revision`, with no ceiling and no reset. One push at a
   huge revision, or a Hammurabi restored from backup reusing lower revisions, makes every later push
   answer `applied: false`, which Hammurabi reads as delivered, while Toadie keeps the old rule. Today
-  only SQL repairs it; revoking the key does not. Decide an audited ADMIN reset (or drop) of one rule
-  key with its `/api/v1` twin, and whether Hammurabi needs a matching re-push. Found by the slice-1
-  security audit.
+  only SQL repairs it; revoking the key does not. Since 2.42.0 the same holds for the waiver set:
+  `conformance_rules.waivers_revision` is last-writer-wins on its own Hammurabi revision, so one
+  waiver push at a huge revision (or a restored Hammurabi reusing lower ones) leaves every later
+  set `applied: false` and the waivers stale. Decide an audited ADMIN reset (or drop) of one rule
+  key AND of its waiver-set revision, with its `/api/v1` twin, and whether Hammurabi needs a
+  matching re-push. Found by the slice-1 security audit.
+
+- [new] **Raise the `$rules`/`$violations` cap.** 2.42.0 refuses a query reading either field when
+  the workspace holds more than 100,000 current records across ACTIVE rules (a
+  `WORKSPACE_TOO_LARGE` diagnostic), because the facts are loaded whole for every record. Either
+  narrow the read to the rule keys the query names (a pure AST walk already finds the `IN`
+  operands) or stream the facts instead of holding them, and measure the ledger charge and the
+  statement time at the new ceiling before raising it.
+
+- [new] **An MCP `list_rules` tool.** 2.42.0 adds `rules_for_entity` and `rule_summary`, which both
+  need a rule key or an entity; an agent cannot ask which ADR rules exist. Add a paged read-scope
+  tool beside them returning the REST rule list's rows (key, name, status, mode, scope health),
+  without `document`, under the same `readBounded` limits.
 
 - [new] **Render rule instructions as hardened Markdown.** The Attest dialog (2.40.0) shows a MANUAL
   rule's `instructions` as plain pre-wrapped text, because the text comes from another application
@@ -163,6 +178,15 @@ promotes it. A finished item is removed, not ticked.
   `mdcAttributesIncluded`/`keyValuePairAttributesIncluded`; logback prints the warning at boot). The
   compile also warns on `Mcp.kt` `readRemaining`, `AuthRoutes.kt`
   `receiveNullable` and Gradle's `registering` (deprecated since 9.6).
+
+- [new] **Bound r2dbc-postgresql's prepared-statement cache (`preparedStatementCacheQueries`, default
+  unbounded).** Every request-shaped SQL text stays cached as a named prepared statement per pooled
+  connection for its whole life (30 minutes), so the quantization rule (`infra/db/MultiRowInsert.kt`,
+  `foldIdentities`' one text) is the only guard against a caller minting one cached statement per
+  size. Set a bound in `infra/db/Database.kt` and measure the re-prepare cost before shipping it.
+  The conformance `IN (?,…)` statements vary in text with the list size: the worst case is
+  `latestHeadsOf`/`latestRunnerHeadsOf` (up to `maxRules` texts each), then the page-bounded `inList`
+  reads (at most 100) and the 1000-chunk remainders; quantise them as `foldIdentities` was.
 
 - [new] **Check request decompression against the body limit.** `plugins/Http.kt` installs
   `Compression` with Ktor's defaults: request bodies are decoded and `maxDecodedContentLength` is

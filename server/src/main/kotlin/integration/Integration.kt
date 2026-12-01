@@ -57,7 +57,8 @@ fun Application.configureIntegration() {
 
     val clients = attributes[IntegrationClientServiceKey]
     val conformanceConfig = attributes[ConformanceConfigKey]
-    val services = IntegrationServices(attributes[BlueprintServiceKey], attributes[EntityServiceKey])
+    val conformance = if (conformanceConfig.enabled) attributes[ConformanceServiceKey] else null
+    val services = IntegrationServices(attributes[BlueprintServiceKey], attributes[EntityServiceKey], conformance)
     val sdl = checkNotNull(javaClass.getResource("/graphql/schema.graphqls")) {
         "graphql/schema.graphqls missing from the classpath"
     }.readText()
@@ -77,7 +78,6 @@ fun Application.configureIntegration() {
     }
     val executor = IntegrationExecutor()
     monitor.subscribe(ApplicationStopped) { executor.close() }
-    val conformance = if (conformanceConfig.enabled) attributes[ConformanceServiceKey] else null
     // The conformance request deadline is a test seam like the permits above (never set in application.yaml; development mode only).
     val conformanceTimeoutMillis = environment.config.propertyOrNull("conformance.requestTimeoutMillis")?.getString()?.toLong()
         ?.takeIf { developmentMode }?.also { require(it >= 0) { "conformance.requestTimeoutMillis must not be negative" } }
@@ -272,7 +272,11 @@ internal fun ApplicationCall.requireJsonContentType() {
 }
 
 /** Reads the request body as UTF-8 text, refusing (413) one that exceeds [limit] bytes while streaming it. */
-internal suspend fun ApplicationCall.receiveBoundedBody(limit: Long = MAX_INTEGRATION_BODY_BYTES): String {
+internal suspend fun ApplicationCall.receiveBoundedBody(limit: Long = MAX_INTEGRATION_BODY_BYTES): String =
+    receiveBoundedBytes(limit).toString(Charsets.UTF_8)
+
+/** The same streaming cap, answering the raw bytes, so a caller can scan them BEFORE a String (or a tree) is built from them. */
+internal suspend fun ApplicationCall.receiveBoundedBytes(limit: Long = MAX_INTEGRATION_BODY_BYTES): ByteArray {
     val channel = receiveChannel()
     val output = ByteArrayOutputStream()
     val buffer = ByteArray(8 * 1024)
@@ -284,7 +288,7 @@ internal suspend fun ApplicationCall.receiveBoundedBody(limit: Long = MAX_INTEGR
         }
         output.write(buffer, 0, read)
     }
-    return output.toString(Charsets.UTF_8)
+    return output.toByteArray()
 }
 
 private fun invalidDocumentSpecification(): Map<String, Any?> = mapOf(

@@ -11,6 +11,7 @@ import ch.nokillswit.entities.effectiveTeam
 import ch.nokillswit.entities.hopTargetIdentifiers
 import ch.nokillswit.entities.relationsOnlyDocument
 import ch.nokillswit.entities.teamValues
+import kotlinx.serialization.json.JsonArray
 
 /**
  * The in-memory graph `QueryEvaluator.kt` walks — one snapshot per query, built from the SAME
@@ -31,6 +32,7 @@ class QueryRow internal constructor(
     val blueprint: GraphBlueprint,
     private val definitionsByIdentifier: Map<String, BlueprintDefinition>,
     private val rowLookup: RowLookup,
+    private val conformance: QueryConformance,
 ) {
     /** (blueprint identifier, entity identifier) — byte-exact, never folded. */
     val key: Pair<String, String> = blueprint.identifier to row.identifier
@@ -64,6 +66,12 @@ class QueryRow internal constructor(
      * blueprint with only tiered relations, or none, never touches the document.
      */
     val fillTier: Int? by lazy { computeFillTier(blueprint.tiers, row.relations) { row.properties } }
+
+    /** `n.$rules` (2.42.0, `QueryConformance.kt`): lazy and memoized, an array even for an entity in no scope. */
+    val rulesMeta: JsonArray by lazy { conformance.rules(key) }
+
+    /** `n.$violations` (2.42.0): the keys of the rules this entity is NON_COMPLIANT or STALE against. */
+    val violationsMeta: JsonArray by lazy { conformance.violations(key) }
 
     /** Identity is [key] alone — the evaluator dedupes/joins on it regardless of which cached instance it holds. */
     override fun equals(other: Any?): Boolean = other is QueryRow && other.key == key
@@ -112,6 +120,7 @@ class InMemoryQueryGraph(
     rows: List<EntityRowView>,
     override val blueprints: Map<String, GraphBlueprint>,
     override val hierarchies: Set<String>,
+    private val conformance: QueryConformance = QueryConformance.NONE,
 ) : QueryGraph {
     private val foldedBlueprints: Map<String, GraphBlueprint> = blueprints.values.associateBy { it.identifier.lowercase() }
     private val definitionsByIdentifier: Map<String, BlueprintDefinition> = blueprints.values.associate { it.identifier to it.definition }
@@ -120,7 +129,7 @@ class InMemoryQueryGraph(
 
     private val rowsByKey: Map<Pair<String, String>, QueryRow> = rows.mapNotNull { r ->
         val bp = blueprints[r.blueprint] ?: return@mapNotNull null
-        (bp.identifier to r.identifier) to QueryRow(r, bp, definitionsByIdentifier, rowLookup)
+        (bp.identifier to r.identifier) to QueryRow(r, bp, definitionsByIdentifier, rowLookup, conformance)
     }.toMap()
 
     private val rowsByFoldedBlueprint: Map<String, List<QueryRow>> by lazy {

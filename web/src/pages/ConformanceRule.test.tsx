@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes, useLocation } from "react-router-dom";
 import ConformanceRule from "./ConformanceRule";
 import { conformanceLatest, conformanceRecord, conformanceRule, conformanceSummary, pageOf } from "../test/fixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
+import { readStoredJson, writeStoredJson } from "../hooks/useStoredState";
 import { renderWithProviders } from "../test/render";
 
 function PathProbe() {
@@ -40,6 +41,7 @@ function renderRule(routes: MockRoute[] = [], key = "ADR-0042") {
       <Route path="/ontology/conformance" element={<PathProbe />} />
       <Route path="/ontology/conformance/:key" element={<ConformanceRule />} />
       <Route path="/entities/:id/edit" element={<PathProbe />} />
+      <Route path="/entity-graph" element={<PathProbe />} />
     </Routes>,
     { route: `/ontology/conformance/${key}` },
   );
@@ -126,6 +128,135 @@ describe("ConformanceRule page", () => {
 
     await user.click(within(table).getByRole("link", { name: "checkout" }));
     expect(await screen.findByTestId("probe")).toHaveTextContent("/entities/5/edit");
+  });
+
+  describe("waivers, overrides and reach (2.42.0)", () => {
+    /** The value under a header fact's caption (the caption and the value share one labelled stack). */
+    const findFact = async (caption: string) => {
+      const label = await screen.findByText(caption);
+      return label.parentElement!;
+    };
+    const stored = (field: string) => readStoredJson(`entityQuery.account.9.${field}`);
+
+    const WAIVER = {
+      waiverId: 7,
+      until: "2099-03-13",
+      reason: "Migrating off the legacy gateway.",
+      approvedBy: "Grace Hopper",
+      url: "https://hammurabi.example/waivers/7",
+    };
+
+    test("the header counts the rule's overrides", async () => {
+      const override = {
+        entity: { blueprint: "service", identifier: "checkout" },
+        mode: "MANUAL" as const,
+        automated: null,
+        manual: { cadenceDays: 14, instructions: "Ask." },
+      };
+      renderRule([
+        {
+          match: "/api/v1/conformance/rules/ADR-0042",
+          respond: { status: 200, body: conformanceRule({ overrides: [override, { ...override, entity: { blueprint: "api", identifier: "billing-api" } }] }) },
+        },
+      ]);
+      expect(await findFact("Overrides")).toHaveTextContent(/^Overrides2$/);
+    });
+
+    test("a rule without overrides reads zero", async () => {
+      renderRule();
+      expect(await findFact("Overrides")).toHaveTextContent(/^Overrides0$/);
+    });
+
+    test("the records table has a Mode column that shows each record's own mode", async () => {
+      renderRule([
+        {
+          match: "/api/v1/conformance/rules/ADR-0042/records",
+          respond: {
+            status: 200,
+            body: pageOf([
+              conformanceRecord({ entity: { id: 5, identifier: "checkout" }, mode: "AUTOMATED" }),
+              conformanceRecord({ entity: { id: 6, identifier: "billing-api", blueprint: "api" }, mode: "MANUAL", dueOn: "2099-01-01" }),
+            ]),
+          },
+        },
+      ]);
+      const table = await screen.findByRole("table", { name: "Entities in scope" });
+      expect(within(table).getByRole("columnheader", { name: "Mode" })).toBeInTheDocument();
+      const automated = (await within(table).findByRole("link", { name: "checkout" })).closest("tr")!;
+      expect(within(automated).getByText("Automated")).toBeInTheDocument();
+      const manual = within(table).getByRole("link", { name: "billing-api" }).closest("tr")!;
+      expect(within(manual).getByText("Manual review")).toBeInTheDocument();
+    });
+
+    test("an exempt record shows its waiver note and no due text", async () => {
+      renderRule([
+        {
+          match: "/api/v1/conformance/rules/ADR-0042/records",
+          respond: {
+            status: 200,
+            body: pageOf([
+              conformanceRecord({ entity: { id: 5, identifier: "checkout" }, status: "EXEMPT", mode: "MANUAL", waiver: WAIVER }),
+              conformanceRecord({ entity: { id: 6, identifier: "billing-api" }, status: "ADOPTING" }),
+            ]),
+          },
+        },
+      ]);
+      const table = await screen.findByRole("table", { name: "Entities in scope" });
+      const exempt = (await within(table).findByRole("link", { name: "checkout" })).closest("tr")!;
+      expect(within(exempt).getByText("Exempt")).toBeInTheDocument();
+      expect(within(exempt).getByText(/^Waived until /)).toBeInTheDocument();
+      expect(within(exempt).getByText("Migrating off the legacy gateway.")).toBeInTheDocument();
+      expect(within(exempt).getByText("Approved by")).toHaveTextContent("Approved by Grace Hopper");
+      expect(within(exempt).getByRole("link", { name: /Open waiver \(hammurabi\.example\)/ })).toHaveAttribute("href", WAIVER.url);
+      const plain = within(table).getByRole("link", { name: "billing-api" }).closest("tr")!;
+      expect(within(plain).queryByText(/Waived until/)).not.toBeInTheDocument();
+    });
+
+    test.each([
+      ["In scope", "In scope of ADR-0042, shown in the Entity graph", "MATCH (n) WHERE 'ADR-0042' IN n.$rules RETURN n"],
+      ["Violations", "Violations of ADR-0042, shown in the Entity graph", "MATCH (n) WHERE 'ADR-0042' IN n.$violations RETURN n"],
+    ])("the %s link runs its query in the shared bar and opens the Entity graph", async (_label, name, query) => {
+      localStorage.setItem("toadie.auth.userId", "9");
+      const user = userEvent.setup();
+      renderRule();
+      const group = await screen.findByRole("group", { name: "Show in the Entity graph" });
+      const link = within(group).getByRole("link", { name });
+      expect(link).toHaveAttribute("href", "/entity-graph");
+
+      await user.click(link);
+      expect(await screen.findByTestId("probe")).toHaveTextContent("/entity-graph");
+      expect(stored("text")).toBe(query);
+      expect(stored("applied")).toBe(query);
+      expect(stored("open")).toBe(true);
+    });
+
+    test("a click replaces a hand-typed draft, and a middle click runs the query too (a right click does not)", async () => {
+      localStorage.setItem("toadie.auth.userId", "9");
+      writeStoredJson("entityQuery.account.9.text", "MATCH (x) RETURN x");
+      writeStoredJson("entityQuery.account.9.applied", "MATCH (x) RETURN x");
+      const user = userEvent.setup();
+      renderRule();
+      const group = await screen.findByRole("group", { name: "Show in the Entity graph" });
+      const violations = within(group).getByRole("link", { name: /^Violations/ });
+
+      fireEvent(violations, new MouseEvent("auxclick", { bubbles: true, button: 2 }));
+      expect(stored("text")).toBe("MATCH (x) RETURN x");
+      fireEvent(violations, new MouseEvent("auxclick", { bubbles: true, button: 1 }));
+      expect(stored("text")).toBe("MATCH (n) WHERE 'ADR-0042' IN n.$violations RETURN n");
+
+      writeStoredJson("entityQuery.account.9.text", "MATCH (x) RETURN x");
+      await user.click(within(group).getByRole("link", { name: /^In scope/ }));
+      expect(stored("text")).toBe("MATCH (n) WHERE 'ADR-0042' IN n.$rules RETURN n");
+      expect(stored("applied")).toBe("MATCH (n) WHERE 'ADR-0042' IN n.$rules RETURN n");
+    });
+
+    test("a rule that is not ACTIVE has no graph links", async () => {
+      renderRule([
+        { match: "/api/v1/conformance/rules/ADR-0042", respond: { status: 200, body: conformanceRule({ status: "WITHDRAWN" }) } },
+      ]);
+      await screen.findByText("WITHDRAWN");
+      expect(screen.queryByRole("group", { name: "Show in the Entity graph" })).not.toBeInTheDocument();
+    });
   });
 
   test("filtering by status and by team asks the server, from page 1", async () => {

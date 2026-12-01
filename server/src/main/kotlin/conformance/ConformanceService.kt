@@ -6,6 +6,7 @@ import ch.nokillswit.entities.ScopeMember
 import ch.nokillswit.entities.checkQuery
 import ch.nokillswit.entities.evaluateScopeText
 import ch.nokillswit.entityquery.QueryDiagnostic
+import ch.nokillswit.entityquery.QueryUse
 import ch.nokillswit.infra.db.lockingTransaction
 import ch.nokillswit.users.UserService
 import io.ktor.server.plugins.BadRequestException
@@ -19,9 +20,9 @@ import org.jetbrains.exposed.v1.core.LongColumnType
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.and
+import org.jetbrains.exposed.v1.core.dao.id.LongIdTable
 import org.jetbrains.exposed.v1.core.dao.id.UIntIdTable
 import org.jetbrains.exposed.v1.core.eq
-import org.jetbrains.exposed.v1.core.isNotNull
 import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.core.neq
 import org.jetbrains.exposed.v1.core.sum
@@ -77,6 +78,8 @@ class ConformanceService(
     private val maxRules: Int = DEFAULT_MAX_RULES,
     /** The total stored-document cap — a test seam. */
     private val maxDocumentBytes: Long = MAX_RULE_DOCUMENT_BYTES,
+    /** The total stored-waiver-text cap (D3, [waiverBytes]), resolved on every push — a test seam beside the constant. */
+    internal val maxWaiverBytes: () -> Long = { MAX_WAIVER_BYTES },
 ) {
     object Rules : UIntIdTable("conformance_rules") {
         val key = varchar("key", length = 40)
@@ -103,6 +106,13 @@ class ConformanceService(
         // The scope/enforcement/overrides as one JSON text (ConformanceRuleBody): TEXT, not JSONB, like every
         // stored document here (the Exposed setup has no JSONB support).
         val document = text("document")
+
+        // The latest waiver set pushed for this rule (V55): its revision (null = no set was ever pushed, so a first
+        // push of any revision applies), the instant it was stored, and the running total of its stored text ([waiverBytes]) the 64 MiB
+        // cap over every rule is a SUM of. Written only by `replaceWaivers`, never by a rule push.
+        val waiversRevision = long("waivers_revision").nullable()
+        val waiversUpdatedAt = long("waivers_updated_at").nullable()
+        val waiversBytes = long("waivers_bytes").default(0L)
         val scopeHealth = varchar("scope_health", length = 30).nullable()
         val undeterminedCount = integer("undetermined_count").default(0)
         val lastReconciledAt = long("last_reconciled_at").nullable()
@@ -122,6 +132,49 @@ class ConformanceService(
 
         // Epoch millis of a pending re-check request (V54); null = none. Cleared by an accepted PASS/FAIL at or after it.
         val recheckRequestedAt = long("recheck_requested_at").nullable()
+
+        // The enforcement IN FORCE for this record (V55): the rule's own, or the entity's override when one names it (`overridden`).
+        // Set when the record opens and kept right by `syncRecordEnforcement`; null only on a closed record, which keeps what it had
+        // (the database's CHECK pins that an OPEN record has them, and that each mode has its own block).
+        val mode = varchar("mode", length = 10).nullable()
+        val checkId = varchar("check_id", length = 64).nullable()
+        val freshnessDays = integer("freshness_days").nullable()
+        val cadenceDays = integer("cadence_days").nullable()
+        val overridden = bool("overridden").default(false)
+    }
+
+    /**
+     * The per-entity overrides of a rule as rows (V55): a DERIVED mirror of `conformance_rules.document` -> `overrides`, replaced by every
+     * applied push (`ConformanceEnforcement.kt`). The identity is stored LOWER-CASED and compared with the database's own `lower(...)`
+     * of the entity's identity. A hard-delete table: a derived mirror that can always be rebuilt from the document.
+     */
+    object Overrides : Table("conformance_overrides") {
+        val ruleId = reference("rule_id", Rules)
+        val blueprintKey = varchar("blueprint_key", length = 100)
+        val identifierKey = varchar("identifier_key", length = 400)
+        val mode = varchar("mode", length = 10)
+        val checkId = varchar("check_id", length = 64).nullable()
+        val freshnessDays = integer("freshness_days").nullable()
+        val cadenceDays = integer("cadence_days").nullable()
+        override val primaryKey = PrimaryKey(ruleId, blueprintKey, identifierKey)
+    }
+
+    /**
+     * The LATEST waiver set Hammurabi pushed for a rule, one row per waiver (V55; `ConformanceWaivers.kt`): replaced wholesale by every
+     * applied waiver push. The identity is stored as pushed (`blueprint`, `identifier`) and FOLDED by the database's `lower(...)`
+     * (`*Key`), the one comparison of every identity key. A hard-delete table: a mirrored set whose PUT is a wholesale replace.
+     */
+    object Waivers : LongIdTable("conformance_waivers") {
+        val ruleId = reference("rule_id", Rules)
+        val waiverId = integer("waiver_id")
+        val blueprint = varchar("blueprint", length = 100)
+        val identifier = varchar("identifier", length = 200)
+        val blueprintKey = varchar("blueprint_key", length = 100)
+        val identifierKey = varchar("identifier_key", length = 400)
+        val until = varchar("until", length = 10)
+        val reason = varchar("reason", length = 2000)
+        val approvedBy = varchar("approved_by", length = 50)
+        val url = varchar("url", length = 2000)
     }
 
     /**
@@ -163,10 +216,17 @@ class ConformanceService(
      */
     suspend fun pushRule(pathKey: String, push: ConformanceRulePush, pushedBy: UInt): PushResult {
         val rule = sanitizeRulePush(pathKey, push)
+        // "No override names an entity twice" is judged by the database's lower() (never Kotlin's lowercase()): a 400 before anything
+        // else is read, a stale push included, and the folded keys are the ones the locked write inserts.
+        val overrideKeys = suspendTransaction(database) {
+            requireDistinctEntities(rule.overrides.map { it.entity }, "overrides must not name an entity twice")
+        }
         readHead(rule.key)?.takeIf { rule.revision <= it.revision }?.let { return it.unchanged(rule.key) }
-        val health = if (rule.status == ACTIVE_STATUS && entities.checkQuery(rule.scope.query).isNotEmpty()) SCOPE_INVALID else null
+        // A scope may not read the conformance metas (`QueryUse.SCOPE`): such a rule is stored SCOPE_INVALID, never refused.
+        val scopeInvalid = rule.status == ACTIVE_STATUS && entities.checkQuery(rule.scope.query, QueryUse.SCOPE).isNotEmpty()
+        val health = if (scopeInvalid) SCOPE_INVALID else null
         return lockingTransaction(database, LOCK_CONFORMANCE_RULES) {
-            val existing = Rules.select(Rules.id, Rules.revision, Rules.scopeHealth, Rules.scopeQuery, Rules.status, Rules.mode)
+            val existing = Rules.select(Rules.id, Rules.revision, Rules.scopeHealth, Rules.scopeQuery, Rules.status)
                 .where { Rules.key eq rule.key }.singleOrNull()
             val head = existing?.let { StoredRuleHead(it[Rules.revision], it[Rules.scopeHealth]) }
             if (head != null && rule.revision <= head.revision) return@lockingTransaction head.unchanged(rule.key)
@@ -178,13 +238,13 @@ class ConformanceService(
             } else {
                 val id = existing[Rules.id].value
                 Rules.update({ Rules.id eq id }) { writeRule(it, rule, amend, pushedBy, now) }
-                // A pending re-check request belongs to the AUTOMATED mode it was made under: a push that changes the mode drops it, in the
-                // same transaction, so AUTOMATED -> MANUAL -> AUTOMATED never revives an old request.
-                if (existing[Rules.mode] != rule.enforcement.mode.name) {
-                    Records.update({ (Records.ruleId eq id) and Records.recheckRequestedAt.isNotNull() }) { it[recheckRequestedAt] = null }
-                }
                 id
             }
+            replaceOverrides(ruleId, rule.overrides, overrideKeys)
+            // The records already open take the new enforcement (the rule's own, or an override's) in this same transaction. A pending
+            // re-check request belongs to the AUTOMATED mode it was made under: a record whose mode changes drops it, so AUTOMATED ->
+            // MANUAL -> AUTOMATED never revives an old request. A rule that is not ACTIVE closes its records below and keeps nothing open.
+            if (existing != null && rule.status == ACTIVE_STATUS) syncRecordEnforcement(ruleId)
             if (rule.status != ACTIVE_STATUS) {
                 Records.update({ (Records.ruleId eq ruleId) and Records.leftAt.isNull() }) { it[leftAt] = now }
             }

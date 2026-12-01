@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
+import { QueryClient } from "@tanstack/react-query";
 import { jsonResponse } from "../test/http";
 import { renderWithProviders, screen, waitFor } from "../test/render";
 import EntityQueryBar from "./EntityQueryBar";
@@ -13,14 +14,17 @@ vi.mock("./QueryEditor", () => ({
     onChange,
     onRun,
     ariaLabel,
+    completionSchema,
   }: {
     value: string;
     onChange: (value: string) => void;
     onRun: () => void;
     ariaLabel: string;
+    completionSchema: QueryCompletionSchema;
   }) => (
     <textarea
       aria-label={ariaLabel}
+      data-conformance={String(completionSchema.conformance ?? "absent")}
       value={value}
       onChange={(e) => onChange(e.target.value)}
       onKeyDown={(e) => {
@@ -55,7 +59,7 @@ const SAVED_QUERIES = [
   { id: 1, name: "My query", visibility: "PRIVATE", query: "MATCH (a)", createdBy: 5, creatorName: "Me", creatorDeleted: false, createdAt: 1, updatedAt: 1 },
 ];
 
-function renderBar(overrides: Partial<Parameters<typeof EntityQueryBar>[0]> = {}) {
+function renderBar(overrides: Partial<Parameters<typeof EntityQueryBar>[0]> = {}, queryClient?: QueryClient) {
   const props = {
     value: "",
     onChange: vi.fn(),
@@ -68,7 +72,7 @@ function renderBar(overrides: Partial<Parameters<typeof EntityQueryBar>[0]> = {}
     onPick: vi.fn(),
     ...overrides,
   };
-  renderWithProviders(<EntityQueryBar {...props} />);
+  renderWithProviders(<EntityQueryBar {...props} />, { queryClient });
   return props;
 }
 
@@ -97,6 +101,29 @@ describe("EntityQueryBar", () => {
     await userEvent.click(select);
     await userEvent.click(await screen.findByRole("option", { name: "My query" }));
     await waitFor(() => expect(onPick).toHaveBeenCalledWith("MATCH (a)"));
+  });
+
+  test("the editor is told conformance is on from the shell's CACHED status", () => {
+    const warm = (enabled: boolean) => {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      client.setQueryData(["conformance", "status"], { enabled });
+      return client;
+    };
+    renderBar({}, warm(true));
+    expect(screen.getByRole("textbox", { name: "Entity query" })).toHaveAttribute("data-conformance", "true");
+  });
+
+  test("a cached 'off' leaves the conformance metas out", () => {
+    const off = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    off.setQueryData(["conformance", "status"], { enabled: false });
+    renderBar({}, off);
+    expect(screen.getByRole("textbox", { name: "Entity query" })).toHaveAttribute("data-conformance", "false");
+  });
+
+  test("a cold cache leaves them out too, and the bar sends no status request of its own", () => {
+    renderBar({}, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+    expect(screen.getByRole("textbox", { name: "Entity query" })).toHaveAttribute("data-conformance", "false");
+    expect(mockFetch.mock.calls.some(([url]) => String(url).includes("/conformance/status"))).toBe(false);
   });
 
   test("renders the mocked editor with the entity-query label", () => {

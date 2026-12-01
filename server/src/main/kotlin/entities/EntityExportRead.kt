@@ -159,7 +159,8 @@ private suspend fun EntityService.materializeExport(
         val graphBlueprints = activeBlueprints.associate {
             it.identifier to GraphBlueprint(it.identifier, it.title, it.definition, it.hierarchyRelations, it.tiers)
         }
-        GraphQueryPlan(it.query, it.slots, readSet.rows, graphBlueprints, it.hierarchies, it.textLength)
+        val conformance = loadQueryConformance(it.conformanceReads, readSet.rows, reservation)
+        GraphQueryPlan(it.query, it.slots, readSet.rows, graphBlueprints, it.hierarchies, it.textLength, conformance)
     }
     return ExportLoad(entities, plan)
 }

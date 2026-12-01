@@ -47,7 +47,7 @@ describe("EntityRules", () => {
         ]),
       ),
     );
-    renderWithProviders(<EntityRules entityId={5} />);
+    renderWithProviders(<EntityRules entityId={5} blueprint="service" identifier="checkout" />);
 
     const table = await screen.findByRole("table", { name: "Rules" });
     const adopting = within(table).getByRole("link", { name: "ADR-0042" }).closest("tr")!;
@@ -67,14 +67,14 @@ describe("EntityRules", () => {
 
   test("an entity in no scope shows the empty note", async () => {
     serve(() => jsonResponse(200, pageOf([])));
-    renderWithProviders(<EntityRules entityId={5} />);
+    renderWithProviders(<EntityRules entityId={5} blueprint="service" identifier="checkout" />);
     expect(await screen.findByText("No ADR rule applies to this entity.")).toBeInTheDocument();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
 
   test("a failed load is a red alert, never the empty note", async () => {
     serve(() => jsonResponse(500, { title: "x", status: 500 }));
-    renderWithProviders(<EntityRules entityId={5} />);
+    renderWithProviders(<EntityRules entityId={5} blueprint="service" identifier="checkout" />);
     expect(await screen.findByText("Failed to load the rules")).toBeInTheDocument();
     expect(screen.queryByText("No ADR rule applies to this entity.")).not.toBeInTheDocument();
   });
@@ -88,7 +88,7 @@ describe("EntityRules", () => {
         pageOf([entityConformanceRow({ key: page === 2 ? "ADR-0011" : "ADR-0001" })], { page, pageSize: 10, total: 11 }),
       );
     });
-    renderWithProviders(<EntityRules entityId={5} />);
+    renderWithProviders(<EntityRules entityId={5} blueprint="service" identifier="checkout" />);
     await screen.findByRole("link", { name: "ADR-0001" });
 
     await user.click(screen.getByRole("button", { name: "2" }));
@@ -99,12 +99,92 @@ describe("EntityRules", () => {
   test("the query sits inside the entities prefix, so an entity save or sync refreshes it", async () => {
     serve(() => jsonResponse(200, pageOf([entityConformanceRow()])));
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    renderWithProviders(<EntityRules entityId={5} />, { queryClient });
+    renderWithProviders(<EntityRules entityId={5} blueprint="service" identifier="checkout" />, { queryClient });
     await screen.findByRole("link", { name: "ADR-0042" });
 
     expect(queryClient.getQueryCache().find({ queryKey: ["entities", "conformance", 5, 1] })).toBeDefined();
     await queryClient.invalidateQueries({ queryKey: ["entities"] });
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(2));
+  });
+
+  describe("waivers and overrides (2.42.0)", () => {
+    const WAIVER = {
+      waiverId: 7,
+      until: "2026-03-13",
+      reason: "Migrating off the legacy gateway.",
+      approvedBy: "Grace Hopper",
+      url: "https://hammurabi.example/waivers/7",
+    };
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    test("an EXEMPT row carries its waiver note, with no due or freshness line; other rows have none", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(Date.parse("2026-03-10T08:00:00Z"));
+      serve(() =>
+        jsonResponse(
+          200,
+          pageOf([
+            entityConformanceRow({ key: "ADR-0042", status: "EXEMPT", mode: "AUTOMATED", waiver: WAIVER }),
+            entityConformanceRow({ key: "ADR-0011", status: "ADOPTING" }),
+          ]),
+        ),
+      );
+      renderWithProviders(<EntityRules entityId={5} blueprint="service" identifier="checkout" />);
+
+      const table = await screen.findByRole("table", { name: "Rules" });
+      const exempt = within(table).getByRole("link", { name: "ADR-0042" }).closest("tr")!;
+      expect(within(exempt).getByText("Exempt")).toBeInTheDocument();
+      expect(within(exempt).getByText("Waived until Mar 13, 2026")).toBeInTheDocument();
+      expect(within(exempt).getByText("3 days left")).toBeInTheDocument();
+      expect(within(exempt).getByText("Migrating off the legacy gateway.")).toBeInTheDocument();
+      expect(within(exempt).getByText("Approved by")).toHaveTextContent("Approved by Grace Hopper");
+      expect(within(exempt).getByRole("link", { name: /Open waiver \(hammurabi\.example\)/ })).toBeInTheDocument();
+      expect(within(exempt).queryByText(/Fresh until|Stale since|due/)).not.toBeInTheDocument();
+      const other = within(table).getByRole("link", { name: "ADR-0011" }).closest("tr")!;
+      expect(within(other).queryByText(/Waived until/)).not.toBeInTheDocument();
+    });
+
+    test("Attest on an overridden row shows the override's instructions, on a plain row the rule's", async () => {
+      const user = userEvent.setup();
+      const rule = conformanceRule({
+        key: "ADR-0007",
+        enforcement: { mode: "MANUAL", automated: null, manual: { cadenceDays: 90, instructions: "The rule's own text." }, complyBy: null },
+        overrides: [
+          {
+            entity: { blueprint: "service", identifier: "checkout" },
+            mode: "MANUAL",
+            automated: null,
+            manual: { cadenceDays: 14, instructions: "Checkout needs the fortnightly export." },
+          },
+        ],
+      });
+      let overridden = true;
+      vi.stubGlobal(
+        "fetch",
+        mockFetch([
+          {
+            match: ROUTE,
+            respond: () => jsonResponse(200, pageOf([entityConformanceRow({ key: "ADR-0007", mode: "MANUAL", overridden, dueOn: "2099-01-01" })])),
+          },
+          { match: "/api/v1/entities/5/conformance/ADR-0007/attestations", respond: { status: 200, body: pageOf([]) } },
+          { match: "/api/v1/conformance/rules/ADR-0007", respond: { status: 200, body: rule } },
+        ]),
+      );
+      const { unmount } = renderWithProviders(<EntityRules entityId={5} blueprint="service" identifier="Checkout" />);
+      await user.click(await screen.findByRole("button", { name: "Attest ADR-0007" }));
+      const region = await screen.findByRole("region", { name: "Review instructions" });
+      expect(within(region).getByText("Checkout needs the fortnightly export.")).toBeInTheDocument();
+      expect(screen.queryByText("The rule's own text.")).not.toBeInTheDocument();
+      unmount();
+
+      overridden = false;
+      renderWithProviders(<EntityRules entityId={5} blueprint="service" identifier="Checkout" />);
+      await user.click(await screen.findByRole("button", { name: "Attest ADR-0007" }));
+      expect(await screen.findByText("The rule's own text.")).toBeInTheDocument();
+    });
   });
 
   describe("review and attest (2.40.0)", () => {
@@ -148,7 +228,7 @@ describe("EntityRules", () => {
           ]),
         ),
       );
-      renderWithProviders(<EntityRules entityId={5} />);
+      renderWithProviders(<EntityRules entityId={5} blueprint="service" identifier="checkout" />);
 
       const table = await screen.findByRole("table", { name: "Rules" });
       expect(within(table).getByRole("columnheader", { name: "Review" })).toBeInTheDocument();
@@ -172,7 +252,7 @@ describe("EntityRules", () => {
           return jsonResponse(201, conformanceAttestation());
         },
       );
-      renderWithProviders(<EntityRules entityId={5} />);
+      renderWithProviders(<EntityRules entityId={5} blueprint="service" identifier="checkout" />);
 
       await user.click(await screen.findByRole("button", { name: "Attest ADR-0007" }));
       const dialog = await screen.findByRole("dialog", { name: "Attest ADR-0007" });
@@ -202,7 +282,7 @@ describe("EntityRules", () => {
           return jsonResponse(409, { title: "Conflict", status: 409 });
         },
       );
-      renderWithProviders(<EntityRules entityId={5} />);
+      renderWithProviders(<EntityRules entityId={5} blueprint="service" identifier="checkout" />);
 
       await user.click(await screen.findByRole("button", { name: "Attest ADR-0007" }));
       const dialog = await screen.findByRole("dialog", { name: "Attest ADR-0007" });
@@ -254,7 +334,7 @@ describe("EntityRules", () => {
           ]),
         ),
       );
-      renderWithProviders(<EntityRules entityId={5} />);
+      renderWithProviders(<EntityRules entityId={5} blueprint="service" identifier="checkout" />);
 
       const table = await screen.findByRole("table", { name: "Rules" });
       const automated = within(table).getByRole("link", { name: "ADR-0042" }).closest("tr")!;
@@ -279,7 +359,7 @@ describe("EntityRules", () => {
           ]),
         ),
       );
-      renderWithProviders(<EntityRules entityId={5} />);
+      renderWithProviders(<EntityRules entityId={5} blueprint="service" identifier="checkout" />);
       expect(await screen.findByText("Passed")).toBeInTheDocument();
       expect(screen.getByText(/by runner-ci/)).toBeInTheDocument();
       expect(screen.getByText(/^Fresh until /)).toBeInTheDocument();
@@ -288,7 +368,7 @@ describe("EntityRules", () => {
 
     test("a pending request replaces the button with its time", async () => {
       serve(() => jsonResponse(200, pageOf([entityConformanceRow({ recheckRequestedAt: Date.now() - 5 * 60_000 })])));
-      renderWithProviders(<EntityRules entityId={5} />);
+      renderWithProviders(<EntityRules entityId={5} blueprint="service" identifier="checkout" />);
       expect(await screen.findByText("Re-check requested 5 minutes ago")).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: /re-check/i })).not.toBeInTheDocument();
     });
@@ -298,7 +378,7 @@ describe("EntityRules", () => {
       const fetchStub = serveRecheck(() => jsonResponse(200, { recheckRequestedAt: NOW }));
       const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
       const invalidate = vi.spyOn(queryClient, "invalidateQueries");
-      renderWithProviders(<EntityRules entityId={5} />, { queryClient });
+      renderWithProviders(<EntityRules entityId={5} blueprint="service" identifier="checkout" />, { queryClient });
 
       await user.click(await screen.findByRole("button", { name: "Request re-check ADR-0042" }));
 
@@ -324,7 +404,7 @@ describe("EntityRules", () => {
     ])("a %i refusal is an inline red alert, no toast, and the row stays for a retry", async (status, message) => {
       const user = userEvent.setup();
       serveRecheck(() => jsonResponse(status, { title: "x", status }));
-      renderWithProviders(<EntityRules entityId={5} />);
+      renderWithProviders(<EntityRules entityId={5} blueprint="service" identifier="checkout" />);
 
       await user.click(await screen.findByRole("button", { name: "Request re-check ADR-0042" }));
 
@@ -350,7 +430,7 @@ describe("EntityRules", () => {
           },
         ]),
       );
-      renderWithProviders(<EntityRules entityId={5} />);
+      renderWithProviders(<EntityRules entityId={5} blueprint="service" identifier="checkout" />);
 
       await user.click(await screen.findByRole("button", { name: "Request re-check ADR-0042" }));
 
@@ -365,7 +445,7 @@ describe("EntityRules", () => {
       serveRecheck(() =>
         answer === 200 ? jsonResponse(200, { recheckRequestedAt: NOW }) : jsonResponse(answer, { title: "x", status: answer }),
       );
-      renderWithProviders(<EntityRules entityId={5} />);
+      renderWithProviders(<EntityRules entityId={5} blueprint="service" identifier="checkout" />);
 
       await user.click(await screen.findByRole("button", { name: "Request re-check ADR-0042" }));
       expect(await screen.findByRole("alert")).toHaveTextContent("Too many requests");
@@ -385,7 +465,7 @@ describe("EntityRules", () => {
           ]),
         ),
       );
-      renderWithProviders(<EntityRules entityId={5} />);
+      renderWithProviders(<EntityRules entityId={5} blueprint="service" identifier="checkout" />);
       expect(await screen.findByRole("button", { name: "Poproś o ponowne sprawdzenie: ADR-0042" })).toHaveTextContent(
         "Poproś o ponowne sprawdzenie",
       );

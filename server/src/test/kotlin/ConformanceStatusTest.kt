@@ -284,10 +284,70 @@ class ConformanceStatusTest {
         assertEquals(LocalDate.parse("2026-12-02"), utcDate(at("2026-12-02")))
     }
 
+    // -- Exempt (a waiver in force) ---------------------------------------------------------------------
+
+    private fun waived(until: String?, enteredAt: Long = DAY0, leftAt: Long? = null) =
+        RecordFacts(leftAt = leftAt, enteredAt = enteredAt, exemptUntil = until?.let(LocalDate::parse))
+
+    @Test
+    fun `a waiver is EXEMPT on its until day, to the last millisecond, and not from 00_00 UTC the day after`() {
+        val until = "2026-12-05"
+        val rule = manual(30)
+        assertStanding(ConformanceStatus.EXEMPT, null, standing(waived(until), rule, null, "2026-12-01"))
+        assertStanding(ConformanceStatus.EXEMPT, null, standing(waived(until), rule, null, until))
+        assertEquals(ConformanceStatus.EXEMPT, conformanceStatus(waived(until), rule, null, at(until, day - 1)).status)
+        // The record entered scope on 2026-12-01, so inside its first review window it is simply unjudged.
+        val entered = at("2026-12-01")
+        assertEquals(ConformanceStatus.UNKNOWN, conformanceStatus(waived(until, entered), rule, null, at("2026-12-06")).status)
+        // A waiver that ended long ago is inert too, and no waiver at all is the underlying status.
+        assertEquals(ConformanceStatus.UNKNOWN, standing(waived("2026-11-30", entered), rule, null).status)
+        assertEquals(ConformanceStatus.UNKNOWN, standing(waived(null, entered), rule, null).status)
+    }
+
+    @Test
+    fun `EXEMPT wins over the grace period, every verdict, staleness and an unknown record, with no dueOn and no freshUntil`() {
+        val waiver = waived("2026-12-31")
+        val grace = "2027-03-31"
+        listOf(
+            automated(grace) to null, automated() to null,
+            automated() to verdict(pass, "2026-11-30"), automated() to verdict(fail, "2026-11-30"),
+            automated(grace) to verdict(fail, "2026-11-30"), automated() to verdict(error, "2026-11-30"),
+            // Stale: a result far older than the freshness window.
+            automated() to verdict(pass, "2026-01-01"), automated() to verdict(fail, "2026-01-01"),
+            manual(30) to null, manual(30, grace) to null,
+            manual(30) to verdict(pass, "2026-11-30"), manual(30) to verdict(fail, "2026-11-30"),
+            // Overdue: a review whose cadence ran out.
+            manual(7) to verdict(pass, "2026-01-01"),
+        ).forEachIndexed { index, (rule, latest) ->
+            assertStanding(ConformanceStatus.EXEMPT, null, standing(waiver, rule, latest), "case $index")
+        }
+    }
+
+    @Test
+    fun `CLOSED wins over EXEMPT - a closed record or a rule that is not ACTIVE is never exempt`() {
+        assertStanding(ConformanceStatus.CLOSED, null, standing(waived("2026-12-31", leftAt = 5), manual(), null))
+        assertStanding(ConformanceStatus.CLOSED, null, standing(waived("2026-12-31"), manual(status = "WITHDRAWN"), null))
+        assertStanding(ConformanceStatus.CLOSED, null, standing(waived("2026-12-31"), automated(status = "EXPIRED"), null))
+    }
+
+    @Test
+    fun `the underlying status returns when the waiver ends - the result the record had is judged again`() {
+        val rule = automated()
+        val latest = verdict(fail, "2026-11-30")
+        assertStanding(ConformanceStatus.EXEMPT, null, standing(waived("2026-12-02"), rule, latest, "2026-12-02"))
+        assertStanding(
+            ConformanceStatus.NON_COMPLIANT, null, standing(waived("2026-12-02"), rule, latest, "2026-12-03"),
+            freshUntil = latest.checkedAt + 7 * day,
+        )
+    }
+
     // -- The record order of 6.7 ---------------------------------------------------------------------
 
     private fun record(identifier: String, status: ConformanceStatus, blueprint: String = "bp", id: Long = 1) =
-        CurrentRecord(1u, id, blueprint, identifier, identifier, 0, emptyList(), status, dueOn = null, freshUntil = null, latest = null)
+        CurrentRecord(
+            1u, id, blueprint, identifier, identifier, 0, emptyList(), ConformanceMode.MANUAL, ConformanceStanding(status, null, null),
+            latest = null,
+        )
 
     @Test
     fun `records are ordered worst status first, then by identifier`() {

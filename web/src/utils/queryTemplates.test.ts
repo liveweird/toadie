@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ancestorsQuery, descendantsQuery, expandQuery, ownedByQuery } from "./queryTemplates";
+import { ancestorsQuery, descendantsQuery, expandQuery, ownedByQuery, ruleScopeQuery, ruleViolationsQuery } from "./queryTemplates";
 
 describe("queryTemplates", () => {
   const node = { blueprint: "service", identifier: "orders-api" };
@@ -37,5 +37,11 @@ describe("queryTemplates", () => {
     expect(ancestorsQuery(odd, "org-chart")).toContain("-[:`org-chart`*1..10]->(a)");
     expect(descendantsQuery(odd, "org chart")).toContain("<-[:`org chart`*1..10]-(d)");
     expect(ownedByQuery("team's")).toContain("{$identifier: 'team\\'s'}");
+  });
+
+  it("the conformance templates read the rule's key through $rules and $violations, escaping the literal", () => {
+    expect(ruleScopeQuery("ADR-0042")).toBe("MATCH (n) WHERE 'ADR-0042' IN n.$rules RETURN n");
+    expect(ruleViolationsQuery("ADR-0042")).toBe("MATCH (n) WHERE 'ADR-0042' IN n.$violations RETURN n");
+    expect(ruleScopeQuery("it's")).toBe("MATCH (n) WHERE 'it\\'s' IN n.$rules RETURN n");
   });
 });

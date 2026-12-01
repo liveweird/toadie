@@ -46,6 +46,10 @@ export const METAS = [
   "fillTier",
 ] as const;
 
+/** The two query-only conformance metas (`n.$rules`, `n.$violations`; 2.42.0) — arrays of rule keys, offered by completion ONLY while
+ *  ADR conformance is enabled (`QueryCompletionSchema.conformance`) and refused by the server in a rule's scope query. */
+export const CONFORMANCE_METAS = ["rules", "violations"] as const;
+
 /** The one meta a relationship variable exposes (`r.$tier`, single-hop edges only). */
 export const EDGE_METAS = ["tier"] as const;
 

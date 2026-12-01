@@ -337,7 +337,10 @@ ch.nokillswit
 │                       graph read and query orchestration as `EntityService` extension
 │                       functions — `graph`, `checkQuery`, the query validate/evaluate/budget
 │                       helpers and the read-budget HTTP mapping — split out of `EntityService.kt`
-│                       to keep it under detekt's `LargeClass`, the `BlueprintSync.kt` shape)
+│                       to keep it under detekt's `LargeClass`, the `BlueprintSync.kt` shape),
+│                       EntityConformanceFacts.kt (2.42.0: the `ConformanceFactsSource` seam an
+│                       entity query's `$rules`/`$violations` read through, `ConformanceFacts`, and
+│                       the re-key from entity id to the evaluator's row identity)
 ├── entityquery/        the entity query language (phase 7, v2.0.0 — Toadie-first, Lettuce has
 │                       none; `.claude/docs/entity-query-language.md`): EntityQuery.kt (the caps —
 │                       MAX_QUERY_LENGTH 2000, 32 patterns/variables, 10 hops, 100k bindings, the
@@ -357,7 +360,10 @@ ch.nokillswit
 │                       widened to Double, `candidateValue` shared with entities/AggregationQuery.kt
 │                       — ONE meta vocabulary), QueryGraph.kt (`InMemoryQueryGraph` over the
 │                       workspace's IndexedRows: per-blueprint/incoming/ownership indexes built once
-│                       or lazily, `$team` = the EFFECTIVE team, byte-exact), QueryBudget.kt (the
+│                       or lazily, `$team` = the EFFECTIVE team, byte-exact), QueryConformance.kt
+│                       (2.42.0: `QueryUse` READ/SCOPE, `Query.conformanceReads()` — a pure AST walk —
+│                       and `QueryConformance`, the `$rules`/`$violations` facts handed to the pure
+│                       evaluator), QueryBudget.kt (the
 │                       cooperative deadline observed at EVERY checkpoint + binding cap; per-candidate
 │                       work capped by the string-operand ceilings), QueryTiers.kt (2.18.0 — the
 │                       query-only `$tier`/`$fillTier`/`r.$tier` metas: filled tables, lazy
@@ -418,7 +424,9 @@ ch.nokillswit
 │                       and, since 2.15.0, the MCP endpoint `POST /integration/mcp` (Mcp.kt — a
 │                       per-request stateless Streamable HTTP `Server` behind the SAME guard chain;
 │                       McpReadTools.kt/McpWriteTools.kt — ten tools for every key, the three
-│                       entity write tools refused with FORBIDDEN for read-scope keys; McpTools.kt —
+│                       entity write tools refused with FORBIDDEN for read-scope keys, plus
+│                       McpConformanceTools.kt (2.42.0: `rules_for_entity`, `rule_summary`, registered
+│                       only while CONFORMANCE_ENABLED); McpTools.kt —
 │                       `guarded`, the one exception→tool-result mapper, the request-local scope/
 │                       rate-limit gate, + `integration.mcp_call` audit; McpSchemas.kt);
 │                       IntegrationClientService/Routes manage revocable keys with an immutable
@@ -434,7 +442,11 @@ ch.nokillswit
 │                       `previewScope`), ConformanceReconciler.kt (the loop, `requestReconcile`, `runCycle`: one
 │                       workspace snapshot per cycle, one locked write per rule),
 │                       ConformanceStatus.kt (the pure status function, the MANUAL review clock and the
-│                       AUTOMATED freshness instant included),
+│                       AUTOMATED freshness instant included), ConformanceEnforcement.kt (V55, 2.42.0:
+│                       the override rows of a push and `syncRecordEnforcement`, the one statement that
+│                       keeps the enforcement in force on every open record), ConformanceWaivers.kt
+│                       (V55, 2.42.0: the waiver wire DTOs, `sanitizeWaiverSet`, `replaceWaivers` with its
+│                       64 MiB cap, the identity-matched joins the status reads use),
 │                       ConformanceResults.kt (V53/V54: the `latest` DTO and the two reads of a record's
 │                       newest result — an attestation, or the runner's), ConformanceRepository.kt
 │                       (V54, 2.41.0: the pure `normalizeRepository` and the reconciler's refresh of the
@@ -445,7 +457,9 @@ ch.nokillswit
 │                       summary and records reads and their DTOs), ConformanceConfig.kt +
 │                       Conformance.kt (`conformance.*` validated every boot; the reconciler's
 │                       lifecycle, `ConformanceOverridesKey` test seam and `conformanceClock()`, the one
-│                       clock of the feature), ConformanceReads.kt (the rule
+│                       clock of the feature), ConformanceQueryFacts.kt (2.42.0: the one
+│                       `ConformanceFactsSource`, what an entity query's `$rules`/`$violations` read,
+│                       charged to the read's ledger reservation), ConformanceReads.kt (the rule
 │                       list and an entity's records), ConformanceRoutes.kt (the `/api/v1` reads: the
 │                       flag probe, the rule list, the three per-rule twins of the integration reads,
 │                       `GET /entities/{id}/conformance`), ConformanceErrors.kt (the Errors report's
@@ -456,7 +470,7 @@ ch.nokillswit
 │                       route is a `@Resource` HERE, not a child of `EntitiesRoute`. The machine
 │                       routes are the integration module's. It also reads ONE string property of every
 │                       active entity through `entities/EntityPropertyProjection.kt` (2.41.0, the
-│                       repository index). The runner's two routes (`due`, `results`) are the integration module's too; waivers come in a later phase.
+│                       repository index). The runner's two routes (`due`, `results`) are the integration module's too, as is the waiver push (`PUT …/rules/{key}/waivers`, 2.42.0).
 ├── telemetry/          the in-app telemetry sampler (ported from Flow 1.17.0; V46) — the TOP layer, an
 │                       OBSERVER: it reaches `plugins/` and `infra/db` through attribute keys
 │                       (`MetricRegistryKey`, `DatabaseKey`, `ConnectionPoolKey`) and nothing outside it

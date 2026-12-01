@@ -69,9 +69,14 @@ internal data class EdgeRef(val source: QueryRow, val relationKey: String?) {
     val tier: Int? get() = relationKey?.let { source.blueprint.tiers.relations[it] }
 }
 
-/** The one stage between a node variable's `.key` and its value: the two tier metas, else [candidateValue]. */
+/**
+ * The one stage between a node variable's `.key` and its value: the two tier metas, the two conformance metas (2.42.0, always an
+ * array, `[]` without facts), else [candidateValue].
+ */
 internal fun nodeValue(key: String, row: QueryRow): JsonElement? = when (key) {
     TIER_META -> row.blueprint.tiers.blueprint?.let { JsonPrimitive(it) }
     FILL_TIER_META -> row.fillTier?.let { JsonPrimitive(it) }
+    RULES_META -> row.rulesMeta
+    VIOLATIONS_META -> row.violationsMeta
     else -> candidateValue(key, row.candidate)
 }

@@ -17,6 +17,7 @@ export type ConformanceRecordPage = components["schemas"]["ConformanceRecordPage
 export type ConformanceRecord = ConformanceRecordPage["items"][number];
 export type EntityConformancePage = components["schemas"]["EntityConformancePage"];
 export type EntityConformanceRow = EntityConformancePage["items"][number];
+export type ConformanceWaiver = components["schemas"]["ConformanceWaiver"];
 export type ConformanceLatest = components["schemas"]["ConformanceLatest"];
 export type ConformanceAttestation = components["schemas"]["ConformanceAttestation"];
 export type ConformanceAttestationPage = components["schemas"]["ConformanceAttestationPage"];
