@@ -769,7 +769,9 @@ describe("the conformance runner kit", () => {
   });
 
   it("allows plain http only for local stacks, never follows redirects and never lets a proxy see the key", () => {
-    expect(report).toContain("--proto =https,http");
+    expect(report).toContain('--proto "$curl_proto"');
+    expect(report).toContain("curl_proto='=https,http'"); // plain http stays possible for the local stacks only
+    expect(report).toMatch(/https:\/\/\*\) curl_proto='=https' ;;/); // an https address pins curl to https
     expect(report).toContain("--noproxy localhost,127.0.0.1"); // plain http is local only, so no proxy ever sees a bearer
     expect(report).toContain("--max-filesize 1048576");
     expect(followsRedirects(report)).toBe(false);

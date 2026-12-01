@@ -16,6 +16,7 @@ import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
 import ch.nokillswit.infra.db.insertRowsIgnoringConflicts
 import ch.nokillswit.infra.db.lockingTransaction
 import ch.nokillswit.plugins.safeForLog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -30,13 +31,23 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.jetbrains.exposed.v1.core.IColumnType
+import org.jetbrains.exposed.v1.core.IntegerColumnType
+import org.jetbrains.exposed.v1.core.LongColumnType
 import org.jetbrains.exposed.v1.core.SortOrder
+import org.jetbrains.exposed.v1.core.TextColumnType
+import org.jetbrains.exposed.v1.core.VarCharColumnType
+import org.jetbrains.exposed.v1.core.statements.StatementType
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabase
 import org.jetbrains.exposed.v1.r2dbc.select
+import org.jetbrains.exposed.v1.r2dbc.transactions.TransactionManager
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 import org.jetbrains.exposed.v1.r2dbc.update
 import org.slf4j.LoggerFactory
@@ -58,6 +69,35 @@ internal const val DEFAULT_RETRY_BASE_MILLIS = 5_000L
 
 /** Ids per `IN (...)` list of a membership write: well under the bind-parameter limit whatever `maxScope` is. */
 private const val ID_CHUNK = 1000
+
+/** Column lengths of `conformance_records.mode` / `check_id` (V55), for the reopen statement's typed parameters. */
+private const val MODE_COLUMN_LENGTH = 10
+private const val CHECK_ID_COLUMN_LENGTH = 64
+
+/**
+ * The reopen statement (`?`: the joiners as jsonb `[{e: entity id, t: team JSON text}]`, the rule id, the time, then the rule's own mode,
+ * check id, freshness days and cadence days). `DISTINCT ON … ORDER BY r.id DESC` picks the newest evidence-free closed record per entity.
+ * Constant text, whatever the number of joiners.
+ */
+internal const val REOPEN_RECORDS_SQL = """
+    WITH j AS (
+        SELECT CAST(t.e ->> 'e' AS integer) AS entity_id, t.e ->> 't' AS team
+          FROM jsonb_array_elements(CAST(? AS jsonb)) AS t(e)
+    ), cand AS (
+        SELECT DISTINCT ON (r.entity_id) r.id, r.entity_id, j.team
+          FROM conformance_records r
+          JOIN j ON j.entity_id = r.entity_id
+         WHERE r.rule_id = ? AND r.left_at IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM conformance_results x WHERE x.record_id = r.id)
+         ORDER BY r.entity_id, r.id DESC
+    )
+    UPDATE conformance_records r
+       SET left_at = NULL, entered_at = ?, team = cand.team, mode = ?, check_id = ?, freshness_days = ?, cadence_days = ?,
+           overridden = FALSE, recheck_requested_at = NULL
+      FROM cand
+     WHERE r.id = cand.id
+    RETURNING r.entity_id
+"""
 
 // Operational only (never audited): rule keys and counts, never a query text or an entity identifier.
 private val log = LoggerFactory.getLogger("ch.nokillswit.conformance.ConformanceReconciler")
@@ -109,7 +149,8 @@ internal const val MAX_RETRY_ATTEMPTS = 5
  * COMPLETED — and otherwise a keyed cycle over the named rules. A skipped or failed keyed cycle puts its keys back and retries them
  * after a bounded backoff ([retryBaseMillis] doubling per attempt, capped at [MAX_RETRY_BACKOFF_MILLIS], at most [MAX_RETRY_ATTEMPTS]
  * attempts, then the next full cycle covers them); a skipped or failed full cycle is retried the same way. One [Mutex] serializes
- * cycles. State is instance-local, like the other background work (`BACKLOG.md`'s scaling item).
+ * cycles. A turn that ends in a JVM `Error` is a FAILED cycle like any other (retried after the backoff) — the loop never dies of one
+ * ([guardedCycle]). State is instance-local, like the other background work (`BACKLOG.md`'s scaling item).
  */
 class ConformanceReconciler(
     private val database: R2dbcDatabase,
@@ -147,6 +188,17 @@ class ConformanceReconciler(
         pending += key
         wake.trySend(Unit)
     }
+
+    /** A test seam: runs at the start of every cycle [turn] makes, inside its failure boundary (a test makes it throw an `Error`). */
+    @Volatile
+    internal var cycleFault: (() -> Unit)? = null
+
+    /**
+     * A test seam like [cycleFault], but inside the workspace block (the permit and the ledger reservation are held, the cycle mutex
+     * is taken): a test makes it throw an `Error` and proves the next turn gets the mutex and the permit again.
+     */
+    @Volatile
+    internal var workspaceFault: (() -> Unit)? = null
 
     /** The keys requested and not yet taken by a turn — a test seam (the route test asserts what a push requested). */
     internal fun takePending(): Set<String> = drainPending()
@@ -229,8 +281,26 @@ class ConformanceReconciler(
         return keys
     }
 
+    /**
+     * One cycle that ends [CycleResult.FAILED] (and so retried after the backoff) however it fails. A JVM `Error` (an `OutOfMemoryError`
+     * while the workspace loads, a `StackOverflowError`) is NOT an [Exception], so [catchingFailures] lets it through and it would end the
+     * loop coroutine for the life of the process: it is caught here too, logged by CLASS NAME only (an `Error`'s message can carry sizes
+     * and, never wanted in a log, content), and the loop carries on with its next wake-up. Cancellation is always rethrown.
+     */
+    // The one Throwable boundary of the loop (see the KDoc above): cancellation is rethrown first, everything else is logged and retried.
+    @Suppress("TooGenericExceptionCaught")
     private suspend fun guardedCycle(only: Set<String>?): CycleResult =
-        catchingFailures({ runCycle(only) }, { log.warn("conformance reconcile cycle failed: {}", it.safeForLog()); CycleResult.FAILED })
+        try {
+            catchingFailures(
+                { cycleFault?.invoke(); runCycle(only) },
+                { log.warn("conformance reconcile cycle failed: {}", it.safeForLog()); CycleResult.FAILED },
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            log.error("conformance reconcile cycle ended by a fatal error ({}); the loop continues", e.javaClass.name)
+            CycleResult.FAILED
+        }
 
     /**
      * One reconciliation cycle over the ACTIVE rules (only those whose key is in [only] when given), the least recently reconciled first.
@@ -247,6 +317,7 @@ class ConformanceReconciler(
             try {
                 // `background`: this refusal is retried by the loop and is not user traffic (the telemetry pressure figures leave it out).
                 val ok = entities.withScopeWorkspace(background = true) { workspace ->
+                    workspaceFault?.invoke()
                     heads.map { reconcileRule(workspace, it) }.all { it }
                 }
                 // Admitted and reconciled; the permit and the ledger room are released. The refresh runs in its own short transactions:
@@ -359,11 +430,17 @@ class ConformanceReconciler(
     }
 
     /**
-     * Closes the records of entities that left, opens one for each that entered (a returning entity gets a NEW record), refreshes
-     * the stored team list of those that stayed, and stamps the rule: the reconciliation time, the undetermined count and the
-     * health (`SCOPE_EMPTY` when nothing is in scope, else `SCOPE_DROPPED` when the scope more than halved, else none). A joiner is
-     * inserted with the rule's own enforcement ([own]); the caller's [syncRecordEnforcement] (every outcome, when the rule has overrides)
-     * then gives every open record the enforcement in force, so an entity that entered the scope takes its override.
+     * Closes the records of entities that left, opens one for each that entered, refreshes the stored team list of those that stayed,
+     * and stamps the rule: the reconciliation time, the undetermined count and the health (`SCOPE_EMPTY` when nothing is in scope, else
+     * `SCOPE_DROPPED` when the scope more than halved, else none).
+     *
+     * A joiner whose `(rule, entity)` pair has a CLOSED record that holds no `conformance_results` row REOPENS the newest such record
+     * ([reopenEvidenceFreeRecords]) instead of getting a new one: a rule flipping ACTIVE/WITHDRAWN, or an entity flipping a scope property,
+     * would otherwise mint one empty row per flip for ever (records are never deleted). A record WITH a result stays closed history, and
+     * the joiner gets a NEW record, as before. A reopened record is exactly what a new one would be: opened now, with the entity's
+     * current team, the rule's own enforcement ([own]), not overridden, no pending re-check. The caller's [syncRecordEnforcement]
+     * (every outcome, when the rule has overrides) then gives every open record the enforcement in force, so an entity that entered
+     * the scope takes its override.
      */
     private suspend fun applyMembership(ruleId: UInt, outcome: ScopeOutcome.Members, own: RuleEnforcement, now: Long) {
         val records = ConformanceService.Records
@@ -380,7 +457,9 @@ class ConformanceReconciler(
                 it[leftAt] = now
             }
         }
-        records.insertRowsIgnoringConflicts(outcome.members.filter { it.id !in open }) { joiner ->
+        val joiners = outcome.members.filter { it.id !in open }
+        val reopened = reopenEvidenceFreeRecords(ruleId, joiners, own, now)
+        records.insertRowsIgnoringConflicts(joiners.filter { it.id !in reopened }) { joiner ->
             this[records.ruleId] = ruleId
             this[records.entityId] = joiner.id
             this[records.enteredAt] = now
@@ -410,5 +489,31 @@ class ConformanceReconciler(
             it[lastReconciledAt] = now
             it[undeterminedCount] = outcome.undetermined
         }
+    }
+
+    /**
+     * Reopens, for each of [joiners], the NEWEST closed record of `(ruleId, joiner)` that holds no `conformance_results` row, and answers
+     * the entity ids it reopened. ONE constant-text statement whatever the number of joiners (they travel as one jsonb array
+     * parameter, like [FOLD_IDENTITIES_SQL]): r2dbc-postgresql caches every distinct statement text for the life of the connection. It
+     * runs inside the rule's locked write, so no other writer opens a record meanwhile and `uq_conformance_records_open` cannot be hit:
+     * a joiner has no open record, by construction. Every per-record column is reset to what a fresh insert gets.
+     */
+    private suspend fun reopenEvidenceFreeRecords(ruleId: UInt, joiners: List<ScopeMember>, own: RuleEnforcement, now: Long): Set<UInt> {
+        if (joiners.isEmpty()) return emptySet()
+        val json = JsonArray(
+            joiners.map { joiner -> buildJsonObject { put("e", joiner.id.toInt()); put("t", teamJson(joiner.team)) } },
+        ).toString()
+        val args: List<Pair<IColumnType<*>, Any?>> = listOf(
+            TextColumnType() to json,
+            IntegerColumnType() to ruleId.toInt(),
+            LongColumnType() to now,
+            VarCharColumnType(MODE_COLUMN_LENGTH) to own.mode,
+            VarCharColumnType(CHECK_ID_COLUMN_LENGTH) to own.checkId,
+            IntegerColumnType() to own.freshnessDays,
+            IntegerColumnType() to own.cadenceDays,
+        )
+        return TransactionManager.current().exec(REOPEN_RECORDS_SQL.trimIndent(), args, StatementType.SELECT) { row ->
+            checkNotNull(row.get(0, Int::class.javaObjectType)).toUInt()
+        }?.toList().orEmpty().filterNotNull().toSet()
     }
 }

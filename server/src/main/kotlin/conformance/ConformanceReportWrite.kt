@@ -25,8 +25,9 @@ import org.jetbrains.exposed.v1.r2dbc.update
  * `lockingTransaction(LOCK_CONFORMANCE_RULES)`, the package's writer protocol (a rule pushed meanwhile waits behind it, or the batch
  * behind the push, and every row is judged against the state the batch saw), opened only when at least one row passed its own bounds, and
  * never a second transaction inside it. The statement count is bounded by a CONSTANT whatever the batch size (never one per row), all
- * set-based: five reads (the rules by key, the entities by identity and by repository — at most two per address, two being enough to
- * call it ambiguous — the open records of the exact (rule, entity) pairs, the stored results of this key's run id), the multi-row insert
+ * set-based: six reads (the rules by key, the identity targets folded by PostgreSQL's `lower()` in one constant statement, the entities by
+ * identity and by repository — at most two per address, two being enough to call it ambiguous — the open records of the exact
+ * (rule, entity) pairs, the stored results of this key's run id), the multi-row insert
  * of the accepted rows (`insertRows`: the binary decomposition of at most 200 rows, so at most seven statements, and no `ON CONFLICT`),
  * and the flag read and clear (two). Every `IN` list is chunked at [IN_CHUNK], the reconciler's size.
  */
@@ -52,8 +53,13 @@ private class OpenRecord(val id: UInt, val mode: ConformanceMode, val checkId: S
 /** What a batch's judging reads, loaded once (see the statement list above). */
 private class BatchFacts(
     val rules: Map<String, StoredRule>,
-    /** Keyed by the DATABASE's lower-cased `(blueprint, identifier)`, the spelling `findByIdentity` compares. */
+    /** Keyed by the DATABASE's `lower()`-folded `(blueprint, identifier)`, the spelling `findByIdentity` compares. */
     val byIdentity: Map<Pair<String, String>, LiveEntity>,
+    /**
+     * Each identity target of the batch with its key folded by the DATABASE's `lower()`
+     * ([foldIdentities]), never Kotlin's `lowercase()`.
+     */
+    val folded: Map<EntityTarget.Identity, Pair<String, String>>,
     val byRepository: Map<String, List<LiveEntity>>,
     /** The OPEN record of each `(rule id, entity id)` pair, with its mode and check id in force. */
     val records: Map<Pair<UInt, UInt>, OpenRecord>,
@@ -61,7 +67,7 @@ private class BatchFacts(
     val stored: Set<UInt>,
 ) {
     fun matching(target: EntityTarget): List<LiveEntity> = when (target) {
-        is EntityTarget.Identity -> listOfNotNull(byIdentity[target.blueprint.lowercase() to target.identifier.lowercase()])
+        is EntityTarget.Identity -> listOfNotNull(folded[target]?.let { byIdentity[it] })
         is EntityTarget.Repository -> byRepository[target.address].orEmpty()
     }
 }
@@ -144,10 +150,12 @@ private fun judge(row: ValidRow, facts: BatchFacts, claimed: MutableSet<UInt>): 
 private suspend fun loadFacts(rows: List<ValidRow>, reporterId: UInt, runId: String): BatchFacts {
     val rules = storedRules(rows.map { it.rule }.toSet())
     val targets = rows.map { it.target }
-    val byIdentity = targets.filterIsInstance<EntityTarget.Identity>().let { if (it.isEmpty()) emptyMap() else entitiesByIdentity(it) }
+    val identities = targets.filterIsInstance<EntityTarget.Identity>().distinct()
+    val folded = identities.zip(foldIdentities(identities.map { ConformanceEntityRef(it.blueprint, it.identifier) })).toMap()
+    val byIdentity = if (folded.isEmpty()) emptyMap() else entitiesByIdentity(folded.values.toSet())
     val byRepository = targets.filterIsInstance<EntityTarget.Repository>().map { it.address }.toSet()
         .let { if (it.isEmpty()) emptyMap() else entitiesByRepository(it) }
-    val resolved = BatchFacts(rules, byIdentity, byRepository, emptyMap(), emptySet())
+    val resolved = BatchFacts(rules, byIdentity, folded, byRepository, emptyMap(), emptySet())
     // Only the (rule, entity) pairs the batch names AND that resolved to one rule and one entity: exact, never a cross product.
     val pairs = rows.mapNotNull { row ->
         val rule = rules[row.rule]
@@ -156,7 +164,7 @@ private suspend fun loadFacts(rows: List<ValidRow>, reporterId: UInt, runId: Str
     }.toSet()
     val records = if (pairs.isEmpty()) emptyMap() else openRecords(pairs)
     val stored = if (records.isEmpty()) emptySet() else recordsWithRun(reporterId, runId, records.values.mapTo(HashSet()) { it.id })
-    return BatchFacts(rules, byIdentity, byRepository, records, stored)
+    return BatchFacts(rules, byIdentity, folded, byRepository, records, stored)
 }
 
 private suspend fun storedRules(keys: Set<String>): Map<String, StoredRule> {
@@ -171,15 +179,15 @@ private suspend fun storedRules(keys: Set<String>): Map<String, StoredRule> {
 
 /**
  * The live entities of the identities, in ONE query over the exact `(lower(blueprint), lower(identifier))` pairs (a row-value `IN`, never a
- * cross product of two lists). The compared spelling is the DATABASE's `lower(...)` (selected, not recomputed), exactly what
+ * cross product of two lists). BOTH sides are the DATABASE's `lower(...)`: [wanted] was folded by [foldIdentities] (never Kotlin's
+ * `lowercase()`, which differs for a Greek final sigma or a dotted capital I) and the stored side is selected, not recomputed, exactly what
  * `findByIdentity` compares, so both resolve one identity alike. Never `EntityService.findByIdentity` per row (200 transactions).
  */
-private suspend fun entitiesByIdentity(targets: List<EntityTarget.Identity>): Map<Pair<String, String>, LiveEntity> {
+private suspend fun entitiesByIdentity(wanted: Set<Pair<String, String>>): Map<Pair<String, String>, LiveEntity> {
     val entities = EntityService.Entities
     val blueprints = BlueprintService.Blueprints
     val lowerBlueprint = LowerCase(blueprints.identifier)
     val lowerIdentifier = LowerCase(entities.identifier)
-    val wanted = targets.map { it.blueprint.lowercase() to it.identifier.lowercase() }.toSet()
     return wanted.chunked(IN_CHUNK).flatMap { chunk ->
         (entities innerJoin blueprints)
             .select(entities.id, blueprints.identifier, entities.identifier, lowerBlueprint, lowerIdentifier)

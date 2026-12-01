@@ -17,7 +17,8 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 // file — the `EntitySync.kt` idiom — so `EntityService` stays under detekt's LargeClass threshold.
 
 /**
- * Resolve `(blueprint, identifier)` to an entity id — the once-lowercased lookup the V28 partial
+ * Resolve `(blueprint, identifier)` to an entity id — the lookup (both sides folded by PostgreSQL `lower()`,
+ * never Kotlin `lowercase()`) the V28 partial
  * unique index enforces (`LOWER(identifier)` scoped to `blueprint_id`), joined against the owning
  * blueprint's OWN identifier the same way. A soft-deleted entity, a soft-deleted blueprint, or the
  * same identifier under a DIFFERENT blueprint all answer `null`.
@@ -33,8 +34,8 @@ suspend fun EntityService.findByIdentity(blueprint: String, identifier: String):
             )
             .selectAll()
             .where {
-                (LowerCase(BlueprintService.Blueprints.identifier) eq stringParam(blueprint.lowercase())) and
-                    (LowerCase(EntityService.Entities.identifier) eq stringParam(identifier.lowercase())) and
+                (LowerCase(BlueprintService.Blueprints.identifier) eq LowerCase(stringParam(blueprint))) and
+                    (LowerCase(EntityService.Entities.identifier) eq LowerCase(stringParam(identifier))) and
                     active() and
                     activeBlueprints()
             }
@@ -61,8 +62,8 @@ suspend fun EntityService.findStoredIdentity(blueprint: String, identifier: Stri
             )
             .select(EntityService.Entities.id, BlueprintService.Blueprints.identifier, EntityService.Entities.identifier)
             .where {
-                (LowerCase(BlueprintService.Blueprints.identifier) eq stringParam(blueprint.lowercase())) and
-                    (LowerCase(EntityService.Entities.identifier) eq stringParam(identifier.lowercase())) and
+                (LowerCase(BlueprintService.Blueprints.identifier) eq LowerCase(stringParam(blueprint))) and
+                    (LowerCase(EntityService.Entities.identifier) eq LowerCase(stringParam(identifier))) and
                     active() and
                     activeBlueprints()
             }

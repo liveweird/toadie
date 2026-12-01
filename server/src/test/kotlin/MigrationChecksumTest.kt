@@ -75,6 +75,7 @@ class MigrationChecksumTest {
         "V53__conformance_results.sql" to -99551288,
         "V54__conformance_runner.sql" to -1678851711,
         "V55__conformance_waivers_overrides.sql" to 92298906,
+        "V56__conformance_records_closed_index.sql" to -1471604849,
     )
 
     @Test

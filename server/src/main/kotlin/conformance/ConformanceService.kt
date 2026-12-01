@@ -66,9 +66,9 @@ class PushResult(val key: String, val revision: Long, val applied: Boolean, val 
  * (`.claude/docs/conformance.md`, V52). The mirror is last-writer-wins on `revision`; only an `ACTIVE`
  * rule enforces, and any other status closes every open record. Nothing here writes `entities`, so no
  * entity history event is minted and the blueprints→entities lock protocol is not joined: the one writer
- * lock is `LOCK TABLE conformance_rules` ([lockingTransaction]), taken by a push and (a later slice) by
- * each rule's membership write, and a rule's scope is evaluated over a committed snapshot outside any
- * transaction (`entities/EntityScopeRead.kt`).
+ * lock is `LOCK TABLE conformance_rules` ([lockingTransaction]), taken by a push, by each rule's membership write (the
+ * reconciler) and its repository index refresh, by an attestation, by a result report batch, by a waiver push and by the re-check
+ * request; a rule's scope is evaluated over a committed snapshot outside any transaction (`entities/EntityScopeRead.kt`).
  */
 class ConformanceService(
     internal val database: R2dbcDatabase,

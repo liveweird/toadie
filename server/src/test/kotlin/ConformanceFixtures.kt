@@ -248,14 +248,14 @@ object TestConformance {
     }
 
     /** One record's raw columns, closed ones included. */
-    data class RecordRow(val entityId: UInt, val enteredAt: Long, val leftAt: Long?, val team: String)
+    data class RecordRow(val id: UInt, val entityId: UInt, val enteredAt: Long, val leftAt: Long?, val team: String)
 
     /** Every record of the rule (closed ones too), the oldest first. */
     suspend fun recordRows(ruleKey: String): List<RecordRow> = suspendTransaction(sharedDatabaseForTests()) {
         val id = ruleId(ruleKey) ?: return@suspendTransaction emptyList()
         val t = ConformanceService.Records
         t.selectAll().where { t.ruleId eq id }.orderBy(t.id)
-            .map { RecordRow(it[t.entityId].value, it[t.enteredAt], it[t.leftAt], it[t.team]) }.toList()
+            .map { RecordRow(it[t.id].value, it[t.entityId].value, it[t.enteredAt], it[t.leftAt], it[t.team]) }.toList()
     }
 
     /** One `conformance_overrides` row's raw columns. */

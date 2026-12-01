@@ -10,8 +10,8 @@
   "healthy": "W porządku",
   "unowned": "Bez właściciela",
   "neverReconciled": "Jeszcze nie uzgodniono",
-  "openAdr": "Otwórz ADR",
-  "openAdrAria": "Otwórz {{key}} w nowej karcie",
+  "openAdr": "Otwórz ADR ({{host}})",
+  "openAdrAria": "Otwórz ADR ({{host}}): {{key}}, otwiera się w nowej karcie",
   "supersededBy": "Zastąpiony przez",
   "backToList": "Wróć do reguł",
   "column": {
