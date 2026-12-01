@@ -22,11 +22,11 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * A conformance SCOPE query may not read `$rules` or `$violations` (2.42.0, design section 10 "Phase 4 extras"): a scope must not depend
- * on conformance. Refused in three layers, proven here: (1) the validator's `QueryUse.SCOPE`, (2) the three call sites that validate a
- * scope — the push stores the rule `SCOPE_INVALID` and keeps its membership (never a `400`), the preview answers the diagnostic in its
- * `200`, the reconciler marks `SCOPE_INVALID` — and (3) `evaluateScope` itself, plus a source pin that no call site validates a scope
- * without `QueryUse.SCOPE`.
+ * A conformance SCOPE query may not read `$rules` or `$violations` (2.42.0, `.claude/docs/conformance.md` "Query metas"): a scope
+ * must not depend on conformance. Refused in three layers, proven here: (1) the validator's `QueryUse.SCOPE`, (2) the three call
+ * sites that validate a scope — the push stores the rule `SCOPE_INVALID` and keeps its membership (never a `400`), the preview
+ * answers the diagnostic in its `200`, the reconciler marks `SCOPE_INVALID` — and (3) `evaluateScope` itself, plus a source pin
+ * that no call site validates a scope without `QueryUse.SCOPE`.
  */
 class ConformanceScopeMetasTest {
     private val runner = RunnerApp()

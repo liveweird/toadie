@@ -156,7 +156,7 @@ promotes it. A finished item is removed, not ticked.
 
 - [new] **Render rule instructions as hardened Markdown.** The Attest dialog (2.40.0) shows a MANUAL
   rule's `instructions` as plain pre-wrapped text, because the text comes from another application
-  (design decision D7). Hammurabi authors them as Markdown, so headings, lists, links and images are
+  (contract decision D7). Hammurabi authors them as Markdown, so headings, lists, links and images are
   lost to the reviewer. Cross-application Markdown with links and images needs its own security
   pass first: an allow-list renderer, no raw HTML, link and image targets (scheme, `rel`, no remote
   image fetch) and a size bound, with tests and the CSP checked against it.

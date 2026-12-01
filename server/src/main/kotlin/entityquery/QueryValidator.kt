@@ -200,7 +200,8 @@ private class QueryValidation(private val schema: QuerySchema, private val use: 
 
     private fun validatePropertyKey(key: String, labels: List<String>, span: Span) {
         if (key in QUERY_CONFORMANCE_META_PROPERTIES && use == QueryUse.SCOPE) {
-            // A scope must not depend on conformance (design section 10, "Phase 4 extras"): its own records would feed its membership.
+            // A scope must not depend on conformance (`.claude/docs/conformance.md` "Query metas"): its own records
+            // would feed its membership.
             diagnostics += diag(
                 QueryDiagnosticCodes.UNSUPPORTED,
                 "`$key` cannot be read by a scope query — a rule's scope must not depend on conformance",

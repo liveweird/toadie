@@ -6,7 +6,8 @@ import io.ktor.server.plugins.BadRequestException
 import kotlinx.serialization.Serializable
 
 /**
- * The manual attestation's wire shapes and bounds (`.claude/docs/conformance.md` "The attestation write", design section 6.10).
+ * The manual attestation's wire shapes and bounds (`.claude/docs/conformance.md` "The attestation write", contract section
+ * 6.10 in `conformance-contract/v1/CONTRACT.md`).
  * Logic-free DTOs; [sanitizeAttestation] is run by the route AND the service, so a direct caller stays guarded (the feature template).
  */
 
