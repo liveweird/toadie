@@ -1,32 +1,29 @@
-import { Anchor, Text } from "@mantine/core";
+import { Anchor } from "@mantine/core";
 import { IconExternalLink } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
-import { isHttpUrl } from "../utils/conformance";
+import { httpLink } from "../utils/conformance";
 
 /**
- * The link out to an ADR in Hammurabi. `url` comes from another application: it is used ONLY as
- * the `href` of an anchor (React escapes it, never as markup), only when it is an http(s)
- * address, and the new tab gets no opener or referrer. Anything else shows as plain dimmed text.
+ * The link out to an ADR in Hammurabi. `url` comes from another application: it is used ONLY as the `href` of an anchor
+ * (React escapes it, never as markup), and only when the raw text starts `http://` or `https://` and parses to a host
+ * without credentials (`httpLink`, the waiver link's own gate). The anchor shows a fixed label plus the HOST, never the
+ * address itself (which may carry invisible characters), and the new tab gets no opener or referrer. An address that fails
+ * the check shows nothing clickable at all.
  */
 export default function AdrLink({ url, adrKey }: { url: string; adrKey: string }) {
   const { t } = useTranslation();
-  if (!isHttpUrl(url)) {
-    return (
-      <Text size="sm" c="dimmed">
-        {url}
-      </Text>
-    );
-  }
+  const link = httpLink(url);
+  if (link === null) return null;
   return (
     <Anchor
-      href={url}
+      href={link.href}
       target="_blank"
       rel="noreferrer"
       size="sm"
-      aria-label={t("conformance.openAdrAria", { key: adrKey })}
-      style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+      aria-label={t("conformance.openAdrAria", { key: adrKey, host: link.host })}
+      style={{ display: "inline-flex", alignItems: "center", gap: 4, overflowWrap: "anywhere" }}
     >
-      {t("conformance.openAdr")}
+      {t("conformance.openAdr", { host: link.host })}
       <IconExternalLink size={14} aria-hidden="true" />
     </Anchor>
   );

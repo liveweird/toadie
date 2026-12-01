@@ -148,7 +148,7 @@ first cycle waits 10 seconds so boot's own work is not competing with a workspac
   heads (key, revision, query — never `document`) are read first, the least recently reconciled first.
 - **One short locked write per rule:** `lockingTransaction` on `conformance_rules` ("The writer lock" above), which RE-READS the rule
   and skips the write if its revision or status changed since the cycle read it (a newer push owns the rule; the next cycle sees it).
-  Within it: leavers get `left_at`, joiners a new record (`insertRowsIgnoringConflicts`, carrying the rule's own enforcement; a returning entity gets a NEW record), stayers
+  Within it: leavers get `left_at`, joiners a record carrying the rule's own enforcement — **the newest closed record of the same `(rule, entity)` that holds NO `conformance_results` row is REOPENED** (2.42.1: ONE constant-text `UPDATE … RETURNING` over a jsonb array of the joiners, resetting `left_at`, `entered_at`, `team`, the rule's own `mode`/`check_id`/`freshness_days`/`cadence_days`, `overridden = false` and `recheck_requested_at = NULL`, exactly what a fresh insert gets), and only the joiners not reopened are inserted (`insertRowsIgnoringConflicts`); a closed record that HOLDS a result (an attestation or a runner result) stays closed history and its returning entity gets a NEW record. Without the reopening a rule flipping ACTIVE/WITHDRAWN, or users flipping a scope property, would add one empty row per flip for ever (records are never deleted); with it the rows are bounded by rules x entities plus the rows that hold evidence. Every read path filters `left_at IS NULL`, so no surface shows a closed record. The probe reads the rule's closed records of the joining entities through `idx_conformance_records_closed (rule_id, entity_id, id) WHERE left_at IS NOT NULL` (V56, 2.42.1; `ConformanceReopenPlanTest` pins that the plan never scans the table), stayers
   have their `team` list refreshed, the record columns of the enforcement in force are synced when the rule has overrides ("Overrides"), and the rule gets `last_reconciled_at`, `undetermined_count` and its health.
 - **Health:** `SCOPE_EMPTY` when nothing is in scope (an evaluated empty scope is a real answer: the records close); else
   `SCOPE_DROPPED` when `2 x new < previous` open records (informational: the membership still changes; the next unchanged cycle
@@ -160,7 +160,9 @@ first cycle waits 10 seconds so boot's own work is not competing with a workspac
   evaluation. These background refusals are NOT counted in the telemetry pressure figures (`queryRefusals`, the ledger's `refusals`):
   `withScopeWorkspace(background = true)` and `ReadLedger.open(countRefusals = false)` keep them out, so the panel shows user traffic only.
 - **Failures** are logged per rule (WARN, the rule key and `safeForLog()` only — never a query text) and do not stop the other rules or the
-  loop. Cycles never overlap (one `Mutex`); the state (pending-key set, conflated wake-up channel, mutex) is per instance, an item of
+  loop. A JVM `Error` (an `OutOfMemoryError` while the workspace loads) is not an `Exception`, so `catchingFailures` lets it through: the loop's cycle boundary (`guardedCycle`) catches
+  `Throwable` too (2.42.1), rethrows cancellation, logs the CLASS NAME only at ERROR, ends that cycle `FAILED` (retried after the backoff like any failed one) and the loop carries on —
+  it never ends for the life of the process. Cycles never overlap (one `Mutex`); the state (pending-key set, conflated wake-up channel, mutex) is per instance, an item of
   `BACKLOG.md`'s scaling constraint.
 - **The repository index is refreshed after the rules:** every cycle that has an ACTIVE rule and is ADMITTED (it got its `entity-query` permit and its ledger room) refreshes
   `conformance_repositories` once the rules are reconciled and the permit and reservation are released ("The repository index"); a cycle with no ACTIVE rule, or one
@@ -168,7 +170,7 @@ first cycle waits 10 seconds so boot's own work is not competing with a workspac
   the rules are still reconciled, and the cycle ends `FAILED` so the loop retries it.
 - **Primary team:** a multi-team entity is shown, bucketed and filtered by its FIRST effective team value; the record stores the whole
   list as JSON (`team`), refreshed while the record is open.
-- **Enforcement:** `ConformanceReconcilerTest` (injected clock, `runCycle` called directly), `ConformanceLifecycleTest`,
+- **Enforcement:** `ConformanceReconcilerTest` (injected clock, `runCycle` called directly; the loop surviving a fatal `Error` through the `cycleFault` seam, and one inside the workspace block through `workspaceFault`: the permit and the cycle lock are free for the next turn), `ConformanceRecordReopenTest` (a returning entity reopens its evidence-free record, a record holding a result is never reopened, three ACTIVE/WITHDRAWN flips never grow the rows, an override and a waiver at the reopening cycle, and every reset column — mode and check, an override dropped while closed, the team — pinned), `ConformanceReopenPlanTest` (the V56 index serves the probe), `ConformanceLifecycleTest`,
   `ConformanceRecordsRoutesTest` (the push wakes the loop).
 
 ## Summary and records
@@ -242,7 +244,8 @@ Section 6.10's read half: `/api/v1`, any authenticated user (bare `call.caller()
   own `@Resource` in this package so `entities/` does not import it.
 - **Bounds:** unlike the integration routes the `/api/v1` twins take no admission permit and have no 30-second request deadline; they are bounded
   by the connection pool and the 45-second response deadline (`persistence.md` "Response deadline"), and each materializes scalar rows only: at most `maxScope` for a rule's summary and records, at most `maxRules` for an entity's
-  rows, one page plus its grouped counts for the rule list.
+  rows, one page plus its grouped counts for the rule list. **One honest exception:** `GET /api/v1/conformance/rules/{key}` decodes the stored rule document (the Attest dialog
+  reads it on every open), which can reach about 2.4 MiB (201 x 4000-character instructions) with no permit or ledger reservation — a `BACKLOG.md` item (cap the stored document, or serve a slim projection).
 - **Errors report:** the Port-world Errors report (`GET /api/v1/entities/errors`) gains `rules` and `checkedRules`: one report-only row per non-deleted rule
   whose `scopeHealth` is set (`ConformanceErrors.kt`, REST only, never narrowed by the filters), passed the flag by the route so a health left behind by a
   later-disabled feature is never reported. Non-compliance is NOT a row (decision D4).
@@ -363,10 +366,11 @@ Section 6.10's write half: a person's review of an entity against a MANUAL rule,
   record, an earlier row of this batch already reports it).
 
   **Writing:** the batch checks every row's own bounds BEFORE the lock (a batch of invalid rows never takes it), then runs ONE `lockingTransaction(LOCK_CONFORMANCE_RULES)` (never a second
-  transaction inside it): the rules by key, the entities by identity (ONE superset query on the database's own `lower(...)`, exactly what `findByIdentity` compares — never 200
+  transaction inside it): the rules by key, the identity targets folded by the database's `lower(...)` (`foldIdentities`, ONE constant statement inside the same transaction — never Kotlin's `lowercase()`, which differs for a Greek final sigma or a dotted capital I), the entities by identity (ONE query
+  over those folded `(blueprint, identifier)` pairs against the database's own `lower(...)` of the stored side, exactly what `findByIdentity` compares since 2.42.1 — never 200
   per-row lookups) and by repository (the index joined to live entities), the open records of the (rule, entity) pairs, the stored results of this key's run id, ONE multi-row insert (`insertRows`)
   of the accepted rows (a plain insert, never `ON CONFLICT DO NOTHING`: under the lock a conflict cannot happen and must fail loudly rather than report `ACCEPTED` for a row that was
-  not stored), and the re-check flag's read and clear — a CONSTANT number of statements whatever the batch size (five reads, at most seven insert chunks — `insertRows`, the binary decomposition of at most 200 rows — and two flag statements; never one per row; `ConformanceReportTest` pins the chunk bound). The repository read resolves at most TWO entities per address (a window function) and the identity and record reads are exact row-value `IN` lists (no cross product), every list chunked at 1000. A rule withdrawn, or a record closed, while the batch
+  not stored), and the re-check flag's read and clear — a CONSTANT number of statements whatever the batch size (six reads, at most seven insert chunks — `insertRows`, the binary decomposition of at most 200 rows — and two flag statements; never one per row; `ConformanceReportTest` pins the chunk bound). The repository read resolves at most TWO entities per address (a window function) and the identity and record reads are exact row-value `IN` lists (no cross product), every list chunked at 1000. A rule withdrawn, or a record closed, while the batch
   waited for the lock is seen: every row is judged against the state the batch found. An accepted row is a `RUNNER` result: `reporter_id` the key's service account,
   `reporter_name` the client's name (a snapshot), `check_id`, `run_id`, `checked_at` the runner's, `created_at` the server's clock, `note` the message, `evidence_url`. A `PASS` or `FAIL` clears the
   record's pending re-check request when its `checkedAt` is at or after it; an `ERROR` never does, and never judges a record (UNKNOWN, or behind an older PASS/FAIL, "Status").
@@ -397,7 +401,7 @@ window or cadence. They have been validated and stored in the rule document sinc
   (`ResultDetail.CHECK_ID_DIFFERS`: "checkId differs from the check id in force for this entity."), and `/due` is driven by `idx_conformance_records_due`. **What an override replaces:**
   the rule's mode AND its mode's own block (a MANUAL override brings its `cadenceDays`, an AUTOMATED one its `checkId` and `freshnessDays`); an override with the rule's own mode is honoured for
   its parameters; `complyBy` and the rule's status are never replaced. The overrides are mirrored as rows (`conformance_overrides`, the identity FOLDED by PostgreSQL `lower()` and compared with
-  `lower(...)` of the entity's, `findByIdentity`'s comparison) and replaced wholesale by every applied push; `document` stays the source of truth, and an override naming no
+  `lower(...)` of the entity's, `findByIdentity`'s comparison — both sides folded by the database since 2.42.1; the result report and the MCP `rules_for_entity` lookup folded the request side with Kotlin's `lowercase()` before then, so a capital final sigma never matched) and replaced wholesale by every applied push; `document` stays the source of truth, and an override naming no
   entity is kept (it applies when an entity of that identity enters). **Two writers keep the record columns right, both through `syncRecordEnforcement(ruleId)` (ONE
   statement, `conformance/ConformanceEnforcement.kt`, only rows that differ are written):** an applied ACTIVE push of an existing rule, in its locked transaction (records already open change AT
   the push), and the reconciler's write for the rule, which inserts a joiner with the rule's own enforcement and syncs, in EVERY outcome (a membership write, and a scope that is `SCOPE_INVALID`,
@@ -416,6 +420,10 @@ window or cadence. They have been validated and stored in the rule document sinc
   one, onto an identity a waiver or override already names inherits it (the contract's identity model: a waiver "applies if the entity enters scope", 6.5), and any signed-in user can already attest
   on MANUAL records. Nothing in the code prevents it: the takeover is VISIBLE, as an audited entity create or rename in the entity's history (`entity_events`, `entity.*` audit events) and as an
   `EXEMPT` (or re-moded) row Hammurabi's panel reads back, and the waiver itself is Hammurabi's, approved and expiring there.
+  **The repository property is the same angle for runner results.** Any signed-in user can set a victim's repository address on ANOTHER entity (the `conformance.repositoryProperty` value, indexed
+  at the next cycle): a runner reporting BY REPOSITORY then gets `AMBIGUOUS_ENTITY` for that address (a jam), or, by swapping addresses between two entities, has its result land on the wrong entity.
+  Both are visible (the entity's history and the audit events) and neither is prevented; the mitigation is for runners to report by identity (`entity.id` is returned by `/due`), which the kit's
+  action does not do by default yet — a `BACKLOG.md` item (contract 6.9 change request).
 - **Reference:** `persistence.md` "V55 — conformance waivers and overrides (2.42.0)" (the tables, the backfill, the exceptions list), "Status", "Due work", "Reporting results", "Re-check".
 - **Enforcement:** `ConformanceOverridesTest` (every consumer against the same records, a push at once, a re-check dropped only where the mode changed, a joiner and a rename at the next cycle,
   an override naming no entity kept, the lower-cased rows), `ConformanceEnforcementBackfillTest` (both V55 statements verbatim over wrong sentinels, the named CHECKs), `ConformanceLatestHeadTest`
@@ -533,8 +541,8 @@ clock a test can move; every conformance DATE (`today`, `dueOn`, `complyBy`) is 
 Overrides need no branch of their own: the status function is handed the enforcement in force PER RECORD ("Overrides"), so a MANUAL override under an AUTOMATED rule runs the MANUAL branch with the override's cadence. `ConformanceStatusTest` pins every branch (the AUTOMATED ones table-driven, at the instant boundary and at both freshness bounds) and the UTC-midnight
 edges; `ConformanceManualStatusTest` runs the whole loop (UNKNOWN, attest, COMPLIANT/NON_COMPLIANT, the due day, STALE, re-attest) over real rows
 with a moved clock and compares the `/api/v1` twins with the integration answers, and `ConformanceAutomatedStatusTest` does the same for the runner's results
-(fresh, exactly at `freshUntil`, one millisecond after, renewed, an amended check id, MANUAL to AUTOMATED to MANUAL, the contract fixture's key sets). Re-entry into a scope opens a NEW record, so its review clock
-restarts and the earlier record's attestations stay with it; `dueOn` is derived from the CURRENT cadence, so an amendment moves every due date. A rule that goes MANUAL, then AUTOMATED, then MANUAL again revives its open records' earlier attestations: they set the verdict and `dueOn` again (an attestation is kept and ignored, never deleted, while the rule is AUTOMATED).
+(fresh, exactly at `freshUntil`, one millisecond after, renewed, an amended check id, MANUAL to AUTOMATED to MANUAL, the contract fixture's key sets). Re-entry into a scope opens a NEW record when the earlier one holds a result (since 2.42.1 an evidence-free earlier record is REOPENED instead, "Reconciliation"), so its review clock
+restarts either way and an earlier record's attestations stay with it; `dueOn` is derived from the CURRENT cadence, so an amendment moves every due date. A rule that goes MANUAL, then AUTOMATED, then MANUAL again revives its open records' earlier attestations: they set the verdict and `dueOn` again (an attestation is kept and ignored, never deleted, while the rule is AUTOMATED).
 
 ## Query metas (2.42.0)
 
@@ -598,8 +606,7 @@ runner's message),
 `reporter_id` and the `reporter_name` SNAPSHOT, `created_at`. Never updated or deleted, no soft delete, both foreign keys RESTRICT, kept with
 its record after the record closes (`persistence.md` exceptions list, "V53"). V54 (2.41.0) adds the runner members `check_id` and `run_id` (both set on a runner
 result, both null otherwise: `ck_conformance_results_runner_members`), the partial unique `uq_conformance_results_run (reporter_id, run_id, record_id) WHERE run_id IS NOT
-NULL` (one row per reporter, run and record: the same key retrying a run stores it once, another key reusing the run id is not suppressed, and a record re-opened after
-the entity re-entered scope is a different record; its `409` wording is in `plugins/ErrorHandling.kt`) and the two partial head indexes above;
+NULL` (one row per reporter, run and record: the same key retrying a run stores it once, another key reusing the run id is not suppressed, and a record that left scope with results and came back is a different record (an evidence-free one is reopened since 2.42.1, so it keeps its identity, and a reopened record has no results to collide with); its `409` wording is in `plugins/ErrorHandling.kt`) and the two partial head indexes above;
 `conformance_rules.check_id`/`freshness_days` (an AUTOMATED rule's, written by every push — a push that turns the rule MANUAL clears them — and backfilled from the stored
 document, with the named `ck_conformance_rules_automated_check`; `ConformanceRunnerBackfillTest` runs the migration's own UPDATE over wrong sentinels);
 `conformance_records.recheck_requested_at` (a pending re-check request: set by "Re-check", cleared by "Reporting results"); and `conformance_repositories` ("The repository
@@ -610,7 +617,7 @@ sentinels.
 
 `conformance_rules` (the mirror: one row per key, the scope/enforcement/overrides as one JSON text in `document`, the columns the
 reconciler and the reads need beside it) and `conformance_records` (membership history, kept by the reconciler: a row opens when an entity enters a
-scope, `left_at` closes it, a re-entry is a NEW row; `team` is the effective team list as JSON text, refreshed while open). Both
+scope, `left_at` closes it; a re-entry REOPENS the newest closed record that holds no result since 2.42.1 and is a NEW row only when every closed one holds evidence (V56 indexes that probe); `team` is the effective team list as JSON text, refreshed while open). Both
 are on `persistence.md`'s hard-delete exceptions list with their justification there; `uq_conformance_rules_key` and the partial
 `uq_conformance_records_open` carry 409 wording in `plugins/ErrorHandling.kt`.
 

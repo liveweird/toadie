@@ -462,7 +462,7 @@ describe("EntityErrors page", () => {
       const badge = within(row).getByText("Scope empty").closest("[class*='Badge-root']")!;
       expect(badge.getAttribute("style")).toContain("orange");
       expect(within(row).getByText(/No entity is in the rule's scope/)).toBeInTheDocument();
-      expect(within(row).getByRole("link", { name: "Open ADR-0042 in a new tab" })).toHaveAttribute(
+      expect(within(row).getByRole("link", { name: "Open ADR (hammurabi.example): ADR-0042, opens in a new tab" })).toHaveAttribute(
         "href",
         "https://hammurabi.example/adr/42",
       );

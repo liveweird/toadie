@@ -8,7 +8,6 @@ import {
   httpLink,
   httpsHost,
   isEvidenceUrl,
-  isHttpUrl,
   overrideInstructions,
   reviewDue,
   scopeHealthText,
@@ -41,19 +40,6 @@ describe("conformance helpers", () => {
     for (const code of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
       expect(scopeHealthText(code, i18n.t)).toEqual({ label: code, explain: "" });
     }
-  });
-
-  test("isHttpUrl admits only absolute http(s) addresses", () => {
-    expect(isHttpUrl("https://a.example/x")).toBe(true);
-    expect(isHttpUrl("http://a.example")).toBe(true);
-    expect(isHttpUrl("javascript:alert(1)")).toBe(false);
-    expect(isHttpUrl("ftp://a.example")).toBe(false);
-    expect(isHttpUrl("//a.example")).toBe(false);
-    expect(isHttpUrl("")).toBe(false);
-    // Credentials in the address are refused, as the server refuses them.
-    expect(isHttpUrl("https://user@a.example/x")).toBe(false);
-    expect(isHttpUrl("https://user:secret@a.example/x")).toBe(false);
-    expect(isHttpUrl("https://:secret@a.example/x")).toBe(false);
   });
 
   test("the three result statuses read and colour as the vocabulary says, in both languages", () => {
@@ -92,8 +78,7 @@ describe("conformance helpers", () => {
   test("a waiver address links only when the RAW text starts http:// or https://, and only the host is ever shown", () => {
     expect(httpLink("https://hammurabi.example/waivers/7?x=1")).toEqual({ href: "https://hammurabi.example/waivers/7?x=1", host: "hammurabi.example" });
     expect(httpLink("HTTP://hammurabi.example:8080/w")).toEqual({ href: "http://hammurabi.example:8080/w", host: "hammurabi.example:8080" });
-    // `isHttpUrl` accepts the scheme without slashes (a same-origin relative link as an href): the raw-prefix gate refuses it.
-    expect(isHttpUrl("https:foo")).toBe(true);
+    // A bare `new URL` accepts the scheme without slashes (a same-origin relative link as an href): the raw-prefix gate refuses it.
     for (const bad of ["https:foo", "http:/foo", "https:example.com/x", "//a.example", "javascript:alert(1)", " https://a.example", "\u200bhttps://a.example", "https://u:p@a.example", "https://u@a.example", "ftp://a.example", "https://", "", "not a url"]) {
       expect(httpLink(bad), bad).toBeNull();
     }

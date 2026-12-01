@@ -78,7 +78,7 @@ describe("ConformanceRule page", () => {
     // The heading is already there while the rule loads; the name only arrives with the rule.
     expect(await screen.findByText("Services expose a health endpoint")).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2, name: "ADR-0042" })).toBeInTheDocument();
-    const adr = screen.getByRole("link", { name: "Open ADR-0042 in a new tab" });
+    const adr = screen.getByRole("link", { name: "Open ADR (hammurabi.example): ADR-0042, opens in a new tab" });
     expect(adr).toHaveAttribute("href", "https://hammurabi.example/adr/42");
     expect(adr).toHaveAttribute("target", "_blank");
     expect(adr).toHaveAttribute("rel", "noreferrer");
@@ -398,7 +398,7 @@ describe("ConformanceRule page", () => {
     expect(screen.queryByText("No entities are in this rule's scope.")).not.toBeInTheDocument();
   });
 
-  test("values from the rule are plain text and a non-http url is not a link", async () => {
+  test("values from the rule are plain text and a non-http url is neither a link nor shown", async () => {
     renderRule([
       {
         match: "/api/v1/conformance/rules/ADR-0042",
@@ -411,7 +411,7 @@ describe("ConformanceRule page", () => {
     expect(await screen.findByText("<img src=x onerror=alert(1)>")).toBeInTheDocument();
     expect(document.querySelector("img")).toBeNull();
     expect(screen.queryByRole("link", { name: /Open ADR-0042/ })).not.toBeInTheDocument();
-    expect(screen.getByText("javascript:alert(1)")).toBeInTheDocument();
+    expect(screen.queryByText("javascript:alert(1)")).not.toBeInTheDocument();
   });
 
   test("the records' Review column shows the newest attestation and the due text, and offers no Attest here", async () => {

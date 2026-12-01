@@ -174,6 +174,13 @@ while :; do
   esac
 done
 
+# curl may speak only the scheme of the URL it was given: https for an https address (a defence in depth beside the
+# "no redirects" rule), https or http for the localhost-only plain-http case.
+case $base_url in
+  https://*) curl_proto='=https' ;;
+  *) curl_proto='=https,http' ;;
+esac
+
 # --- the key: from the environment only, checked without ever printing it -------------------------
 [ -n "${TOADIE_CONFORMANCE_KEY:-}" ] || die3 "TOADIE_CONFORMANCE_KEY is not set"
 case $TOADIE_CONFORMANCE_KEY in
@@ -210,7 +217,7 @@ status_code=$(
     (
       unset TOADIE_CONFORMANCE_KEY
       curl -q --config - --silent --show-error --globoff \
-        --proto =https,http --max-time 30 --max-filesize 1048576 \
+        --proto "$curl_proto" --max-time 30 --max-filesize 1048576 \
         --noproxy localhost,127.0.0.1 \
         --request POST \
         --header 'Content-Type: application/json' \

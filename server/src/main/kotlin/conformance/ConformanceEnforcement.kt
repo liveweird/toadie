@@ -20,7 +20,8 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.TransactionManager
  * a record probes `r.check_id` and filters `r.mode` instead of joining overrides, and the due-work read is driven by one partial index.
  * The overrides themselves are mirrored as rows (`conformance_overrides`), replaced by every applied push; there are two writers of the
  * record columns, both in a `lockingTransaction(LOCK_CONFORMANCE_RULES)` and both through [syncRecordEnforcement] (the reconciler's
- * joiners are inserted with the rule's own enforcement first), so a self-healing derived column never drifts for longer than one cycle.
+ * joiners are inserted or reopened with the rule's own enforcement first), so a self-healing derived column never drifts for longer than
+ * one cycle.
  */
 
 /** One override as a row: the identity FOLDED by PostgreSQL's `lower(...)`, its mode and the block of its own mode. */

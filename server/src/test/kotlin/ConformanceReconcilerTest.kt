@@ -90,7 +90,7 @@ class ConformanceReconcilerTest {
     // -- Membership ---------------------------------------------------------------------------------
 
     @Test
-    fun `entities enter and leave a scope and a returning entity gets a new record`() = testApplication {
+    fun `entities enter and leave a scope and a returning entity reopens its empty record`() = testApplication {
         usePostgresTestcontainer()
         val client = seededClient("cr-enter", UserRole.ADMIN)
         val by = TestUsers.seed(uniqueEmail("cr-enter-by"), "pw")
@@ -124,15 +124,18 @@ class ConformanceReconcilerTest {
             assertEquals(2_000, afterLeave.first { it.entityId == ids[0] }.enteredAt, "a stayer keeps its record")
             assertEquals(3_000, afterLeave.first { it.entityId == ids[1] }.leftAt)
 
-            // e1 returns: a NEW record, the old one stays closed history.
+            // e1 returns: its closed record holds no result, so it is REOPENED (same id, a fresh entered_at) - no new row. A record that
+            // holds a result is never reopened (`ConformanceRecordReopenTest`).
+            val closedId = afterLeave.first { it.entityId == ids[1] }.id
             client.retier(ids[1], entity(bp, names[1], "a"))
             clock.set(4_000)
             reconciler().runCycle(setOf(key))
             assertEquals(setOf(ids[0], ids[1], ids[2]), open(key))
             val returned = TestConformance.recordRows(key).filter { it.entityId == ids[1] }
-            assertEquals(2, returned.size)
-            assertEquals(listOf<Long?>(3_000, null), returned.map { it.leftAt })
-            assertEquals(4_000, returned.last().enteredAt)
+            assertEquals(listOf(closedId), returned.map { it.id })
+            assertEquals(listOf<Long?>(null), returned.map { it.leftAt })
+            assertEquals(4_000, returned.single().enteredAt)
+            assertEquals(3, TestConformance.recordRows(key).size)
 
             // An unchanged workspace changes no record.
             val before = TestConformance.recordRows(key)
@@ -645,6 +648,77 @@ class ConformanceReconcilerTest {
             assertEquals(0, tuned.pressure().queryRefusals, "a background refusal is not user-facing pressure")
         } finally {
             TestConformance.purge(*keys.toTypedArray())
+            TestEntities.remove(name)
+            TestBlueprints.remove(bp)
+        }
+    }
+
+    @Test
+    fun `a fatal Error ends one cycle as failed, and the next turn still runs`() = testApplication {
+        usePostgresTestcontainer()
+        val client = seededClient("cr-fatal", UserRole.ADMIN)
+        val by = TestUsers.seed(uniqueEmail("cr-fatal-by"), "pw")
+        val bp = unique("bp-cr-fatal")
+        val name = unique("ent-cr-fatal")
+        val key = uniqueRuleKey()
+        try {
+            client.createBlueprint(blueprint(bp))
+            client.createEntity(entity(bp, name, "a"))
+            pushQuery(key, 1, "MATCH (s:`$bp`) RETURN s", by)
+            val loop = loopReconciler(interval = 1_000, retryBase = 100)
+
+            // The first (full) cycle dies of an OutOfMemoryError: not an Exception, yet the turn returns, the loop is not ended, and the
+            // cycle is retried after the base backoff like any failed one.
+            loop.cycleFault = { throw OutOfMemoryError("test: a fatal error") }
+            clock.set(10_000)
+            loop.turn()
+            assertEquals(0, loop.fullCycleCount)
+            assertNull(stamp(key))
+            assertEquals(100, loop.waitMillis())
+
+            loop.cycleFault = null
+            clock.set(10_100)
+            loop.turn()
+            assertEquals(1, loop.fullCycleCount, "the next turn ran the full cycle")
+            assertEquals(10_100, stamp(key))
+        } finally {
+            TestConformance.purge(key)
+            TestEntities.remove(name)
+            TestBlueprints.remove(bp)
+        }
+    }
+
+    @Test
+    fun `a fatal Error inside the workspace block releases the permit and the cycle lock for the next turn`() = testApplication {
+        usePostgresTestcontainer()
+        val client = seededClient("cr-fatal-ws", UserRole.ADMIN)
+        val by = TestUsers.seed(uniqueEmail("cr-fatal-ws-by"), "pw")
+        val bp = unique("bp-cr-fatal-ws")
+        val name = unique("ent-cr-fatal-ws")
+        val key = uniqueRuleKey()
+        try {
+            client.createBlueprint(blueprint(bp))
+            client.createEntity(entity(bp, name, "a"))
+            pushQuery(key, 1, "MATCH (s:`$bp`) RETURN s", by)
+            val tuned = TestEntities.tunedService(queryPermits = 1)
+            val loop = loopReconciler(tuned, interval = 1_000, retryBase = 100)
+
+            // The Error strikes while the ONLY entity-query permit and the ledger reservation are held and the cycle mutex is taken.
+            loop.workspaceFault = { throw OutOfMemoryError("test: a fatal error inside the workspace block") }
+            clock.set(10_000)
+            loop.turn()
+            assertEquals(0, loop.fullCycleCount)
+            assertNull(stamp(key))
+            assertTrue(tuned.querySlots.tryAcquire(), "the permit was released")
+            tuned.querySlots.release()
+
+            loop.workspaceFault = null
+            clock.set(10_100)
+            loop.turn() // takes the mutex and the permit again
+            assertEquals(1, loop.fullCycleCount)
+            assertEquals(10_100, stamp(key))
+        } finally {
+            TestConformance.purge(key)
             TestEntities.remove(name)
             TestBlueprints.remove(bp)
         }

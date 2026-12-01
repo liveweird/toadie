@@ -54,7 +54,7 @@ describe("EntityRules", () => {
     expect(within(adopting).getByRole("link", { name: "ADR-0042" })).toHaveAttribute("href", "/ontology/conformance/ADR-0042");
     expect(within(adopting).getByText("Adopting")).toBeInTheDocument();
     expect(within(adopting).getByText("Automated")).toBeInTheDocument();
-    expect(within(adopting).getByRole("link", { name: "Open ADR-0042 in a new tab" })).toHaveAttribute(
+    expect(within(adopting).getByRole("link", { name: "Open ADR (hammurabi.example): ADR-0042, opens in a new tab" })).toHaveAttribute(
       "href",
       "https://hammurabi.example/adr/42",
     );

@@ -738,4 +738,68 @@ class ConformanceReportTest {
             assertTrue(sizes.size <= 7, "$rows rows -> ${sizes.size} statements")
         }
     }
+
+    @Test
+    fun `a non-ASCII identity is reported back by identity on the right record, and a sibling that folds apart never receives it`() =
+        testApplication {
+            runner.start(this)
+            val admin = seededClient("cf-rep-sigma", UserRole.ADMIN)
+            val client = jsonClient()
+            val (reportId, reportKey, _) = mintScopedKey(IntegrationScope.REPORT)
+            val (rulesId, rulesKey, _) = mintScopedKey(IntegrationScope.RULES)
+            val bp = unique("bp-cf-sigma")
+            val check = unique("check")
+            val key = uniqueRuleKey()
+            // A CAPITAL sigma at the end: Kotlin's lowercase() writes the FINAL sigma ("ς"), PostgreSQL's lower() the ordinary one
+            // ("σ"), so
+            // the sibling spelled with a final sigma is a DIFFERENT identity to the database but the SAME one after Kotlin's fold.
+            val stem = unique("ent")
+            val capital = "$stem-ΟΣ"
+            val final = "$stem-ος"
+            try {
+                assertTrue(TestConformance.dbLower(capital) != TestConformance.dbLower(final), "the database folds the two apart")
+                admin.postJson("/api/v1/blueprints", runnerBlueprint(bp))
+                admin.create(bp, capital)
+                admin.create(bp, final)
+                TestConformance.service().pushRule(key, conformanceRule(key, query = "MATCH (s:`$bp`) RETURN s", checkId = check), pusher())
+                runner.cycle(key)
+                val at = runner.now.get() - 1000
+
+                // Both are due, each under its own spelling.
+                val due = client.getDue(reportKey, "?checkId=$check").jsonObject().getValue("items").jsonArray
+                    .map { it.jsonObject.getValue("entity").jsonObject.text("identifier") }
+                assertEquals(setOf(capital, final), due.toSet())
+
+                // Reported back by the spelling /due printed: ACCEPTED on exactly that entity, never the sibling.
+                val first = client.postResults(
+                    reportKey,
+                    resultsBody("run-sigma-1", resultRow(key, check, at, "PASS", blueprint = bp, identifier = capital)),
+                ).answers().single()
+                assertEquals("ACCEPTED", first.statusOf())
+                assertEquals(capital, first.getValue("entity").jsonObject.text("identifier"))
+                var rows = client.records(rulesKey, key).associateBy { it.getValue("entity").jsonObject.text("identifier") }
+                assertEquals("COMPLIANT", rows.getValue(capital).statusOf())
+                assertEquals("UNKNOWN", rows.getValue(final).statusOf())
+
+                // The sibling's own spelling, and the upper-cased capital one, land on their own entities (a new run id: a new retry key).
+                val second = client.postResults(
+                    reportKey,
+                    resultsBody(
+                        "run-sigma-2",
+                        resultRow(key, check, at, "FAIL", blueprint = bp, identifier = final),
+                        resultRow(key, check, at, "PASS", blueprint = bp.uppercase(), identifier = capital.uppercase()),
+                    ),
+                ).answers()
+                assertEquals(listOf("ACCEPTED", "ACCEPTED"), second.map { it.statusOf() })
+                assertEquals(listOf(final, capital), second.map { it.getValue("entity").jsonObject.text("identifier") })
+                rows = client.records(rulesKey, key).associateBy { it.getValue("entity").jsonObject.text("identifier") }
+                assertEquals("NON_COMPLIANT", rows.getValue(final).statusOf())
+                assertEquals("COMPLIANT", rows.getValue(capital).statusOf())
+            } finally {
+                TestConformance.purge(key)
+                TestEntities.remove(capital, final)
+                TestBlueprints.remove(bp)
+                listOf(reportId, rulesId).forEach { TestIntegrationClients.service.revoke(it) }
+            }
+        }
 }

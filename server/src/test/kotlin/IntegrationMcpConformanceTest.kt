@@ -231,6 +231,47 @@ class IntegrationMcpConformanceTest {
         }
 
     @Test
+    fun `rules_for_entity resolves an identity with a capital final sigma, and a sibling that folds apart is another entity`() =
+        testApplication {
+            runner.start(this)
+            val admin = seededClient("cf-mcp-sigma", UserRole.ADMIN)
+            val (readId, readKey, _) = mintScopedKey(IntegrationScope.READ)
+            val client = jsonClient()
+            val bp = unique("bp-cf-mcp-sigma")
+            // PostgreSQL's lower() writes an ordinary sigma for a capital one; Kotlin's lowercase() a FINAL one at the end of a word.
+            val stem = unique("ent")
+            val capital = "$stem-ΟΣ"
+            val final = "$stem-ος"
+            val key = uniqueRuleKey()
+            try {
+                assertTrue(TestConformance.dbLower(capital) != TestConformance.dbLower(final), "the database folds the two apart")
+                admin.postJson("/api/v1/blueprints", runnerBlueprint(bp))
+                val capitalId = admin.postJson("/api/v1/entities", runnerEntity(bp, capital)).body<EntityResponse>().id
+                // Only the capital one holds a record of the rule (opened by hand), so the sibling answers an empty page, not its row.
+                val owner = TestUsers.seed(uniqueEmail("cf-mcp-sigma-by"), "pw")
+                admin.postJson("/api/v1/entities", runnerEntity(bp, final))
+                TestConformance.service()
+                    .pushRule(key, conformanceRule(key, query = "MATCH (s:`$bp`) RETURN s", manualCadence = 30), owner)
+                TestConformance.openRecord(key, capitalId)
+
+                val found = client.call(readKey, "rules_for_entity", buildJsonObject { put("blueprint", bp); put("identifier", capital) })
+                assertEquals(
+                    buildJsonObject { put("id", capitalId.toString()); put("blueprint", bp); put("identifier", capital) },
+                    found.structured().getValue("entity"),
+                )
+                assertEquals(key, found.structured().getValue("items").jsonArray.single().jsonObject.getValue("key").jsonPrimitive.content)
+                val sibling = client.call(readKey, "rules_for_entity", buildJsonObject { put("blueprint", bp); put("identifier", final) })
+                assertEquals(final, sibling.structured().getValue("entity").jsonObject.getValue("identifier").jsonPrimitive.content)
+                assertEquals(JsonArray(emptyList()), sibling.structured()["items"])
+            } finally {
+                TestConformance.purge(key)
+                TestEntities.remove(capital, final)
+                TestBlueprints.remove(bp)
+                TestIntegrationClients.service.revoke(readId)
+            }
+        }
+
+    @Test
     fun `not found, bad request and bounds are tool errors, and both tools work inside one batch`() = testApplication {
         runner.start(this)
         val (readId, readKey, _) = mintScopedKey(IntegrationScope.READ)

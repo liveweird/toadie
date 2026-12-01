@@ -73,16 +73,6 @@ export function scopeHealthText(code: string, t: TFunction): { label: string; ex
   return keys ? { label: t(keys.label), explain: t(keys.explain) } : { label: code, explain: "" };
 }
 
-/** Only an absolute http(s) address without credentials becomes a link — the server validates the same, this is the second line. */
-export function isHttpUrl(value: string): boolean {
-  try {
-    const { protocol, username, password } = new URL(value);
-    return (protocol === "http:" || protocol === "https:") && username === "" && password === "";
-  } catch {
-    return false;
-  }
-}
-
 /**
  * The host of an evidence link, only for an absolute `https` address without credentials — otherwise null (nothing to
  * link to). The raw text must itself start `https://`: `new URL` also accepts `https:foo`, whose host the browser would
@@ -99,8 +89,8 @@ export function httpsHost(value: string): string | null {
 }
 
 /**
- * A waiver's link, for an anchor: `{ href, host }` only when the RAW text starts `http://` or `https://` and the address
- * has a host and no credentials — otherwise null (nothing to link to). `isHttpUrl` alone is not enough: `new URL` also
+ * An ADR's or a waiver's link, for an anchor: `{ href, host }` only when the RAW text starts `http://` or `https://` and the address
+ * has a host and no credentials — otherwise null (nothing to link to). A bare `new URL` check is not enough: it also
  * accepts `https:foo`, which as an `href` is a same-origin relative link. The `href` is the parser's normalised form
  * (ASCII, an invisible character percent-encoded) and the `host` is what the viewer is shown: the raw text itself is never displayed.
  */

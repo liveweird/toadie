@@ -78,7 +78,7 @@ describe("ConformanceRules page", () => {
   test("links out to the ADR in a new tab, and to the successor's drill-down", async () => {
     renderPage(() => ok());
     const row = (await screen.findByText("Use <b>TLS</b> everywhere")).closest("tr")!;
-    const adr = within(row).getByRole("link", { name: "Open ADR-0007 in a new tab" });
+    const adr = within(row).getByRole("link", { name: "Open ADR (hammurabi.example): ADR-0007, opens in a new tab" });
     expect(adr).toHaveAttribute("href", "https://hammurabi.example/adr/7");
     expect(adr).toHaveAttribute("target", "_blank");
     expect(adr).toHaveAttribute("rel", "noreferrer");

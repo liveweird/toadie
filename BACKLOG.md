@@ -167,7 +167,61 @@ promotes it. A finished item is removed, not ticked.
   records (with its `/api/v1` and machine-surface twins) is wanted, and what it shows for a record
   closed by a deletion.
 
+- [new] **Give a conformance reconcile cycle a wall-clock budget and make its writes cheaper.** A cycle
+  has no overall deadline: each rule's evaluation may take up to 2 s and each rule's write holds
+  the `conformance_rules` table lock, so the hold time of one cycle grows with the ACTIVE rules
+  (about `maxRules` x 2 s). Add a wall-clock budget per cycle, back off rules stuck on
+  `SCOPE_EVALUATION_FAILED` (they are re-evaluated every cycle), coalesce push-triggered wakes, and
+  make the per-member `team` refresh set-based (a `_team` rename by any user triggers one `UPDATE`
+  per member under the table lock). `ConformanceReconciler.kt` `runCycle`/`applyMembership` (the
+  stayers' loop), `requestReconcile`/`start`.
+
+- [new] **Stop `GET /api/v1/conformance/rules/{key}` decoding the whole stored rule document unbudgeted.**
+  The route reads and decodes the stored document (up to about 2.4 MiB: 201 x 4000-character
+  instructions) with no permit or ledger reservation, and the SPA fetches it on every Attest dialog
+  open. Cap the stored document (for example 256 KiB, a contract change request to Hammurabi) or
+  serve the SPA a slim projection. `ConformanceService.kt` `readRule` (~332-354),
+  `ConformanceRoutes.kt` (~155-159), `ConformanceAttestModal.tsx` (~65).
+
+- [new] **Let runners report by `entity.id`.** `/due` already returns each entity's `id`, but
+  `POST …/results` accepts only `blueprint` + `identifier` or a repository address, and the kit's
+  action reports by repository by default, so a repository address set on ANOTHER entity can jam a
+  runner (`AMBIGUOUS_ENTITY`) or, by swapping addresses, redirect its result to the wrong entity
+  (`.claude/docs/conformance.md` accepted risk). Accept the id (contract 6.9 change request) and
+  make the action use it. `ConformanceReportWrite.kt` (~120-131, 204-227),
+  `tools/conformance-report/action.yml` (~27).
+
+- [new] **Refuse Unicode bidirectional controls in a rule's `name`, `instructions` and `url`.**
+  Notes and waiver texts already refuse them (`ConformanceAttestation.kt` ~24-25); the rule texts
+  Hammurabi pushes do not (`ConformanceRuleValidation.kt` ~41, 68, 89, 157), and the SPA shows them
+  to every user. Contract 6.4 change request, then the same check in the validator.
+
+- [new] **A row-count series for `conformance_records` in telemetry.** `telemetry/StorageCollectors.kt`
+  counts `conformance_results` only; since 2.42.1 the records table is bounded by rules x entities
+  plus the evidence-bearing rows, and a series would show whether that holds in practice.
+
+- [new] **Fold identities in PostgreSQL in the remaining Kotlin-lowercased entity paths.** The
+  conformance paths and `findByIdentity` fold both sides with `lower()` since 2.42.1, but these still
+  fold the request side with Kotlin's `lowercase()` against the `LOWER(identifier)` unique index (V28),
+  so a Greek final sigma or a dotted capital I mismatches: `entities/EntityFilter.kt` (~47-68, the
+  team filter), `entities/EntityImport.kt` (~108-133, 226: dedupe and resolution),
+  `entityquery/QueryGraph.kt` (~125).
+
 ## Housekeeping
+
+- [new] **A number like `1e999` in an entity property fails at encode instead of validating.** It passes
+  `entityFindings` (`entities/EntityValidation.kt` ~109-110) and then kotlinx refuses the non-finite
+  double when the document is encoded: an unmapped 500 instead of a 400. Not reproduced.
+
+- [new] **Close two gaps in the outbound address guard (`isBlockedAddress`, `infra/fetch/UrlFetch.kt` ~130).**
+  From Flow's 2026-10-31 audit of its port of the guard (Flow's fix: `infra/outbound/OutboundGuard.kt`
+  `isBlockedForm` + `OutboundGuardTest` on its `security/gitlab-outbound` branch). (a) An unfolded
+  IPv4-mapped IPv6 address, a raw 16-byte `Inet6Address` (from `Inet6Address.getByAddress(host, bytes,
+  scope)` or a custom resolver) with bytes 0-9 zero and 10-11 `0xFF`, is judged public
+  (`::ffff:127.0.0.1`, `::ffff:169.254.169.254`): unwrap bytes 12-15 to IPv4 first and test that, building
+  the address with `Inet6Address.getByAddress(null, bytes, -1)` (not `getByName`, which folds). (b) Block
+  6to4 `2002::/16` and Teredo `2001:0::/32`, which embed an IPv4 target (theoretical: it needs a tunnel
+  interface). Low severity, but it is the outbound guard: security-review the fix.
 
 - [new] **Move off the deprecated OpenTelemetry Ktor and logback-appender options.** `plugins/OpenTelemetry.kt`
   calls `capturedRequestHeaders(HttpHeaders.UserAgent)`, deprecated in opentelemetry-ktor-3.0

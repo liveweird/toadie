@@ -359,6 +359,11 @@ class ConformanceRoutesTest {
 
             cycle(key)
             assertEquals(1, rows().getValue("total").jsonPrimitive.int)
+            // The record holds a result, so it stays closed history when the entity leaves (an evidence-free one is REOPENED instead:
+            // `ConformanceRecordReopenTest`).
+            TestConformance.runnerResult(
+                TestConformance.openRecordId(key, entityId), TestUsers.seed(uniqueEmail("cf-routes-reenter-by"), "pw"), "PASS", 1_000L,
+            )
             // It leaves scope: its record closes, so neither view shows it.
             assertEquals(HttpStatusCode.NoContent, admin.putJson("/api/v1/entities/$entityId", entity(bp, id, tier = "y")).status)
             cycle(key)

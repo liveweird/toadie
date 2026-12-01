@@ -10,8 +10,8 @@
   "healthy": "Healthy",
   "unowned": "Unowned",
   "neverReconciled": "Not reconciled yet",
-  "openAdr": "Open ADR",
-  "openAdrAria": "Open {{key}} in a new tab",
+  "openAdr": "Open ADR ({{host}})",
+  "openAdrAria": "Open ADR ({{host}}): {{key}}, opens in a new tab",
   "supersededBy": "Superseded by",
   "backToList": "Back to rules",
   "column": {
