@@ -1,11 +1,12 @@
 import { useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
-import { Alert, Button, Grid, Group, Paper, Stack, Text, Title } from "@mantine/core";
+import { Alert, Button, Grid, Group, Paper, Stack, Title } from "@mantine/core";
 import type { UseFormReturnType } from "@mantine/form";
 import type { Blueprint } from "../api/blueprints";
 import type { EntityFinding } from "../api/entities";
 import CodePreviewCard from "./CodePreviewCard";
+import EntityFindingsAlert from "./EntityFindingsAlert";
 import EntityFormFields from "./EntityFormFields";
 import PageHeader from "./PageHeader";
 import { dedupeEntityFindings, indexEntityFindings } from "../utils/entityFieldFindings";
@@ -82,20 +83,11 @@ export default function EntityEditor({
         actions={actions}
       />
       {allFindings.length > 0 && (
-        <Alert
-          color="orange"
-          variant="light"
+        <EntityFindingsAlert
           title={saveFindings.length > 0 ? t("entities.rejectedTitle") : t("entities.staleTitle")}
-        >
-          <Stack gap={4}>
-            <Text size="sm">{saveFindings.length > 0 ? t("entities.rejectedBody") : t("entities.staleBody")}</Text>
-            {allFindings.map((finding, i) => (
-              <Text size="sm" key={`${finding.field}-${finding.code}-${i}`}>
-                {finding.field}: {finding.message}
-              </Text>
-            ))}
-          </Stack>
-        </Alert>
+          body={saveFindings.length > 0 ? t("entities.rejectedBody") : t("entities.staleBody")}
+          findings={allFindings}
+        />
       )}
       <Grid>
         <Grid.Col span={{ base: 12, md: 7 }}>

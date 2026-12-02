@@ -25,10 +25,14 @@ import org.jetbrains.exposed.v1.r2dbc.selectAll
 // The entity list/graph filter set, shared by `EntityService.list`/`EntityService.graph` — the
 // `catalog/CatalogFileFilter.kt` shape, one level down: SQL predicates (this file) and the
 // service methods that fold them into ONE shared `predicate` live side by side by convention,
-// so a filter added to one endpoint and not the other is a bug.
+// so a filter added to one endpoint and not the other is a bug. EXCEPTION: `identifier` (2.44.0)
+// is list-only; the graph, the errors report and the export do not take it.
 
-/** `team`: single value, case-insensitive, blank = absent (`infra/paging/QueryParams.kt`'s `optionalString` idiom); repetition is a 400. */
-data class EntityFilter(val blueprint: String?, val q: String?, val team: String? = null)
+/**
+ * `team`: single value, case-insensitive, blank = absent (`infra/paging/QueryParams.kt`'s `optionalString` idiom); repetition is a 400.
+ * `identifier` (2.44.0): the exact, case-insensitive entity identifier, same single-value rules.
+ */
+data class EntityFilter(val blueprint: String?, val q: String?, val team: String? = null, val identifier: String? = null)
 
 /**
  * `GET …/entities/graph`'s filter: `blueprints` is the repeated any-of param (IN semantics).
@@ -57,6 +61,17 @@ internal fun resolveBlueprintsFilter(blueprints: List<String>, folded: Map<Strin
 /** `q` substring-matches `identifier` OR `title`, case- and accent-insensitively (the list/graph endpoints' shared free-text filter). */
 internal fun qPredicate(q: String): Op<Boolean> =
     Entities.identifier.containsNormalized(q) or Entities.title.containsNormalized(q)
+
+/**
+ * `identifier` (2.44.0): exact, BOTH sides folded by PostgreSQL `lower()` (the V28 unique index's own
+ * expression), never Kotlin `lowercase()`.
+ */
+internal fun identifierPredicate(identifier: String): Op<Boolean> =
+    LowerCase(Entities.identifier) eq LowerCase(stringParam(identifier))
+
+/** The list's two row-local text filters as one optional predicate. */
+internal fun EntityFilter.rowPredicate(): Op<Boolean>? =
+    listOfNotNull(q?.let(::qPredicate), identifier?.let(::identifierPredicate)).reduceOrNull { a, b -> a and b }
 
 /**
  * `_team` self-match: `Entities.blueprintId eq <the _team blueprint>` AND

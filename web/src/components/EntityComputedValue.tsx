@@ -18,7 +18,8 @@ export default function EntityComputedValue({
   preview = false,
 }: {
   value: unknown;
-  definition: ComputedDefinition;
+  /** Only the colour fields are read, so a stored property's `enumColors` rides the same renderer (the entity page, 2.44.0). */
+  definition: Pick<ComputedDefinition, "colorized" | "colors">;
   preview?: boolean;
 }) {
   const { t } = useTranslation();

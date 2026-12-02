@@ -27,6 +27,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
+import io.ktor.client.request.parameter
 import io.ktor.client.request.post
 import io.ktor.client.request.put
 import io.ktor.client.statement.bodyAsText
@@ -658,6 +659,110 @@ class EntityTest {
             TestEntities.remove(e1, e2, e3, t1, t2)
             TestBlueprints.remove(bpId)
         }
+    }
+
+    private suspend fun HttpClient.identifierPage(identifier: String, blueprint: String? = null) =
+        get("/api/v1/entities") {
+            parameter("identifier", identifier)
+            blueprint?.let { parameter("blueprint", it) }
+        }.body<EntityPageResponse>()
+
+    @Test
+    fun `list filters by identifier - exact, case-insensitive, one row per blueprint`() = testApplication {
+        usePostgresTestcontainer()
+        val client = seededClient("ent-list-ident", UserRole.ADMIN)
+        val bpA = unique("bp-ident-a")
+        val bpB = unique("bp-ident-b")
+        val shared = unique("Ident-Shared")
+        val neighbour = "$shared-more"
+        try {
+            client.createBlueprint(simpleBlueprint(bpA))
+            client.createBlueprint(simpleBlueprint(bpB))
+            client.postJson("/api/v1/entities", entityRequest(bpA, shared))
+            client.postJson("/api/v1/entities", entityRequest(bpB, shared))
+            client.postJson("/api/v1/entities", entityRequest(bpA, neighbour))
+
+            val identity = client.identifierPage(shared, bpA)
+            assertEquals(1, identity.total)
+            assertEquals(listOf(bpA to shared), identity.items.map { it.blueprint to it.identifier })
+
+            val upper = client.identifierPage(shared.uppercase(), bpA)
+            assertEquals(1, upper.total)
+            assertEquals(shared, upper.items.single().identifier)
+
+            val both = client.identifierPage(shared)
+            assertEquals(setOf(bpA, bpB), both.items.map { it.blueprint }.toSet())
+            assertEquals(2, both.total)
+
+            val prefix = client.identifierPage(shared.dropLast(2), bpA)
+            assertTrue(prefix.items.isEmpty())
+            assertEquals(0, prefix.total)
+
+            val blank = client.get("/api/v1/entities?blueprint=$bpA&identifier=%20").body<EntityPageResponse>()
+            assertEquals(2, blank.total, "a blank identifier is absent")
+        } finally {
+            TestEntities.remove(shared, neighbour)
+            TestBlueprints.remove(bpA, bpB)
+        }
+    }
+
+    @Test
+    fun `list identifier filter folds like the database - a capital final sigma finds its own row`() = testApplication {
+        usePostgresTestcontainer()
+        val client = seededClient("ent-list-sigma", UserRole.ADMIN)
+        val bpId = unique("bp-ident-sigma")
+        // Kotlin's lowercase() writes the FINAL sigma for a trailing capital one, PostgreSQL's lower() the ordinary one,
+        // so the two siblings are different identities to the database but the same one after a Kotlin fold.
+        val stem = unique("ent")
+        val capital = "$stem-ΟΣ"
+        val final = "$stem-ος"
+        try {
+            assertTrue(TestConformance.dbLower(capital) != TestConformance.dbLower(final), "the database folds the two apart")
+            client.createBlueprint(simpleBlueprint(bpId))
+            client.postJson("/api/v1/entities", entityRequest(bpId, capital))
+            client.postJson("/api/v1/entities", entityRequest(bpId, final))
+
+            assertEquals(listOf(capital), client.identifierPage(capital, bpId).items.map { it.identifier })
+            assertEquals(listOf(final), client.identifierPage(final, bpId).items.map { it.identifier })
+        } finally {
+            TestEntities.remove(capital, final)
+            TestBlueprints.remove(bpId)
+        }
+    }
+
+    @Test
+    fun `list identifier filter never returns a soft-deleted entity, and a re-created one answers with its new id`() =
+        testApplication {
+            usePostgresTestcontainer()
+            val client = seededClient("ent-list-ident-del", UserRole.ADMIN)
+            val bpId = unique("bp-ident-del")
+            val entId = unique("ent-ident-del")
+            try {
+                client.createBlueprint(simpleBlueprint(bpId))
+                val first = client.postJson("/api/v1/entities", entityRequest(bpId, entId)).body<EntityResponse>()
+                assertEquals(first.id, client.identifierPage(entId, bpId).items.single().id)
+
+                assertEquals(HttpStatusCode.NoContent, client.delete("/api/v1/entities/${first.id}").status)
+                assertEquals(0, client.identifierPage(entId, bpId).total)
+
+                val second = client.postJson("/api/v1/entities", entityRequest(bpId, entId)).body<EntityResponse>()
+                assertTrue(second.id != first.id)
+                assertEquals(listOf(second.id), client.identifierPage(entId, bpId).items.map { it.id })
+            } finally {
+                TestEntities.remove(entId)
+                TestBlueprints.remove(bpId)
+            }
+        }
+
+    @Test
+    fun `a repeated or over-long identifier filter is 400`() = testApplication {
+        usePostgresTestcontainer()
+        val client = seededClient("ent-list-ident-400", UserRole.ADMIN)
+        assertEquals(HttpStatusCode.BadRequest, client.get("/api/v1/entities?identifier=a&identifier=b").status)
+        assertEquals(HttpStatusCode.OK, client.get("/api/v1/entities?identifier=${"a".repeat(200)}").status)
+        val tooLong = client.get("/api/v1/entities?identifier=${"a".repeat(201)}")
+        assertEquals(HttpStatusCode.BadRequest, tooLong.status)
+        assertTrue(tooLong.body<ProblemDetail>().detail!!.contains("at most 200 characters"))
     }
 
     @Test

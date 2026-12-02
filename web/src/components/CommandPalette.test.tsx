@@ -222,7 +222,7 @@ describe("CommandPalette", () => {
       expect(await screen.findByText("at /ontology/import")).toBeInTheDocument();
     });
 
-    test("typing two characters searches entities by identifier/title; a result opens its editor", async () => {
+    test("typing two characters searches entities by identifier/title; a result opens its page", async () => {
       const mockFetch = vi.fn().mockImplementation(() => Promise.resolve(Response.json(ENTITY_PAGE)));
       vi.stubGlobal("fetch", mockFetch);
       const user = userEvent.setup();
@@ -238,7 +238,7 @@ describe("CommandPalette", () => {
       const option = await screen.findByRole("button", { name: /payments-gateway/ });
       expect(option).toHaveTextContent("service · Payments Gateway");
       await user.click(option);
-      expect(await screen.findByText("at /entities/7/edit")).toBeInTheDocument();
+      expect(await screen.findByText("at /entities/service/payments-gateway")).toBeInTheDocument();
     });
 
     test("a single character does not search entities", async () => {

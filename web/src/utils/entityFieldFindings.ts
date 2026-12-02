@@ -57,7 +57,7 @@ export function dedupeEntityFindings(
  * the server's own message verbatim, the same posture the catalog's `errors.message.<STATUS>`
  * catalogue takes for everything it doesn't special-case.
  */
-function entityFindingMessage(finding: EntityFinding, t: TFunction): string {
+export function entityFindingMessage(finding: EntityFinding, t: TFunction): string {
   return finding.code === "TEAM_TARGET_MISSING" ? t("entities.finding.teamTargetMissing") : finding.message;
 }
 

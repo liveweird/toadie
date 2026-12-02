@@ -21,6 +21,9 @@ export type ListEntitiesQuery = {
   team?: string;
   /** Substring over identifier OR title. */
   q?: string;
+  /** Exact, case-insensitive match against the entity identifier (2.44.0) — with `blueprint`,
+   *  one entity's identity. */
+  identifier?: string;
   page: number;
   pageSize: number;
   /** Whitelist identifier/title/updatedAt, "-" prefix for desc; default identifier. */
@@ -32,11 +35,22 @@ export async function listEntities(q: ListEntitiesQuery): Promise<EntityPage> {
     blueprint: q.blueprint,
     team: q.team,
     q: q.q,
+    identifier: q.identifier,
     page: q.page,
     pageSize: q.pageSize,
     sort: q.sort,
   });
   return jsonRequest<EntityPage>(`/api/v1/entities?${params}`);
+}
+
+/**
+ * The entity at an identity (2.44.0) — what an entity page's address (`/entities/<blueprint>/<identifier>`)
+ * names. `null` when nothing matches: an unknown blueprint, a deleted entity and a changed identifier
+ * all answer an empty page, never a 404.
+ */
+export async function findEntity(blueprint: string, identifier: string): Promise<Entity | null> {
+  const page = await listEntities({ blueprint, identifier, page: 1, pageSize: 1 });
+  return page.items[0] ?? null;
 }
 
 const ALL_ENTITIES_PAGE_SIZE = 100;

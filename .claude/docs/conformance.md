@@ -528,7 +528,7 @@ The section "Conformance" of `web/CLAUDE.md` is the SPA's canonical home (the At
 described there, not here). In short: the SPA learns the
 flag from `GET /api/v1/conformance/status` (`hooks/useConformanceEnabled.ts`, hidden while loading and after an error) and shows, only while
 enabled, the Port-world **Conformance** nav leaf, the rules list `/ontology/conformance`, the rule drill-down `/ontology/conformance/:key`
-(summary plus the paged, status- and team-filterable records, each with a **Review** column), a **Rules** section in the entity editor (above History, key
+(summary plus the paged, status- and team-filterable records, each with a **Review** column), a **Rules** section in the entity editor and, since 2.44.0, on the read-only entity page (`/entities/<blueprint>/<identifier>`; above History, key
 `["entities","conformance",id]`) whose MANUAL rows carry an **Attest** button opening the Attest dialog (verdict, note, optional https evidence link, the
 earlier reviews of the entity; a refusal shows inline) and whose AUTOMATED rows show the runner's newest result (verdict chip, the freshness line, its message) with a
 **Request re-check** button (or "Re-check requested {time}" while one is pending; the `404`/`409`/`429` refusals show inline), `rules` rows on the Port Errors report and

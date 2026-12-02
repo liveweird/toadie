@@ -304,7 +304,7 @@ test("canvas context actions generate and run a query on both canvases", async (
     // 3. Right-click c1 and run "Ancestors in composition": the composition edge points from a
     // child to its parent, so c1's ancestors are exactly {c1, p1}; c2 (no `parent`) drops out.
     await page.locator(".react-flow__node", { hasText: c1Title }).click({ button: "right" });
-    const c1Menu = page.getByRole("menu", { name: `Query actions for ${c1Title}` });
+    const c1Menu = page.getByRole("menu", { name: `Actions for ${c1Title}` });
     await expect(c1Menu.getByRole("menuitem", { name: "Ancestors in composition" })).toBeVisible();
     const [ancestorsResp] = await Promise.all([
       page.waitForResponse((r) => {
@@ -329,7 +329,7 @@ test("canvas context actions generate and run a query on both canvases", async (
     // 4. Right-click p1 and run "Descendants in composition": only c1 points at p1, so p1's
     // descendants are exactly {p1, c1}; c2 (no `parent`) stays out.
     await page.locator(".react-flow__node", { hasText: p1Title }).click({ button: "right" });
-    const p1Menu = page.getByRole("menu", { name: `Query actions for ${p1Title}` });
+    const p1Menu = page.getByRole("menu", { name: `Actions for ${p1Title}` });
     await expect(p1Menu.getByRole("menuitem", { name: "Descendants in composition" })).toBeVisible();
     const [descendantsResp] = await Promise.all([
       page.waitForResponse((r) => {

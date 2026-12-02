@@ -2152,7 +2152,9 @@ export interface paths {
          *       the named `_team` entity) — the stored value for Direct/absent ownership, or the
          *       value computed along `ownership.path` for Inherited ownership, i.e. exactly what
          *       the response's `team` field carries; an Inherited entity whose path does not
-         *       resolve has no team and never matches.
+         *       resolve has no team and never matches; `identifier` (2.44.0) — exact,
+         *       case-insensitive match against the entity identifier (the entity page's address
+         *       lookup).
          *
          *     Each returned item carries `findings` — the same validation a strict save would
          *     enforce, re-evaluated against the blueprint's CURRENT definition, so an entity left
@@ -8886,6 +8888,8 @@ export interface operations {
                 sort?: components["parameters"]["Sort"];
                 /** @description Exact (case-insensitive) match against the blueprint identifier. An unknown identifier yields an empty page. */
                 blueprint?: string;
+                /** @description Exact, case-insensitive match against the entity identifier (2.44.0), the comparison the per-blueprint uniqueness rule itself uses. With `blueprint` it selects at most one entity (its identity); without it, every blueprint's entity of that identifier. No match yields an empty page, never `404`. Blank is absent; repetition or more than 200 characters is `400`. */
+                identifier?: string;
                 /** @description Free-text search (API-LIST-005). Case- and accent-insensitive substring match; the matched fields are declared per endpoint. */
                 q?: components["parameters"]["Q"];
                 /** @description Case-insensitive match against the entity's EFFECTIVE team — the stored value for Direct/absent ownership, the value computed along `ownership.path` for Inherited ownership, i.e. exactly what the response's `team` field carries — OR the row itself being the `_team` entity named by this value, so a team-filtered graph keeps that team's own node. Blank is absent; repetition is `400`. An Inherited entity whose path does not resolve has no team and never matches. */

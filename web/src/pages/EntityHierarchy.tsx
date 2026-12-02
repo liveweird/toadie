@@ -8,6 +8,7 @@ import { deleteEntity, getEntityGraph, type EntityGraphNode } from "../api/entit
 import EntityFindingsBadge from "../components/EntityFindingsBadge";
 import BulkChangeButton from "../components/BulkChangeButton";
 import EntityGraphToolbar from "../components/EntityGraphToolbar";
+import EntityLinkMenuItems from "../components/EntityLinkMenuItems";
 import EntityQueryActionItems from "../components/EntityQueryActionItems";
 import EntityQueryBar from "../components/EntityQueryBar";
 import ConfirmDeleteModal from "../components/ConfirmDeleteModal";
@@ -24,7 +25,7 @@ import { useHierarchies } from "../hooks/useHierarchies";
 import { useBlueprints } from "../hooks/useBlueprints";
 import { useStoredState, isString } from "../hooks/useStoredState";
 import { buildEntityHierarchy, effectiveHierarchyId } from "../utils/entityGraph";
-import { editEntityPath } from "../utils/entityLinks";
+import { editEntityPath, entityViewPath } from "../utils/entityLinks";
 import { entityDeleteErrorMessage } from "../utils/entityForm";
 import { findPlacement } from "../utils/hierarchy";
 import { branchKeys, flattenTree, type TreeRow } from "../utils/treeRows";
@@ -88,10 +89,9 @@ function TreeItem({
         </Text>
         <Anchor
           component={RouterLink}
-          to={editEntityPath(node.entityId)}
+          to={entityViewPath(node.blueprint, node.identifier)}
           size="xs"
           ff="monospace"
-          aria-label={t("common.action.editAria", { name: node.identifier })}
           className={classes.treeIdentityText}
         >
           {node.identifier}
@@ -103,6 +103,7 @@ function TreeItem({
           <Menu.Item leftSection={<IconPin size={14} />} onClick={() => onPin(node.id)}>
             {node.id === pinnedId ? t("entityHierarchy.unpin") : t("entityHierarchy.pin")}
           </Menu.Item>
+          <EntityLinkMenuItems blueprint={node.blueprint} identifier={node.identifier} />
           <Menu.Item onClick={() => navigate(editEntityPath(node.entityId))}>
             {t("common.action.edit")}
           </Menu.Item>

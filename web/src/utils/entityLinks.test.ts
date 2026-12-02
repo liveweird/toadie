@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { entityBulkChangePath } from "./entityLinks";
+import { entityBulkChangePath, entityViewPath, entityViewUrl } from "./entityLinks";
 
 describe("entityBulkChangePath", () => {
   test("is the bare page without a scope", () => {
@@ -10,5 +10,41 @@ describe("entityBulkChangePath", () => {
     expect(entityBulkChangePath({ blueprint: "service", q: "pay ments", team: "t&1" })).toBe(
       "/entities/bulk-change?blueprint=service&q=pay+ments&team=t%261",
     );
+  });
+});
+
+describe("entityViewPath", () => {
+  test("is the readable path for an ordinary identity", () => {
+    expect(entityViewPath("service", "payments-api")).toBe("/entities/service/payments-api");
+  });
+  test("encodes each part, the five characters encodeURIComponent leaves bare included", () => {
+    expect(entityViewPath("service", "it's+1")).toBe("/entities/service/it%27s%2B1");
+    expect(entityViewPath("service", "a(b)*!")).toBe("/entities/service/a%28b%29%2A%21");
+    expect(entityViewPath("service", "zażółć")).toBe("/entities/service/za%C5%BC%C3%B3%C5%82%C4%87");
+  });
+  test("writes a trailing dot of the identifier as %2E", () => {
+    expect(entityViewPath("service", "v1.")).toBe("/entities/service/v1%2E");
+    expect(entityViewPath("service", "v1.2")).toBe("/entities/service/v1.2");
+  });
+  test("falls back to the query form for a slash or backslash", () => {
+    expect(entityViewPath("repository", "org/repo")).toBe("/entities/view?blueprint=repository&identifier=org%2Frepo");
+    expect(entityViewPath("a/b", "x")).toBe("/entities/view?blueprint=a%2Fb&identifier=x");
+    expect(entityViewPath("service", "a\\b")).toBe("/entities/view?blueprint=service&identifier=a%5Cb");
+  });
+  test("falls back to the query form for the identifier edit, in any case", () => {
+    expect(entityViewPath("service", "Edit")).toBe("/entities/view?blueprint=service&identifier=Edit");
+    expect(entityViewPath("5", "EDIT")).toBe("/entities/view?blueprint=5&identifier=EDIT");
+  });
+  test("falls back to the query form for a dot segment", () => {
+    expect(entityViewPath("..", "x")).toBe("/entities/view?blueprint=..&identifier=x");
+    expect(entityViewPath("service", ".")).toBe("/entities/view?blueprint=service&identifier=%2E");
+  });
+  test("keeps reserved-looking blueprint names in the path form", () => {
+    expect(entityViewPath("new", "x")).toBe("/entities/new/x");
+    expect(entityViewPath("view", "x")).toBe("/entities/view/x");
+    expect(entityViewPath("bulk-change", "x")).toBe("/entities/bulk-change/x");
+  });
+  test("entityViewUrl prefixes this origin", () => {
+    expect(entityViewUrl("service", "payments-api")).toBe(`${window.location.origin}/entities/service/payments-api`);
   });
 });

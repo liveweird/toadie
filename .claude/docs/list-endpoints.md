@@ -29,7 +29,13 @@ for Direct/absent ownership via `jsonStringOrArrayContainsFolded`, or — v1.30.
 `entities/EntityFilter.kt`'s `inheritedTeamMatches` (an extension on `EntityService`) resolves the matching ids for Inherited ownership from the
 same committed read and folds them into the ONE SQL predicate as `id IN (…)`, so `total`/paging
 stay in SQL; no extra query runs when no Inherited blueprint is in scope), and `q` — the
-free-text filter over `identifier` OR `title` via `containsNormalized`. Computed
+free-text filter over `identifier` OR `title` via `containsNormalized`, and — list-only —
+`identifier` (2.44.0): the EXACT, case-insensitive identity lookup behind the entity page's
+address (`/entities/<blueprint>/<identifier>`), both sides folded by PostgreSQL `lower()` (the V28
+unique index's own expression, never Kotlin `lowercase()`), combined with `q` and `blueprint`
+into the same count+rows predicate (`EntityFilter.rowPredicate`); blank is absent, repetition or
+more than 200 characters is `400`, no match is an empty page. The graph, errors and export filters
+do not take it. Computed
 properties (phase 5, v1.27.0 — `mirrorProperties`/`calculationProperties`/`aggregationProperties`)
 are evaluated only in the response body and are never stored, so `q`, sort, and every filter
 above see the entity's STORED fields only — a computed value can never be searched, sorted, or

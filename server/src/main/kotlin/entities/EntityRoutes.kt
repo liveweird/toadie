@@ -128,10 +128,13 @@ fun Application.configureEntityRoutes() {
                     sortable = ENTITY_SORT_FIELDS,
                     defaultSort = listOf(SortField("identifier", descending = false)),
                 )
+                val identifier = call.request.queryParameters.optionalString("identifier")
+                requireIdentifierFilterLength(identifier)
                 val filter = EntityFilter(
                     blueprint = call.request.queryParameters.optionalString("blueprint"),
                     q = call.request.queryParameters.optionalString("q"),
                     team = call.request.queryParameters.optionalString("team"),
+                    identifier = identifier,
                 )
                 val result = entityService.list(filter, paging)
                 call.respondEntity(HttpStatusCode.OK, paging.toPage(result.items, result.total))
@@ -324,6 +327,13 @@ internal fun ApplicationCall.entityGraphFilter(query: String? = null): EntityGra
     team = request.queryParameters.optionalString("team"),
     query = query,
 )
+
+/** The list's `identifier` filter length gate (2.44.0) — an over-long value can match no identifier, so it is a plain 400. */
+internal fun requireIdentifierFilterLength(identifier: String?) {
+    if (identifier != null && identifier.length > MAX_ENTITY_IDENTIFIER_LENGTH) {
+        throw BadRequestException("identifier must be at most $MAX_ENTITY_IDENTIFIER_LENGTH characters")
+    }
+}
 
 /** The route-level `query` length gate, shared by the graph filter and the check body — a plain 400 before the service ever sees it. */
 internal fun requireQueryLength(query: String?) {

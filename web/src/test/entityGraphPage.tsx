@@ -92,6 +92,7 @@ export function renderPage() {
     <Routes>
       <Route path="/entity-graph" element={<EntityGraph />} />
       <Route path="/entities/:id/edit" element={<PathProbe />} />
+      <Route path="/entities/:blueprint/:identifier" element={<PathProbe />} />
     </Routes>,
     { route: "/entity-graph" },
   );

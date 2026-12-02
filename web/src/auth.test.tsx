@@ -26,6 +26,8 @@ function TestRoutes() {
       <Route path="/login" element={<RedirectIfAuthed><div>login page</div></RedirectIfAuthed>} />
       <Route element={<RequireAuth />}>
         <Route path="/secret" element={<Secret />} />
+        <Route path="/entities/view" element={<Secret />} />
+        <Route path="/entities/:blueprint/:identifier" element={<Secret />} />
       </Route>
     </Routes>
   );
@@ -50,6 +52,24 @@ describe("route guards", () => {
 
     expect(screen.getByText("secret page")).toBeInTheDocument();
     expect(screen.getByText("/secret?blueprint=_team#quality-probe")).toBeInTheDocument();
+  });
+
+  // The entity page's two public addresses (2.44.0) carry hostile characters in the path or the query: they must come back byte for byte.
+  test.each([
+    ["the encoded path form", "/entities/service/it%27s%2B1%3D2%3A3%40x"],
+    ["a trailing-dot identifier", "/entities/service/v1%2E"],
+    ["the query form", "/entities/view?blueprint=repository&identifier=org%2Frepo%5Cx%27s"],
+  ])("restores %s verbatim after authentication", (_name, link) => {
+    renderWithProviders(<TestRoutes />, { route: link });
+    expect(screen.getByText("login page")).toBeInTheDocument();
+
+    act(() => {
+      localStorage.setItem(TOKEN_KEY, "token");
+      notifyAuthChange();
+    });
+
+    expect(screen.getByText("secret page")).toBeInTheDocument();
+    expect(screen.getByText(link)).toBeInTheDocument();
   });
 
   test("RequireAuth renders the outlet for an authenticated visitor", () => {

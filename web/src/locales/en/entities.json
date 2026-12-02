@@ -91,7 +91,21 @@
     "created": "Entity created",
     "saved": "Entity saved",
     "deleted": "Entity deleted",
-    "synced": "Entity synced"
+    "synced": "Entity synced",
+    "linkCopied": "Link copied"
+  },
+  "link": {
+    "copy": "Copy link",
+    "open": "Open"
+  },
+  "view": {
+    "title": "Entity",
+    "notFound": "No entity \"{{identifier}}\" in blueprint \"{{blueprint}}\". It may have been deleted, or its identifier may have changed.",
+    "staleBody": "The blueprint changed since this entity was last saved, or something it refers to no longer exists. Open the editor to fix it.",
+    "details": "Details",
+    "teamInherited": "Inherited through the \"{{path}}\" relation chain.",
+    "unknownProperty": "This key is no longer part of the blueprint's schema.",
+    "externalLinkAria": "{{text}} ({{host}}), opens in a new tab"
   },
   "sync": {
     "title": "Sync from source — {{identifier}}",

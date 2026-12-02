@@ -97,7 +97,7 @@ test("populated entity lists, deep hierarchy rows and query controls remain usab
     }
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`/entities?blueprint=${marker}`);
-    const row = page.getByRole("row").filter({ has: page.getByRole("link", { name: `Edit ${identifiers[1]}`, exact: true }) });
+    const row = page.getByRole("row").filter({ has: page.getByRole("link", { name: identifiers[1], exact: true }) });
     await expect(row).toBeVisible();
     // Identity, team, three property previews (this fixture's mirrored parent identifier
     // falls off the 3-cap), updated, Last sync (2.9.0), and operations.

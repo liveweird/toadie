@@ -35,5 +35,6 @@
     "retrySave": "Ponów zapisywanie układu"
   },
   "empty": "Nie ma czego renderować — żadna encja nie pasuje.",
-  "expandAll": "Rozwiń wszystko"
+  "expandAll": "Rozwiń wszystko",
+  "nodeMenuAria": "Akcje dla {{name}}"
 }

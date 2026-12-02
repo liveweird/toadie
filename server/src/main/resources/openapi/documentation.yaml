@@ -2967,7 +2967,9 @@ paths:
           the named `_team` entity) — the stored value for Direct/absent ownership, or the
           value computed along `ownership.path` for Inherited ownership, i.e. exactly what
           the response's `team` field carries; an Inherited entity whose path does not
-          resolve has no team and never matches.
+          resolve has no team and never matches; `identifier` (2.44.0) — exact,
+          case-insensitive match against the entity identifier (the entity page's address
+          lookup).
 
         Each returned item carries `findings` — the same validation a strict save would
         enforce, re-evaluated against the blueprint's CURRENT definition, so an entity left
@@ -2989,6 +2991,16 @@ paths:
           description: >-
             Exact (case-insensitive) match against the blueprint identifier. An unknown
             identifier yields an empty page.
+        - name: identifier
+          in: query
+          required: false
+          schema: { type: string, maxLength: 200 }
+          description: >-
+            Exact, case-insensitive match against the entity identifier (2.44.0), the
+            comparison the per-blueprint uniqueness rule itself uses. With `blueprint` it
+            selects at most one entity (its identity); without it, every blueprint's entity
+            of that identifier. No match yields an empty page, never `404`. Blank is absent;
+            repetition or more than 200 characters is `400`.
         - $ref: '#/components/parameters/Q'
         - $ref: '#/components/parameters/EntityTeamFilter'
       responses:
