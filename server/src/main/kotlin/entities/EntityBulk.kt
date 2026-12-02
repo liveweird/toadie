@@ -3,6 +3,7 @@ package ch.nokillswit.entities
 import ch.nokillswit.blueprints.BlueprintDefinition
 import ch.nokillswit.blueprints.MAX_BLUEPRINT_IDENTIFIER_LENGTH
 import ch.nokillswit.blueprints.blueprintJson
+import ch.nokillswit.blueprints.containsNonFiniteNumber
 import ch.nokillswit.infra.importing.requireBatchSize
 import io.ktor.server.plugins.BadRequestException
 import kotlinx.serialization.Serializable
@@ -120,6 +121,8 @@ internal fun requireBulkShape(request: EntityBulkChangeRequest) {
         EntityBulkOperation.ADD, EntityBulkOperation.REMOVE ->
             if (value !is JsonArray || value.isEmpty()) throw BadRequestException("${request.operation} needs a non-empty array of items")
     }
+    // BEFORE the encode below: kotlinx refuses to encode a literal like `1e999`, which would be a 500 instead of this request-level 400.
+    if (value != null && value.containsNonFiniteNumber()) throw BadRequestException("value must not contain a number that is not finite")
     if (value != null && blueprintJson.encodeToString(value).toByteArray(Charsets.UTF_8).size > MAX_ENTITY_DOCUMENT_BYTES) {
         throw BadRequestException("value must be at most $MAX_ENTITY_DOCUMENT_BYTES bytes")
     }

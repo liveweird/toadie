@@ -209,30 +209,6 @@ promotes it. A finished item is removed, not ticked.
 
 ## Housekeeping
 
-- [new] **A number like `1e999` in an entity property fails at encode instead of validating.** It passes
-  `entityFindings` (`entities/EntityValidation.kt` ~109-110) and then kotlinx refuses the non-finite
-  double when the document is encoded: an unmapped 500 instead of a 400. Not reproduced.
-
-- [new] **Close two gaps in the outbound address guard (`isBlockedAddress`, `infra/fetch/UrlFetch.kt` ~130).**
-  From Flow's 2026-10-31 audit of its port of the guard (Flow's fix: `infra/outbound/OutboundGuard.kt`
-  `isBlockedForm` + `OutboundGuardTest` on its `security/gitlab-outbound` branch). (a) An unfolded
-  IPv4-mapped IPv6 address, a raw 16-byte `Inet6Address` (from `Inet6Address.getByAddress(host, bytes,
-  scope)` or a custom resolver) with bytes 0-9 zero and 10-11 `0xFF`, is judged public
-  (`::ffff:127.0.0.1`, `::ffff:169.254.169.254`): unwrap bytes 12-15 to IPv4 first and test that, building
-  the address with `Inet6Address.getByAddress(null, bytes, -1)` (not `getByName`, which folds). (b) Block
-  6to4 `2002::/16` and Teredo `2001:0::/32`, which embed an IPv4 target (theoretical: it needs a tunnel
-  interface). Low severity, but it is the outbound guard: security-review the fix.
-
-- [new] **Move off the deprecated OpenTelemetry Ktor and logback-appender options.** `plugins/OpenTelemetry.kt`
-  calls `capturedRequestHeaders(HttpHeaders.UserAgent)`, deprecated in opentelemetry-ktor-3.0
-  2.34.0-alpha ("may be removed in the next minor release") in favour of
-  `requestHeaders(IncludeExclude)`. Port it, keeping only `User-Agent` captured, before the next
-  instrumentation minor, together with `logback.xml`'s OTel appender settings
-  `captureMdcAttributes`/`captureKeyValuePairAttributes` (deprecated in the same release for
-  `mdcAttributesIncluded`/`keyValuePairAttributesIncluded`; logback prints the warning at boot). The
-  compile also warns on `Mcp.kt` `readRemaining`, `AuthRoutes.kt`
-  `receiveNullable` and Gradle's `registering` (deprecated since 9.6).
-
 - [new] **Bound r2dbc-postgresql's prepared-statement cache (`preparedStatementCacheQueries`, default
   unbounded).** Every request-shaped SQL text stays cached as a named prepared statement per pooled
   connection for its whole life (30 minutes), so the quantization rule (`infra/db/MultiRowInsert.kt`,
@@ -241,17 +217,3 @@ promotes it. A finished item is removed, not ticked.
   The conformance `IN (?,…)` statements vary in text with the list size: the worst case is
   `latestHeadsOf`/`latestRunnerHeadsOf` (up to `maxRules` texts each), then the page-bounded `inList`
   reads (at most 100) and the 1000-chunk remainders; quantise them as `foldIdentities` was.
-
-- [new] **Check request decompression against the body limit.** `plugins/Http.kt` installs
-  `Compression` with Ktor's defaults: request bodies are decoded and `maxDecodedContentLength` is
-  unlimited. Unverified whether the 10 MiB `RequestBodyLimit` counts compressed or decoded bytes; if
-  compressed, a gzip body on any `call.receive` route (public login included) could expand far past
-  it. The integration readers count what they buffer and are unaffected. Lead from the 2026-11-29
-  conformance security audit, not reproduced.
-
-- [new] **Give the `/api/v1` entity bodies the integration bodies' structural scan.** The entity
-  routes decode `JsonObject` bodies (properties, relations, imports) through plain `call.receive`
-  under only the global 10 MiB cap, so a body of a million `0` literals builds a tree of tens of
-  MiB per request and a deeply nested one is a stack-depth question. The integration readers
-  (`scanMcpBody`, `scanJsonShape`) cap nesting depth and value count over the raw text before any
-  tree exists; review the authenticated `/api/v1` write routes for the same bound.

@@ -11,6 +11,9 @@ ch.nokillswit
 │                       `MetricRegistryKey`, + the `Slf4jReporter` at `monitoring.reporterIntervalSeconds`,
 │                       default 300; also the bounds readers `telemetry/` calls), Serialization, Security (JWT),
 │                       ErrorHandling (RFC 7807), OpenTelemetry, AutoHeadResponse, Resources,
+│                       JsonShapeLimit (2.42.2: the structural scan of every JSON `call.receive` body — right
+│                       after Http, before Serialization), RequestPath (`normalizedPath`, the one path form
+│                       any path-keyed decision uses),
 │                       Routing (SPA catch-all), Health (/healthz liveness + /readyz readiness —
 │                       the k8s probes; unauthenticated, outside /api/, registered after the infra group)
 ├── infra/Failures.kt   `catchingFailures` — the cancellation-safe catch (2.18.2, ported from Lettuce/
@@ -45,7 +48,9 @@ ch.nokillswit
 │                       plus `validatedPage` (the 1..100 bound check) and `inMemoryPage` (the slice
 │                       over an already-materialized list), shared by `integration/Fetchers.kt`'s
 │                       GraphQL pages and `McpReadTools.kt`'s `ontology_errors`
-├── infra/validation/   cross-feature input helpers (sanitizeSingleLine — trim + control-char 400,
+├── infra/validation/   cross-feature input helpers (JsonShapeScan — the streaming depth/value scanner over raw JSON
+│                       bytes shared by `plugins/JsonShapeLimit.kt`, the conformance readers and `integration/McpBodyScan.kt`,
+│                       2.42.2; sanitizeSingleLine — trim + control-char 400,
 │                       requireNoDuplicates, requireNoDocumentSourceUrl — 2.13.1, the one guard
 │                       shared by `entities/Entity.kt` and `blueprints/Blueprint.kt`'s bulk-import/
 │                       sync bodies, replacing their two byte-identical copies) + InvalidPayloadException,

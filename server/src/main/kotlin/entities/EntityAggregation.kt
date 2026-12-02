@@ -237,5 +237,15 @@ private fun median(numbers: List<Double>): Double {
     return if (sorted.size % 2 == 0) (sorted[mid - 1] + sorted[mid]) / 2.0 else sorted[mid]
 }
 
-private fun integralOrDouble(value: Double): JsonElement =
-    if (value.isFinite() && value == Math.floor(value)) JsonPrimitive(value.toLong()) else JsonPrimitive(value)
+/**
+ * A reduction's JSON number, or null — ABSENT — when the double is not finite: `sum`/`average`/`median` of two `1e308` values overflow
+ * to `Infinity`, which kotlinx refuses to ENCODE (every GET/list of the parent would be a 500, and GraphQL/MCP would emit a bare
+ * `Infinity`). A result outside the Long range stays a double instead of saturating its `toLong()`.
+ */
+private fun integralOrDouble(value: Double): JsonElement? = when {
+    !value.isFinite() -> null
+    value == Math.floor(value) && Math.abs(value) < LONG_RANGE_LIMIT -> JsonPrimitive(value.toLong())
+    else -> JsonPrimitive(value)
+}
+
+private const val LONG_RANGE_LIMIT = 9.0E18

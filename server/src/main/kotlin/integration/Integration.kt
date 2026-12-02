@@ -11,6 +11,7 @@ import ch.nokillswit.conformance.ConformanceConfigKey
 import ch.nokillswit.conformance.ConformanceReconcilerKey
 import ch.nokillswit.conformance.ConformanceServiceKey
 import ch.nokillswit.entities.EntityServiceKey
+import ch.nokillswit.plugins.BODY_UNREADABLE
 import ch.nokillswit.plugins.respondProblem
 import graphql.ExecutionInput
 import graphql.GraphQL
@@ -37,6 +38,7 @@ import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import java.util.function.Consumer
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
@@ -172,6 +174,22 @@ internal suspend fun ApplicationCall.authenticateIntegration(
     return principal
 }
 
+/**
+ * The integration readers scan and cap the bytes they buffer (`receiveBoundedBytes`, the MCP pre-read), and Compression decodes a
+ * `Content-Encoding` request body on the way: a gzip body would be scanned compressed and PARSED inflated (up to the global
+ * ceiling, past the batch/value/depth caps). Nothing legitimate compresses a machine request, so any non-identity encoding is
+ * refused (`400`, fixed text; no `415` exists in the problem vocabulary). Called by [withAdmission] once the permit is held, i.e. LATE:
+ * the order of answers stays 401 (authentication) → per-key 429 → 403 (`integration.scope_denied` is audited) → runner-slot and
+ * admission 429 → this 400 → the body readers' own answers.
+ */
+internal fun ApplicationCall.requireIdentityContentEncoding() {
+    val encodings = request.headers.getAll(HttpHeaders.ContentEncoding).orEmpty()
+        .flatMap { it.split(',') }
+        .map { it.trim().lowercase() }
+        .filter { it.isNotEmpty() && it != "identity" }
+    if (encodings.isNotEmpty()) throw BadRequestException("Content-Encoding is not supported on the integration API")
+}
+
 private suspend fun ApplicationCall.respondIntegrationGraphQL(
     principal: IntegrationClientPrincipal,
     retainedLedger: IntegrationRetainedLedger,
@@ -280,13 +298,19 @@ internal suspend fun ApplicationCall.receiveBoundedBytes(limit: Long = MAX_INTEG
     val channel = receiveChannel()
     val output = ByteArrayOutputStream()
     val buffer = ByteArray(8 * 1024)
-    while (true) {
-        val read = channel.readAvailable(buffer)
-        if (read == -1) break
-        if (output.size().toLong() + read > limit) {
-            throw PayloadTooLargeException(limit)
+    try {
+        while (true) {
+            val read = channel.readAvailable(buffer)
+            if (read == -1) break
+            if (output.size().toLong() + read > limit) {
+                throw PayloadTooLargeException(limit)
+            }
+            output.write(buffer, 0, read)
         }
-        output.write(buffer, 0, read)
+    } catch (e: IOException) {
+        // A body-read failure (an aborted upload, a broken Content-Encoding stream) is the client's: the fixed 400, never a 500.
+        if (generateSequence<Throwable>(e) { it.cause }.any { it is PayloadTooLargeException }) throw PayloadTooLargeException(limit)
+        throw BadRequestException(BODY_UNREADABLE)
     }
     return output.toByteArray()
 }
@@ -306,7 +330,10 @@ internal suspend fun io.ktor.server.routing.RoutingContext.withAdmission(
     block: suspend () -> Unit,
 ) {
     val lease = limits.tryAcquire() ?: throw TooManyRequestsException("Too many integration requests — retry shortly")
-    lease.use { block() }
+    lease.use {
+        call.requireIdentityContentEncoding()
+        block()
+    }
 }
 
 private fun responseRootKeys(specification: Map<String, Any?>): String =

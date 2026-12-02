@@ -7,6 +7,7 @@ import ch.nokillswit.blueprints.RelationDefinition
 import ch.nokillswit.blueprints.SYSTEM_TEAM_BLUEPRINT
 import ch.nokillswit.blueprints.SYSTEM_USER_BLUEPRINT
 import ch.nokillswit.blueprints.blueprintJson
+import ch.nokillswit.blueprints.containsNonFiniteNumber
 import ch.nokillswit.blueprints.isAbsoluteUrl
 import ch.nokillswit.blueprints.jsonMatchesType
 import ch.nokillswit.blueprints.requireIdentifierGrammar
@@ -62,6 +63,14 @@ fun validateEntityRequest(request: EntityRequest) {
     validateTeam(request.team)
     request.properties.keys.forEach { requireIdentifierGrammar(it, "properties key '$it'") }
     request.relations.keys.forEach { requireIdentifierGrammar(it, "relations key '$it'") }
+    // BEFORE the size check below, which ENCODES the document: kotlinx refuses to encode a literal like `1e999` (a non-finite
+    // double), so it would answer a 500 instead of this 400. Every write path (create, update, import, bulk change) runs this.
+    request.properties.entries.firstOrNull { it.value.containsNonFiniteNumber() }?.let {
+        throw BadRequestException("properties '${it.key}' must not contain a number that is not finite")
+    }
+    request.relations.entries.firstOrNull { it.value.containsNonFiniteNumber() }?.let {
+        throw BadRequestException("relations '${it.key}' must not contain a number that is not finite")
+    }
     validateDocumentSize(request)
 }
 

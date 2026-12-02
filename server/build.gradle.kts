@@ -257,7 +257,7 @@ tasks.withType<Test> {
 // 4.2.19 would leave netty-resolver-dns & co. at the BOM's 4.2.17 - the mixed Netty set this guards
 // against (see the `netty`/`reactor-bom`/`jackson-bom` notes in gradle/libs.versions.toml).
 // Docker-free, rides `check` like detekt. Ported from Lettuce.
-val checkDependencyAlignment by tasks.registering {
+val checkDependencyAlignment = tasks.register("checkDependencyAlignment") {
     group = "verification"
     description = "Asserts one version per aligned dependency family (Reactor: the BOM's versions) on the server runtime classpath."
     val runtimeClasspath = configurations.runtimeClasspath

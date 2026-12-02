@@ -1064,3 +1064,11 @@ alone on a fresh container finds its tables.
 - **Enforcement:** `cd web && npm run test:coverage` (the suite above, `unusedKeys`/`parity` included); `cd e2e && npm run typecheck && npm run check:scenarios`
   (the spec's scenario file and coverage-map line); the Playwright spec in the E2E workflow.
 - **Exception:** none.
+
+### 2.42.2 hardening regressions
+
+- **Applies when:** touching the request-body ceiling and `Content-Encoding` handling, the JSON body scan, the raw-path decisions, the outbound address guard, entity/blueprint/layout/aggregation number validation, or the OpenTelemetry/Logback wiring.
+- **Requirement:** keep the pins: `RequestDecompressionTest` (gzip and deflate bombs are a `413` on `POST /login` and `POST /files`, a 1 MiB one still decodes, `gzip, gzip` / truncated / non-gzip streams are the fixed `400` with no class name and no `500`, a gzip MCP or GraphQL body is refused), `JsonShapeLimitTest` (deep and wide bodies are a `400` on every entity, blueprint and conversion route and on catalog/lens/layout bodies, `//` and `%65` paths, UTF-16 refused, 401/403 first, gzip scanned decoded, a 200-document import still accepted; the attestation `413`-first order stays in `ConformanceAttestationTest`), `NormalizedPathTest` (the negative-id `400`, `no-store` on password reset and SSO options, the CSP exemption: each with `//` and `%`-encoded paths), `UrlFetchTest` (unfolded `::ffff:` forms built with `Inet6Address.getByAddress(null, bytes, -1)`, never `getByName`, which folds; 6to4, Teredo, IPv4-compatible, SIIT, `64:ff9b:1::/48`, `0/8`, `240/4`, and the public v4/v6 neighbours), `EntityNonFiniteNumberTest` (`1e999`, `-1e999`, `NaN`, `Infinity` in an entity, an import row, a bulk-change value, a blueprint definition and a graph layout are `400`/`INVALID`; an aggregation overflowing to `Infinity` reads as absent), `KtorServerTelemetryTest` (a server span records `User-Agent` and no other request header, through the application's own `configureToadieTelemetry`) and `LogbackConfigTest` (no WARN/deprecation status while the OTel appender starts, and an `audit(...)` event's key/values and an MDC entry still reach the OTel log record).
+- **Reference:** the test files above.
+- **Enforcement:** `./gradlew :server:test` (rides `build`).
+- **Exception:** none.

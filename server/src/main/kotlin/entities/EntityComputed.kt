@@ -3,6 +3,7 @@ package ch.nokillswit.entities
 import ch.nokillswit.blueprints.AggregationPropertyDefinition
 import ch.nokillswit.blueprints.BlueprintDefinition
 import ch.nokillswit.blueprints.CalculationPropertyDefinition
+import ch.nokillswit.blueprints.containsNonFiniteNumber
 import ch.nokillswit.blueprints.jsonMatchesType
 import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
 import kotlinx.serialization.json.JsonArray
@@ -279,7 +280,9 @@ suspend fun calculationValue(id: String, def: CalculationPropertyDefinition, sub
         put("relations", subject.document.relations)
     }
     val result = jq.evaluateBounded(def.calculation, input, "${subject.blueprint}.$id") ?: return null
-    return result.takeIf { jsonMatchesType(def.type, it) }
+    // `jsonMatchesType` checks a scalar's finiteness, but an object/array result nests numbers it never walks (jq's `1e999`
+    // is Infinity): such a value cannot be encoded, so it is absent like any other mismatch.
+    return result.takeIf { jsonMatchesType(def.type, it) && !it.containsNonFiniteNumber() }
 }
 
 // -------------------------------------------------------------------------------------------

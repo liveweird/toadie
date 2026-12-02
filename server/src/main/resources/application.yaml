@@ -18,6 +18,9 @@ ktor:
     modules:
       # — base plugins
       - ch.nokillswit.plugins.HttpKt.configureHttp
+      # BEFORE configureSerialization (ContentNegotiation): receive transforms run in install order and the structural scan must hand it the
+      # replayed bytes. It follows configureHttp because Compression's request decoding is its own earlier transform, so the scan sees decoded bytes.
+      - ch.nokillswit.plugins.JsonShapeLimitKt.configureJsonShapeLimit
       - ch.nokillswit.plugins.SecurityHeadersKt.configureSecurityHeaders
       - ch.nokillswit.plugins.MonitoringKt.configureMonitoring
       - ch.nokillswit.plugins.SerializationKt.configureSerialization

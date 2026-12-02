@@ -10,6 +10,7 @@ import ch.nokillswit.authz.UnauthorizedException
 import ch.nokillswit.infra.fetch.OperatorHttp
 import ch.nokillswit.infra.mail.mailAppUrl
 import ch.nokillswit.plugins.JwtConfigKey
+import ch.nokillswit.plugins.normalizedPath
 import ch.nokillswit.users.UserServiceKey
 import io.ktor.http.Cookie
 import io.ktor.http.HttpStatusCode
@@ -17,7 +18,6 @@ import io.ktor.server.application.*
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.plugins.ratelimit.RateLimitName
 import io.ktor.server.plugins.ratelimit.rateLimit
-import io.ktor.server.request.path
 import io.ktor.server.request.receive
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
@@ -63,7 +63,7 @@ fun Application.configureSso() {
     // Setup also covers a rate-limit rejection before any handler runs (the password-reset idiom): none of these
     // responses may ever be cached — they carry codes, redirects and the sign-in options.
     intercept(ApplicationCallPipeline.Setup) {
-        if (call.request.path() in NO_STORE_PATHS) call.response.header("Cache-Control", "no-store")
+        if (call.request.normalizedPath() in NO_STORE_PATHS) call.response.header("Cache-Control", "no-store")
     }
     val options = LoginOptionsResponse(config?.let { SsoOption(it.label) })
     // Outside the `sso` bucket on purpose: a constant answer costs nothing, and many people signing in behind one NAT

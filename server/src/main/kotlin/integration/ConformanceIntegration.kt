@@ -27,6 +27,8 @@ import ch.nokillswit.infra.paging.optionalString
 import ch.nokillswit.infra.paging.parsePaging
 import ch.nokillswit.infra.paging.singleValue
 import ch.nokillswit.plugins.respondProblem
+import ch.nokillswit.infra.validation.JsonShapeVerdict
+import ch.nokillswit.infra.validation.scanJsonShape
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
@@ -307,7 +309,8 @@ private suspend fun ApplicationCall.withRunnerSlot(
 }
 
 /**
- * The results body's structural caps (the MCP scan's pattern, `McpBodyScan.kt`), checked over the raw text BEFORE any `JsonElement` tree
+ * The results body's structural caps (the MCP scan's pattern, `infra/validation/JsonShapeScan.kt`), checked over the raw text BEFORE any
+ * `JsonElement` tree
  * exists: a 2 MiB body of `0,` literals would otherwise build ~77 MiB of tree, and a deeply nested one would overflow the stack. The
  * documented shape is four levels deep and holds about 11 values a row, so 8 levels and 10,000 values (200 rows is ~2,200) leave
  * headroom. A breach is a `400`.
@@ -379,14 +382,14 @@ private fun ApplicationCall.pathKey(): String = parameters["key"].orEmpty()
  */
 private suspend inline fun <reified T> ApplicationCall.receiveJsonBody(
     limit: Long,
-    noinline scan: ((ByteArray) -> McpBodyScan)? = null,
+    noinline scan: ((ByteArray) -> JsonShapeVerdict)? = null,
 ): T? {
     val body = withTimeoutOrNull(EXECUTION_TIMEOUT_MILLIS) {
         requireJsonContentType()
         val raw = receiveBoundedBytes(limit)
         // A structural breach is a 400 before any String or tree is built (the MCP pre-read's order; the message is fixed: nothing of
         // the body is echoed).
-        if (scan != null && scan(raw) != McpBodyScan.Ok) {
+        if (scan != null && scan(raw) != JsonShapeVerdict.Ok) {
             throw BadRequestException("Request body is too deeply nested or holds too many values")
         }
         try {
