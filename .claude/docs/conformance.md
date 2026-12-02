@@ -8,7 +8,7 @@ the reconciler that keeps the records, the status derivation and the summary and
 ("The people reads"). Phase 2 ("Manual", 2.40.0) adds the results table (V53), the MANUAL status with its review clock
 and `dueOn`, the attestation write and its history read. Phase 3 ("Automated", 2.41.0) adds the runner's side: V54 (the runner members of a
 result, the check id and freshness window of an AUTOMATED rule, a re-check flag, the repository index), the AUTOMATED status with its freshness instant and the reconciler's
-repository index, and the `report` surface — a runner's due work and its result report ("Due work", "Reporting results") — with a person's re-check request ("Re-check"). Phase 4 ("Waivers & reach", 2.42.0) adds V55: the per-entity overrides are HONOURED ("Overrides") and Hammurabi's waivers are mirrored — a record whose entity has a waiver in force reads `EXEMPT` ("Waivers") — and it reaches further: the entity query language reads `$rules`/`$violations` ("Query metas") and two MCP read tools serve conformance to agents (`.claude/docs/integration-api.md` "MCP endpoint"). The cross-repository contract is
+repository index, and the `report` surface — a runner's due work and its result report ("Due work", "Reporting results") — with a person's re-check request ("Re-check"). Phase 4 ("Waivers & reach", 2.42.0) adds V55: the per-entity overrides are HONOURED ("Overrides") and Hammurabi's waivers are mirrored — a record whose entity has a waiver in force reads `EXEMPT` ("Waivers") — and it reaches further: the entity query language reads `$rules`/`$violations` ("Query metas") and three MCP read tools (`list_rules` since 2.43.0, `rules_for_entity`, `rule_summary`) serve conformance to agents (`.claude/docs/integration-api.md` "MCP endpoint"). The cross-repository contract is
 `server/src/test/resources/conformance-contract/v1/CONTRACT.md` (vocabulary, ownership, domain model, the wire contract,
 decisions and risks — kept byte-identical with Hammurabi's copy; a change is a change request the users approve, applied to
 both copies and the fixtures together, its "Changing the contract"), where "section 6.x" in this page points; this
@@ -134,12 +134,40 @@ admission, so a stalled body never holds a permit past it); the service call has
 `ConformanceReconciler` (`conformance/ConformanceReconciler.kt`) keeps one OPEN record per entity in an ACTIVE rule's scope. It starts
 on `ApplicationStarted` when `CONFORMANCE_ENABLED` (its own `SupervisorJob` scope, cancelled with a bounded join on
 `ApplicationStopping`, the telemetry sampler's idiom; `ConformanceReconcilerKey` publishes it, `ConformanceOverridesKey` is the test
-seam for the clock, the interval, the first-cycle delay and the retry base) and turns whenever a push wakes it or a deadline passes. The
+seam for the clock, the interval, the first-cycle delay, the retry base and the wake spacing) and turns whenever a push or an entity write wakes it or a deadline passes. The
 first cycle waits 10 seconds so boot's own work is not competing with a workspace read.
 
 - **Schedule (`turn`):** a turn runs the FULL cycle (every ACTIVE rule) when the full-cycle deadline has passed, however the loop was woken, and
   otherwise a keyed cycle over the rules pushes named. The deadline (`reconcileIntervalSeconds` after the last full cycle that COMPLETED) never
   restarts on a keyed turn, so pushes arriving faster than the interval cannot starve the periodic cycle.
+- **Entity-write wake (2.43.0):** a COMMITTED entity write (`EntityService.writeTransaction`, the one place create, update, sync, delete and so every
+  import row, bulk-change row, MCP write and `_team`/`_user` write pass through) or blueprint write (`BlueprintService.writeTransaction`: a blueprint edit can
+  invalidate a scope query or move ownership) calls `ConformanceReconciler.requestReconcileAll()` AFTER its transaction, never inside it and never awaited
+  (`onWriteCommitted`, wired in `Database.kt` only while `CONFORMANCE_ENABLED`; off, no hook exists and a write pays nothing). It sets ONE flag and sends one
+  conflated wake token, so a batch shorter than the spacing (a 200-row import or bulk change) makes one cycle, plus one more when a write committed while that
+  cycle ran (the flag is taken BEFORE the cycle, so such a write re-arms it); a longer batch makes about one cycle per spacing while it runs. The hook is
+  `wakeAfterCommit` (`infra/db/Locking.kt`): a refusal (it rolled back) and a `404` answered as `affected = 0` wake nothing, a `CancellationException` after the
+  commit still wakes (the row is written, a spurious wake is harmless), and a no-op PUT wakes (it bumps `updatedAt`, so it is a write). The next turn runs a FULL cycle (an edit can move any rule's scope), but never sooner than
+  `DEFAULT_WAKE_SPACING_MILLIS` = 5 s after the previous cycle ENDED (the retry base: a refused cycle waits as long), so a stream of single edits is at most one
+  workspace read per gap plus the cycle's own duration. A wake never runs a full cycle early while a FAILED or SKIPPED full cycle is backing off (or has given up
+  until the next interval): `fullRetryBlocked` holds the wake until a full cycle completes, so the retry backoff and its attempt cap stay in force. A wake cycle that completes restarts the full-cycle deadline like any full cycle, so the periodic cycle
+  is the safety net, not the freshness mechanism: an entity edited or created with a `repository` is in `/due`, the records and the repository index within
+  seconds. The test seam is `ConformanceOverrides.wakeSpacingMillis`; `ConformanceWakeTest` pins the end-to-end wake (the periodic interval stays 900 s), the
+  conflation, the spacing and the mid-cycle re-arm.
+- **Cycle budget (2.43.0):** a cycle evaluates its rules in order until `cycleBudgetMillis` of wall-clock time has passed since the first rule started, derived
+  from the interval, not configured: `min(interval / 2, 30 s)` (`cycleBudgetFor`, `CYCLE_BUDGET_CEILING_MILLIS`; the 30 s ceiling is fifteen worst-case evaluations at
+  the 2 s query deadline, and the snapshot, the permit and the ledger reservation are held for the workspace load, plus the budget, plus the rule in hand when it runs out). The first rule always runs, the rule in hand
+  always finishes, and the rules NOT reached are carried over: the next cycle evaluates them first, in the order they were first skipped (a round robin; a rule the database order always puts first, such as a never-stamped `SCOPE_INVALID` one, cannot hog the front), and the loop schedules them as a keyed cycle after the
+  retry base (`continueCarriedOver`, not at once: the workspace is re-read), so a slow or failing rule cannot starve the rest. A cut cycle ends `COMPLETED`.
+  Only a COMPLETED cycle schedules a continuation, it never lowers a retry already pending (the carried keys ride it), and a rule that is backed off leaves the
+  carry-over (the backoff governs it), so a carried rule cannot keep a keyed cycle running for ever.
+  The budget comes from the CONFIGURED interval even when a test shortens the loop's (`ConformanceOverrides.intervalMillis`).
+- **Failure backoff (2.43.0):** a rule whose evaluation ended `SCOPE_EVALUATION_FAILED` is not evaluated again until a backoff has passed: the retry base,
+  doubling per consecutive failure, capped at the interval, in memory per instance. Its stored health stays visible and unchanged while it is skipped. A push
+  resets it (`requestReconcile(key)` clears the entry, and a new revision never matches the revision that failed), and any non-failed evaluation (members, or
+  `SCOPE_INVALID`, which is deterministic and cheap) clears it. When every active rule is backed off the cycle reads no workspace but still refreshes the
+  repository index. Known trade-off: a mid-cycle ledger refusal (other reads holding the ledger) is also `SCOPE_EVALUATION_FAILED` and so also backs the rule off,
+  although it is contention, not a property of the rule; the backoff is at most the interval and a push clears it. `ConformanceReconcileBudgetTest` pins the budget, the carry-over, the backoff and its reset.
 - **Retries:** a keyed cycle that is skipped (no permit, ledger contention) or fails puts its keys back and retries them after a bounded
   backoff: 5 s, doubling per attempt, capped at 60 s, at most 5 attempts (a wake-up before the retry is due does not run it early); after
   the last the keys are left to the next full cycle, which covers every rule. A skipped or failed FULL cycle is retried the same way.
@@ -152,7 +180,9 @@ first cycle waits 10 seconds so boot's own work is not competing with a workspac
 - **One short locked write per rule:** `lockingTransaction` on `conformance_rules` ("The writer lock" above), which RE-READS the rule
   and skips the write if its revision or status changed since the cycle read it (a newer push owns the rule; the next cycle sees it).
   Within it: leavers get `left_at`, joiners a record carrying the rule's own enforcement — **the newest closed record of the same `(rule, entity)` that holds NO `conformance_results` row is REOPENED** (2.42.1: ONE constant-text `UPDATE … RETURNING` over a jsonb array of the joiners, resetting `left_at`, `entered_at`, `team`, the rule's own `mode`/`check_id`/`freshness_days`/`cadence_days`, `overridden = false` and `recheck_requested_at = NULL`, exactly what a fresh insert gets), and only the joiners not reopened are inserted (`insertRowsIgnoringConflicts`); a closed record that HOLDS a result (an attestation or a runner result) stays closed history and its returning entity gets a NEW record. Without the reopening a rule flipping ACTIVE/WITHDRAWN, or users flipping a scope property, would add one empty row per flip for ever (records are never deleted); with it the rows are bounded by rules x entities plus the rows that hold evidence. Every read path filters `left_at IS NULL`, so no surface shows a closed record. The probe reads the rule's closed records of the joining entities through `idx_conformance_records_closed (rule_id, entity_id, id) WHERE left_at IS NOT NULL` (V56, 2.42.1; `ConformanceReopenPlanTest` pins that the plan never scans the table), stayers
-  have their `team` list refreshed, the record columns of the enforcement in force are synced when the rule has overrides ("Overrides"), and the rule gets `last_reconciled_at`, `undetermined_count` and its health.
+  have their `team` list refreshed (2.43.0: ONE constant-text `UPDATE` over a jsonb array of the changed stayers, `REFRESH_TEAMS_SQL`/`refreshStayerTeams`, the
+  `REOPEN_RECORDS_SQL` shape, instead of one `UPDATE` per member under the table lock; the team is the stored JSON text, compared verbatim with `IS DISTINCT FROM`, and never
+  case-folded: the PostgreSQL `lower()` rule is for identity keys), the record columns of the enforcement in force are synced when the rule has overrides ("Overrides"), and the rule gets `last_reconciled_at`, `undetermined_count` and its health.
 - **Health:** `SCOPE_EMPTY` when nothing is in scope (an evaluated empty scope is a real answer: the records close); else
   `SCOPE_DROPPED` when `2 x new < previous` open records (informational: the membership still changes; the next unchanged cycle
   clears it); else none. More than `maxScope` entities is `SCOPE_TOO_LARGE` with the membership untouched. A query that no longer
@@ -167,7 +197,8 @@ first cycle waits 10 seconds so boot's own work is not competing with a workspac
   `Throwable` too (2.42.1), rethrows cancellation, logs the CLASS NAME only at ERROR, ends that cycle `FAILED` (retried after the backoff like any failed one) and the loop carries on —
   it never ends for the life of the process. Cycles never overlap (one `Mutex`); the state (pending-key set, conflated wake-up channel, mutex) is per instance, an item of
   `BACKLOG.md`'s scaling constraint.
-- **The repository index is refreshed after the rules:** every cycle that has an ACTIVE rule and is ADMITTED (it got its `entity-query` permit and its ledger room) refreshes
+- **The repository index is refreshed after the rules:** every cycle that has an ACTIVE rule and is ADMITTED (it got its `entity-query` permit and its ledger room; a cycle
+  whose every rule is backed off reads no workspace, "Failure backoff", but still refreshes the index) refreshes
   `conformance_repositories` once the rules are reconciled and the permit and reservation are released ("The repository index"); a cycle with no ACTIVE rule, or one
   that is skipped under contention, projects nothing, so a retry never repeats the whole-workspace projection. A failed refresh is logged (WARN, `safeForLog()` only),
   the rules are still reconciled, and the cycle ends `FAILED` so the loop retries it.
@@ -502,7 +533,8 @@ enabled, the Port-world **Conformance** nav leaf, the rules list `/ontology/conf
 earlier reviews of the entity; a refusal shows inline) and whose AUTOMATED rows show the runner's newest result (verdict chip, the freshness line, its message) with a
 **Request re-check** button (or "Re-check requested {time}" while one is pending; the `404`/`409`/`429` refusals show inline), `rules` rows on the Port Errors report and
 **Rules** and **Report** options on the Integration clients create form. Values from Hammurabi, a runner or typed by people (`name`, `url`, keys, team names,
-instructions, notes, reporters, a runner's `message`) are plain text, never Markdown or `<Trans>`;
+notes, reporters, a runner's `message`) are plain text, never Markdown or `<Trans>`; the ONE exception is a MANUAL rule's `instructions` (Markdown by the contract), which
+the Attest dialog renders through `components/RuleInstructions.tsx` only — the hardened renderer described in `web/CLAUDE.md`'s "Attest dialog" and `security.md`'s XSS posture (2.43.0: no third-party plugin, literal HTML, bounded depth and label, isolated host hints, plain-text fallback);
 a `url` and an evidence link are only ever an anchor's `href`, only when http(s) / https (the evidence anchor shows its host, never the address).
 
 - **Applies when:** a route of the SPA changes, is renamed or is removed — in particular `/entities/:id/edit` (the entity editor, whose **Rules** section is what Hammurabi's

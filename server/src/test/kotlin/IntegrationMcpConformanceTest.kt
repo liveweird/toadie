@@ -42,7 +42,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * The two ADR-conformance MCP read tools (2.42.0, `integration/McpConformanceTools.kt`): registered only while `CONFORMANCE_ENABLED`
+ * The three ADR-conformance MCP read tools (2.42.0 and `list_rules` 2.43.0, `integration/McpConformanceTools.kt`): registered only while
+ * `CONFORMANCE_ENABLED`
  * (the ten-tool case with the flag off is pinned by `IntegrationMcpTest`, untouched), answering the REST read paths' own rows with no
  * explicit `null` anywhere, for `read` and `write` keys, while `rules` and `report` keys keep their `403` on the whole route.
  */
@@ -102,7 +103,7 @@ class IntegrationMcpConformanceTest {
             .getValue("tools").jsonArray.map { it.jsonObject.getValue("name").jsonPrimitive.content }.toSet()
 
     @Test
-    fun `tools list is twelve tools while conformance is on, for read and write keys, and rules and report keys stay forbidden`() =
+    fun `tools list is thirteen tools while conformance is on, for read and write keys, and rules and report keys stay forbidden`() =
         testApplication {
             runner.start(this)
             val (readId, readKey, _) = mintScopedKey(IntegrationScope.READ)
@@ -112,8 +113,8 @@ class IntegrationMcpConformanceTest {
             val client = jsonClient()
             try {
                 val readTools = client.toolNames(readKey)
-                assertEquals(12, readTools.size)
-                assertTrue(setOf("rules_for_entity", "rule_summary").all { it in readTools })
+                assertEquals(13, readTools.size)
+                assertTrue(setOf("list_rules", "rules_for_entity", "rule_summary").all { it in readTools })
                 assertEquals(readTools, client.toolNames(writeKey))
                 assertEquals(HttpStatusCode.Forbidden, client.mcp(rulesKey, "tools/list").status)
                 assertEquals(HttpStatusCode.Forbidden, client.mcp(reportKey, "tools/list").status)
@@ -423,6 +424,75 @@ class IntegrationMcpConformanceTest {
             TestEntities.remove(name)
             TestBlueprints.remove(bp)
             TestIntegrationClients.service.revoke(readId)
+        }
+    }
+
+    @Test
+    fun `list_rules pages the REST rule rows by key without the document, and only read and write keys may call it`() = testApplication {
+        runner.start(this)
+        val admin = seededClient("cf-mcp-list", UserRole.ADMIN)
+        val (readId, readKey, _) = mintScopedKey(IntegrationScope.READ)
+        val (writeId, writeKey, _) = mintScopedKey(IntegrationScope.WRITE)
+        val (rulesId, rulesKey, _) = mintScopedKey(IntegrationScope.RULES)
+        val (reportId, reportKey, _) = mintScopedKey(IntegrationScope.REPORT)
+        val client = jsonClient()
+        val bp = unique("bp-cf-mcp-list")
+        val name = unique("ent-cf-mcp-list")
+        val keys = List(3) { uniqueRuleKey() }.sorted()
+        try {
+            admin.postJson("/api/v1/blueprints", runnerBlueprint(bp))
+            admin.postJson("/api/v1/entities", runnerEntity(bp, name))
+            val owner = TestUsers.seed(uniqueEmail("cf-mcp-list-by"), "pw")
+            keys.forEach { TestConformance.service().pushRule(it, conformanceRule(it, query = "MATCH (s:`$bp`) RETURN s"), owner) }
+            runner.cycle(keys[0])
+
+            // The REST list is the oracle: every row of the first page, with the same members (null members omitted).
+            val rest = Json.parseToJsonElement(admin.get("/api/v1/conformance/rules?pageSize=100").bodyAsText()).jsonObject
+            val restRows = rest.getValue("items").jsonArray.map { it.jsonObject }.associateBy { it.getValue("key").jsonPrimitive.content }
+            val total = rest.getValue("total").jsonPrimitive.content.toInt()
+
+            val everything = client.call(readKey, "list_rules", buildJsonObject { put("pageSize", 100) }).structured()
+            assertEquals(JsonPrimitive(total), everything["total"])
+            assertEquals(JsonPrimitive(1), everything["page"])
+            val rows = everything.getValue("items").jsonArray.map { it.jsonObject }
+            val rowKeys = rows.map { it.getValue("key").jsonPrimitive.content }
+            assertEquals(rowKeys.sorted(), rowKeys)
+            keys.forEach { key ->
+                val row = rows.single { it.getValue("key").jsonPrimitive.content == key }
+                assertEquals(withoutNulls(restRows.getValue(key)), row)
+                assertTrue("document" !in row, "a list row never carries the rule document")
+                assertNoNullMembers(row, "$.items[$key]")
+            }
+            assertEquals(JsonPrimitive(1), rows.single { it.getValue("key").jsonPrimitive.content == keys[0] }["recordCount"])
+            assertEquals(JsonPrimitive(0), rows.single { it.getValue("key").jsonPrimitive.content == keys[1] }["recordCount"])
+
+            // Paging: pageSize 1 walks the same keys in order, a page beyond the end is empty and keeps the total.
+            val walked = (1..total).map { page ->
+                client.call(readKey, "list_rules", buildJsonObject { put("page", page); put("pageSize", 1) }).structured()
+                    .getValue("items").jsonArray.single().jsonObject.getValue("key").jsonPrimitive.content
+            }
+            assertEquals(rowKeys, walked)
+            val beyond = client.call(readKey, "list_rules", buildJsonObject { put("page", total + 1); put("pageSize", 1) }).structured()
+            assertEquals(JsonArray(emptyList()), beyond["items"])
+            assertEquals(JsonPrimitive(total), beyond["total"])
+            assertEquals(
+                "BAD_REQUEST",
+                client.call(readKey, "list_rules", buildJsonObject { put("pageSize", 101) }).errorCode(),
+            )
+
+            // A write key reads the same list; a rules or report key has no MCP access at all.
+            assertEquals(everything, client.call(writeKey, "list_rules", buildJsonObject { put("pageSize", 100) }).structured())
+            listOf(rulesKey, reportKey).forEach { forbidden ->
+                val response = client.mcp(
+                    forbidden, "tools/call", buildJsonObject { put("name", "list_rules"); put("arguments", buildJsonObject {}) },
+                )
+                assertEquals(HttpStatusCode.Forbidden, response.status)
+            }
+        } finally {
+            TestConformance.purge(*keys.toTypedArray())
+            TestEntities.remove(name)
+            TestBlueprints.remove(bp)
+            listOf(readId, writeId, rulesId, reportId).forEach { TestIntegrationClients.service.revoke(it) }
         }
     }
 }

@@ -62,7 +62,7 @@
 - **Expiry by elapsed time** — a waiver ends the day after its `until`, which no e2e can wait for; the
   server suite moves the feature clock, and the manual "Conformance S5" check in
   `.claude/docs/testing.md` back-dates a stored waiver on a disposable stack.
-- **MCP tools** `rules_for_entity` and `rule_summary` — pinned by `IntegrationMcpConformanceTest`.
+- **MCP tools** `list_rules`, `rules_for_entity` and `rule_summary` — pinned by `IntegrationMcpConformanceTest`.
 - **Override matrix** (same-mode overrides, a check id of its own, a renamed entity following at the next
   cycle, `/due` and `MODE_MISMATCH` under an override) — `ConformanceOverridesTest` and its neighbours.
 - **Other readers of the shared mirror.** The spec asserts only its own unique keys and entities, never an

@@ -12,6 +12,11 @@
   "neverReconciled": "Jeszcze nie uzgodniono",
   "openAdr": "Otwórz ADR ({{host}})",
   "openAdrAria": "Otwórz ADR ({{host}}): {{key}}, otwiera się w nowej karcie",
+  "instructions": {
+    "image": "Obraz: {{alt}}",
+    "imageNoAlt": "Obraz",
+    "opensInNewTab": "otwiera się w nowej karcie"
+  },
   "supersededBy": "Zastąpiony przez",
   "backToList": "Wróć do reguł",
   "column": {

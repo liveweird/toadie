@@ -176,7 +176,7 @@ describe("EntityRules", () => {
       const { unmount } = renderWithProviders(<EntityRules entityId={5} blueprint="service" identifier="Checkout" />);
       await user.click(await screen.findByRole("button", { name: "Attest ADR-0007" }));
       const region = await screen.findByRole("region", { name: "Review instructions" });
-      expect(within(region).getByText("Checkout needs the fortnightly export.")).toBeInTheDocument();
+      expect(await within(region).findByText("Checkout needs the fortnightly export.")).toBeInTheDocument();
       expect(screen.queryByText("The rule's own text.")).not.toBeInTheDocument();
       unmount();
 

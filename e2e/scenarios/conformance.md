@@ -1,4 +1,4 @@
-# ADR conformance (Hammurabi rules, scope, records and manual attestation, 2.39.0, 2.40.0)
+# ADR conformance (Hammurabi rules, scope, records and manual attestation, 2.39.0, 2.40.0; hostile instructions, 2.43.0)
 
 - **Spec**: [tests/conformance.spec.ts](../tests/conformance.spec.ts)
 - **Actors**: the seed administrator (`admin@toadie.local`) and one throwaway integration client of
@@ -50,6 +50,39 @@
 12. In a `finally` (so a failed assertion leaves nothing behind) the journey pushes both rules
     again as `WITHDRAWN` with `deleted: true` at the next revision, revokes the client, then
     deletes both entities and the blueprint.
+
+## Scenario: hostile rule instructions render safely in the Attest dialog
+
+A MANUAL rule's `instructions` are Markdown authored in another application (2.43.0: rendered through
+`components/RuleInstructions.tsx`). Happy-dom cannot see the layout, bidi and stack-depth failures this
+guards, so a real browser pins them. The journey uses its own throwaway blueprint `e2e-conf-md-…`, one
+entity, one `rules`-scope integration client and TWO MANUAL rules under unique `ADR-<nine digits>` keys
+(all removed in a `finally`, the rules pushed as `WITHDRAWN` and `deleted`); like the first scenario it
+skips locally without `CONFORMANCE_ENABLED` and fails under `CI`.
+
+1. The admin signs in, probes `GET /api/v1/conformance/status` and, through the API, creates the
+   blueprint, the entity and the client; the key pushes the two rules and a bounded poll waits for the
+   reconciler to have run over both.
+   - *Expected*: `201`/`200` throughout; both rules reconciled.
+2. The admin opens the entity's editor and clicks **Attest** on the first rule, whose instructions are
+   `Rotate the <service-name>-tls secret.` followed by 1200 nested block quotes.
+   - *Expected*: the dialog opens (no crash); the instructions region shows the text as written —
+     the tag-shaped words intact, a run of `>` characters, no `blockquote` element; typing a note works;
+     **Cancel** closes the dialog.
+3. The admin clicks **Attest** on the second rule, whose instructions hold a link whose label ends in a
+   right-to-left override (U+202E) over the address `https://moc.elpmaxe.ibarummah.evil.example/adr/7`, a
+   link whose label contains an autolink (`https://hammurabi.example/adr/7`) over `https://evil.example/login`,
+   a link whose label has a hard break and a `<br>`, and a line of two links
+   (`Docs` over `https://hammurabi.example/docs`, `Open the review form` over `https://evil.example/review`)
+   wrapped in right-to-left marks (U+200F), which makes the paragraph right-to-left.
+   - *Expected*: exactly five anchors and none nested; no `<br>` in the region; the five host hints read,
+     in order, `(moc.elpmaxe.ibarummah.evil.example)`, `(evil.example)`, `(third.example)`, `(hammurabi.example)`
+     and `(evil.example)` — the real hosts, each in a left-to-right `bdi` whose computed `unicode-bidi` is
+     `isolate`; every anchor is `dir="ltr"`, opens a new tab (`target="_blank"`, `rel` with `noopener`) and its
+     accessible name ends with "opens in a new tab"; on the right-to-left line each hint's bounding box starts
+     at the right edge of its OWN label (within 24 px) and on its centre line, so "Open the review form" is
+     never painted beside `(hammurabi.example)`; typing a note works and **Cancel** closes the dialog.
+4. In a `finally` the journey withdraws both rules, revokes the client and deletes the entity and the blueprint.
 
 ## Not covered here (and why)
 

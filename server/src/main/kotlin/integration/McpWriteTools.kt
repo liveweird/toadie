@@ -16,7 +16,7 @@ import kotlinx.serialization.json.put
 
 /**
  * The three WRITE tools — registered for EVERY integration key (2.15.0+) so `tools/list` always
- * shows the full catalogue (ten tools, twelve while conformance is on), but refused with `FORBIDDEN` inside `guarded`'s `write = true`
+ * shows the full catalogue (ten tools, thirteen while conformance is on), but refused with `FORBIDDEN` inside `guarded`'s `write = true`
  * gate unless the caller's key carries `write` scope (`.claude/docs/authorization.md` "Machine
  * integration clients"). Every write is attributed to the client's paired service account
  * ([ch.nokillswit.integration.writerId], V41), never to a human `users` row, and reuses the

@@ -66,14 +66,15 @@ describe("ConformanceAttestModal", () => {
     localStorage.clear();
   });
 
-  test("is titled with the key and shows the instructions as plain pre-wrapped text", async () => {
+  test("is titled with the key and shows the instructions as hardened Markdown", async () => {
     setup();
     expect(await screen.findByRole("dialog", { name: "Attest ADR-0007" })).toBeInTheDocument();
     const region = await screen.findByRole("region", { name: "Review instructions" });
-    const text = within(region).getByText(/Check the TLS config/);
-    expect(text.textContent).toBe("Check the TLS config.\n\n* not markdown\n<b>x</b>");
-    expect(text).toHaveStyle({ whiteSpace: "pre-wrap" });
-    expect(region.querySelector("b, ul, li")).toBeNull();
+    expect(await within(region).findByText("Check the TLS config.")).toBeInTheDocument();
+    // `* x` is a list item now; the raw `<b>` is shown as literal text, never rendered as an element.
+    expect(within(region).getByRole("listitem")).toHaveTextContent("not markdown");
+    expect(region.querySelector("b")).toBeNull();
+    expect(region).toHaveTextContent("<b>x</b>");
   });
 
   test("the verdict has no default, and the evidence hint warns about secrets", async () => {
@@ -184,10 +185,10 @@ describe("ConformanceAttestModal", () => {
         ],
       });
 
-    test("shows the override's instructions, matched case-insensitively, as plain text", async () => {
+    test("shows the override's instructions, matched case-insensitively, rendered through the same hardened renderer", async () => {
       setup({ rule: { status: 200, body: withOverride({}) }, entity: { overridden: true } });
       const region = await screen.findByRole("region", { name: "Review instructions" });
-      expect(within(region).getByText(/Ask the owner/).textContent).toBe("Ask the owner for the audit export.\n<b>x</b>");
+      expect(await within(region).findByText(/Ask the owner for the audit export\./)).toBeInTheDocument();
       expect(region.querySelector("b")).toBeNull();
     });
 
@@ -219,7 +220,7 @@ describe("ConformanceAttestModal", () => {
     test("a row that is not overridden keeps the rule's instructions even when an override names the entity", async () => {
       setup({ rule: { status: 200, body: { ...withOverride({}), enforcement: RULE.enforcement } } });
       const region = await screen.findByRole("region", { name: "Review instructions" });
-      expect(within(region).getByText(/Check the TLS config/)).toBeInTheDocument();
+      expect(await within(region).findByText(/Check the TLS config/)).toBeInTheDocument();
     });
   });
 

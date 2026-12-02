@@ -1,6 +1,7 @@
 package ch.nokillswit.infra.db
 
 import io.r2dbc.spi.IsolationLevel
+import kotlinx.coroutines.CancellationException
 import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabase
 import org.jetbrains.exposed.v1.r2dbc.R2dbcTransaction
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
@@ -25,4 +26,23 @@ suspend fun <T> lockingTransaction(
 ): T = suspendTransaction(database, transactionIsolation = IsolationLevel.READ_COMMITTED) {
     lockStatements.forEach { exec(it) }
     block()
+}
+
+/**
+ * Runs [transaction] (a [lockingTransaction]) and then calls [wake], the "a write committed" hook (the conformance reconciler's
+ * wake, null while the feature is off: then this is just [transaction]). It runs AFTER the transaction, never inside it, and is never
+ * awaited. A refusal (a domain exception) rolled back and wakes nothing; a result for which [wroteNothing] holds (a 404 answered as
+ * `affected = 0`) wakes nothing; a [CancellationException] wakes too, because the cancellation can arrive after the commit (the caller
+ * went away, the row is written) and a spurious wake is harmless. [wake] must not throw or block.
+ */
+suspend fun <T> wakeAfterCommit(wake: (() -> Unit)?, wroteNothing: (T) -> Boolean, transaction: suspend () -> T): T {
+    if (wake == null) return transaction()
+    val result = try {
+        transaction()
+    } catch (e: CancellationException) {
+        wake()
+        throw e
+    }
+    if (!wroteNothing(result)) wake()
+    return result
 }

@@ -939,7 +939,7 @@ runs in `check`; see `api-guidelines/GRAPHQL-GUIDELINES.md` for selection and fa
 transport requires `Accept: application/json, text/event-stream`), one stateless POST per call:
 disabled flag → 404; missing key / login JWT → 401 with `integration.auth_failed`; `initialize`
 answers `serverInfo.name == "toadie"`; `tools/list` is the same ten tools for every key,
-regardless of scope (`IntegrationMcpConformanceTest` pins twelve while `conformance.enabled`, plus both conformance tools' happy paths with the EXEMPT waiver and no `null` member, `NOT_FOUND`/`BAD_REQUEST`, one `integration.mcp_call` per call and `403` for `rules`/`report` keys); each read tool once (summary vs `full`, `NOT_FOUND`, filters, REST parity for
+regardless of scope (`IntegrationMcpConformanceTest` pins thirteen while `conformance.enabled`, plus the conformance tools' happy paths with the EXEMPT waiver and no `null` member (and `list_rules`' paging against the REST list, no `document`, `read`/`write` keys only), `NOT_FOUND`/`BAD_REQUEST`, one `integration.mcp_call` per call and `403` for `rules`/`report` keys); each read tool once (summary vs `full`, `NOT_FOUND`, filters, REST parity for
 `get_entity`, the dry-run storing nothing, the revision equal to `TestOntologyRevision.current()`);
 the write tools end to end — `upsert_entity` CREATED with `created_by` equal to the client's
 service account, the revision advancing by one and `entity.created` carrying that `byUserId` plus

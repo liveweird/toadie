@@ -132,6 +132,10 @@ internal class RunnerApp(
     private val maxWaiverBytes: Long? = null,
     /** The `$rules`/`$violations` record cap (`ConformanceOverrides.maxQueryRecords`); null = the real one. */
     private val maxQueryRecords: Int? = null,
+    /** The reconciler's first-cycle delay: the default keeps the loop out of the way (a test runs its own cycles). */
+    private val firstCycleDelayMillis: Long = 3_600_000L,
+    /** The wake spacing of an entity-write-woken cycle; null = the real one. */
+    private val wakeSpacingMillis: Long? = null,
 ) {
     lateinit var app: Application
     val now = AtomicLong(Instant.parse(start).toEpochMilli())
@@ -149,9 +153,10 @@ internal class RunnerApp(
                 ConformanceOverridesKey,
                 ConformanceOverrides(
                     clock = now::get,
-                    firstCycleDelayMillis = 3_600_000L,
+                    firstCycleDelayMillis = firstCycleDelayMillis,
                     maxWaiverBytes = maxWaiverBytes,
                     maxQueryRecords = maxQueryRecords,
+                    wakeSpacingMillis = wakeSpacingMillis,
                 ),
             )
         }

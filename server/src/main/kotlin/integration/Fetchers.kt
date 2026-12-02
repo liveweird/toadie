@@ -36,7 +36,7 @@ internal const val MEMO_CONTEXT_KEY = "toadie.integration.memo"
 internal class IntegrationServices(
     val blueprints: BlueprintService,
     val entities: EntityService,
-    /** The conformance service while `CONFORMANCE_ENABLED`, else null; its presence is what registers the two conformance MCP tools. */
+    /** The conformance service while `CONFORMANCE_ENABLED`, else null; its presence is what registers the three conformance MCP tools. */
     val conformance: ConformanceService? = null,
 )
 

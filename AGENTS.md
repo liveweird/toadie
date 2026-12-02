@@ -27,7 +27,7 @@ blueprints, entities, system teams/users, direct/inherited ownership, computed p
 parallel named hierarchies, JSON import/export and dry run, entity graph/hierarchy views, a
 bounded entity query language, saved queries, and query-generating canvas actions; behind `CONFORMANCE_ENABLED`
 (off by default) it also mirrors Hammurabi's ADR rules, reconciles their scope into per-entity records, shows them and (since 2.40.0) takes manual attestations on MANUAL
-rules and (since 2.41.0) automated results from a CI runner with a `report` key, with freshness and re-check requests, and (since 2.42.0) mirrors Hammurabi's waivers (the Exempt status), honours per-entity overrides and reads `$rules`/`$violations` in the query language and two MCP read tools (`.claude/docs/conformance.md`, `tools/conformance-report/`).
+rules and (since 2.41.0) automated results from a CI runner with a `report` key, with freshness and re-check requests, and (since 2.42.0) mirrors Hammurabi's waivers (the Exempt status), honours per-entity overrides and reads `$rules`/`$violations` in the query language and three MCP read tools (`list_rules` since 2.43.0, `rules_for_entity`, `rule_summary`; `.claude/docs/conformance.md`, `tools/conformance-report/`).
 
 Toadie deliberately mirrors [Lettuce](https://github.com/liveweird/lettuce) for shared capabilities.
 When adding a capability Lettuce already has (encryption at rest, notifications…), inspect and

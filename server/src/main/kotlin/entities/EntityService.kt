@@ -19,6 +19,7 @@ import ch.nokillswit.infra.db.bumpOntologyRevision
 import ch.nokillswit.infra.db.lockingTransaction
 import ch.nokillswit.infra.db.octetLength
 import ch.nokillswit.infra.db.ontologyReadTransaction
+import ch.nokillswit.infra.db.wakeAfterCommit
 import ch.nokillswit.infra.fetch.MAX_FETCH_URL_LENGTH
 import ch.nokillswit.infra.fetch.SourceWrite
 import ch.nokillswit.infra.paging.PageRequest
@@ -114,6 +115,11 @@ class EntityService(
      * enabled, null otherwise — then both metas answer `[]` and nothing is read.
      */
     internal val conformanceFacts: ConformanceFactsSource? = null,
+    /**
+     * Called after every COMMITTED entity write (never inside the transaction, never awaited): the conformance reconciler's wake while
+     * the feature is on (`infra/db/Database.kt`), null otherwise — then a write pays nothing. It must not throw or block.
+     */
+    internal val onWriteCommitted: (() -> Unit)? = null,
 ) {
     /** `tryAcquire` only — a saturated instance answers `429` immediately rather than queueing a workspace load. */
     internal val querySlots = Semaphore(queryPermits)
@@ -171,8 +177,15 @@ class EntityService(
      * executes [LOCK_BLUEPRINTS_SHARE] then [LOCK_ENTITIES_SHARE_ROW_EXCLUSIVE] in that fixed
      * order.
      */
+    // The ONE place every entity write (create, update, sync, delete — and so every import row, bulk-change row, MCP write and
+    // `_team`/`_user` write) passes through; `wakeAfterCommit` wakes the reconciler after the commit (a refusal and a 404 wake nothing).
     internal suspend fun <T> writeTransaction(block: suspend R2dbcTransaction.() -> T): T =
-        lockingTransaction(database, LOCK_BLUEPRINTS_SHARE, LOCK_ENTITIES_SHARE_ROW_EXCLUSIVE, block = block)
+        wakeAfterCommit(onWriteCommitted, ::wroteNothing) {
+            lockingTransaction(database, LOCK_BLUEPRINTS_SHARE, LOCK_ENTITIES_SHARE_ROW_EXCLUSIVE, block = block)
+        }
+
+    private fun wroteNothing(result: Any?): Boolean =
+        (result is EntityUpdateResult && result.affected == 0) || (result is EntityDeleteResult && result.affected == 0)
 
     internal fun active(): Op<Boolean> = Entities.markedAsDeleted eq false
 

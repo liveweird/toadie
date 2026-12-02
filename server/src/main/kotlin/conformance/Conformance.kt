@@ -36,6 +36,8 @@ class ConformanceOverrides(
     val maxWaiverBytes: Long? = null,
     /** The `$rules`/`$violations` record cap (`ConformanceQueryFacts`); null = the real [MAX_QUERY_CONFORMANCE_RECORDS]. */
     val maxQueryRecords: Int? = null,
+    /** The least gap between a cycle's end and an entity-write-woken cycle; null = the real [DEFAULT_WAKE_SPACING_MILLIS]. */
+    val wakeSpacingMillis: Long? = null,
 )
 
 val ConformanceOverridesKey = AttributeKey<ConformanceOverrides>("ConformanceOverrides")
@@ -87,6 +89,9 @@ fun Application.configureConformance() {
             firstCycleDelayMillis = overrides.firstCycleDelayMillis,
             retryBaseMillis = overrides.retryBaseMillis,
             repositoryProperty = config.repositoryProperty,
+            wakeSpacingMillis = overrides.wakeSpacingMillis ?: DEFAULT_WAKE_SPACING_MILLIS,
+            // From the CONFIGURED interval, never a test's shortened one: a tiny override would cut every cycle after its first rule.
+            cycleBudgetMillis = cycleBudgetFor(config.reconcileIntervalSeconds * 1000L),
         )
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         reconciler.start(scope)

@@ -57,9 +57,9 @@ internal const val MCP_MAX_BATCH_SIZE = 64
  * before any admission permit) and hands the principal in; the whole receive+tool-run then gets
  * its own, longer [MCP_REQUEST_TIMEOUT_MILLIS] budget, since a bulk entity import is a legitimate
  * slow tool call this endpoint must not starve. All ten tools ([registerReadTools],
- * [registerWriteTools]) are registered for every key regardless of scope, and the two conformance
+ * [registerWriteTools]) are registered for every key regardless of scope, and the three conformance
  * read tools ([registerConformanceTools]) join them only while `CONFORMANCE_ENABLED`, so `tools/list`
- * shows the same catalogue for every key (ten tools, twelve while conformance is on); a `read`-scope key calling a write tool is
+ * shows the same catalogue for every key (ten tools, thirteen while conformance is on); a `read`-scope key calling a write tool is
  * refused inside `guarded` (`FORBIDDEN`, audited `integration.scope_denied` — `.claude/docs/authorization.md` "Machine
  * integration clients").
  */
