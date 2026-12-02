@@ -15,6 +15,7 @@ import { loadErrorMessage, saveErrorMessage } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
 import ConformanceReviewCell from "./ConformanceReviewCell";
 import LoadingBlock from "./LoadingBlock";
+import RuleInstructions from "./RuleInstructions";
 
 /** The note counter is announced to assistive technology only from here on (the visible count is always shown). */
 const NOTE_ANNOUNCE_FROM = 1800;
@@ -26,7 +27,7 @@ type Verdict = ConformanceAttestationRequest["verdict"];
 
 /**
  * A person's review of one entity against one MANUAL rule (2.40.0): the rule's instructions as
- * plain pre-wrapped text (never Markdown — the text comes from another application), a verdict
+ * hardened Markdown (`RuleInstructions`, 2.43.0 — the text comes from another application), a verdict
  * with no default, a required note (counted against the server's 2000), an optional `https`
  * evidence link and, below, the earlier reviews of this entity. Mounted only while open by its
  * caller, so every open starts from a blank form.
@@ -158,9 +159,13 @@ export default function ConformanceAttestModal({
               mah={180}
               style={{ overflowY: "auto", border: "1px solid var(--mantine-color-default-border)", borderRadius: "var(--mantine-radius-sm)" }}
             >
-              <Text size="sm" c={instructions.trim() === "" ? "dimmed" : undefined} style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-                {instructions.trim() === "" ? t("conformance.attest.noInstructions") : instructions}
-              </Text>
+              {instructions.trim() === "" ? (
+                <Text size="sm" c="dimmed">
+                  {t("conformance.attest.noInstructions")}
+                </Text>
+              ) : (
+                <RuleInstructions text={instructions} />
+              )}
             </Box>
           )}
         </Stack>

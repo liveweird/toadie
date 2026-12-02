@@ -13,6 +13,7 @@ import ch.nokillswit.infra.db.currentOntologyRevision
 import ch.nokillswit.infra.db.lockingTransaction
 import ch.nokillswit.infra.db.ontologyReadTransaction
 import ch.nokillswit.infra.db.ontologyRevisionExpression
+import ch.nokillswit.infra.db.wakeAfterCommit
 import ch.nokillswit.infra.fetch.MAX_FETCH_URL_LENGTH
 import ch.nokillswit.infra.fetch.SourceWrite
 import ch.nokillswit.users.UserService
@@ -63,7 +64,11 @@ internal fun encodeHierarchyRelations(hierarchyRelations: Map<String, String>?):
 /** [BlueprintService.listPage]'s outcome — [items], [total], and V39 [revision] share one read snapshot. */
 data class BlueprintPageResult(val items: List<BlueprintResponse>, val total: Long, val revision: Long)
 
-class BlueprintService(internal val database: R2dbcDatabase) {
+class BlueprintService(
+    internal val database: R2dbcDatabase,
+    /** Called after every COMMITTED blueprint write (`writeTransaction`): the conformance reconciler's wake while the feature is on. */
+    internal val onWriteCommitted: (() -> Unit)? = null,
+) {
     object Blueprints : UIntIdTable("blueprints") {
         // Case-folded identifier uniqueness is enforced by the partial unique index
         // uq_blueprints_identifier_active (active rows only; V27), so a soft-deleted
@@ -108,8 +113,15 @@ class BlueprintService(internal val database: R2dbcDatabase) {
      * idiom, kept out of this class purely to stay under detekt's `LargeClass` threshold) can
      * reach it.
      */
+    // Woken after the commit like `EntityService.writeTransaction`: a blueprint edit can make a rule's scope query invalid or change
+    // who owns an entity (the conformance reconciler; null while the feature is off).
     internal suspend fun <T> writeTransaction(block: suspend R2dbcTransaction.() -> T): T =
-        lockingTransaction(database, LOCK_BLUEPRINTS_SHARE_ROW_EXCLUSIVE, block = block)
+        wakeAfterCommit(onWriteCommitted, ::wroteNothing) {
+            lockingTransaction(database, LOCK_BLUEPRINTS_SHARE_ROW_EXCLUSIVE, block = block)
+        }
+
+    private fun wroteNothing(result: Any?): Boolean =
+        (result is BlueprintUpdateResult && result.affected == 0) || (result is BlueprintDeleteResult && result.affected == 0)
 
     internal fun active(): Op<Boolean> = Blueprints.markedAsDeleted eq false
 

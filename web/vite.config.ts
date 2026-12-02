@@ -60,6 +60,15 @@ export default defineConfig({
               test: /node_modules[\\/](?:@codemirror|@lezer|style-mod|w3c-keyname)[\\/]/,
               priority: 10,
             },
+            // react-markdown (and its transitive parser deps) is used by the lazy Changelog page
+            // and, since 2.43.0, by the lazy rule-instructions renderer: one shared chunk, so the
+            // Attest dialog does not download the Changelog page's chunk (with its GFM/emoji
+            // plugins) just to reach the parser, and the Changelog does not duplicate it.
+            {
+              name: 'markdown',
+              test: /node_modules[\\/]react-markdown[\\/]/,
+              priority: 5,
+            },
           ],
         },
       },

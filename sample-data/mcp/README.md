@@ -8,7 +8,7 @@ whenever the integration API is (`INTEGRATION_ENABLED=true`; the compose stack s
 
 Sign in as an administrator, open **Integration clients**, choose the scope and add a client:
 
-- **Read** — list blueprints, read and check entities, read the ontology revision (and, while ADR conformance is enabled, `rules_for_entity` and `rule_summary`).
+- **Read** — list blueprints, read and check entities, read the ontology revision (and, while ADR conformance is enabled, `list_rules`, `rules_for_entity` and `rule_summary`).
 - **Write** — additionally create, replace, import and delete entities (never blueprints).
 
 Copy the key from the one-time reveal. Every client acts through its own service account, so
@@ -39,7 +39,9 @@ A typical first session:
 4. `list_entities` / `get_entity` — verify; `delete_entity` retires an entity the repository no
    longer has (refused while other entities still point at it).
 
-While `CONFORMANCE_ENABLED` is on, two more read tools join them (twelve in all): `rules_for_entity`
+While `CONFORMANCE_ENABLED` is on, three more read tools join them (thirteen in all): `list_rules` (`page`,
+`pageSize` — the ADR rules Toadie mirrors, with status, scope health and record count, never a rule's
+document), `rules_for_entity`
 (`blueprint`, `identifier` — the ADR conformance rules an entity is in scope of, with each status,
 the mode in force, the newest result and any waiver) and `rule_summary` (`key` — a rule's head and
 its per-status and per-team counts, waived entities counted as `EXEMPT`). An absent `team` in

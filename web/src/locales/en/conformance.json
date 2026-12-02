@@ -12,6 +12,11 @@
   "neverReconciled": "Not reconciled yet",
   "openAdr": "Open ADR ({{host}})",
   "openAdrAria": "Open ADR ({{host}}): {{key}}, opens in a new tab",
+  "instructions": {
+    "image": "Image: {{alt}}",
+    "imageNoAlt": "Image",
+    "opensInNewTab": "opens in a new tab"
+  },
   "supersededBy": "Superseded by",
   "backToList": "Back to rules",
   "column": {

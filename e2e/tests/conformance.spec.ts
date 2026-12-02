@@ -285,3 +285,166 @@ test("pushed ADR rules reconcile into the Rules section and the Conformance page
     }
   }
 });
+
+test("hostile rule instructions render safely in the Attest dialog", async ({ page, request }) => {
+  await login(page);
+  const adminToken = await page.evaluate(() => localStorage.getItem("toadie.auth.token"));
+  expect(adminToken !== null, "the admin login must provide setup/cleanup authorization").toBe(true);
+  const adminHeaders = { Authorization: `Bearer ${adminToken}` };
+
+  const status = await request.get("/api/v1/conformance/status", { headers: adminHeaders });
+  const enabled = status.ok() && ((await status.json()) as { enabled: boolean }).enabled;
+  if (process.env.CI) expect(enabled, "CI must run the stack with CONFORMANCE_ENABLED=true").toBe(true);
+  test.skip(!enabled, "ADR conformance is not enabled on this stack (CONFORMANCE_ENABLED) — nothing is observable");
+
+  const blueprintIdentifier = uniqueText("e2e-conf-md");
+  const entityIdentifier = `${blueprintIdentifier}-in`;
+  const scopeQuery = `MATCH (s:\`${blueprintIdentifier}\`) RETURN s`;
+  const deepKey = uniqueAdrKey();
+  const linksKey = uniqueAdrKey();
+  // Two rules, because a document deeper than the renderer's cap is shown as plain text WHOLE: the first pushes the
+  // nesting bomb (1200 levels of block quote crash React's commit when rendered as Markdown), the second the link tricks.
+  const deepInstructions = `Rotate the <service-name>-tls secret.\n\n${">".repeat(1200)}a`;
+  const RLO = "\u202e";
+  const RLM = "\u200f";
+  const linksInstructions = [
+    "Rotate the <service-name>-tls secret.",
+    `[Open the ADR${RLO}](https://moc.elpmaxe.ibarummah.evil.example/adr/7)\u202c`,
+    "[Open the ADR <https://hammurabi.example/adr/7>](https://evil.example/login)",
+    "[Line one  \nline two<br>three](https://third.example/x)",
+    // A right-to-left mark around two links makes the paragraph right-to-left: each host hint must still follow its OWN label.
+    `${RLM}[Docs](https://hammurabi.example/docs) [Open the review form](https://evil.example/review)${RLM}`,
+  ].join("\n\n");
+  const rule = (key: string, adrId: number, instructions: string): RuleDocument => ({
+    key,
+    adrId,
+    revision: 1,
+    name: `Hostile text ${key}`,
+    status: "ACTIVE",
+    url: `https://hammurabi.example.com/adrs/${adrId}`,
+    supersededBy: null,
+    scope: { query: scopeQuery },
+    enforcement: { mode: "MANUAL", automated: null, manual: { cadenceDays: 90, instructions }, complyBy: null },
+    overrides: [],
+  });
+  const rules = [rule(deepKey, 900_005, deepInstructions), rule(linksKey, 900_006, linksInstructions)];
+
+  let blueprintId: number | undefined;
+  let entityId: number | undefined;
+  let clientId: number | undefined;
+  let apiKey: string | undefined;
+  const pushed: RuleDocument[] = [];
+
+  try {
+    const blueprint = await request.post("/api/v1/blueprints", {
+      headers: adminHeaders,
+      data: { identifier: blueprintIdentifier, title: "E2E Conformance Markdown", schema: { properties: {}, required: [] } },
+    });
+    expect(blueprint.status()).toBe(201);
+    blueprintId = ((await blueprint.json()) as { id: number }).id;
+    const created = await request.post("/api/v1/entities", {
+      headers: adminHeaders,
+      data: { blueprint: blueprintIdentifier, identifier: entityIdentifier, title: "Entity", properties: {}, relations: {} },
+    });
+    expect(created.status()).toBe(201);
+    entityId = ((await created.json()) as { id: number }).id;
+
+    const client = await request.post("/api/v1/integration-clients", {
+      headers: adminHeaders,
+      data: { name: uniqueText("e2e-conf-md"), scope: "rules" },
+    });
+    expect(client.status()).toBe(201);
+    const createdClient = (await client.json()) as { client: { id: number }; apiKey: string };
+    clientId = createdClient.client.id;
+    apiKey = createdClient.apiKey;
+    const keyHeaders = { Authorization: `Bearer ${apiKey}` };
+
+    for (const document of rules) {
+      await pushRule(request, apiKey, document);
+      pushed.push(document);
+    }
+    for (const { key } of rules) {
+      await expect
+        .poll(
+          async () => {
+            const read = await request.get(`${RULES_BASE}/${key}`, { headers: keyHeaders });
+            if (read.status() !== 200) return `HTTP ${read.status()}`;
+            return ((await read.json()) as { lastReconciledAt: number | null }).lastReconciledAt === null ? "pending" : "reconciled";
+          },
+          { message: `${key} must be reconciled`, timeout: RECONCILE_TIMEOUT_MS, intervals: [POLL_INTERVAL_MS] },
+        )
+        .toBe("reconciled");
+    }
+
+    await page.goto(`/entities/${entityId}/edit`);
+    await expect(page.getByRole("heading", { name: "Rules", exact: true })).toBeVisible();
+
+    // 1. The nesting bomb: the dialog opens, typing works, the text is shown plain and Cancel closes it (no crash).
+    await page.getByRole("row").filter({ hasText: deepKey }).getByRole("button", { name: `Attest ${deepKey}` }).click();
+    const deepDialog = await readyFormDialog(page, `Attest ${deepKey}`);
+    const deepRegion = deepDialog.getByRole("region", { name: "Review instructions" });
+    await expect(deepRegion).toContainText("Rotate the <service-name>-tls secret.");
+    await expect(deepRegion).toContainText(">>>>>>>>>>");
+    await expect(deepRegion.locator("blockquote")).toHaveCount(0);
+    const deepNote = deepDialog.getByRole("textbox", { name: /^Note/ });
+    await deepNote.fill("still responsive");
+    await expect(deepNote).toHaveValue("still responsive");
+    await deepDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(deepDialog).toBeHidden();
+
+    // 2. The link tricks: exactly one anchor per link, none nested, and every hint is the REAL host, isolated left-to-right.
+    await page.getByRole("row").filter({ hasText: linksKey }).getByRole("button", { name: `Attest ${linksKey}` }).click();
+    const linksDialog = await readyFormDialog(page, `Attest ${linksKey}`);
+    const linksRegion = linksDialog.getByRole("region", { name: "Review instructions" });
+    await expect(linksRegion).toContainText("Rotate the <service-name>-tls secret.");
+    const anchors = linksRegion.locator("a");
+    await expect(anchors).toHaveCount(5);
+    await expect(linksRegion.locator("a a")).toHaveCount(0);
+    await expect(linksRegion.locator("br")).toHaveCount(0);
+    const hints = linksRegion.locator("a bdi[dir='ltr']");
+    await expect(hints).toHaveText(["(moc.elpmaxe.ibarummah.evil.example)", "(evil.example)", "(third.example)", "(hammurabi.example)", "(evil.example)"]);
+    await expect(hints.first()).toHaveCSS("unicode-bidi", "isolate");
+    await expect(anchors.nth(1)).toHaveAttribute("href", "https://evil.example/login");
+    for (const index of [0, 1, 2, 3, 4]) {
+      await expect(anchors.nth(index)).toHaveAttribute("dir", "ltr");
+      await expect(anchors.nth(index)).toHaveAttribute("target", "_blank");
+      await expect(anchors.nth(index)).toHaveAttribute("rel", /noopener/);
+      await expect(anchors.nth(index)).toHaveAccessibleName(/, opens in a new tab$/);
+    }
+    // The right-to-left line: on screen each hint sits on its own label's line, directly to the right of that label.
+    for (const index of [3, 4]) {
+      const label = await anchors.nth(index).locator("bdi").first().boundingBox();
+      const hint = await anchors.nth(index).locator("bdi[dir='ltr']").boundingBox();
+      if (label === null || hint === null) throw new Error(`link ${index} has no painted label or hint`);
+      expect(hint.x, `link ${index}: the hint starts after its label`).toBeGreaterThanOrEqual(label.x + label.width - 1);
+      expect(hint.x - (label.x + label.width), `link ${index}: the hint is next to its label`).toBeLessThan(24);
+      expect(Math.abs(hint.y + hint.height / 2 - (label.y + label.height / 2)), `link ${index}: the hint is on the label's line`).toBeLessThan(8);
+    }
+    const linksNote = linksDialog.getByRole("textbox", { name: /^Note/ });
+    await linksNote.fill("typing works");
+    await expect(linksNote).toHaveValue("typing works");
+    await linksDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(linksDialog).toBeHidden();
+  } finally {
+    for (const document of pushed) {
+      if (!apiKey) break;
+      const withdrawn = await request.put(`${RULES_BASE}/${document.key}`, {
+        headers: { Authorization: `Bearer ${apiKey}` },
+        data: { ...document, revision: document.revision + 1, status: "WITHDRAWN", deleted: true },
+      });
+      expect(withdrawn.status(), `withdrawing ${document.key}`).toBe(200);
+    }
+    if (clientId !== undefined) {
+      const revoked = await request.post(`/api/v1/integration-clients/${clientId}/revoke`, { headers: adminHeaders });
+      expect([204, 409]).toContain(revoked.status());
+    }
+    if (entityId !== undefined) {
+      const removed = await request.delete(`/api/v1/entities/${entityId}`, { headers: adminHeaders });
+      expect([204, 404]).toContain(removed.status());
+    }
+    if (blueprintId !== undefined) {
+      const removed = await request.delete(`/api/v1/blueprints/${blueprintId}`, { headers: adminHeaders });
+      expect([204, 404]).toContain(removed.status());
+    }
+  }
+});

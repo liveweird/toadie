@@ -18,6 +18,7 @@ import App from "./App.tsx";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { shouldRetryQuery } from "./api/http";
 import { bindQueryCacheToAuthBoundary } from "./auth";
+import { optionalChunkLoading } from "./utils/optionalChunk";
 import { theme } from "./theme";
 
 const queryClient = new QueryClient({
@@ -32,9 +33,11 @@ bindQueryCacheToAuthBoundary(queryClient);
 // A redeploy invalidates the hashed lazy chunks — the first failed dynamic import reloads the
 // page once to pick up the new index.html. Rate-limited via sessionStorage (at most one
 // reload per minute) so a genuinely missing chunk can't loop; past that, the rejection falls
-// through to the ErrorBoundary instead.
+// through to the ErrorBoundary instead. An OPTIONAL chunk (utils/optionalChunk.ts — the rule-instructions Markdown
+// renderer, which has a plain-text fallback) is exempt while it loads: a reload would only discard the open dialog.
 const CHUNK_RELOAD_KEY = "toadie.chunkReloadedAt";
 window.addEventListener("vite:preloadError", (event) => {
+  if (optionalChunkLoading()) return;
   const lastReload = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) ?? 0);
   if (Date.now() - lastReload > 60_000) {
     event.preventDefault();

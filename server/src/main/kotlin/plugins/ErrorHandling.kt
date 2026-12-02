@@ -19,6 +19,7 @@ import io.ktor.server.auth.jwt.JWTPrincipal
 import io.ktor.server.auth.principal
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.URLDecodeException
 import io.ktor.http.content.TextContent
 import io.ktor.http.withCharset
 import io.ktor.serialization.ContentConvertException
@@ -246,6 +247,9 @@ private fun ApplicationCall.hasNegativeIdSegment(): Boolean {
         path.split('/').any { NEGATIVE_ID_SEGMENT.matches(it) }
 }
 
+/** The fixed `400` detail for a malformed percent-escape in a query string or a cookie: never the input itself. */
+const val MALFORMED_ESCAPE = "Request contains a malformed percent-encoding"
+
 fun Application.configureErrorHandling() {
     install(StatusPages) {
         // The per-IP RateLimit plugin rejects with a bodiless 429; give it the same RFC 7807
@@ -275,6 +279,12 @@ fun Application.configureErrorHandling() {
         // this exception; give the 413 the RFC 7807 body every other error carries.
         exception<PayloadTooLargeException> { call, _ ->
             call.respondProblem(HttpStatusCode.PayloadTooLarge, "Request body exceeds the size limit")
+        }
+        // A malformed percent-escape in a query string or a cookie (`?q=%zz`, a cookie `%`) is thrown by Ktor's lazy decoding
+        // wherever a handler first reads it: the client's doing, so a fixed-text 400, never a 500 with an ERROR stack that
+        // would also carry the raw input (2.43.0; the path's own escapes are `normalizedPath()`'s, plugins/RequestPath.kt).
+        exception<URLDecodeException> { call, _ ->
+            call.respondProblem(HttpStatusCode.BadRequest, MALFORMED_ESCAPE)
         }
         exception<BadRequestException> { call, cause ->
             // A body ceiling hit WHILE ContentNegotiation reads the channel (the decoded size of a Content-Encoding body,

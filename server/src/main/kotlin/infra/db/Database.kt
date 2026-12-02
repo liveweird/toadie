@@ -25,6 +25,7 @@ import ch.nokillswit.conversion.ConversionMappingService
 import ch.nokillswit.conversion.ConversionMappingServiceKey
 import ch.nokillswit.dictionaries.DictionaryService
 import ch.nokillswit.conformance.ConformanceQueryFacts
+import ch.nokillswit.conformance.ConformanceReconcilerKey
 import ch.nokillswit.conformance.ConformanceService
 import ch.nokillswit.conformance.ConformanceServiceKey
 import ch.nokillswit.conformance.conformanceClock
@@ -318,7 +319,12 @@ suspend fun Application.configureDatabase() {
     attributes.put(TagCategoryServiceKey, TagCategoryService(database))
     attributes.put(EntityTypesServiceKey, EntityTypesService(database))
     attributes.put(AnnotationKeyServiceKey, AnnotationKeyService(database))
-    val blueprintService = BlueprintService(database)
+    // A committed entity or blueprint write wakes the conformance reconciler (2.43.0), resolved on every call: the reconciler is built on
+    // ApplicationStarted, after this module. Off, no hook exists at all and a write pays nothing.
+    val conformanceConfig = readConformanceConfig(environment.config)
+    val wakeReconciler: (() -> Unit)? =
+        if (conformanceConfig.enabled) ({ attributes.getOrNull(ConformanceReconcilerKey)?.requestReconcileAll() }) else null
+    val blueprintService = BlueprintService(database, wakeReconciler)
     attributes.put(BlueprintServiceKey, blueprintService)
     val conversionMappingService = ConversionMappingService(database, blueprintService)
     attributes.put(ConversionMappingServiceKey, conversionMappingService)
@@ -332,7 +338,6 @@ suspend fun Application.configureDatabase() {
         }
     // ONE shared event service: every entity write mints its history event through it, and the events route reads it.
     val entityEventService = EntityEventService(database)
-    val conformanceConfig = readConformanceConfig(environment.config)
     val entityService = EntityService(
         database,
         JqEvaluator(deadlineMillis = jqDeadlineMillis),
@@ -345,6 +350,7 @@ suspend fun Application.configureDatabase() {
         } else {
             null
         },
+        onWriteCommitted = wakeReconciler,
     )
     attributes.put(EntityServiceKey, entityService)
     attributes.put(EntityEventServiceKey, entityEventService)

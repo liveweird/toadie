@@ -654,6 +654,10 @@ the same commit** — this list is the coverage map, the scenario file is the de
   the evidence link by host, "Review due in N days", no Attest button on the automated row) and the
   rule's drill-down shows the Compliant tile at 1 and a Review column; rules are withdrawn and the
   client revoked in a `finally`. Skips locally without `CONFORMANCE_ENABLED`; fails in CI (the workflow sets it).
+  A second test (2.43.0) pushes two hostile MANUAL rules and opens their Attest dialogs in a real browser: 1200
+  nested block quotes read as plain text and the dialog stays responsive (typing, Cancel), while link tricks (a
+  right-to-left override in a label, an autolink inside a link, a hard break and `<br>` in a label) give exactly
+  one anchor per link, none nested, and host hints that are the real hosts in an isolated left-to-right `bdi`.
 - [`conformance-runner.spec.ts`](scenarios/conformance-runner.md) — ADR conformance, automated rules (2.41.0): a throwaway
   blueprint with an in-scope entity, two in-scope twins sharing a repository and an out-of-scope one, a `rules` and a
   `report` integration client and one AUTOMATED rule; the runner's due work lists the three in-scope entities as UNKNOWN,

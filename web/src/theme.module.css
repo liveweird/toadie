@@ -513,3 +513,16 @@
 .outOfFocus {
   opacity: 0.5;
 }
+
+/* The label of a link in the rule instructions (RuleInstructionsMarkdown's OutLink): its own inline-block box, so it is a
+   separate bidi paragraph — no control character inside a label can reorder anything outside it, the host hint after it
+   included — and ONE line with an ellipsis, so a label of any length (or a stack of image alts) cannot push the hint out of
+   view. Once the label fills the line the hint wraps directly under it. */
+.ruleLinkLabel {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}

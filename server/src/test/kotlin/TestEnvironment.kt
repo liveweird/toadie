@@ -1089,6 +1089,7 @@ object TestEntities {
         queryPermits: Int = ch.nokillswit.entityquery.MAX_CONCURRENT_ENTITY_QUERIES,
         jq: ch.nokillswit.entities.JqEvaluator = ch.nokillswit.entities.JqEvaluator(),
         conformanceFacts: ch.nokillswit.entities.ConformanceFactsSource? = null,
+        onWriteCommitted: (() -> Unit)? = null,
     ): ch.nokillswit.entities.EntityService = ch.nokillswit.entities.EntityService(
         sharedTestDatabase,
         jq = jq,
@@ -1097,6 +1098,7 @@ object TestEntities {
         workspaceDocumentBytes = workspaceDocumentBytes,
         readLedger = readLedger,
         conformanceFacts = conformanceFacts,
+        onWriteCommitted = onWriteCommitted,
     )
 
     data class RawRow(val id: UInt, val identifier: String, val blueprintId: UInt, val markedAsDeleted: Boolean, val createdBy: UInt)

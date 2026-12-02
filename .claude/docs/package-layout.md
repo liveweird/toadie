@@ -430,7 +430,7 @@ ch.nokillswit
 │                       per-request stateless Streamable HTTP `Server` behind the SAME guard chain;
 │                       McpReadTools.kt/McpWriteTools.kt — ten tools for every key, the three
 │                       entity write tools refused with FORBIDDEN for read-scope keys, plus
-│                       McpConformanceTools.kt (2.42.0: `rules_for_entity`, `rule_summary`, registered
+│                       McpConformanceTools.kt (2.42.0: `rules_for_entity`, `rule_summary`; 2.43.0: `list_rules`, registered
 │                       only while CONFORMANCE_ENABLED); McpTools.kt —
 │                       `guarded`, the one exception→tool-result mapper, the request-local scope/
 │                       rate-limit gate, + `integration.mcp_call` audit; McpSchemas.kt);

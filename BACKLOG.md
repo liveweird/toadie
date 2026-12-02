@@ -104,20 +104,13 @@ promotes it. A finished item is removed, not ticked.
   ids, messages and evidence links can be read back. Bounded by the retention decision in "Review
   conformance_results growth and retention" above.
 
-- [new] **Wake the conformance reconciler after an entity write.** The reconciler runs on its
-  interval (`CONFORMANCE_RECONCILE_INTERVAL_SECONDS`, 900) and when a rule is pushed, so an entity
-  whose `repository` property (or scope-relevant property) was just edited is matched by a runner's
-  repository address only after the next cycle, and a new in-scope entity is absent from `/due`
-  until then. Wake it for the entity writes that can change a scope or a repository address
-  (conflated, like the push wake), without making the entity write wait for it.
-
 - [new] **`ConformanceIntegrationTest`'s "full mirror" test needs a migrated database.** It calls
   `TestConformance.ruleCount()` BEFORE `startApplication()` (the migrations), so the class run alone
   on a fresh container fails with `relation "conformance_rules" does not exist`; it only passes
   because another class migrated the shared container first. Start the application first, then count.
 
 - [new] **An MCP `get_entity_history` tool.** 2.37.0 serves entity history over REST only
-  (`GET /api/v1/entities/{id}/events`); the MCP catalogue is ten tools (twelve while conformance is enabled). Add a read-scope tool
+  (`GET /api/v1/entities/{id}/events`); the MCP catalogue is ten tools (thirteen while conformance is enabled). Add a read-scope tool
   returning the same paged events when an agent needs to ask who changed what.
 
 - [new] **Bulk change over more than 200 entities.** 2.38.0 caps one bulk change at 200
@@ -149,32 +142,12 @@ promotes it. A finished item is removed, not ticked.
   operands) or stream the facts instead of holding them, and measure the ledger charge and the
   statement time at the new ceiling before raising it.
 
-- [new] **An MCP `list_rules` tool.** 2.42.0 adds `rules_for_entity` and `rule_summary`, which both
-  need a rule key or an entity; an agent cannot ask which ADR rules exist. Add a paged read-scope
-  tool beside them returning the REST rule list's rows (key, name, status, mode, scope health),
-  without `document`, under the same `readBounded` limits.
-
-- [new] **Render rule instructions as hardened Markdown.** The Attest dialog (2.40.0) shows a MANUAL
-  rule's `instructions` as plain pre-wrapped text, because the text comes from another application
-  (contract decision D7). Hammurabi authors them as Markdown, so headings, lists, links and images are
-  lost to the reviewer. Cross-application Markdown with links and images needs its own security
-  pass first: an allow-list renderer, no raw HTML, link and image targets (scheme, `rel`, no remote
-  image fetch) and a size bound, with tests and the CSP checked against it.
 - [new] **Make the attestations of closed records reachable.** An attestation stays with the record
   it was written against. When an entity leaves a rule's scope and later re-enters, a new record opens
   and the earlier reviews stay with the closed one; no API reads them and the dialog's "Earlier
   reviews" list covers the current record only. Decide whether a read keyed by entity and rule across
   records (with its `/api/v1` and machine-surface twins) is wanted, and what it shows for a record
   closed by a deletion.
-
-- [new] **Give a conformance reconcile cycle a wall-clock budget and make its writes cheaper.** A cycle
-  has no overall deadline: each rule's evaluation may take up to 2 s and each rule's write holds
-  the `conformance_rules` table lock, so the hold time of one cycle grows with the ACTIVE rules
-  (about `maxRules` x 2 s). Add a wall-clock budget per cycle, back off rules stuck on
-  `SCOPE_EVALUATION_FAILED` (they are re-evaluated every cycle), coalesce push-triggered wakes, and
-  make the per-member `team` refresh set-based (a `_team` rename by any user triggers one `UPDATE`
-  per member under the table lock). `ConformanceReconciler.kt` `runCycle`/`applyMembership` (the
-  stayers' loop), `requestReconcile`/`start`.
 
 - [new] **Stop `GET /api/v1/conformance/rules/{key}` decoding the whole stored rule document unbudgeted.**
   The route reads and decodes the stored document (up to about 2.4 MiB: 201 x 4000-character
