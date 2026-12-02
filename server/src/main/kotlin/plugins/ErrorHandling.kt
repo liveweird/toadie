@@ -20,7 +20,6 @@ import io.ktor.server.auth.principal
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
-import io.ktor.http.decodeURLPart
 import io.ktor.http.withCharset
 import io.ktor.serialization.ContentConvertException
 import io.ktor.server.application.*
@@ -29,6 +28,8 @@ import io.ktor.server.plugins.CannotTransformContentToTypeException
 import io.ktor.server.plugins.PayloadTooLargeException
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.request.path
+import io.ktor.utils.io.ClosedByteChannelException
+import io.ktor.utils.io.ClosedWriteChannelException
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondRedirect
 import io.r2dbc.spi.R2dbcException
@@ -221,8 +222,13 @@ private fun Throwable.hasContentConvertCause(): Boolean =
 // exact message (an overflowing id, a non-numeric segment) — equally internal vocabulary.
 private const val RESOURCE_DECODE_MESSAGE = "Can't transform call to resource"
 
+// ContentNegotiation's own wrap text ("Failed to convert request body to class <FQCN>"): whatever the cause behind it, a
+// body-read or decode failure included, the client never sees the class name (the fixed vocabulary, `authorization.md`).
+private const val CONVERT_WRAP_PREFIX = "Failed to convert request body"
+
 private fun clientSafeBadRequestDetail(cause: BadRequestException): String = when {
-    cause.hasContentConvertCause() -> "Request body is invalid or does not match the expected schema"
+    cause.hasContentConvertCause() || cause.message?.startsWith(CONVERT_WRAP_PREFIX) == true ->
+        "Request body is invalid or does not match the expected schema"
     cause.message == RESOURCE_DECODE_MESSAGE -> "Path or query parameter is malformed"
     else -> cause.message ?: "Bad request"
 }
@@ -234,9 +240,10 @@ private fun clientSafeBadRequestDetail(cause: BadRequestException): String = whe
 private val NEGATIVE_ID_SEGMENT = Regex("""^-\d+$""")
 
 private fun ApplicationCall.hasNegativeIdSegment(): Boolean {
-    val path = request.path()
+    val path = request.normalizedPath()
     return path.startsWith("/api/") &&
-        path.split('/').any { NEGATIVE_ID_SEGMENT.matches(it.decodeURLPart()) }
+        // The segments of normalizedPath() are already decoded: decoding again would turn `%25` into a lone `%` and throw.
+        path.split('/').any { NEGATIVE_ID_SEGMENT.matches(it) }
 }
 
 fun Application.configureErrorHandling() {
@@ -249,7 +256,7 @@ fun Application.configureErrorHandling() {
         status(HttpStatusCode.TooManyRequests) { call, status ->
             // The SSO callback is a browser navigation from the IdP: EVERY outcome, a throttled one included, ends at the
             // login page's error redirect, never a JSON page (auth/sso/SsoRoutes.kt).
-            if (call.request.path() == SSO_CALLBACK_PATH) {
+            if (call.request.normalizedPath() == SSO_CALLBACK_PATH) {
                 call.respondRedirect(ssoErrorLocation(SSO_ERROR_FAILED))
             } else {
                 call.respondProblem(status, "Rate limit exceeded — retry later")
@@ -270,7 +277,13 @@ fun Application.configureErrorHandling() {
             call.respondProblem(HttpStatusCode.PayloadTooLarge, "Request body exceeds the size limit")
         }
         exception<BadRequestException> { call, cause ->
-            call.respondProblem(HttpStatusCode.BadRequest, clientSafeBadRequestDetail(cause))
+            // A body ceiling hit WHILE ContentNegotiation reads the channel (the decoded size of a Content-Encoding body,
+            // Compression's maxDecodedContentLength) arrives wrapped in the converter's BadRequestException: still the 413.
+            if (cause.cause?.anyInChain { it is PayloadTooLargeException } == true) {
+                call.respondProblem(HttpStatusCode.PayloadTooLarge, "Request body exceeds the size limit")
+            } else {
+                call.respondProblem(HttpStatusCode.BadRequest, clientSafeBadRequestDetail(cause))
+            }
         }
         // The one findings-bearing 400 shape (v1.31.0): every strict-save rejection that must
         // surface its FULL list of violated checks on the RFC 7807 body — not just an
@@ -366,7 +379,19 @@ fun Application.configureErrorHandling() {
             call.respondDbFailure(cause)
         }
         exception<Throwable> { call, cause ->
-            call.respondInternalError(cause)
+            // The decoded-size cap (Compression's maxDecodedContentLength) closes the body channel with the PayloadTooLargeException; a
+            // reader that was awaiting content (infra/validation/JsonShapeLimit.kt) sees it as the channel's own
+            // ClosedByteChannelException, not wrapped by ContentNegotiation: still the 413.
+            if (cause.anyInChain { it is PayloadTooLargeException }) {
+                call.respondProblem(HttpStatusCode.PayloadTooLarge, "Request body exceeds the size limit")
+            } else if (cause.anyInChain { it is ClosedByteChannelException } && !cause.anyInChain { it is ClosedWriteChannelException }) {
+                // A REQUEST body channel that closed under its reader (an aborted upload, a broken Content-Encoding stream): the
+                // client's doing, never a 500 with an ERROR stack. A response-side ClosedWriteChannelException stays on the
+                // catch-all's logged path below.
+                call.respondProblem(HttpStatusCode.BadRequest, BODY_UNREADABLE)
+            } else {
+                call.respondInternalError(cause)
+            }
         }
     }
     // The negative-id rejection (MT-005) runs before routing, so no handler ever sees the

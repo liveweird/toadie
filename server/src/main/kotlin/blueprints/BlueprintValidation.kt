@@ -3,6 +3,7 @@ package ch.nokillswit.blueprints
 import ch.nokillswit.dictionaries.MAX_DICTIONARY_ENTRIES
 import ch.nokillswit.infra.validation.requireNoDuplicates
 import io.ktor.server.plugins.BadRequestException
+import kotlinx.serialization.json.JsonElement
 
 /**
  * The Port blueprint rulebook — enforced by the route (the API 400 path) and re-checked by
@@ -69,7 +70,34 @@ fun validateBlueprintRequest(request: BlueprintRequest) {
     request.ownership?.let { validateOwnership(it, request.relations.keys) }
     validateHierarchyRelations(request)
     validateTiers(request)
+    requireFiniteNumbers(request)
     validateDefinitionSize(request)
+}
+
+/**
+ * Port's open sub-trees (a property's `default`, `properties`/`patternProperties`/`additionalProperties`, an aggregation's query
+ * `rules` and `pathFilter`) hold arbitrary JSON, and kotlinx refuses to ENCODE a literal like `1e999` (a non-finite double):
+ * left alone it would pass the typed checks and answer a 500 at [validateDefinitionSize] or at the write. The typed number
+ * fields (`minimum`, `maximum`, ...) are Doubles that the lenient `DefaultJson` decoder ACCEPTS as non-finite, so
+ * `validateNumberProperty` (`PropertyValidation.kt`) refuses those.
+ */
+private fun requireFiniteNumbers(request: BlueprintRequest) {
+    fun check(field: String, element: JsonElement?) {
+        if (element?.containsNonFiniteNumber() == true) throw BadRequestException("$field must not contain a number that is not finite")
+    }
+    request.schema.properties.forEach { (id, def) ->
+        val field = "schema.properties['$id']"
+        check("$field.default", def.default)
+        check("$field.properties", def.properties)
+        check("$field.patternProperties", def.patternProperties)
+        check("$field.additionalProperties", def.additionalProperties)
+        def.enum?.forEach { check("$field.enum", it) }
+        def.items?.enum?.forEach { check("$field.items.enum", it) }
+    }
+    request.aggregationProperties.forEach { (id, aggregation) ->
+        aggregation.query?.rules?.forEach { check("aggregationProperties['$id'].query.rules", it) }
+        aggregation.pathFilter?.forEach { check("aggregationProperties['$id'].pathFilter", it) }
+    }
 }
 
 /**

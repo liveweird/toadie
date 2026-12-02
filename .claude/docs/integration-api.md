@@ -269,16 +269,16 @@ bounded again by the four admission permits, and far above a legitimate 200-docu
 call), and at most `MCP_MAX_JSON_DEPTH` = 512 nesting levels (kotlinx parses deeper documents on the
 heap, but the recursive encoders downstream of a tool call would overflow the stack). `respondIntegrationMcp` makes the pre-read the FIRST thing after authentication: it reads the raw
 engine channel once, bounded at 4 MiB + 1 byte, and runs the pure streaming scan `scanMcpBody`
-(`integration/McpBodyScan.kt`) over the bytes — a tiny tokenizer tracking nesting and string state that
+(`integration/McpBodyScan.kt`, the scanner `infra/validation/JsonShapeScan.kt`) over the bytes — a tiny tokenizer tracking nesting and string state that
 allocates nothing, builds NO JSON tree and stops the moment a cap is exceeded — before the SDK
 `Server`/transport is even constructed. A body over 4 MiB is a `413`, more than 64 messages, 100 000
 values or 512 levels a `400`, and an upload the client aborts mid-body is a `400` rather than a logged
 `500`; every refusal is `application/problem+json`, nothing is dispatched, no tool runs,
 and nothing further is read from the request. A body the scan cannot make sense of passes (the SDK's
 own parse answers its `400`). The results batch of the conformance surface (`POST …/conformance/v1/results`, 2.41.0, 2 MiB) runs the SAME scanner with its own caps
-(`scanJsonShape`, `integration/McpBodyScan.kt`) over the raw text BEFORE `Json.decodeFromString` builds its `JsonElement` tree: at most 8 nesting levels and 10,000 values
+(`scanJsonShape`, `infra/validation/JsonShapeScan.kt`) over the raw text BEFORE `Json.decodeFromString` builds its `JsonElement` tree: at most 8 nesting levels and 10,000 values
 (the documented shape is four levels and ~11 values a row, ~2,200 for 200 rows); a breach is a `400` with a fixed message, so a 2 MiB body of `0,` literals (~77 MiB of tree)
-and a deeply nested `[[[…` (a `StackOverflowError` that would escape the serialization catch as a `500`) never reach the decoder. A `report` key is also limited to ONE admitted
+and a deeply nested `[[[…` (a `StackOverflowError` that would escape the serialization catch as a `500`) never reach the decoder. Since 2.42.2 the scanner lives in `infra/validation/JsonShapeScan.kt` (`integration/McpBodyScan.kt` keeps only the MCP caps and `scanMcpBody`) and the same scan fronts every JSON `call.receive` body (`plugins/JsonShapeLimit.kt`, depth 128 and 200,000 values; `.claude/docs/security.md` "Request body ceiling"); the integration routes themselves refuse any non-identity `Content-Encoding` after authentication. A `report` key is also limited to ONE admitted
 runner request in flight (`IntegrationLimits.tryEnterRunner`, taken after the scope gate and before admission): a second answers `429` with `Retry-After: 5` and
 `integration.rate_limited` with `budget=runner_concurrency`, so one key stalling bodies cannot hold the four shared admission permits. The pre-read bytes are stored on the call and replayed to the transport
 by a route-scoped receive interceptor (`replayMcpPreReadBody`, the receive-side twin of

@@ -129,7 +129,54 @@ private fun requirePublicAddresses(host: String, addresses: List<InetAddress>) {
 
 internal fun InetAddress.isBlockedAddress(): Boolean =
     isLoopbackAddress || isSiteLocalAddress || isLinkLocalAddress || isAnyLocalAddress ||
-        isMulticastAddress || isUniqueLocalIpv6() || isSpecialIpv4() || isNat64()
+        isMulticastAddress || isUniqueLocalIpv6() || isSpecialIpv4() || isNat64() ||
+        isTunnelEmbeddingIpv4() || isUnfoldedMappedIpv4Blocked() || isIpv4CompatibleOrSiit() || isLocalUseNat64()
+
+/**
+ * An UNFOLDED IPv4-mapped IPv6 address (`::ffff:a.b.c.d` as a raw 16-byte [java.net.Inet6Address], from
+ * `Inet6Address.getByAddress(host, bytes, scope)` or a custom resolver; `InetAddress.getByName` folds it to an
+ * `Inet4Address` first): the JDK's own predicates judge it as IPv6, so `::ffff:127.0.0.1` and `::ffff:169.254.169.254`
+ * would read as public. Bytes 12-15 are judged as the IPv4 address they embed.
+ */
+private fun InetAddress.isUnfoldedMappedIpv4Blocked(): Boolean {
+    val bytes = address
+    if (bytes.size != 16) return false
+    val mapped = (0..9).all { bytes[it].toInt() == 0 } && bytes[10] == 0xFF.toByte() && bytes[11] == 0xFF.toByte()
+    return mapped && InetAddress.getByAddress(bytes.copyOfRange(12, 16)).isBlockedAddress()
+}
+
+/**
+ * IPv4-compatible `::a.b.c.d` (the deprecated `::/96` other than `::` and `::1`, which the JDK predicates already catch) and the
+ * SIIT translation prefix `::ffff:0:0:0/96` (RFC 2765) both embed an IPv4 address a translator or an old stack would connect to:
+ * refused outright rather than judged by what they embed (neither has a legitimate public use as a fetch target).
+ */
+private fun InetAddress.isIpv4CompatibleOrSiit(): Boolean {
+    val bytes = address
+    if (bytes.size != 16) return false
+    val head8Zero = (0..7).all { bytes[it].toInt() == 0 }
+    val compatible = head8Zero && (8..11).all { bytes[it].toInt() == 0 }
+    val siit = head8Zero && bytes[8] == 0xFF.toByte() && bytes[9] == 0xFF.toByte() && bytes[10].toInt() == 0 && bytes[11].toInt() == 0
+    return compatible || siit
+}
+
+/** The local-use NAT64 prefix `64:ff9b:1::/48` (RFC 8215): operator-defined translation, never a public destination. */
+private fun InetAddress.isLocalUseNat64(): Boolean {
+    val bytes = address
+    if (bytes.size != 16) return false
+    val prefix = intArrayOf(0x00, 0x64, 0xFF, 0x9B, 0x00, 0x01)
+    return prefix.indices.all { bytes[it].toInt() and 0xFF == prefix[it] }
+}
+
+/** 6to4 `2002::/16` and Teredo `2001:0000::/32` embed an IPv4 target a tunnel interface would reach; refused outright. */
+private fun InetAddress.isTunnelEmbeddingIpv4(): Boolean {
+    val bytes = address
+    if (bytes.size != 16) return false
+    val b0 = bytes[0].toInt() and 0xFF
+    val b1 = bytes[1].toInt() and 0xFF
+    val sixToFour = b0 == 0x20 && b1 == 0x02
+    val teredo = b0 == 0x20 && b1 == 0x01 && bytes[2].toInt() == 0 && bytes[3].toInt() == 0
+    return sixToFour || teredo
+}
 
 private fun InetAddress.isUniqueLocalIpv6(): Boolean {
     val bytes = address
@@ -141,7 +188,8 @@ private fun InetAddress.isSpecialIpv4(): Boolean {
     if (bytes.size != 4) return false
     val b0 = bytes[0].toInt() and 0xFF
     val b1 = bytes[1].toInt() and 0xFF
-    return (b0 == 100 && b1 in 64..127) ||
+    // 0.0.0.0/8 ("this network", not only the unspecified address) and 240.0.0.0/4 (reserved; 255.255.255.255 included).
+    return b0 == 0 || b0 >= 240 || (b0 == 100 && b1 in 64..127) ||
         (b0 == 192 && b1 == 0 && (bytes[2].toInt() and 0xFF) == 0) ||
         (b0 == 198 && (b1 == 18 || b1 == 19))
 }

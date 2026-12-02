@@ -106,7 +106,16 @@ fun Application.configureHttp() {
             forHeaders.clear()
         }
     }
-    install(Compression)
+    install(Compression) {
+        // Ktor's default (-1) decodes a Content-Encoding request body without bound, and RequestBodyLimit counts only the
+        // WIRE bytes: a few KiB of gzip could inflate past the 10 MiB ceiling on any call.receive route, the public login
+        // included. The decoded stream is capped at the same ceiling; a breach throws the same PayloadTooLargeException
+        // (a 413 problem via ErrorHandling.kt) the moment the decoded count passes it (RequestDecompressionTest).
+        maxDecodedContentLength = MAX_REQUEST_BODY_BYTES
+        // One stage only: with `Content-Encoding: gzip, gzip` the inner stage's output is not bounded by the cap on the outer
+        // one, so a two-stage chain burnt CPU on an unauthenticated route (the login's bcrypt pool). Nothing legitimate chains.
+        maxEncodingChainLength = 1
+    }
     install(DefaultHeaders)
     if (!developmentMode) {
         // Behind ingress-nginx this header is OVERWRITTEN by the controller (configmap `hsts`,
@@ -126,10 +135,7 @@ fun Application.configureHttp() {
     // are served only in development mode — or when explicitly re-enabled for a trusted
     // environment via HTTP_EXPOSE_OPENAPI=true. (Bearer-token auth cannot protect a
     // browser-loaded UI: page loads carry no Authorization header.)
-    val exposeOpenApi = environment.config.propertyOrNull("http.exposeOpenApi")?.getString()
-        ?.takeIf { it.isNotBlank() }?.toBoolean()
-        ?: developmentMode
-    if (exposeOpenApi) {
+    if (openApiExposed()) {
         // swaggerUI serves both the UI page and the spec (GET /openapi/documentation.yaml).
         routing {
             swaggerUI(path = "openapi")
@@ -164,3 +170,9 @@ private fun resolveForwardedForOrigin(call: ApplicationCall, proxyHops: Int) {
     // original is not visible outside its module.
     if (chosen.contains(':') || chosen.none { it.isLetter() }) origin.remoteAddress = chosen
 }
+
+/** Whether Swagger UI and the spec are served: `http.exposeOpenApi` when set, development mode otherwise (blank follows the mode). */
+internal fun Application.openApiExposed(): Boolean =
+    environment.config.propertyOrNull("http.exposeOpenApi")?.getString()
+        ?.takeIf { it.isNotBlank() }?.toBoolean()
+        ?: developmentMode

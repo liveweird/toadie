@@ -25,6 +25,7 @@ import io.ktor.client.call.body
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
 import java.io.IOException
+import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
@@ -108,6 +109,79 @@ class UrlFetchTest {
         // 64:ff9b:: embedding a PUBLIC IPv4 stays allowed — IPv6-only networks reach the
         // public internet through NAT64, and the embedded target is judged like a native one.
         val public = listOf("1.1.1.1", "140.82.121.3", "2606:4700::1111", "100.128.0.1", "198.20.0.1", "64:ff9b::101:101")
+        for (literal in public) {
+            assertTrue(!InetAddress.getByName(literal).isBlockedAddress(), "expected public: $literal")
+        }
+    }
+
+    @Test
+    fun `an unfolded IPv4-mapped IPv6 address is judged by the IPv4 it embeds`() {
+        // Inet6Address.getByAddress(null, bytes, -1), NOT getByName: getByName folds ::ffff:a.b.c.d into an Inet4Address
+        // before the guard ever sees it, which is why the raw 16-byte form (a custom resolver, getByAddress(host, bytes, scope))
+        // used to read as public.
+        fun unfolded(ipv4: String): InetAddress {
+            val bytes = ByteArray(16)
+            bytes[10] = 0xFF.toByte()
+            bytes[11] = 0xFF.toByte()
+            InetAddress.getByName(ipv4).address.copyInto(bytes, 12)
+            return Inet6Address.getByAddress(null, bytes, -1)
+        }
+        for (literal in listOf("127.0.0.1", "10.0.0.1", "169.254.169.254", "192.168.1.1", "100.64.0.1", "0.0.0.0")) {
+            val address = unfolded(literal)
+            assertTrue(address is Inet6Address && address.address.size == 16, "the fixture must stay a raw IPv6 address")
+            assertTrue(address.isBlockedAddress(), "expected blocked: ::ffff:$literal")
+        }
+        assertTrue(!unfolded("1.1.1.1").isBlockedAddress(), "a public mapped IPv4 stays allowed")
+        assertTrue(!unfolded("140.82.121.3").isBlockedAddress(), "a public mapped IPv4 stays allowed")
+    }
+
+    @Test
+    fun `6to4 and Teredo addresses are blocked because they embed an IPv4 target`() {
+        val blocked = listOf(
+            "2002:a9fe:a9fe::1", // 6to4 -> 169.254.169.254
+            "2002:0101:0101::1", // 6to4 even toward a public IPv4: the tunnel interface is the concern
+            "2001:0:4136:e378:8000:63bf:3fff:fdd2", // Teredo
+            "2001:0:0:0:0:0:0:1",
+        )
+        for (literal in blocked) {
+            assertTrue(InetAddress.getByName(literal).isBlockedAddress(), "expected blocked: $literal")
+        }
+        // Neighbours of the two prefixes stay public: 2001:db8::/32 is documentation (not routed here), 2001:4860:: is Google,
+        // 2003:: sits next to 2002::/16.
+        for (literal in listOf("2001:4860:4860::8888", "2003::1", "2001:1::1", "2606:4700::1111")) {
+            assertTrue(!InetAddress.getByName(literal).isBlockedAddress(), "expected public: $literal")
+        }
+    }
+
+    @Test
+    fun `IPv4-compatible, SIIT, local-use NAT64 and the reserved IPv4 blocks are refused`() {
+        val blocked = listOf(
+            // IPv4-compatible ::a.b.c.d (the deprecated ::/96): refused even toward a public embedded address.
+            "::127.0.0.1", "::10.0.0.1", "::169.254.169.254", "::8.8.8.8", "::1.2.3.4",
+            // 64:ff9b:1::/48, the local-use NAT64 prefix (64:ff9b::/96 with a PUBLIC target stays allowed, below).
+            "64:ff9b:1::1", "64:ff9b:1:ffff::1", "64:ff9b:1::808:808",
+            // SIIT ::ffff:0:0:0/96.
+            "::ffff:0:1.2.3.4", "::ffff:0:808:808", "::ffff:0:7f00:1",
+            // 0.0.0.0/8 (not just the unspecified address) and 240.0.0.0/4.
+            "0.0.0.0", "0.1.2.3", "0.255.255.255", "240.0.0.1", "247.1.1.1", "254.254.254.254", "255.255.255.255",
+        )
+        for (literal in blocked) {
+            val address = InetAddress.getByName(literal)
+            assertTrue(address.isBlockedAddress(), "expected blocked: $literal ($address)")
+        }
+        // A mapped address toward a reserved IPv4 is judged by that IPv4, built UNFOLDED like the other mapped cases.
+        for (ipv4 in listOf("0.1.2.3", "240.0.0.1", "255.255.255.255")) {
+            val bytes = ByteArray(16)
+            bytes[10] = 0xFF.toByte()
+            bytes[11] = 0xFF.toByte()
+            InetAddress.getByName(ipv4).address.copyInto(bytes, 12)
+            assertTrue(Inet6Address.getByAddress(null, bytes, -1).isBlockedAddress(), "expected blocked: ::ffff:$ipv4")
+        }
+        // Public v4 and v6 stay allowed, including the neighbours of every blocked range.
+        val public = listOf(
+            "1.1.1.1", "1.0.0.1", "126.0.0.1", "223.255.255.254", "223.5.5.5",
+            "2606:4700::1111", "2a00:1450:4001::200e", "64:ff9b::101:101", "64:ff9b:2::1",
+        )
         for (literal in public) {
             assertTrue(!InetAddress.getByName(literal).isBlockedAddress(), "expected public: $literal")
         }

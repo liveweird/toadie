@@ -39,7 +39,11 @@ data class GraphLayoutDocument(
     val collapsed: List<String> = emptyList(),
 )
 
-/** Route- and service-enforced payload rules (finiteness comes free — JSON has no NaN). */
+/**
+ * Route- and service-enforced payload rules. Finiteness does NOT come free: the lenient `DefaultJson` the routes decode with
+ * accepts `1e999` and an unquoted `NaN` as a Double, and kotlinx then refuses to ENCODE it on the GET (a 500 for that user's
+ * layout until it is replaced), so a non-finite coordinate is a 400 here.
+ */
 fun validateGraphLayout(doc: GraphLayoutDocument) {
     if (doc.mode !in GRAPH_LAYOUT_MODES) {
         throw BadRequestException("Unsupported layout mode (supported: ${GRAPH_LAYOUT_MODES.joinToString(", ")})")
@@ -50,7 +54,12 @@ fun validateGraphLayout(doc: GraphLayoutDocument) {
     if (doc.collapsed.size > MAX_GRAPH_POSITIONS) {
         throw BadRequestException("Too many collapsed nodes (the limit is $MAX_GRAPH_POSITIONS)")
     }
-    doc.positions.keys.forEach { requireNodeKey(it, "Position keys") }
+    doc.positions.forEach { (key, position) ->
+        if (!position.x.isFinite() || !position.y.isFinite()) {
+            throw BadRequestException("Position coordinates must be finite numbers")
+        }
+        requireNodeKey(key, "Position keys")
+    }
     doc.collapsed.forEach { requireNodeKey(it, "Collapsed node ids") }
 }
 

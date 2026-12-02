@@ -1,6 +1,7 @@
 package ch.nokillswit.integration
 
 import ch.nokillswit.plugins.respondProblem
+import ch.nokillswit.infra.validation.JsonShapeVerdict
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
@@ -13,7 +14,7 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.RoutingNode
 import io.ktor.util.AttributeKey
 import io.ktor.utils.io.ByteReadChannel
-import io.ktor.utils.io.readRemaining
+import io.ktor.utils.io.readBuffer
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.server.ServerOptions
 import io.modelcontextprotocol.kotlin.sdk.server.ServerSession
@@ -111,21 +112,26 @@ private val McpPreReadBodyKey = AttributeKey<ByteArray>("ToadieMcpPreReadBody")
  * Otherwise the bytes are stored on the call for [replayMcpPreReadBody] to hand the transport.
  */
 private suspend fun ApplicationCall.admitMcpBody(): Boolean {
+    val channel = request.receiveChannel()
     val bytes = try {
-        request.receiveChannel().readRemaining(MCP_MAX_BODY_BYTES + 1).readByteArray()
-    } catch (e: IOException) {
+        val read = channel.readBuffer(MCP_MAX_BODY_BYTES + 1).readByteArray()
+        // A channel closed by a broken stream can still hand back what it read: a truncated body is never scanned as whole.
+        channel.closedCause?.let { throw it }
+        read
+    } catch (_: IOException) {
         // An aborted upload is the client's doing, not a server fault: answer 400 instead of the logged 500.
-        respondProblem(HttpStatusCode.BadRequest, "MCP request body could not be read: ${e.javaClass.simpleName}")
+        // Fixed text, never a class name.
+        respondProblem(HttpStatusCode.BadRequest, "MCP request body could not be read")
         return false
     }
     val refusal = when {
         bytes.size > MCP_MAX_BODY_BYTES ->
             HttpStatusCode.PayloadTooLarge to "MCP request body exceeds ${MCP_MAX_BODY_BYTES / (1024 * 1024)} MiB"
         else -> when (scanMcpBody(bytes)) {
-            McpBodyScan.TooManyMessages -> HttpStatusCode.BadRequest to "MCP batch exceeds $MCP_MAX_BATCH_SIZE messages"
-            McpBodyScan.TooManyValues -> HttpStatusCode.BadRequest to "MCP request exceeds $MCP_MAX_JSON_VALUES JSON values"
-            McpBodyScan.TooDeep -> HttpStatusCode.BadRequest to "MCP request nests deeper than $MCP_MAX_JSON_DEPTH levels"
-            McpBodyScan.Ok -> null
+            JsonShapeVerdict.TooManyMessages -> HttpStatusCode.BadRequest to "MCP batch exceeds $MCP_MAX_BATCH_SIZE messages"
+            JsonShapeVerdict.TooManyValues -> HttpStatusCode.BadRequest to "MCP request exceeds $MCP_MAX_JSON_VALUES JSON values"
+            JsonShapeVerdict.TooDeep -> HttpStatusCode.BadRequest to "MCP request nests deeper than $MCP_MAX_JSON_DEPTH levels"
+            JsonShapeVerdict.Ok -> null
         }
     }
     if (refusal != null) {

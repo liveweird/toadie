@@ -283,7 +283,7 @@ response carries (see "Lifecycle rules" below). `EntityFinding{code, field, mess
 | `schema.required` key absent or `null` | a non-required `null` = unset (stored as absent) | `REQUIRED_MISSING` |
 | any `properties`/`relations` key with an explicit JSON `null` value | `toDocument()` drops every explicit null uniformly BEFORE `entityFindings` ever sees the document, so a `null` against an unrecognized key (e.g. `{"properties": {"unknownKey": null}}`) is stored as absent and never raises `UNKNOWN_PROPERTY`/`UNKNOWN_RELATION` either | (none — key silently unset) |
 | string value | JSON string; `minLength`/`maxLength` by code points; `pattern` unanchored `containsMatchIn` (JSON-Schema semantics); `enum`; formats: `url` → `isAbsoluteUrl`; `email`/`idn-email` → non-empty local@domain on the LAST `@`; `date-time`/`timer` → `OffsetDateTime`/`Instant` parse; `ipv4` → four octets; `ipv6` → hex/colon literal via `InetAddress` (never DNS); `user`/`team`/`yaml`/`markdown`/`proto` → free text | `TYPE_MISMATCH` / `ENUM_MISMATCH` / `FORMAT_INVALID` / `LENGTH_OUT_OF_RANGE` / `PATTERN_MISMATCH` |
-| number value | JSON number; `minimum`/`maximum` inclusive, `exclusive*` strict; `enum` numeric | `TYPE_MISMATCH` / `RANGE_OUT_OF_BOUNDS` / `ENUM_MISMATCH` |
+| number value | JSON number, FINITE (`1e999`/`NaN`/`Infinity` are refused as a `400` before the findings, `.claude/docs/security.md` "Non-finite numbers"); `minimum`/`maximum` inclusive, `exclusive*` strict; `enum` numeric | `TYPE_MISMATCH` / `RANGE_OUT_OF_BOUNDS` / `ENUM_MISMATCH` |
 | boolean value | JSON boolean | `TYPE_MISMATCH` |
 | array value | JSON array; each element matches `items.type`/`items.enum`/`items.format`; `minItems`/`maxItems`; `uniqueItems` by structural equality | `TYPE_MISMATCH` / `ARRAY_SIZE` / `ARRAY_NOT_UNIQUE` |
 | object value | JSON object; `format: labeled-url` → exactly `{url: absolute, displayText?}`; else verbatim — NO JSON-Schema evaluation of `properties`/`patternProperties`/`additionalProperties` (documented, matches the blueprint's own storage-only posture on those sub-trees) | `TYPE_MISMATCH` / `OBJECT_SHAPE` |
@@ -722,6 +722,15 @@ so it takes no part in the findings fixpoint: an updated-but-stale entity still 
 referrers, a vanished one does not (they fail `RELATION_TARGET_MISSING`). The semantics table, the
 under-the-lock comparison, pass two and the residuals live in ONE place: `.claude/docs/persistence.md`
 "Import expectations (entities and catalog files)".
+
+**Batch body shape (2.42.2).** Every import, import/check and bulk-change body passes the JSON structural scan before it is decoded
+(`.claude/docs/security.md` "Request body ceiling"). The limits are AGGREGATE per body, not per document: a batch body holds at most
+128 nesting levels and 200,000 JSON values IN TOTAL (a batch of 200 entities with a 1,001-element array each is over it), so a
+larger import is split into several requests. The `400` names the limit hit (depth or values) in fixed text. One over-deep or
+over-wide body therefore refuses the whole batch with that `400` (it is not an `INVALID` row, and its siblings are not reported).
+Entities stored before 2.42.2, or through MCP `import_entities` (512 levels), that nest more than about 125 levels can no longer be
+PUT, synced or re-imported through REST. A non-finite number (`1e999`, `NaN`) in a document is a per-row `INVALID` (the document's own
+`400`), not a batch refusal.
 
 **Entity import source references (2.9.0).** `EntityImportRequest.sourceUrl` is an optional
 batch-level https URL — the catalog import's own fetch-from-URL rule, one level up: every

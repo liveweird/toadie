@@ -5,6 +5,7 @@ import ch.nokillswit.authz.TooManyRequestsException
 import ch.nokillswit.authz.UnauthorizedException
 import ch.nokillswit.infra.mail.mailAppUrl
 import ch.nokillswit.infra.mail.mailer
+import ch.nokillswit.plugins.normalizedPath
 import ch.nokillswit.plugins.respondProblem
 import ch.nokillswit.users.MAX_EMAIL_LENGTH
 import ch.nokillswit.users.UserServiceKey
@@ -16,7 +17,6 @@ import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.plugins.ratelimit.RateLimitName
 import io.ktor.server.plugins.ratelimit.rateLimit
 import io.ktor.server.request.receive
-import io.ktor.server.request.path
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.routing.post
@@ -60,7 +60,8 @@ fun Application.configurePasswordResetRoutes() {
     )
     // Setup also covers rate-limit/malformed-body failures before the handler runs.
     intercept(ApplicationCallPipeline.Setup) {
-        if (call.request.path() == RESET_PATH || call.request.path() == CONFIRM_PATH) {
+        val path = call.request.normalizedPath()
+        if (path == RESET_PATH || path == CONFIRM_PATH) {
             call.response.header("Cache-Control", "no-store")
         }
     }

@@ -2746,8 +2746,9 @@ paths:
         cycle through a mandatory reference), `CONFLICT` (an in-batch duplicate identifier,
         case-insensitive — the later document loses), `ERROR` (an unexpected storage failure,
         or a pass-2 residual — see below). The response is `200` even when every document
-        failed; a `400` covers only the batch itself (an undecodable body, a non-object
-        element, or more than 200 documents).
+        failed; a `400` covers only the batch itself (an undecodable body, a body over the structural
+        limits — nested deeper than 128 levels or holding more than 200,000 JSON values IN TOTAL, so a
+        larger batch is split into several requests — a non-object element, or more than 200 documents).
 
         The batch is topologically ordered over its own relation/aggregation targets (a
         document referencing a sibling declared later in the batch is simply written after
@@ -2796,8 +2797,9 @@ paths:
         only for `UPDATED` and `EXISTS` (the row it would replace, or already IS). A pure
         computation: no audit events. The report is a snapshot — a concurrent write between
         the check and the real import can change the actual outcome. The same `400` covers
-        only the batch itself (an undecodable body, a non-object element, more than 200
-        documents, or an invalid batch-level `sourceUrl`). The `sourceUrl` is validated exactly
+        only the batch itself (an undecodable body, a body over the structural limits — more than
+        128 levels or 200,000 JSON values in total, so a larger batch is split —, a non-object
+        element, more than 200 documents, or an invalid batch-level `sourceUrl`). The `sourceUrl` is validated exactly
         as `importBlueprints` validates it (same preflight, same order, same problem body) but
         never fetched; a valid one changes no prediction.
       requestBody:
@@ -3268,7 +3270,8 @@ paths:
         log and no undo. `before`/`after` show the field's value (absent = no value) up to 2000
         encoded characters each; beyond that both are withheld and `valuesOmitted` is `true`.
 
-        The `400` covers only the request itself (an undecodable body, no entity or more than
+        The `400` covers only the request itself (an undecodable body, a body over the structural
+        limits of 128 levels and 200,000 JSON values in total, no entity or more than
         200, a repeated id, a negative `updatedAt`, an unknown blueprint, a `field` outside
         the grammar above or over 111 characters, a field that is undeclared, computed or the
         team of an Inherited blueprint, an operation that does not fit the field or its
@@ -3358,8 +3361,10 @@ paths:
         nothing stored, `id` names the counterpart when one exists, no audit event), `ERROR`
         (an unexpected storage failure, or a pass-2 residual — see below). The response is
         `200` even when every document failed; a `400` covers only the batch itself (an
-        undecodable body, a non-object element, more than 200 documents, an invalid
-        batch-level `sourceUrl`, or a malformed `expected` list — an out-of-range or repeated
+        undecodable body — which includes one nested deeper than 128 levels or holding more than
+        200,000 JSON values IN TOTAL across the whole batch, refused before any tree is built, so a
+        larger batch is split into several requests — a non-object element, more than
+        200 documents, an invalid batch-level `sourceUrl`, or a malformed `expected` list — an out-of-range or repeated
         index, a negative value). A pass-two write expects exactly the stamp pass one left, so
         an edit landing between the two passes is the pass-2 `ERROR`, never an overwrite.
 
@@ -3410,9 +3415,10 @@ paths:
         `CREATED`/`UPDATED` read "would be created/replaced"; `id` is set only for `UPDATED`
         and `EXISTS`. A pure computation: no audit events. The report is a snapshot — a
         concurrent write between the check and the real import can change the actual outcome.
-        The same `400` covers only the batch itself (an undecodable body, a non-object
-        element, more than 200 documents, an invalid batch-level `sourceUrl`, or a malformed
-        `expected` list). `expected` is classified exactly as the real import classifies it
+        The same `400` covers only the batch itself (an undecodable body, a body over the structural
+        limits — more than 128 levels or 200,000 JSON values in total, so a larger batch is split —,
+        a non-object element, more than 200 documents, an invalid batch-level `sourceUrl`, or a
+        malformed `expected` list). `expected` is classified exactly as the real import classifies it
         (`STALE` rows with the counterpart's `id`). The
         `sourceUrl` is validated exactly as `importEntities` validates it (same preflight, same
         order, same problem body) but never fetched; a valid one changes no prediction.
@@ -4728,7 +4734,9 @@ components:
       description: >-
         Request body exceeds the global 10 MiB ceiling — a memory-DoS backstop shared by
         every endpoint (declared here on the largest-bodied operation; field-level maxLength
-        rules reject oversized values far earlier on ordinary payloads).
+        rules reject oversized values far earlier on ordinary payloads). The ceiling counts the
+        DECODED body: a `Content-Encoding` (gzip/deflate) request body that inflates past it is
+        refused the same way.
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/ProblemDetail' }

@@ -160,6 +160,15 @@ internal fun isAbsoluteUrl(value: String): Boolean = try {
 }
 
 private fun validateNumberProperty(id: String, def: PropertyDefinition) {
+    // The typed Double bounds decode `1e999` (and `NaN`) as non-finite values that kotlinx then refuses to ENCODE: a 500, not this 400.
+    mapOf(
+        "minimum" to def.minimum,
+        "maximum" to def.maximum,
+        "exclusiveMinimum" to def.exclusiveMinimum,
+        "exclusiveMaximum" to def.exclusiveMaximum,
+    ).forEach { (name, bound) ->
+        if (bound != null && !bound.isFinite()) throw BadRequestException("schema.properties['$id'].$name must be a finite number")
+    }
     if (def.minimum != null && def.maximum != null && def.minimum > def.maximum) {
         throw BadRequestException("schema.properties['$id'].minimum must be <= maximum")
     }
@@ -256,7 +265,7 @@ private fun validateEnumColors(field: String, enumValues: Set<String>, colors: M
 
 private fun enumEntryMatchesType(type: String, entry: JsonPrimitive): Boolean = when (type) {
     "string" -> entry.isString
-    "number" -> !entry.isString && entry.doubleOrNull != null
+    "number" -> entry.isFiniteNumber()
     else -> false
 }
 
@@ -276,13 +285,39 @@ internal fun validateDefault(id: String, def: PropertyDefinition) {
 }
 
 /**
+ * An unquoted JSON literal that is a FINITE number. `doubleOrNull` alone is not enough: Kotlin parses `1e999` (and the unquoted
+ * tokens `NaN`/`Infinity` the tree reader keeps as literals) to a non-finite double, and kotlinx then refuses to ENCODE such a literal
+ * — a `500` out of a later `encodeToString` instead of the validation answer. Every number check (blueprint `default`/`enum`,
+ * an entity's property value, a computed result) goes through this one predicate.
+ */
+internal fun JsonPrimitive.isFiniteNumber(): Boolean = !isString && doubleOrNull?.isFinite() == true
+
+/**
+ * Whether this element holds, at any depth, an unquoted literal that parses as a non-finite double (`1e999`, `NaN`, `Infinity`) —
+ * the nested twin of [isFiniteNumber] for the values no per-type rule walks (an `object` property, the elements of an array). An
+ * iterative walk: a deep body must not cost a deep call stack.
+ */
+internal fun JsonElement.containsNonFiniteNumber(): Boolean {
+    val pending = ArrayDeque<JsonElement>()
+    pending.add(this)
+    while (pending.isNotEmpty()) {
+        when (val element = pending.removeLast()) {
+            is JsonObject -> pending.addAll(element.values)
+            is JsonArray -> pending.addAll(element)
+            is JsonPrimitive -> if (!element.isString && element.doubleOrNull?.isFinite() == false) return true
+        }
+    }
+    return false
+}
+
+/**
  * Whether [element]'s JSON kind matches [type] — shared by a property's own `default` value
  * (this file) and, since phase 2, an entity's stored property VALUE (`entities/
  * EntityValidation.kt`'s `TYPE_MISMATCH` check): one type check, so the two can never disagree.
  */
 internal fun jsonMatchesType(type: String, element: JsonElement): Boolean = when (type) {
     "string" -> element is JsonPrimitive && element.isString
-    "number" -> element is JsonPrimitive && !element.isString && element.doubleOrNull != null
+    "number" -> element is JsonPrimitive && element.isFiniteNumber()
     "boolean" -> element is JsonPrimitive && element.booleanOrNull != null
     "array" -> element is JsonArray
     "object" -> element is JsonObject
@@ -300,7 +335,7 @@ private fun validateDefaultArrayElements(id: String, itemsType: String?, default
 
 internal fun enumEntryMatchesArrayItemType(itemsType: String, element: JsonPrimitive): Boolean = when (itemsType) {
     "string" -> element.isString
-    "number" -> !element.isString && element.doubleOrNull != null
+    "number" -> element.isFiniteNumber()
     "boolean" -> element.booleanOrNull != null
     // object items are never JsonPrimitive, so this branch is unreachable for them; treat
     // anything else as unchecked rather than duplicating the object-shape rule here.
