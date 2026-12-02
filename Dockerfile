@@ -23,13 +23,13 @@ RUN GIT_SHA=$(git rev-parse --short HEAD) \
     npm run build
 
 # ── Stage 2: build the server distribution ────────────────────────────────────
-# Pinned to the mise.toml build (temurin-21.0.13+9.0.LTS → the Docker Hub tag 21.0.13_9), not a
+# Pinned to the mise.toml build (temurin-21.0.13.1+2.0.LTS → the Docker Hub tag 21.0.13.1_2), not a
 # floating "21-jdk" tag that can drift between pulls.
 # The runtime-stage JRE below must stay on the same 21.0.13 update (infrastructure.test.js), but may
 # run a later respin ahead.
 # Every FROM is also pinned by multi-arch index digest (tag@sha256:...): the tag stays readable
 # and Dependabot's docker ecosystem bumps tag and digest together.
-FROM --platform=$BUILDPLATFORM eclipse-temurin:21.0.13_9-jdk@sha256:db5cc6341a1d7bc40cdb51e1f0d9824f3bb2cc8107d29da421dc4df7d11f05f1 AS server
+FROM --platform=$BUILDPLATFORM eclipse-temurin:21.0.13.1_2-jdk@sha256:c861c938f5ca89b5f2c22ac53d1dc270a1b029bace4fbccb6aa7966d569656d0 AS server
 WORKDIR /src
 # Copy build scripts + wrapper first so the Gradle distribution download caches.
 COPY gradlew settings.gradle.kts build.gradle.kts gradle.properties ./
@@ -52,7 +52,7 @@ RUN ./gradlew :server:installDist --no-daemon
 # the OS-layer scan goes red, move to the newest clean base for this update (a new digest or a later
 # respin tag, which may run ahead of the JDK stage), never a runtime-only jump to a later update,
 # never an ignore file.
-FROM eclipse-temurin:21.0.13_9-jre@sha256:ca73b4d3961703d6d7830a4361f49ef0478f8f28b39defc07bb72f4cc7f834f6 AS runtime
+FROM eclipse-temurin:21.0.13.1_2-jre@sha256:6685f53f44eb3e4878625c6995e05384066e9d400df2eb18fcc7888740492ec7 AS runtime
 # Non-root runtime user: the base image's default user is root, and the application never
 # needs to bind a privileged port (8081) or write outside its own install directory. Created
 # BEFORE the COPYs so `--chown` sets ownership in the copy layers themselves — a trailing
