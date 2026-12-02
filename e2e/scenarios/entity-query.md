@@ -55,8 +55,8 @@
    filter.
    - *Expected*: exactly three nodes render.
 3. They right-click c1's node.
-   - *Expected*: a menu opens named "Query actions for E2E EQ Ctx Child One", offering a
-     "Query" group with "Expand 1 hop"/"2 hops"/"3 hops", "Ancestors in composition", and
+   - *Expected*: a menu opens named "Actions for E2E EQ Ctx Child One", offering
+     "Open", "Copy link" and "Edit" above a "Query" group with "Expand 1 hop"/"2 hops"/"3 hops", "Ancestors in composition", and
      "Descendants in composition" (no "Owned by this team" — c1 is not a `_team` entity).
 4. They click **Ancestors in composition**.
    - *Expected*: the resulting `GET …/entities/graph` request's `query` param contains

@@ -14,7 +14,7 @@ import { useNavFeatures } from "../hooks/useNavFeatures";
 import { setTelemetryPanelOpen, useTelemetryPanelOpen } from "../hooks/useTelemetryPanel";
 import { ACCOUNT_NAV, sectionsFor, type World } from "../utils/navigation";
 import { editCatalogFilePath, importCatalogFilesPath, newCatalogFilePath } from "../utils/catalogFileLinks";
-import { editEntityPath, entitiesPath } from "../utils/entityLinks";
+import { entitiesPath, entityViewPath } from "../utils/entityLinks";
 import { ontologyImportPath } from "../utils/ontologyLinks";
 import { palette, paletteStore } from "../utils/commandPalette";
 import KindBadge from "./KindBadge";
@@ -163,7 +163,7 @@ export default function CommandPalette({ world }: { world: World }) {
               label: entity.identifier,
               description: `${entity.blueprint} · ${entity.title}`,
               leftSection: <IconBox size={18} stroke={1.5} />,
-              onClick: () => go(editEntityPath(entity.id)),
+              onClick: () => go(entityViewPath(entity.blueprint, entity.identifier)),
             })),
           },
         ]

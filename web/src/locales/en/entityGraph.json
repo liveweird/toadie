@@ -35,5 +35,6 @@
     "retrySave": "Retry saving layout"
   },
   "empty": "Nothing to render — no entities match.",
-  "expandAll": "Expand all"
+  "expandAll": "Expand all",
+  "nodeMenuAria": "Actions for {{name}}"
 }

@@ -23,9 +23,12 @@ const KIND_BADGE_COLOR: Record<ComputedKind, string> = {
 export default function EntityComputedFieldset({
   definitions,
   values,
+  hint = true,
 }: {
   definitions: readonly ComputedDefinition[];
   values: Record<string, unknown>;
+  /** The fixed "not editable here" line under each row — the editor's; the read-only entity page (2.44.0) omits it. */
+  hint?: boolean;
 }) {
   const { t } = useTranslation();
   return (
@@ -42,9 +45,11 @@ export default function EntityComputedFieldset({
               </Badge>
             </Group>
             <EntityComputedValue value={values[definition.id]} definition={definition} />
-            <Text size="xs" c="dimmed">
-              {t("entities.hint.computed")}
-            </Text>
+            {hint && (
+              <Text size="xs" c="dimmed">
+                {t("entities.hint.computed")}
+              </Text>
+            )}
           </Stack>
         ))}
       </Stack>

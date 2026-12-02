@@ -6,6 +6,9 @@ import { jsonResponse } from "../test/http";
 import { renderWithProviders } from "../test/render";
 import { blueprintResponse } from "../test/fixtures";
 import { stubVirtualLayout } from "../test/virtualLayout";
+import { showSuccessToast } from "../utils/toast";
+
+vi.mock("../utils/toast", () => ({ showSuccessToast: vi.fn() }));
 
 // The entity query bar's real CodeMirror editor is covered by its own QueryEditor.test.tsx
 // (a real mount) and EntityQueryBar.test.tsx — page tests drive a plain textarea stand-in.
@@ -240,6 +243,21 @@ describe("EntityHierarchy page", () => {
     // Auto-unpinned, so the full forest renders.
     expect(screen.getByText("Checkout")).toBeInTheDocument();
     expect(screen.getByText("Solo")).toBeInTheDocument();
+  });
+
+  test("a row's identifier opens the entity page by identity; its menu offers Open and Copy link", async () => {
+    mockGraph(mockFetch);
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByText("Solo");
+    expect(screen.getByRole("link", { name: "solo" })).toHaveAttribute("href", "/entities/service/solo");
+
+    await user.click(screen.getByRole("button", { name: "Operations for Solo" }));
+    expect(await screen.findByRole("menuitem", { name: "Open" })).toHaveAttribute("href", "/entities/service/solo");
+    await user.click(screen.getByRole("menuitem", { name: "Copy link" }));
+    await waitFor(() => expect(showSuccessToast).toHaveBeenCalledWith("Link copied"));
+    expect(await navigator.clipboard.readText()).toBe(`${window.location.origin}/entities/service/solo`);
   });
 
   test("Edit navigates to the entity editor; Delete removes the row", async () => {

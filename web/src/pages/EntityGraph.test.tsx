@@ -5,6 +5,9 @@ import { jsonResponse } from "../test/http";
 import { blueprintResponse } from "../test/fixtures";
 import { expandQuery, ownedByQuery } from "../utils/queryTemplates";
 import { fitViewCalls } from "../test/reactFlowStub";
+import { showSuccessToast } from "../utils/toast";
+
+vi.mock("../utils/toast", () => ({ showSuccessToast: vi.fn() }));
 
 // React Flow needs real DOM measurement happy-dom can't give — shared stub (v1.25.0,
 // extracted from Graph.test.tsx). The pure shaping (entityGraph.ts/graphLayout.ts) is
@@ -164,13 +167,13 @@ describe("EntityGraph page", () => {
     });
   });
 
-  test("clicking a node navigates to its editor", async () => {
+  test("clicking a node navigates to its entity page, by identity", async () => {
     mockGraph(mockFetch);
     const user = userEvent.setup();
     renderPage();
 
     await user.click(await screen.findByText(/checkout \[service\]/));
-    await waitFor(() => expect(screen.getByTestId("probe")).toHaveTextContent("/entities/2/edit"));
+    await waitFor(() => expect(screen.getByTestId("probe")).toHaveTextContent("/entities/service/checkout"));
   });
 
   test("an empty workspace shows the empty state", async () => {
@@ -620,13 +623,31 @@ describe("EntityGraph page", () => {
       await screen.findByText(/checkout \[service\]/);
       fireEvent.click(screen.getByTestId("context:service|checkout"));
 
-      const menu = await screen.findByRole("menu", { name: "Query actions for Checkout" });
+      const menu = await screen.findByRole("menu", { name: "Actions for Checkout" });
       expect(within(menu).getByRole("menuitem", { name: "Expand 1 hop" })).toBeInTheDocument();
       expect(within(menu).getByRole("menuitem", { name: "Expand 2 hops" })).toBeInTheDocument();
       expect(within(menu).getByRole("menuitem", { name: "Expand 3 hops" })).toBeInTheDocument();
       expect(within(menu).getByRole("menuitem", { name: "Ancestors in composition" })).toBeInTheDocument();
       expect(within(menu).getByRole("menuitem", { name: "Descendants in composition" })).toBeInTheDocument();
       expect(within(menu).queryByRole("menuitem", { name: "Owned by this team" })).not.toBeInTheDocument();
+    });
+
+    test("the menu leads with Open, Copy link and Edit; Open and Edit carry the page and editor addresses", async () => {
+      mockGraph(mockFetch);
+      const user = userEvent.setup();
+      renderPage();
+
+      await screen.findByText(/checkout \[service\]/);
+      fireEvent.click(screen.getByTestId("context:service|checkout"));
+      const menu = await screen.findByRole("menu", { name: "Actions for Checkout" });
+      const items = within(menu).getAllByRole("menuitem");
+      expect(items.slice(0, 3).map((item) => item.textContent)).toEqual(["Open", "Copy link", "Edit"]);
+      expect(items[0]).toHaveAttribute("href", "/entities/service/checkout");
+      expect(items[2]).toHaveAttribute("href", "/entities/2/edit");
+
+      await user.click(items[1]);
+      await waitFor(() => expect(showSuccessToast).toHaveBeenCalledWith("Link copied"));
+      expect(await navigator.clipboard.readText()).toBe(`${window.location.origin}/entities/service/checkout`);
     });
 
     test("clicking Expand 2 hops runs the expand query, closes the menu, and fills the editor", async () => {
@@ -636,7 +657,7 @@ describe("EntityGraph page", () => {
 
       await screen.findByText(/checkout \[service\]/);
       fireEvent.click(screen.getByTestId("context:service|checkout"));
-      const menu = await screen.findByRole("menu", { name: "Query actions for Checkout" });
+      const menu = await screen.findByRole("menu", { name: "Actions for Checkout" });
       await user.click(within(menu).getByRole("menuitem", { name: "Expand 2 hops" }));
 
       const expected = expandQuery({ blueprint: "service", identifier: "checkout" }, 2);
@@ -662,11 +683,11 @@ describe("EntityGraph page", () => {
       await screen.findByText(/checkout \[service\]/);
 
       fireEvent.click(screen.getByTestId("context:service|checkout"));
-      const checkoutMenu = await screen.findByRole("menu", { name: "Query actions for Checkout" });
+      const checkoutMenu = await screen.findByRole("menu", { name: "Actions for Checkout" });
       expect(within(checkoutMenu).queryByRole("menuitem", { name: "Owned by this team" })).not.toBeInTheDocument();
 
       fireEvent.click(screen.getByTestId("context:_team|platform"));
-      const menu = await screen.findByRole("menu", { name: "Query actions for Platform" });
+      const menu = await screen.findByRole("menu", { name: "Actions for Platform" });
       await user.click(within(menu).getByRole("menuitem", { name: "Owned by this team" }));
 
       const expected = ownedByQuery("platform");
@@ -681,7 +702,7 @@ describe("EntityGraph page", () => {
       await screen.findByText(/checkout \[service\]/);
       fireEvent.click(screen.getByTestId("context:service|checkout"));
 
-      const menu = await screen.findByRole("menu", { name: "Query actions for Checkout" });
+      const menu = await screen.findByRole("menu", { name: "Actions for Checkout" });
       expect(within(menu).queryByRole("menuitem", { name: /Ancestors in/ })).not.toBeInTheDocument();
       expect(within(menu).queryByRole("menuitem", { name: /Descendants in/ })).not.toBeInTheDocument();
     });

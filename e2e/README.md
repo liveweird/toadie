@@ -174,7 +174,9 @@ from Lettuce, that any new or edited spec must satisfy:
   large-graph journey, a third `e2e-eg-*` blueprint and 320 chained entities imported in two
   batches), one throwaway
   `e2e-eg-*`-marked `_team` entity, plus its throwaway user's `entity-graph-layout` document
-  (see its own bullet below, alongside `graph-persistence`/`graph`); `entity-hierarchy` owns
+  (see its own bullet below, alongside `graph-persistence`/`graph`); `entity-links` owns one
+  throwaway self-related `e2e-elink-*` blueprint and its two entities (the first spec to use the
+  clipboard — the copying context is granted its permissions); `entity-hierarchy` owns
   its two throwaway `e2e-eh-*` blueprints and entities plus one throwaway `e2e-eh-*`-marked
   `_team` entity (run as the seed admin — entities carry no admin gate), and, for its
   long-forest journey, a third `e2e-eh-*` blueprint with 320 chained entities imported in two
@@ -268,6 +270,7 @@ from Lettuce, that any new or edited spec must satisfy:
   `entity-errors.spec.ts` (`e2e-ee-*` — the Ontology Errors report, v2.5.0), and
   `entity-sync.spec.ts` (`e2e-esync-*` — entity source references & re-sync, 2.9.0),
   `entity-history.spec.ts` (`e2e-ehist-*` — the per-entity change trail, 2.37.0),
+  `entity-links.spec.ts` (`e2e-elink-*` — entity pages and shareable links, 2.44.0),
   `entity-bulk-change.spec.ts` (`e2e-ebulk-*` — bulk change of one field, 2.38.0), and
   `tiers.spec.ts` (`e2e-tier-*` — fill-in tiers, 2.18.0), `backstage-export.spec.ts` (`e2e-be-*` —
   conversion phase 5b), and `backstage-import.spec.ts` (`e2e-bi-*` — conversion phase 5c); the
@@ -276,7 +279,7 @@ from Lettuce, that any new or edited spec must satisfy:
   writers rely on. **The entity store follows the same per-spec-ownership rule**: every entity
   a spec creates carries its own unique marker (`e2e-ent-*`, `e2e-eg-*`, `e2e-eh-*`,
   `e2e-oi-ent-*`, `e2e-eq-*`, `e2e-query-builder-*`, `e2e-layout-*`, `e2e-eqs-*`, `e2e-ee-*`,
-  `e2e-esync-*`, `e2e-ehist-*`, `e2e-ebulk-*`, `e2e-be-*`, `e2e-bi-*` today) and is removed by that same spec
+  `e2e-esync-*`, `e2e-ehist-*`, `e2e-elink-*`, `e2e-ebulk-*`, `e2e-be-*`, `e2e-bi-*` today) and is removed by that same spec
   before it returns, so a future entity-creating spec can join safely as long as it never
   touches another spec's rows.
   `ontology-import.spec.ts`'s **Export JSON** step additionally downloads the WHOLE blueprint
@@ -572,6 +575,14 @@ the same commit** — this list is the coverage map, the scenario file is the de
   sentence names the changed envelope field and both properties by their blueprint titles
   while only the valued ones (title, enum) get a from → to line — the markdown property is
   recorded by name only and its text never reaches the section.
+- [`entity-links.spec.ts`](scenarios/entity-links.md) — entity pages and shareable links
+  (2.44.0): an API-seeded self-related blueprint with a main entity and a target whose identifier
+  is deliberately hostile → Copy link in the Entities row menu puts the absolute address on the
+  clipboard, a signed-out context opens it through sign-in onto the entity's page (properties,
+  link value, no accessibility violations), the relation link opens the target on the query-form
+  address whose own Copy link matches the browser's URL, a sign-out/sign-in round trip returns the
+  hostile address byte for byte, Edit opens the id-based editor whose own address is unchanged;
+  a link matching nothing names its identity and a bare `/entities/view` lands on the list.
 - [`entity-bulk-change.spec.ts`](scenarios/entity-bulk-change.md) — bulk change of one field across
   a blueprint's entities (2.38.0, `/entities/bulk-change`): an API-seeded parent with three
   children (an enum Stage, two at alpha, one at beta) → from the Entities page the Bulk change

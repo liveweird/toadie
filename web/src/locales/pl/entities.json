@@ -93,7 +93,21 @@
     "created": "Encja utworzona",
     "saved": "Encja zapisana",
     "deleted": "Encja usunięta",
-    "synced": "Encja zsynchronizowana"
+    "synced": "Encja zsynchronizowana",
+    "linkCopied": "Skopiowano link"
+  },
+  "link": {
+    "copy": "Skopiuj link",
+    "open": "Otwórz"
+  },
+  "view": {
+    "title": "Encja",
+    "notFound": "Nie ma encji „{{identifier}}” w blueprincie „{{blueprint}}”. Mogła zostać usunięta albo ma teraz inny identyfikator.",
+    "staleBody": "Blueprint zmienił się od ostatniego zapisu tej encji albo coś, do czego encja się odwołuje, już nie istnieje. Otwórz edytor, aby to poprawić.",
+    "details": "Szczegóły",
+    "teamInherited": "Dziedziczone przez łańcuch relacji „{{path}}”.",
+    "unknownProperty": "Ten klucz nie jest już częścią schematu blueprintu.",
+    "externalLinkAria": "{{text}} ({{host}}), otwiera się w nowej karcie"
   },
   "sync": {
     "title": "Synchronizuj ze źródłem — {{identifier}}",

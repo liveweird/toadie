@@ -14,6 +14,7 @@ import EmptyState from "../components/EmptyState";
 import BulkChangeButton from "../components/BulkChangeButton";
 import EntityComputedValue from "../components/EntityComputedValue";
 import EntityFindingsBadge from "../components/EntityFindingsBadge";
+import EntityLinkMenuItems from "../components/EntityLinkMenuItems";
 import FilterPanel from "../components/FilterPanel";
 import PageHeader from "../components/PageHeader";
 import PaginationBar from "../components/PaginationBar";
@@ -35,7 +36,7 @@ import { useTierFocus } from "../hooks/useTierFocus";
 import { previewComputedColumns, type ComputedDefinition } from "../utils/computedProperties";
 import { entityDeleteErrorMessage, teamValuesOf } from "../utils/entityForm";
 import { toSyncTarget, type EntitySyncTarget } from "../utils/entitySync";
-import { editEntityPath, newEntityPath } from "../utils/entityLinks";
+import { editEntityPath, entityViewPath, newEntityPath } from "../utils/entityLinks";
 import { entityExportFileName, entityExportJson, downloadJson } from "../utils/ontologyExport";
 import { ontologyImportPath } from "../utils/ontologyLinks";
 import { formatDateTime, relativeTimeAgo } from "../utils/relativeTime";
@@ -351,10 +352,9 @@ export default function Entities() {
                   <Table.Td>
                     <Anchor
                       component={RouterLink}
-                      to={editEntityPath(entity.id)}
+                      to={entityViewPath(entity.blueprint, entity.identifier)}
                       size="sm"
                       ff="monospace"
-                      aria-label={t("common.action.editAria", { name: entity.identifier })}
                       style={{ overflowWrap: "anywhere" }}
                     >
                       {entity.identifier}
@@ -408,6 +408,7 @@ export default function Entities() {
                   </Table.Td>
                   <Table.Td style={{ width: 1 }} ta="right">
                     <RowActionsMenu label={t("common.table.operationsAria", { name: entity.identifier })}>
+                      <EntityLinkMenuItems blueprint={entity.blueprint} identifier={entity.identifier} />
                       <Menu.Item
                         component={RouterLink}
                         to={editEntityPath(entity.id)}

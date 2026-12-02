@@ -74,7 +74,7 @@ import { useHierarchies } from "../hooks/useHierarchies";
 import { useBlueprints } from "../hooks/useBlueprints";
 import { useStoredState, isString } from "../hooks/useStoredState";
 import { loadErrorMessage, saveErrorMessage } from "../utils/saveError";
-import { editEntityPath } from "../utils/entityLinks";
+import { entityViewPath } from "../utils/entityLinks";
 import { OWNERSHIP_RELATION } from "../utils/systemBlueprints";
 import { queryProblemDiagnostics } from "../utils/queryDiagnostics";
 import { blueprintTierLookup } from "../utils/tiers";
@@ -359,7 +359,7 @@ export default function EntityGraph() {
 
   function onNodeClick(_event: React.MouseEvent, node: LaidOutNode<EntityGraphNodeApi>) {
     if (draggedRef.current) return;
-    navigate(editEntityPath(node.data.apiNode.entityId));
+    navigate(entityViewPath(node.data.apiNode.blueprint, node.data.apiNode.identifier));
   }
 
   const [menuTarget, setMenuTarget] = useState<EntityNodeContextMenuTarget | null>(null);
@@ -368,6 +368,7 @@ export default function EntityGraph() {
     const apiNode = node.data.apiNode;
     setMenuTarget({
       node: { blueprint: apiNode.blueprint, identifier: apiNode.identifier },
+      entityId: apiNode.entityId,
       name: apiNode.title,
       x: event.clientX,
       y: event.clientY,

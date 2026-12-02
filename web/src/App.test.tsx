@@ -9,6 +9,7 @@ import { APP_VERSION } from "./changelog/version";
 import { blueprintResponse, conformanceRule, conformanceSummary, entityResponse, pageOf } from "./test/fixtures";
 import { mockFetch, type MockRoute } from "./test/http";
 import { currentFixture, historyFixture } from "./test/telemetryFixtures";
+import { entityViewPath } from "./utils/entityLinks";
 
 // The telemetry panel's lazy chart chunk draws with recharts, which has no layout under happy-dom.
 vi.mock("@mantine/charts", () => ({ LineChart: () => <div data-testid="line-chart" /> }));
@@ -331,6 +332,72 @@ describe("App shell", () => {
       expect(await screen.findByRole("heading", { level: 2, name: "Edit entity" })).toBeInTheDocument();
       await waitFor(() => expect(fetchStub).toHaveBeenCalledWith("/api/v1/entities/311", expect.anything()));
       expect(screen.queryByRole("heading", { name: "Page not found" })).not.toBeInTheDocument();
+    });
+
+    // The entity page's two public addresses (2.44.0, same contract rule): LITERAL urls, never the builder.
+    /** The fetch stub for an entity page: the identity lookup answers one entity titled [title]; every other route is an empty answer. */
+    function stubEntityPage(title: string) {
+      const fetchStub = stubWorldFetches([
+        { match: "/api/v1/conformance/status", respond: { status: 200, body: { enabled: false } } },
+        { match: "/api/v1/entities", respond: { status: 200, body: pageOf([entityResponse({ id: 77, title })]) } },
+        { match: "/api/v1/entities/77/events", respond: { status: 200, body: pageOf([]) } },
+        { match: "/api/v1/blueprints", respond: { status: 200, body: pageOf([blueprintResponse()]) } },
+      ]);
+      vi.stubGlobal("fetch", fetchStub);
+      return fetchStub;
+    }
+
+    /** The `identifier` lookups the page issued, as [blueprint, identifier] pairs read back out of the request URL. */
+    function lookups(fetchStub: ReturnType<typeof stubEntityPage>): [string | null, string | null][] {
+      return fetchStub.mock.calls
+        .filter(([url]) => url.split("?")[0] === "/api/v1/entities" && url.includes("identifier="))
+        .map(([url]) => {
+          const params = new URL(url, "http://localhost").searchParams;
+          return [params.get("blueprint"), params.get("identifier")];
+        });
+    }
+
+    test("the entity page deep link /entities/service/payments-api renders the page, not the not-found page", async () => {
+      const fetchStub = stubEntityPage("Payments API");
+      renderApp("/entities/service/payments-api");
+
+      expect(await screen.findByRole("heading", { level: 2, name: "Payments API" })).toBeInTheDocument();
+      expect(lookups(fetchStub)).toEqual([["service", "payments-api"]]);
+      expect(screen.queryByRole("heading", { name: "Page not found" })).not.toBeInTheDocument();
+    });
+
+    test("the entity page deep link /entities/view?blueprint=repository&identifier=org%2Frepo renders the page", async () => {
+      const fetchStub = stubEntityPage("Org repo");
+      renderApp("/entities/view?blueprint=repository&identifier=org%2Frepo");
+
+      expect(await screen.findByRole("heading", { level: 2, name: "Org repo" })).toBeInTheDocument();
+      expect(lookups(fetchStub)).toEqual([["repository", "org/repo"]]);
+      expect(screen.queryByRole("heading", { name: "Page not found" })).not.toBeInTheDocument();
+    });
+
+    // Every identity the builder can address must come back out of the router unchanged (the identity IS the address).
+    test.each([
+      ["service", "payments-api"],
+      ["service", "edit"],
+      ["service", "EDIT"],
+      ["repository", "org/repo"],
+      ["service", "back\\slash"],
+      ["service", "it's+1=2:3@x"],
+      ["service", "zażółć"],
+      ["service", "v1."],
+      [".", "dot"],
+      ["..", "dotdot"],
+      ["new", "x"],
+      ["view", "x"],
+      ["bulk-change", "x"],
+      ["a/b", "x"],
+      ["5", "7"],
+    ])("the address built for %s / %s resolves exactly that identity", async (blueprint, identifier) => {
+      const fetchStub = stubEntityPage("Round trip");
+      renderApp(entityViewPath(blueprint, identifier));
+
+      expect(await screen.findByRole("heading", { level: 2, name: "Round trip" })).toBeInTheDocument();
+      expect(lookups(fetchStub)).toEqual([[blueprint, identifier]]);
     });
 
     test("the rule deep link /ontology/conformance/ADR-0042 renders the rule page, not the not-found page", async () => {

@@ -40,7 +40,7 @@ function renderRule(routes: MockRoute[] = [], key = "ADR-0042") {
     <Routes>
       <Route path="/ontology/conformance" element={<PathProbe />} />
       <Route path="/ontology/conformance/:key" element={<ConformanceRule />} />
-      <Route path="/entities/:id/edit" element={<PathProbe />} />
+      <Route path="/entities/:blueprint/:identifier" element={<PathProbe />} />
       <Route path="/entity-graph" element={<PathProbe />} />
     </Routes>,
     { route: `/ontology/conformance/${key}` },
@@ -110,13 +110,13 @@ describe("ConformanceRule page", () => {
     expect(within(unowned).getByText("Adopting 1")).toBeInTheDocument();
   });
 
-  test("the records table lists each entity linked to its editor, with team, status chip and a plain-text title", async () => {
+  test("the records table lists each entity linked to its page, with team, status chip and a plain-text title", async () => {
     const user = userEvent.setup();
     renderRule();
 
     const table = await screen.findByRole("table", { name: "Entities in scope" });
     const checkout = (await within(table).findByRole("link", { name: "checkout" })).closest("tr")!;
-    expect(within(checkout).getByRole("link", { name: "checkout" })).toHaveAttribute("href", "/entities/5/edit");
+    expect(within(checkout).getByRole("link", { name: "checkout" })).toHaveAttribute("href", "/entities/service/checkout");
     expect(within(checkout).getByText("platform")).toBeInTheDocument();
     expect(within(checkout).getByText("Unknown")).toBeInTheDocument();
     const billing = within(table).getByRole("link", { name: "billing-api" }).closest("tr")!;
@@ -127,7 +127,7 @@ describe("ConformanceRule page", () => {
     expect(within(billing).getByText("Adopting")).toBeInTheDocument();
 
     await user.click(within(table).getByRole("link", { name: "checkout" }));
-    expect(await screen.findByTestId("probe")).toHaveTextContent("/entities/5/edit");
+    expect(await screen.findByTestId("probe")).toHaveTextContent("/entities/service/checkout");
   });
 
   describe("waivers, overrides and reach (2.42.0)", () => {

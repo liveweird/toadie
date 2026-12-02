@@ -408,7 +408,7 @@ class EntityService(
 
                     var predicate: Op<Boolean> = active()
                     filterBlueprint?.let { predicate = predicate and (Entities.blueprintId eq it.id) }
-                    filter.q?.let { q -> predicate = predicate and qPredicate(q) }
+                    filter.rowPredicate()?.let { predicate = predicate and it }
                     if (filter.team != null && !unknownBlueprint) {
                         val candidates = filterBlueprint?.let { listOf(it) } ?: activeBlueprints
                         val inheritedIds = inheritedTeamMatches(filter.team, candidates, blueprintsByIdentifier, reservation)

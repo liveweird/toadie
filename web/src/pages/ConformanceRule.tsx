@@ -25,7 +25,7 @@ import TableLoadingRow from "../components/TableLoadingRow";
 import { useEntityQuery } from "../hooks/useEntityQuery";
 import { CONFORMANCE_STATUSES, scopeHealthText, STATUS_COLORS, STATUS_LABEL_KEYS } from "../utils/conformance";
 import { conformancePath, conformanceRulePath } from "../utils/conformanceLinks";
-import { editEntityPath, entityGraphPath } from "../utils/entityLinks";
+import { entityGraphPath, entityViewPath } from "../utils/entityLinks";
 import { ruleScopeQuery, ruleViolationsQuery } from "../utils/queryTemplates";
 import { formatDateTime, relativeTimeAgo } from "../utils/relativeTime";
 import { loadErrorMessage } from "../utils/saveError";
@@ -333,7 +333,12 @@ function ConformanceRuleView({ ruleKey: key }: { ruleKey: string }) {
                   <Table.Tr key={record.entity.id}>
                     <Table.Td>
                       <Stack gap={0}>
-                        <Anchor component={RouterLink} to={editEntityPath(record.entity.id)} size="sm" ff="monospace">
+                        <Anchor
+                          component={RouterLink}
+                          to={entityViewPath(record.entity.blueprint, record.entity.identifier)}
+                          size="sm"
+                          ff="monospace"
+                        >
                           {record.entity.identifier}
                         </Anchor>
                         <Text size="xs" c="dimmed">

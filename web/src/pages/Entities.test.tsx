@@ -5,6 +5,9 @@ import { Route, Routes, useLocation } from "react-router-dom";
 import Entities from "./Entities";
 import { jsonResponse } from "../test/http";
 import { renderWithProviders } from "../test/render";
+import { showSuccessToast } from "../utils/toast";
+
+vi.mock("../utils/toast", () => ({ showSuccessToast: vi.fn() }));
 
 type FetchMock = ReturnType<typeof vi.fn>;
 
@@ -201,7 +204,7 @@ describe("Entities page", () => {
     const user = userEvent.setup();
     renderWithProviders(<Entities />, { route: "/entities?blueprint=service" });
 
-    await screen.findByRole("link", { name: "Edit checkout" });
+    await screen.findByRole("link", { name: "checkout" });
     await user.click(screen.getByRole("button", { name: "Operations for checkout" }));
     await user.click(await screen.findByRole("menuitem", { name: "Export checkout as JSON" }));
 
@@ -229,7 +232,7 @@ describe("Entities page", () => {
     const user = userEvent.setup();
     renderWithProviders(<Entities />, { route: "/entities?blueprint=service" });
 
-    await screen.findByRole("link", { name: "Edit checkout" });
+    await screen.findByRole("link", { name: "checkout" });
     await user.click(screen.getByRole("button", { name: "Operations for checkout" }));
     expect(await screen.findByRole("menuitem", { name: "Export checkout as JSON" })).toHaveAttribute("data-disabled", "true");
   });
@@ -238,14 +241,15 @@ describe("Entities page", () => {
     mockRoutes(mockFetch);
     renderWithProviders(<Entities />, { route: "/entities?blueprint=service" });
 
-    const editLink = await screen.findByRole("link", { name: "Edit checkout" });
-    expect(editLink).toBeInTheDocument();
+    const identifierLink = await screen.findByRole("link", { name: "checkout" });
+    // The identifier opens the read-only entity page by identity (2.44.0); the editor stays in the row menu.
+    expect(identifierLink).toHaveAttribute("href", "/entities/service/checkout");
     expect(screen.getByRole("table", { name: "Entities" })).toBeInTheDocument();
     const findingsBadge = screen.getByText("1 finding");
     expect(findingsBadge).toBeInTheDocument();
     // The findings badge rides the same identity cell as the identifier link (2.8.1 —
     // the Files name-cell idiom: identifier, dimmed title, and the findings badge together).
-    expect(findingsBadge.closest("td")).toBe(editLink.closest("td"));
+    expect(findingsBadge.closest("td")).toBe(identifierLink.closest("td"));
     // The Team column renders the entity's own team as a badge.
     expect(screen.getByText("platform")).toBeInTheDocument();
     // The boolean preview column renders a badge for its true value.
@@ -263,7 +267,7 @@ describe("Entities page", () => {
     const user = userEvent.setup();
     renderWithProviders(<Entities />, { route: "/entities?blueprint=service" });
 
-    await screen.findByRole("link", { name: "Edit checkout" });
+    await screen.findByRole("link", { name: "checkout" });
     expect(screen.queryByRole("columnheader", { name: "Title" })).not.toBeInTheDocument();
     expect(screen.queryByRole("columnheader", { name: "Findings" })).not.toBeInTheDocument();
 
@@ -288,7 +292,7 @@ describe("Entities page", () => {
       return Promise.resolve(jsonResponse(404, {}));
     });
     renderWithProviders(<Entities />, { route: "/entities?blueprint=service" });
-    await screen.findByRole("link", { name: "Edit billing" });
+    await screen.findByRole("link", { name: "billing" });
     expect(screen.getAllByText("—").length).toBeGreaterThan(0);
   });
 
@@ -297,7 +301,7 @@ describe("Entities page", () => {
     const user = userEvent.setup();
     renderWithProviders(<Entities />, { route: "/entities?blueprint=service" });
 
-    await screen.findByRole("link", { name: "Edit checkout" });
+    await screen.findByRole("link", { name: "checkout" });
     await user.click(screen.getByRole("button", { name: /^Filters/ }));
     const teamSelect = screen.getByLabelText("Team", { selector: "input" });
     await user.click(teamSelect);
@@ -317,7 +321,7 @@ describe("Entities page", () => {
     const user = userEvent.setup();
     renderWithProviders(<EntitiesWithSearchProbe />, { route: "/entities?blueprint=service" });
 
-    await screen.findByRole("link", { name: "Edit checkout" });
+    await screen.findByRole("link", { name: "checkout" });
     await user.click(screen.getByRole("button", { name: /^Filters/ }));
     await user.type(screen.getByLabelText("Search", { selector: "input" }), "check");
 
@@ -329,7 +333,7 @@ describe("Entities page", () => {
     const user = userEvent.setup();
     renderWithProviders(<Entities />, { route: "/entities?blueprint=service&q=check" });
 
-    await screen.findByRole("link", { name: "Edit checkout" });
+    await screen.findByRole("link", { name: "checkout" });
     await user.click(screen.getByRole("button", { name: /^Filters/ }));
     expect(screen.getByLabelText("Search", { selector: "input" })).toHaveValue("check");
     expect(
@@ -349,7 +353,7 @@ describe("Entities page", () => {
     });
     renderWithProviders(<Entities />, { route: "/entities?blueprint=service" });
 
-    await screen.findByRole("link", { name: "Edit billing" });
+    await screen.findByRole("link", { name: "billing" });
     expect(screen.getAllByText("—").length).toBeGreaterThan(0);
     expect(screen.queryByText(/finding/)).not.toBeInTheDocument();
   });
@@ -381,12 +385,28 @@ describe("Entities page", () => {
       { route: "/entities?blueprint=service" },
     );
 
-    await screen.findByRole("link", { name: "Edit checkout" });
+    await screen.findByRole("link", { name: "checkout" });
     await user.click(screen.getByRole("button", { name: "Operations for checkout" }));
     const editItem = await screen.findByRole("menuitem", { name: "Edit checkout" });
     expect(editItem).toHaveAttribute("href", "/entities/5/edit");
     await user.click(editItem);
     expect(await screen.findByTestId("probe")).toHaveTextContent("/entities/5/edit");
+  });
+
+  test("the row menu offers Open and Copy link ahead of Edit", async () => {
+    mockRoutes(mockFetch);
+    const user = userEvent.setup();
+    renderWithProviders(<Entities />, { route: "/entities?blueprint=service" });
+
+    await screen.findByRole("link", { name: "checkout" });
+    await user.click(screen.getByRole("button", { name: "Operations for checkout" }));
+    const items = await screen.findAllByRole("menuitem");
+    expect(items.slice(0, 3).map((item) => item.textContent)).toEqual(["Open", "Copy link", "Edit"]);
+    expect(items[0]).toHaveAttribute("href", "/entities/service/checkout");
+
+    await user.click(items[1]);
+    await waitFor(() => expect(showSuccessToast).toHaveBeenCalledWith("Link copied"));
+    expect(await navigator.clipboard.readText()).toBe(`${window.location.origin}/entities/service/checkout`);
   });
 
   test("a delete conflict renders the fixed 409 message inline", async () => {
@@ -402,7 +422,7 @@ describe("Entities page", () => {
     const user = userEvent.setup();
     renderWithProviders(<Entities />, { route: "/entities?blueprint=service" });
 
-    await screen.findByRole("link", { name: "Edit checkout" });
+    await screen.findByRole("link", { name: "checkout" });
     await user.click(screen.getByRole("button", { name: "Operations for checkout" }));
     await user.click(await screen.findByRole("menuitem", { name: "Delete checkout" }));
     await user.click(screen.getByRole("button", { name: "Delete" }));
@@ -415,7 +435,7 @@ describe("Entities page", () => {
     const user = userEvent.setup();
     renderWithProviders(<Entities />, { route: "/entities?blueprint=service" });
 
-    await screen.findByRole("link", { name: "Edit checkout" });
+    await screen.findByRole("link", { name: "checkout" });
     await user.click(screen.getByRole("button", { name: "Operations for checkout" }));
     await user.click(await screen.findByRole("menuitem", { name: "Delete checkout" }));
     await user.click(screen.getByRole("button", { name: "Delete" }));
@@ -433,7 +453,7 @@ describe("Entities page", () => {
     });
     renderWithProviders(<Entities />, { route: "/entities?blueprint=workload" });
 
-    await screen.findByRole("link", { name: "Edit checkout-staging" });
+    await screen.findByRole("link", { name: "checkout-staging" });
 
     // Cap + ordering: the two schema columns come first, then computed columns in mirror ->
     // calculation -> aggregation order, cut at MAX_COLUMN_PROPERTIES (3, since 2.9.0) — "Risk"
@@ -443,7 +463,7 @@ describe("Entities page", () => {
     expect(headers).not.toEqual(expect.arrayContaining(["Risk"]));
     expect(headers).not.toEqual(expect.arrayContaining(["Dependents"]));
 
-    const row = screen.getByRole("link", { name: "Edit checkout-staging" }).closest("tr")!;
+    const row = screen.getByRole("link", { name: "checkout-staging" }).closest("tr")!;
     // The mirror column ("Langs") renders its array value as pills.
     expect(within(row).getByText("java")).toBeInTheDocument();
     expect(within(row).getByText("kotlin")).toBeInTheDocument();
@@ -453,7 +473,7 @@ describe("Entities page", () => {
     mockRoutes(mockFetch);
     renderWithProviders(<Entities />, { route: "/entities?blueprint=service" });
 
-    await screen.findByRole("link", { name: "Edit checkout" });
+    await screen.findByRole("link", { name: "checkout" });
     expect(screen.getByLabelText("Blueprint", { selector: "input" })).toBeInTheDocument();
     expect(screen.queryByLabelText("Team", { selector: "input" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Search", { selector: "input" })).not.toBeInTheDocument();
@@ -464,7 +484,7 @@ describe("Entities page", () => {
     const user = userEvent.setup();
     renderWithProviders(<Entities />, { route: "/entities?blueprint=service" });
 
-    await screen.findByRole("link", { name: "Edit checkout" });
+    await screen.findByRole("link", { name: "checkout" });
     // Blueprint is already picked (via the URL) but Team/Search are empty: no count badge yet.
     expect(screen.getByRole("button", { name: /^Filters/ }).textContent).toBe("Filters");
 
@@ -493,7 +513,7 @@ describe("Entities page", () => {
     });
     renderWithProviders(<Entities />, { route: "/entities?blueprint=service" });
 
-    await screen.findByRole("link", { name: "Edit checkout" });
+    await screen.findByRole("link", { name: "checkout" });
     expect(screen.getByText("No source")).toBeInTheDocument();
     expect(screen.getByText("Never synced")).toBeInTheDocument();
     expect(screen.getByText("Local changes")).toBeInTheDocument();
@@ -504,7 +524,7 @@ describe("Entities page", () => {
     const user = userEvent.setup();
     renderWithProviders(<Entities />, { route: "/entities?blueprint=service" });
 
-    await screen.findByRole("link", { name: "Edit checkout" });
+    await screen.findByRole("link", { name: "checkout" });
     mockFetch.mockClear();
     await user.click(screen.getByRole("button", { name: "Last sync" }));
 
@@ -530,7 +550,7 @@ describe("Entities page", () => {
     const user = userEvent.setup();
     renderWithProviders(<Entities />, { route: "/entities?blueprint=service" });
 
-    await screen.findByRole("link", { name: "Edit checkout" });
+    await screen.findByRole("link", { name: "checkout" });
     await user.click(screen.getByRole("button", { name: "Operations for checkout" }));
     expect(await screen.findByRole("menuitem", { name: "Sync checkout from source" })).toHaveAttribute(
       "data-disabled",
@@ -588,7 +608,7 @@ describe("Entities page", () => {
       mockTiered();
       renderWithProviders(<Entities />, { route: "/entities?blueprint=service" });
 
-      await screen.findByRole("link", { name: "Edit checkout" });
+      await screen.findByRole("link", { name: "checkout" });
       const names = headerNames();
       // owner (tier 1) < language (tier 3) < active (untiered); the mirror is cut by the cap.
       expect(names.indexOf("Owner")).toBeLessThan(names.indexOf("Language"));
@@ -605,7 +625,7 @@ describe("Entities page", () => {
       mockTiered();
       renderWithProviders(<Entities />, { route: "/entities?blueprint=service" });
 
-      await screen.findByRole("link", { name: "Edit checkout" });
+      await screen.findByRole("link", { name: "checkout" });
       const names = headerNames();
       expect(names).toContain("Owner");
       expect(names).not.toContain("Language");
@@ -621,7 +641,7 @@ describe("Entities page", () => {
       // through the URL must keep it selectable.
       renderWithProviders(<Entities />, { route: "/entities?blueprint=plain" });
 
-      await screen.findByRole("link", { name: "Edit checkout" });
+      await screen.findByRole("link", { name: "checkout" });
       await user.click(screen.getByRole("combobox", { name: "Blueprint" }));
       const listbox = await screen.findByRole("listbox");
       const options = within(listbox).getAllByRole("option");
@@ -635,7 +655,7 @@ describe("Entities page", () => {
       const user = userEvent.setup();
       renderWithProviders(<Entities />, { route: "/entities?blueprint=service" });
 
-      await screen.findByRole("link", { name: "Edit checkout" });
+      await screen.findByRole("link", { name: "checkout" });
       await user.click(screen.getByRole("combobox", { name: "Blueprint" }));
       const listbox = await screen.findByRole("listbox");
       expect(within(listbox).getAllByRole("option")).toHaveLength(3);
@@ -646,7 +666,7 @@ describe("Entities page", () => {
       const user = userEvent.setup();
       renderWithProviders(<Entities />, { route: "/entities?blueprint=service" });
 
-      await screen.findByRole("link", { name: "Edit checkout" });
+      await screen.findByRole("link", { name: "checkout" });
       expect(screen.getByRole("button", { name: /^Filters/ }).textContent).toBe("Filters");
       await user.click(screen.getByRole("button", { name: /^Filters/ }));
       await user.click(screen.getByRole("combobox", { name: "Focus" }));
