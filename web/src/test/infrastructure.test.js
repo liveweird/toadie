@@ -39,14 +39,24 @@ function runtimeFollowsToolchain(runtimeTag, toolchainTag) {
   return new RegExp(`^${base.replaceAll(".", "\\.")}(\\.\\d+)?_\\d+$`).test(runtimeTag);
 }
 
-// mise.toml spells Temurin builds as Adoptium semver ("21.0.11+10.0.LTS"); Docker Hub's
-// eclipse-temurin tags spell the same build "21.0.11_10" (underscore, LTS suffix dropped). A
-// respin is semver build patch*100+build: "21.0.12+101.0.LTS" is 21.0.12.1+1, tag "21.0.12.1_1".
-function dockerTagOf(miseVersion) {
-  const [, update, build] = miseVersion.match(/^(\d+\.\d+\.\d+)\+(\d+)\.\d+\.LTS$/) ?? [];
-  if (!update) throw new Error(`unrecognised Temurin version ${miseVersion}`);
+// One Temurin build has three spellings. mise.toml names it like Adoptium's release ("21.0.13+9.0.LTS",
+// a respin "21.0.13.1+2.0.LTS"); setup-java needs Adoptium's SEMVER, which folds a respin into the build
+// number — "21.0.12+101.0.LTS" for 21.0.12.1+1 (patch*100+build) but "21.0.13+100000002.0.LTS" for
+// 21.0.13.1+2 (patch*100000000+build): Adoptium changed the encoding between the two respins, so both
+// are decoded; and Docker Hub's eclipse-temurin tag spells it "21.0.13.1_2" (underscore, suffix dropped).
+function temurinBuildOf(version) {
+  const [, update, respin, build] = version.match(/^(\d+\.\d+\.\d+)(?:\.(\d+))?\+(\d+)\.\d+\.LTS$/) ?? [];
+  if (!update) throw new Error(`unrecognised Temurin version ${version}`);
   const number = Number(build);
-  return number >= 100 ? `${update}.${Math.floor(number / 100)}_${number % 100}` : `${update}_${number}`;
+  if (respin !== undefined) return { update, respin: Number(respin), build: number };
+  if (number >= 100_000_000) return { update, respin: Math.floor(number / 100_000_000), build: number % 100_000_000 };
+  if (number >= 100) return { update, respin: Math.floor(number / 100), build: number % 100 };
+  return { update, respin: 0, build: number };
+}
+
+function dockerTagOf(version) {
+  const { update, respin, build } = temurinBuildOf(version);
+  return respin > 0 ? `${update}.${respin}_${build}` : `${update}_${build}`;
 }
 
 describe("deployment and verification safety defaults", () => {
@@ -56,7 +66,8 @@ describe("deployment and verification safety defaults", () => {
     const localVersion = toolchainSource.match(/^java = "temurin-([^"]+)"$/m)?.[1];
     expect(localVersion).toBeTruthy();
     expect(javaSetup.with.distribution).toBe("temurin");
-    expect(javaSetup.with["java-version"]).toBe(localVersion);
+    // The SAME build, each in its own spelling (CI takes Adoptium semver, mise its release name).
+    expect(temurinBuildOf(javaSetup.with["java-version"])).toEqual(temurinBuildOf(localVersion));
   });
 
   it("publishes every demo service on loopback, never on the LAN", () => {
@@ -300,12 +311,21 @@ describe("deployment and verification safety defaults", () => {
     expect(runtimeFollowsToolchain("21.0.13_9", "21.0.12.1_1")).toBe(false);
   });
 
-  it("maps Adoptium semver, respins included, to the Docker Hub tag", () => {
+  it("maps mise release names and Adoptium semver, respins included, to the Docker Hub tag", () => {
     expect(dockerTagOf("21.0.11+10.0.LTS")).toBe("21.0.11_10");
     expect(dockerTagOf("21.0.12+8.0.LTS")).toBe("21.0.12_8");
     expect(dockerTagOf("21.0.12+101.0.LTS")).toBe("21.0.12.1_1");
     expect(dockerTagOf("21.0.12+203.0.LTS")).toBe("21.0.12.2_3");
+    expect(dockerTagOf("21.0.13.1+2.0.LTS")).toBe("21.0.13.1_2");
+    expect(dockerTagOf("21.0.13+100000002.0.LTS")).toBe("21.0.13.1_2");
     expect(() => dockerTagOf("21.0.12+8")).toThrow();
+  });
+
+  it("reads mise's release name and Adoptium's semver of one respin as the same build", () => {
+    expect(temurinBuildOf("21.0.13.1+2.0.LTS")).toEqual(temurinBuildOf("21.0.13+100000002.0.LTS"));
+    expect(temurinBuildOf("21.0.12.1+1.0.LTS")).toEqual(temurinBuildOf("21.0.12+101.0.LTS"));
+    expect(temurinBuildOf("21.0.13+9.0.LTS")).not.toEqual(temurinBuildOf("21.0.13.1+2.0.LTS"));
+    expect(temurinBuildOf("21.0.13+9.0.LTS")).toEqual({ update: "21.0.13", respin: 0, build: 9 });
   });
 
   it("pins every Dockerfile base image by sha256 digest", () => {
@@ -629,7 +649,7 @@ describe("Dependabot Gradle fix-up", () => {
     expect(checkout.with["fetch-depth"]).toBe(0);
     const javaSetup = job.steps.find((step) => step.uses?.startsWith("actions/setup-java@"));
     expect(javaSetup.with.distribution).toBe("temurin");
-    expect(javaSetup.with["java-version"]).toBe(toolchainSource.match(/^java = "temurin-([^"]+)"$/m)?.[1]);
+    expect(temurinBuildOf(javaSetup.with["java-version"])).toEqual(temurinBuildOf(toolchainSource.match(/^java = "temurin-([^"]+)"$/m)?.[1])); // same build, Adoptium semver
     expect(javaSetup.with).not.toHaveProperty("cache");
   });
 

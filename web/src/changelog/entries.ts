@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.44.1",
+    date: "2026-12-02",
+    en: `**Java update.** Toadie now builds, tests and runs its server on Temurin 21.0.13.1, Adoptium's November respin of the October Java update. Nothing changes in how Toadie looks or behaves.`,
+    pl: `**Aktualizacja Javy.** Toadie kompiluje, testuje i uruchamia serwer na Temurin 21.0.13.1, listopadowym wydaniu poprawkowym październikowej aktualizacji Javy od Adoptium. Wygląd i działanie Toadie się nie zmieniają.`,
+  },
+  {
     version: "2.44.0",
     date: "2026-12-02",
     en: `**Entity pages and shareable links.** Every entity now has its own read-only page: its properties, computed ones included, its relations as links to the related entities' pages, its team, its source and last sync, any findings, the Rules section while ADR conformance is on, and its history. Edit opens the editor as before. The page's address is built from the blueprint and the entity's identifier, for example /entities/service/payments-api, so a link survives deleting and re-importing the entity and points to the same entity on another Toadie instance. Copy link, on the page and in the menus of the Entities list, the Entity graph and the Entity hierarchy, puts that address on the clipboard: paste it anywhere, and whoever opens it lands on the entity, signing in first when needed. Clicking an entity in the Entities list, the Entity graph, the Entity hierarchy, a rule's records or the search palette now opens this page instead of the editor; older links ending in /edit keep opening the editor. A link follows the identifier, so renaming an entity changes its link. An identifier that contains a slash gets a longer address of the form /entities/view?blueprint=…&identifier=…. For integrations: GET /api/v1/entities accepts an exact, case-insensitive identifier filter.`,

@@ -46,7 +46,7 @@ jobs:
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
-          java-version: '21.0.13+9.0.LTS'
+          java-version: '21.0.13+100000002.0.LTS'
       - name: Generate locks and checksums from an empty Gradle home
         run: GRADLE_USER_HOME="$RUNNER_TEMP/gradle-home-generate" ./gradlew --write-locks --write-verification-metadata sha256 build :server:koverXmlReport :server:installDist --no-daemon
       - name: Snapshot the generated files
