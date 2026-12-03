@@ -423,6 +423,41 @@ class ConformanceIntegrationTest {
     }
 
     @Test
+    fun `a push with a bidirectional control in its name, url or instructions is a 400 that stores nothing, a closing push included`() =
+        testApplication {
+            enabledApp()
+            val (clientId, apiKey) = mintKey(IntegrationScope.RULES)
+            val client = jsonClient()
+            val key = uniqueRuleKey()
+            try {
+                val good = ruleBody(key, 1)
+                val manual = conformanceRule(key, manualCadence = 30)
+                // JSON escapes, so the wire text carries the code point itself (the rule fixtures never hold one).
+                val closing = good.replace("\"adrId\":42", "\"adrId\":42,\"deleted\":true").replace("\"ACTIVE\"", "\"WITHDRAWN\"")
+                val cases = mapOf(
+                    "name" to good.replace("\"name\":\"Rule $key\"", "\"name\":\"Rule \\u202E$key\""),
+                    "url" to good.replace("https://", "https://example.com/\\u200F"),
+                    "instructions" to Json.encodeToString(ch.nokillswit.conformance.ConformanceRulePush.serializer(), manual)
+                        .replace("Review by hand", "Review\\u2066by hand"),
+                    "name of a closing push" to closing.replace("\"name\":\"Rule $key\"", "\"name\":\"Rule \\u2029$key\""),
+                )
+                cases.forEach { (name, body) ->
+                    assertTrue(body != good && body != closing, "$name: the body was rewritten")
+                    val response = client.putRule(key, apiKey, body)
+                    assertEquals(HttpStatusCode.BadRequest, response.status, name)
+                    val problem = response.body<ProblemDetail>()
+                    assertEquals("about:blank", problem.type, "$name keeps the default problem type")
+                    assertNotNull(problem.detail, name)
+                    assertNull(TestConformance.ruleId(key), "$name stores nothing")
+                }
+                assertEquals(HttpStatusCode.OK, client.putRule(key, apiKey, good).status, "the same rule without the control is accepted")
+            } finally {
+                TestConformance.purge(key)
+                TestIntegrationClients.service.revoke(clientId)
+            }
+        }
+
+    @Test
     fun `a full mirror is a 400 with the registry-full problem type, an update of a stored key still a 200`() = testApplication {
         // One row of room over what the shared database already holds: the seed fits, the next NEW key does not.
         configureApp(

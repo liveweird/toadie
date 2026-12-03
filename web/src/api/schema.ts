@@ -3259,7 +3259,8 @@ export interface paths {
          *
          *     `reason` is the record's status (`UNKNOWN`, `ADOPTING` or `STALE`) when it is due by status, or `RECHECK` for a record that has a
          *     fresh result and is due only because of a re-check request. `entity.repository` is the entity's NORMALISED repository address as of the
-         *     last reconciliation (lower-cased scheme and host, no credentials, query or fragment, no trailing `/` or `.git`), or `null` when it has none.
+         *     last reconciliation (canonical form `https://host/path`: lower-cased scheme and host, `http`, `ssh://` and `git@host:path` addresses folded to
+         *     `https`, no credentials, query or fragment, no trailing `/` or `.git`), or `null` when it has none.
          *     Polling is the only way Toadie "triggers" a check; it never calls a runner. A pure read: never audited. A `report` key can learn,
          *     for any check id, the due entities' ids, identities and repository addresses with their rule keys. The key's scope is checked
          *     after authentication and before the parameters, so a key of another scope gets `403` whatever it sends.
@@ -3296,7 +3297,8 @@ export interface paths {
          *     rule (another key may reuse a run id; after the entity re-enters scope a retry lands on the new record; of two rows of one batch
          *     naming one record the first is judged and the later is a duplicate), so a retry of a whole batch is safe. An entity named by
          *     `repository` is matched against the normalised repository index as of the last reconciliation, and every active entity whose
-         *     blueprint declares the repository property counts toward `AMBIGUOUS_ENTITY`, in scope or not. A row that is not `ACCEPTED` may carry
+         *     blueprint declares the repository property counts toward `AMBIGUOUS_ENTITY`, in scope or not. An entity named by `id` is matched
+         *     exactly (an unknown id, or the id of a deleted entity or of one whose blueprint is deleted, is `UNKNOWN_ENTITY`). A row that is not `ACCEPTED` may carry
          *     `detail`: one fixed sentence naming the broken bound or the reason, never a submitted value. `entity` is the one live entity the
          *     row's reference resolved to, whatever the status of a row that passed its own bounds, else `null`; an `INVALID` row is never
          *     resolved, so its `entity` is always `null`.
@@ -5625,7 +5627,7 @@ export interface components {
         };
         ConformanceManual: {
             cadenceDays: number;
-            /** @description Markdown — what the reviewer checks. Blank is accepted. */
+            /** @description Markdown — what the reviewer checks. Blank is accepted. Control characters other than line breaks and tabs, and any bidirectional control or line/paragraph separator, are a `400`. */
             instructions: string;
         };
         /** @description `mode` decides which of `automated` and `manual` is non-null (the other is `null` or absent); a mismatch is a `400`. */
@@ -5657,7 +5659,7 @@ export interface components {
              * @description Hammurabi's per-rule revision; last-writer-wins.
              */
             revision: number;
-            /** @description Single line. */
+            /** @description Single line, trimmed; no control or bidirectional character. */
             name: string;
             /** @description A token, not a closed enum. Only `ACTIVE` enforces; anything else closes every record. */
             status: string;
@@ -5666,7 +5668,7 @@ export interface components {
              * @default false
              */
             deleted: boolean;
-            /** @description Absolute http(s) URL of the ADR, no credentials. */
+            /** @description Absolute http(s) URL of the ADR, no credentials, no bidirectional control character. */
             url: string;
             /** @description The successor's key (any status, never the rule's own key). Shown as a link; records do not move. */
             supersededBy?: string | null;
@@ -5799,7 +5801,7 @@ export interface components {
             id: number;
             blueprint: string;
             identifier: string;
-            /** @description The entity's NORMALISED repository address as of the last reconciliation (no credentials, query or fragment); null when it has none. */
+            /** @description The entity's NORMALISED repository address as of the last reconciliation (canonical form `https://host/path`: lower-cased scheme and host, `http` and `ssh` and the scp form `git@host:path` folded to `https`, no credentials, query, fragment, trailing `/` or `.git`); null when it has none. */
             repository: string | null;
         };
         ConformanceDueItem: {
@@ -5815,12 +5817,17 @@ export interface components {
         ConformanceDueResponse: {
             items: components["schemas"]["ConformanceDueItem"][];
         };
-        /** @description Exactly one form, the identity (`blueprint` and `identifier`) or a `repository`. */
+        /** @description Exactly one form: the identity (`blueprint` and `identifier`), a `repository`, or the entity's `id`. A row naming the entity by `id` (the `entity.id` of the due-work answer) keeps matching after the entity is renamed or its repository address changes; an `id` of a deleted or unknown entity is `UNKNOWN_ENTITY`, never a different entity. Any other combination, or none, is `INVALID`. */
         ConformanceResultEntityRef: {
             blueprint?: string;
             /** @description The entity identifier grammar: 1-200 characters, not `.` or `..`. */
             identifier?: string;
-            /** @description A repository address of printable ASCII without whitespace, not starting with `-`; matched against the normalised repository index (lower-cased scheme and host, userinfo, query and fragment dropped, no trailing `/` or `.git`). A value carrying credentials (`user:password@`) is `INVALID`. */
+            /**
+             * Format: int64
+             * @description Toadie's id of the entity, a JSON integer literal (a string, a fraction or an exponent is `INVALID`). An explicit `null` reads as absent.
+             */
+            id?: number;
+            /** @description A repository address of printable ASCII without whitespace, not starting with `-`; matched against the normalised repository index (canonical form `https://host/path`: `http`, `ssh://` and `git@host:path` spellings fold to `https`; lower-cased scheme and host, userinfo, query and fragment dropped, no trailing `/` or `.git`). A value carrying credentials (`user:password@`) is `INVALID`. */
             repository?: string;
         };
         /** @description One result of a check. A row that breaks any bound is answered `INVALID` (never a request-level `400`). */

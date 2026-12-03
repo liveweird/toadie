@@ -9,6 +9,8 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeFromJsonElement
 
 /**
@@ -65,10 +67,11 @@ internal object ResultDetail {
     const val SHAPE = "The row is not a result object of the documented shape."
     const val RULE = "rule must match ^ADR-\\d{4,}\$ and be at most 40 characters."
     const val CHECK_ID = "checkId must match ^[a-z0-9][a-z0-9._-]{0,63}\$."
-    const val ENTITY_FORM = "entity must be exactly one of {blueprint, identifier} or {repository}."
+    const val ENTITY_FORM = "entity must be exactly one of {blueprint, identifier}, {repository} or {id}."
     const val BLUEPRINT = "entity.blueprint must be 1-100 characters of [A-Za-z0-9@_.:/=-]."
     const val IDENTIFIER = "entity.identifier must be 1-200 characters of the entity identifier grammar and not '.' or '..'."
     const val REPOSITORY = "entity.repository must be a repository address of 1-500 characters without credentials."
+    const val ENTITY_ID = "entity.id must be an integer from 1 to 2147483647."
     const val VERDICT = "verdict must be PASS, FAIL or ERROR."
     const val CHECKED_AT = "checkedAt must be at most 5 minutes ahead and at most 30 days old."
     const val EVIDENCE_URL = "evidenceUrl must be an absolute https URL of at most 2000 ASCII characters without credentials."
@@ -101,13 +104,18 @@ private class ReportedEntityReference(
     val blueprint: String? = null,
     val identifier: String? = null,
     val repository: String? = null,
+    /** Raw so that a string, a fraction or an object is this row's `INVALID` (`ENTITY_ID`), never a `SHAPE`. `JsonNull` reads as absent. */
+    val id: JsonElement? = null,
 )
 
-/** How a valid row names its entity: by identity, or by the NORMALISED repository address. */
+/** How a valid row names its entity: by identity, by the NORMALISED repository address, or by the entity's id. */
 internal sealed interface EntityTarget {
     data class Identity(val blueprint: String, val identifier: String) : EntityTarget
 
     data class Repository(val address: String) : EntityTarget
+
+    /** The entity's id, 1..2147483647 (what `/due` answers as `entity.id`). */
+    data class Id(val id: UInt) : EntityTarget
 }
 
 /** A row that passed every bound, with its free text trimmed and the repository normalised. */
@@ -179,10 +187,16 @@ private inline fun requireOr(detail: String, check: () -> Unit) {
     }
 }
 
+/** A JSON integer literal without sign, fraction, exponent or leading zero, at most ten digits. */
+private val ENTITY_ID_LITERAL = Regex("^[1-9][0-9]{0,9}$")
+
 private fun parseTarget(entity: ReportedEntityReference): EntityTarget {
-    val byIdentity = entity.blueprint != null && entity.identifier != null && entity.repository == null
-    val byRepository = entity.repository != null && entity.blueprint == null && entity.identifier == null
+    val id = entity.id.takeUnless { it == null || it is JsonNull }
+    val named = listOf(entity.blueprint != null || entity.identifier != null, entity.repository != null, id != null).count { it }
+    val byIdentity = entity.blueprint != null && entity.identifier != null && entity.repository == null && id == null
+    val byRepository = entity.repository != null && entity.blueprint == null && entity.identifier == null && id == null
     return when {
+        named != 1 -> throw InvalidRow(ResultDetail.ENTITY_FORM)
         byIdentity -> {
             val blueprint = checkNotNull(entity.blueprint)
             val identifier = checkNotNull(entity.identifier)
@@ -195,8 +209,18 @@ private fun parseTarget(entity: ReportedEntityReference): EntityTarget {
             val address = normalizeRepository(checkNotNull(entity.repository)) ?: throw InvalidRow(ResultDetail.REPOSITORY)
             EntityTarget.Repository(address)
         }
+        id != null -> EntityTarget.Id(parseEntityId(id))
+        // One of the two identity members alone: not a form.
         else -> throw InvalidRow(ResultDetail.ENTITY_FORM)
     }
+}
+
+/** An entity id as a JSON NUMBER literal, 1..2147483647 (a string, a boolean, a fraction or an exponent is `ENTITY_ID`). */
+private fun parseEntityId(element: JsonElement): UInt {
+    val literal = (element as? JsonPrimitive)?.takeUnless { it.isString }?.content
+    val value = literal?.takeIf { ENTITY_ID_LITERAL.matches(it) }?.toLong()
+    if (value == null || value > Int.MAX_VALUE) throw InvalidRow(ResultDetail.ENTITY_ID)
+    return value.toUInt()
 }
 
 private fun sanitizeEvidenceUrl(raw: String): String {

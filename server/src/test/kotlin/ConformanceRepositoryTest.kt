@@ -62,8 +62,7 @@ class ConformanceRepositoryTest {
             // An `@` after the authority is a path or query character when the authority is a plain host: kept as written.
             "https://github.com/@scope/pkg" to "https://github.com/@scope/pkg",
             "https://H:80/x?mail=a@b" to "https://h:80/x",
-            // Not a URL: compared as an opaque string, only trimmed and cleaned. The SSH form is NOT unified with the HTTPS one.
-            "git@github.com:acme/app.git" to "git@github.com:acme/app",
+            // Not a URL and no scp shape: compared as an opaque string, only trimmed and cleaned.
             "  acme/app  " to "acme/app",
             "acme/App" to "acme/App",
         )
@@ -71,9 +70,9 @@ class ConformanceRepositoryTest {
     }
 
     @Test
-    fun `an opaque value with a colon before its at sign reads as user and password and is refused, the ssh form is kept`() {
+    fun `an opaque value with a colon before its at sign reads as user and password and is refused, the ssh form is folded to https`() {
         listOf("ci:pw@acme", "user:secret@host/x", "a:b@c:d", ":@x").forEach { assertNull(normalizeRepository(it), it) }
-        assertEquals("git@github.com:acme/app", normalizeRepository("git@github.com:acme/app.git"))
+        assertEquals("https://github.com/acme/app", normalizeRepository("git@github.com:acme/app.git"))
         assertEquals("acme/app@v1:x", normalizeRepository("acme/app@v1:x"))
     }
 
@@ -136,6 +135,100 @@ class ConformanceRepositoryTest {
         val written = "https://" + "İ".repeat(MAX_REPOSITORY_LENGTH / 2) + "/x"
         assertTrue(written.length <= MAX_REPOSITORY_LENGTH)
         assertNull(normalizeRepository(written))
+    }
+
+    // -- One canonical address (2.45.0) -------------------------------------------------------------
+
+    /** Every spelling of the three clone forms and what each folds to: `https://host/path`, lower-cased scheme and host. */
+    private val canonicalVectors = listOf(
+        // https stays; http folds to https with its port kept.
+        "https://github.com/acme/app" to "https://github.com/acme/app",
+        "http://GitHub.com/acme/app.git" to "https://github.com/acme/app",
+        "HTTP://github.com:8080/acme/app/" to "https://github.com:8080/acme/app",
+        "http://user:pw@github.com/acme/app?x=1#y" to "https://github.com/acme/app",
+        // ssh:// drops the user and a numeric port.
+        "ssh://git@github.com/acme/app.git" to "https://github.com/acme/app",
+        "ssh://git@GitHub.com:22/acme/app.git" to "https://github.com/acme/app",
+        "SSH://github.com:2222/acme/app" to "https://github.com/acme/app",
+        "ssh://github.com/acme/app" to "https://github.com/acme/app",
+        "ssh://git@[::1]:22/acme/App" to "https://[::1]/acme/App",
+        "ssh://git@host.example:/acme/app" to "https://host.example/acme/app",
+        // A non-numeric "port" in an ssh URL is the scp path (case kept), and the rest of the path follows.
+        "ssh://git@github.com:acme/app" to "https://github.com/acme/app",
+        "ssh://git@GitHub.com:Acme/App.git" to "https://github.com/Acme/App",
+        "ssh://git@github.com:acme/sub/app.git/" to "https://github.com/acme/sub/app",
+        // The scp form: user dropped, host lower-cased, a leading `/` of the path stripped, `?` and `#` cut like a URL's.
+        "git@github.com:acme/app.git" to "https://github.com/acme/app",
+        "git@GitHub.COM:Acme/App" to "https://github.com/Acme/App",
+        "github.com:acme/app" to "https://github.com/acme/app",
+        "git@github.com:/acme/app" to "https://github.com/acme/app",
+        "git@github.com:acme/app/" to "https://github.com/acme/app",
+        "  git@github.com:acme/app.git  " to "https://github.com/acme/app",
+        "git@github.com:acme/app?ref=1#frag" to "https://github.com/acme/app",
+        "a@b@host:acme/app" to "https://host/acme/app",
+        "git@[::1]:acme/app" to "https://[::1]/acme/app",
+        "git@github.com:acme/@scope/pkg" to "https://github.com/acme/@scope/pkg",
+        // `host:2222/x` is the path `2222/x`, never a port.
+        "git@host.example:2222/x" to "https://host.example/2222/x",
+        "host.example:2222/x" to "https://host.example/2222/x",
+    )
+
+    @Test
+    fun `the clone forms of one repository fold to one canonical https address`() {
+        canonicalVectors.forEach { (raw, expected) -> assertEquals(expected, normalizeRepository(raw), "normalizeRepository(\"$raw\")") }
+        val forms = listOf(
+            "https://github.com/acme/app", "https://GitHub.com/acme/app.git/", "http://github.com/acme/app",
+            "ssh://git@github.com/acme/app.git",
+            "ssh://git@github.com:22/acme/app", "ssh://git@github.com:acme/app", "git@github.com:acme/app.git", "github.com:acme/app",
+        )
+        assertEquals(setOf("https://github.com/acme/app"), forms.map { normalizeRepository(it) }.toSet())
+    }
+
+    @Test
+    fun `values that are not an scp form or a clone URL keep their opaque form`() {
+        listOf(
+            "host:" to "host:", "host:/" to "host:", "acme/app" to "acme/app", "no-colon" to "no-colon",
+            "a\$b:c" to "a\$b:c", "acme/app:x" to "acme/app:x", "[::1" to "[::1", "git@" to "git@",
+        ).forEach { (raw, expected) -> assertEquals(expected, normalizeRepository(raw), "normalizeRepository(\"$raw\")") }
+        // A refused credential shape stays refused, and so does an ssh URL without a host.
+        // `host:///` holds `://`, so it is refused with the credential shapes.
+        listOf("ci:pw@host:acme/app", "host:///", "ssh://git@", "ssh://:22/x", "ssh://git@:acme/x", "ssh:///x")
+            .forEach { assertNull(normalizeRepository(it), it) }
+    }
+
+    /** Values that normalised before 2.45.0 (the table above, the refusal tests): none may turn unmatchable. */
+    private val priorValues = listOf(
+        "https://github.com/acme/app", "HTTPS://GitHub.COM/Acme/App", "Git://Host/x", "https://token@GitHub.com:8443/acme/app.git",
+        "https://h/x?ref=1", "https://[::1]:8080/Repo", "https://github.com/@scope/pkg", "git@github.com:acme/app.git", "  acme/app  ",
+        "acme/App", "acme/app@v1:x", "acme/a-b", "https://h/-x", "ssh://git@host/x", "ssh://host:22/x", "http://host/x", "host:path",
+        "a\$b:c", "git@h:",
+    )
+
+    @Test
+    fun `normalising is idempotent, loses no value that normalised before and keeps equal values equal`() {
+        val all = canonicalVectors.map { it.first } + priorValues
+        all.forEach { raw ->
+            val once = normalizeRepository(raw)
+            if (once != null) assertEquals(once, normalizeRepository(once), "idempotence of \"$raw\"")
+        }
+        // Nothing that normalised under the pre-2.45.0 rules becomes null: the prior forms were opaque or https; the rewrite only folds.
+        priorValues.forEach { assertTrue(normalizeRepository(it) != null, "\"$it\" is still matchable") }
+        // Values equal before stay equal: the trim, the case of scheme and host, the `.git` and `/` tail and the dropped userinfo.
+        listOf(
+            listOf("https://github.com/a/b", " https://GITHUB.com/a/b.git/ ", "https://u:p@github.com/a/b?x#y"),
+            listOf("acme/app", "  acme/app/", "acme/app.git"),
+            listOf("Git://Host/x", "git://host/x/"),
+        ).forEach { group -> assertEquals(1, group.map { normalizeRepository(it) }.toSet().size, "$group") }
+    }
+
+    @Test
+    fun `an scp value within eight characters of the 500 limit is the one input that can become unmatchable`() {
+        val path = "a".repeat(MAX_REPOSITORY_LENGTH - "h:".length)
+        val raw = "h:$path"
+        assertEquals(MAX_REPOSITORY_LENGTH, raw.length)
+        assertNull(normalizeRepository(raw), "the rewrite adds `https://` and `/`, so a value that fills the bound no longer fits")
+        val fits = "h:" + "a".repeat(MAX_REPOSITORY_LENGTH - "https://h/".length)
+        assertEquals("https://h/" + "a".repeat(MAX_REPOSITORY_LENGTH - "https://h/".length), normalizeRepository(fits))
     }
 
     // -- The refresh --------------------------------------------------------------------------------
@@ -211,14 +304,14 @@ class ConformanceRepositoryTest {
 
                 // A changed value is replaced, a new one inserted, a removed value and a soft-deleted entity deleted.
                 admin.update(plain, entity(declaring, names[0], JsonPrimitive("https://github.com/$tag/renamed")))
-                admin.update(absent, entity(declaring, names[2], JsonPrimitive("git@github.com:$tag/new.git")))
+                admin.update(absent, entity(declaring, names[2], JsonPrimitive("git@GitHub.com:$tag/new.git")))
                 admin.update(tooLong, entity(declaring, names[4], JsonPrimitive("https://github.com/$tag/short")))
                 TestEntities.remove(names[1])
                 refresh()
                 assertEquals(
                     mapOf(
                         plain to "https://github.com/$tag/renamed",
-                        absent to "git@github.com:$tag/new",
+                        absent to "https://github.com/$tag/new",
                         tooLong to "https://github.com/$tag/short",
                     ),
                     TestConformance.repositories(all),

@@ -1,6 +1,7 @@
 package ch.nokillswit
 
 import ch.nokillswit.blueprints.BlueprintService
+import ch.nokillswit.conformance.ResultDetail
 import ch.nokillswit.entities.EntityResponse
 import ch.nokillswit.integration.IntegrationScope
 import ch.nokillswit.users.UserRole
@@ -18,6 +19,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.server.testing.testApplication
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -54,6 +56,17 @@ class ConformanceReportTest {
         get("/integration/conformance/v1/rules/$rule/records?pageSize=100") {
             header(HttpHeaders.Authorization, "Bearer $rulesKey")
         }.jsonObject().getValue("items").jsonArray.map { it.jsonObject }
+
+    /** A result row naming its entity by `{"id": n}` (the id member is raw JSON, so [id] may be any element). */
+    private fun rowById(rule: String, checkId: String, at: Long, id: JsonElement, verdict: String = "PASS") = JsonObject(
+        mapOf(
+            "rule" to JsonPrimitive(rule),
+            "checkId" to JsonPrimitive(checkId),
+            "entity" to JsonObject(mapOf("id" to id)),
+            "verdict" to JsonPrimitive(verdict),
+            "checkedAt" to JsonPrimitive(at),
+        ),
+    )
 
     @Test
     fun `every row status is answered by identity and by repository with its sentence and its resolved entity`() = testApplication {
@@ -181,6 +194,106 @@ class ConformanceReportTest {
             TestConformance.purge(key, manualKey, withdrawnKey)
             TestEntities.remove(*names.values.toTypedArray())
             TestBlueprints.remove(bp, outBp)
+            TestIntegrationClients.service.revoke(reportId)
+        }
+    }
+
+    @Test
+    fun `a row naming the entity by id is judged by the same ladder as the other forms, a stale id is UNKNOWN_ENTITY`() = testApplication {
+        runner.start(this)
+        val admin = seededClient("cf-rep-id", UserRole.ADMIN)
+        val client = jsonClient()
+        val (reportId, reportKey, _) = mintScopedKey(IntegrationScope.REPORT)
+        val bp = unique("bp-cf-id")
+        val outBp = unique("bp-cf-idout")
+        val deadBp = unique("bp-cf-iddead")
+        val check = unique("check")
+        val key = uniqueRuleKey()
+        val manualKey = uniqueRuleKey()
+        val repository = uniqueRepository()
+        val names = listOf("in", "gone", "out", "dead-blueprint").associateWith { unique("ent-$it") }
+        try {
+            admin.postJson("/api/v1/blueprints", runnerBlueprint(bp))
+            admin.postJson("/api/v1/blueprints", runnerBlueprint(outBp))
+            admin.postJson("/api/v1/blueprints", runnerBlueprint(deadBp))
+            val ids = mapOf(
+                "in" to admin.create(bp, names.getValue("in"), repository),
+                "gone" to admin.create(bp, names.getValue("gone")),
+                "out" to admin.create(outBp, names.getValue("out")),
+                "dead-blueprint" to admin.create(deadBp, names.getValue("dead-blueprint")),
+            )
+            val query = "MATCH (s:`$bp`) RETURN s"
+            val service = TestConformance.service()
+            service.pushRule(key, conformanceRule(key, query = query, checkId = check), pusher())
+            service.pushRule(manualKey, conformanceRule(manualKey, query = query, manualCadence = 30), pusher())
+            listOf(key, manualKey).forEach { runner.cycle(it) }
+            assertEquals(HttpStatusCode.NoContent, admin.delete("/api/v1/entities/${ids.getValue("gone")}").status)
+            suspendTransaction(sharedDatabaseForTests()) {
+                val table = BlueprintService.Blueprints
+                table.update({ table.identifier eq deadBp }) { it[markedAsDeleted] = true }
+            }
+            fun id(label: String) = JsonPrimitive(ids.getValue(label).toLong())
+            val at = runner.now.get() - 1000
+            val rows = listOf(
+                /* 0 */ rowById(key, check, at, id("in")),
+                /* 1 */ rowById(key, check, at, id("gone")),
+                /* 2 */ rowById(key, check, at, JsonPrimitive(Int.MAX_VALUE)),
+                /* 3 */ rowById(key, check, at, id("out")),
+                /* 4 */ rowById(manualKey, check, at, id("in")),
+                /* 5 */ rowById(key, check, at, id("dead-blueprint")),
+                /* 6 */ rowById(key, check, at, JsonPrimitive("1")),
+                /* 7 */ rowById(key, check, at, id("in")),
+                /* 8 */ resultRow(key, check, at, blueprint = bp, identifier = names.getValue("in").uppercase()),
+                /* 9 */ resultRow(key, check, at, repository = repository),
+            )
+            val answers = client.postResults(reportKey, resultsBody("run-id-1", *rows.toTypedArray())).answers()
+            assertEquals(
+                listOf(
+                    "ACCEPTED", "UNKNOWN_ENTITY", "UNKNOWN_ENTITY", "NOT_IN_SCOPE", "MODE_MISMATCH", "UNKNOWN_ENTITY", "INVALID",
+                    "DUPLICATE", "DUPLICATE", "DUPLICATE",
+                ),
+                answers.statuses(),
+            )
+            val resolved = kotlinx.serialization.json.JsonObject(
+                mapOf(
+                    "id" to id("in"), "blueprint" to JsonPrimitive(bp), "identifier" to JsonPrimitive(names.getValue("in")),
+                ),
+            )
+            assertEquals(resolved, answers[0]["entity"])
+            assertEquals(JsonNull, answers[1]["entity"], "a soft-deleted entity is no match")
+            assertEquals(JsonNull, answers[2]["entity"])
+            assertEquals(JsonPrimitive(ids.getValue("out").toLong()), answers[3].getValue("entity").jsonObject["id"])
+            assertEquals(JsonNull, answers[5]["entity"], "a soft-deleted blueprint hides its entities")
+            assertEquals(JsonNull, answers[6]["entity"])
+            assertEquals(ResultDetail.ENTITY_ID, answers[6].text("detail"))
+            // One record, three spellings of its entity: the first is stored, the other forms of the same batch are duplicates of it.
+            assertEquals(
+                "An earlier row of this batch already reports this entity's current record.",
+                answers[7].text("detail"),
+            )
+            assertEquals(1, TestConformance.resultRows(key).size)
+            assertEquals(emptyList(), TestConformance.resultRows(manualKey))
+
+            // A large batch of unknown ids is one bounded read and every row UNKNOWN_ENTITY.
+            val many = (1..200).map { rowById(key, check, at, JsonPrimitive(Int.MAX_VALUE - it)) }
+            val unknown = client.postResults(reportKey, resultsBody("run-id-2", *many.toTypedArray())).answers()
+            assertEquals(List(200) { "UNKNOWN_ENTITY" }, unknown.statuses())
+
+            // The same record again under another run id by id: a fresh PASS is stored (the stored-duplicate rule is per run id).
+            val again = client.postResults(reportKey, resultsBody("run-id-3", rowById(key, check, at + 1, id("in")))).answers()
+            assertEquals(listOf("ACCEPTED"), again.statuses())
+            assertEquals(
+                listOf("DUPLICATE"),
+                client.postResults(reportKey, resultsBody("run-id-3", rowById(key, check, at + 2, id("in")))).answers().statuses(),
+            )
+        } finally {
+            TestConformance.purge(key, manualKey)
+            suspendTransaction(sharedDatabaseForTests()) {
+                val table = BlueprintService.Blueprints
+                table.update({ table.identifier eq deadBp }) { it[markedAsDeleted] = false }
+            }
+            TestEntities.remove(*names.values.toTypedArray())
+            TestBlueprints.remove(bp, outBp, deadBp)
             TestIntegrationClients.service.revoke(reportId)
         }
     }
@@ -336,6 +449,46 @@ class ConformanceReportTest {
             assertEquals("An earlier row of this batch already reports this entity's current record.", answers[2].text("detail"))
             val stored = TestConformance.resultRows(key).single()
             assertEquals("FAIL", stored.verdict, "the first row that could be accepted is the one stored")
+        } finally {
+            TestConformance.purge(key)
+            TestEntities.remove(name)
+            TestBlueprints.remove(bp)
+            TestIntegrationClients.service.revoke(reportId)
+        }
+    }
+
+    @Test
+    fun `an entity holding the https address is matched by its scp, ssh and http spellings, all naming one record`() = testApplication {
+        runner.start(this)
+        val admin = seededClient("cf-rep-forms", UserRole.ADMIN)
+        val client = jsonClient()
+        val (reportId, reportKey, _) = mintScopedKey(IntegrationScope.REPORT)
+        val bp = unique("bp-cf-forms")
+        val check = unique("check")
+        val key = uniqueRuleKey()
+        val name = unique("ent-forms")
+        val repository = uniqueRepository()
+        val path = repository.removePrefix("https://github.com/")
+        try {
+            admin.postJson("/api/v1/blueprints", runnerBlueprint(bp))
+            val entityId = admin.create(bp, name, repository)
+            TestConformance.service().pushRule(key, conformanceRule(key, query = "MATCH (s:`$bp`) RETURN s", checkId = check), pusher())
+            runner.cycle(key)
+            val at = runner.now.get() - 1000
+            val answers = client.postResults(
+                reportKey,
+                resultsBody(
+                    "forms-1",
+                    resultRow(key, check, at, repository = "git@GitHub.com:$path.git"),
+                    resultRow(key, check, at + 1, repository = "ssh://git@github.com:22/$path/"),
+                    resultRow(key, check, at + 2, repository = "http://GITHUB.com/$path"),
+                    resultRow(key, check, at + 3, repository = "github.com:$path"),
+                ),
+            ).answers()
+            // The first spelling resolves the entity; every later one names the same record, so each is a DUPLICATE, never UNKNOWN_ENTITY.
+            assertEquals(listOf("ACCEPTED", "DUPLICATE", "DUPLICATE", "DUPLICATE"), answers.statuses())
+            assertEquals(entityId.toLong(), answers[0].getValue("entity").jsonObject.getValue("id").toString().toLong())
+            assertEquals(1, TestConformance.resultRows(key).size)
         } finally {
             TestConformance.purge(key)
             TestEntities.remove(name)

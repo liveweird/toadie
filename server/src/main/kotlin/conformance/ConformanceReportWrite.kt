@@ -25,9 +25,10 @@ import org.jetbrains.exposed.v1.r2dbc.update
  * `lockingTransaction(LOCK_CONFORMANCE_RULES)`, the package's writer protocol (a rule pushed meanwhile waits behind it, or the batch
  * behind the push, and every row is judged against the state the batch saw), opened only when at least one row passed its own bounds, and
  * never a second transaction inside it. The statement count is bounded by a CONSTANT whatever the batch size (never one per row), all
- * set-based: six reads (the rules by key, the identity targets folded by PostgreSQL's `lower()` in one constant statement, the entities by
- * identity and by repository — at most two per address, two being enough to call it ambiguous — the open records of the exact
- * (rule, entity) pairs, the stored results of this key's run id), the multi-row insert
+ * set-based: six reads, seven when a row names an id (the rules by key, the identity targets folded by PostgreSQL's `lower()` in one
+ * constant statement, the entities by identity and by repository — at most two per address, two being enough to call it ambiguous —
+ * the entities by id, only when a row names one, the open records of the exact (rule, entity) pairs, the stored results of this key's
+ * run id), the multi-row insert
  * of the accepted rows (`insertRows`: the binary decomposition of at most 200 rows, so at most seven statements, and no `ON CONFLICT`),
  * and the flag read and clear (two). Every `IN` list is chunked at [IN_CHUNK], the reconciler's size.
  */
@@ -61,6 +62,8 @@ private class BatchFacts(
      */
     val folded: Map<EntityTarget.Identity, Pair<String, String>>,
     val byRepository: Map<String, List<LiveEntity>>,
+    /** The live entities the batch names by id (a missing key is no match: an unknown id and a soft-deleted entity or blueprint alike). */
+    val byId: Map<UInt, LiveEntity>,
     /** The OPEN record of each `(rule id, entity id)` pair, with its mode and check id in force. */
     val records: Map<Pair<UInt, UInt>, OpenRecord>,
     /** The records that already hold a result of this reporting key's run id. */
@@ -69,6 +72,7 @@ private class BatchFacts(
     fun matching(target: EntityTarget): List<LiveEntity> = when (target) {
         is EntityTarget.Identity -> listOfNotNull(folded[target]?.let { byIdentity[it] })
         is EntityTarget.Repository -> byRepository[target.address].orEmpty()
+        is EntityTarget.Id -> listOfNotNull(byId[target.id])
     }
 }
 
@@ -155,7 +159,9 @@ private suspend fun loadFacts(rows: List<ValidRow>, reporterId: UInt, runId: Str
     val byIdentity = if (folded.isEmpty()) emptyMap() else entitiesByIdentity(folded.values.toSet())
     val byRepository = targets.filterIsInstance<EntityTarget.Repository>().map { it.address }.toSet()
         .let { if (it.isEmpty()) emptyMap() else entitiesByRepository(it) }
-    val resolved = BatchFacts(rules, byIdentity, folded, byRepository, emptyMap(), emptySet())
+    val byId = targets.filterIsInstance<EntityTarget.Id>().map { it.id }.toSet()
+        .let { if (it.isEmpty()) emptyMap() else entitiesById(it) }
+    val resolved = BatchFacts(rules, byIdentity, folded, byRepository, byId, emptyMap(), emptySet())
     // Only the (rule, entity) pairs the batch names AND that resolved to one rule and one entity: exact, never a cross product.
     val pairs = rows.mapNotNull { row ->
         val rule = rules[row.rule]
@@ -164,7 +170,7 @@ private suspend fun loadFacts(rows: List<ValidRow>, reporterId: UInt, runId: Str
     }.toSet()
     val records = if (pairs.isEmpty()) emptyMap() else openRecords(pairs)
     val stored = if (records.isEmpty()) emptySet() else recordsWithRun(reporterId, runId, records.values.mapTo(HashSet()) { it.id })
-    return BatchFacts(rules, byIdentity, folded, byRepository, records, stored)
+    return BatchFacts(rules, byIdentity, folded, byRepository, byId, records, stored)
 }
 
 private suspend fun storedRules(keys: Set<String>): Map<String, StoredRule> {
@@ -199,6 +205,20 @@ private suspend fun entitiesByIdentity(wanted: Set<Pair<String, String>>): Map<P
                 (it[lowerBlueprint] to it[lowerIdentifier]) to
                     LiveEntity(it[entities.id].value, it[blueprints.identifier], it[entities.identifier])
             }
+            .toList()
+    }.toMap()
+}
+
+/** The live entities of these ids (active entity, active blueprint: the identity read's predicate), three scalar columns, one `IN` list. */
+private suspend fun entitiesById(ids: Set<UInt>): Map<UInt, LiveEntity> {
+    val entities = EntityService.Entities
+    val blueprints = BlueprintService.Blueprints
+    return ids.chunked(IN_CHUNK).flatMap { chunk ->
+        val wanted = chunk.map { EntityID(it, entities) }
+        (entities innerJoin blueprints)
+            .select(entities.id, blueprints.identifier, entities.identifier)
+            .where { (entities.id inList wanted) and (entities.markedAsDeleted eq false) and (blueprints.markedAsDeleted eq false) }
+            .map { it[entities.id].value to LiveEntity(it[entities.id].value, it[blueprints.identifier], it[entities.identifier]) }
             .toList()
     }.toMap()
 }

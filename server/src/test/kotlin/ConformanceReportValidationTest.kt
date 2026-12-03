@@ -100,7 +100,7 @@ class ConformanceReportValidationTest {
     }
 
     @Test
-    fun `the entity is exactly one form, by identity or by repository`() {
+    fun `the entity is exactly one form, by identity, by repository or by id`() {
         val identity = buildJsonObject { put("blueprint", "svc"); put("identifier", "a") }
         assertEquals(EntityTarget.Identity("svc", "a"), valid(row(entity = identity)).target)
         val written = repository("https://GitHub.com/acme/a.git")
@@ -119,6 +119,55 @@ class ConformanceReportValidationTest {
             "explicit nulls" to buildJsonObject { put("blueprint", JsonNull); put("identifier", JsonNull); put("repository", JsonNull) },
         )
         forms.forEach { (label, entity) -> assertEquals(ResultDetail.ENTITY_FORM, detailOf(row(entity = entity)), label) }
+    }
+
+    @Test
+    fun `an entity id is a JSON integer of one to ten digits up to 2147483647, and exactly one entity form`() {
+        fun byId(value: JsonElement) = buildJsonObject { put("id", value) }
+        valid(row(entity = byId(JsonPrimitive(1)))).let { assertEquals(EntityTarget.Id(1u), it.target) }
+        assertEquals(EntityTarget.Id(2_147_483_647u), valid(row(entity = byId(JsonPrimitive(2_147_483_647L)))).target)
+        assertEquals(EntityTarget.Id(1234567890u), valid(row(entity = byId(JsonPrimitive(1_234_567_890L)))).target)
+        val refused = mapOf(
+            "zero" to JsonPrimitive(0),
+            "negative" to JsonPrimitive(-1),
+            "one past the bound" to JsonPrimitive(2_147_483_648L),
+            "eleven digits" to JsonPrimitive(12_345_678_901L),
+            "a string of digits" to JsonPrimitive("5"),
+            "a fraction" to JsonPrimitive(1.5),
+            "a whole fraction" to Json.parseToJsonElement("1.0"),
+            "an exponent" to Json.parseToJsonElement("1e2"),
+            "a leading zero" to Json.parseToJsonElement("007"),
+            "a plus sign" to Json.parseToJsonElement("+5"),
+            "a boolean" to JsonPrimitive(true),
+            "an object" to buildJsonObject { put("n", 1) },
+            "an array" to JsonArray(listOf(JsonPrimitive(1))),
+            "an empty string" to JsonPrimitive(""),
+        )
+        refused.forEach { (label, value) -> assertEquals(ResultDetail.ENTITY_ID, detailOf(row(entity = byId(value))), label) }
+        assertEquals("entity.id must be an integer from 1 to 2147483647.", ResultDetail.ENTITY_ID)
+        assertEquals("entity must be exactly one of {blueprint, identifier}, {repository} or {id}.", ResultDetail.ENTITY_FORM)
+
+        // An explicit null id is absent: the other forms still work, and an id of null alone is no form.
+        assertEquals(
+            EntityTarget.Identity("svc", "a"),
+            valid(row(entity = buildJsonObject { put("blueprint", "svc"); put("identifier", "a"); put("id", JsonNull) })).target,
+        )
+        assertEquals(ResultDetail.ENTITY_FORM, detailOf(row(entity = byId(JsonNull))))
+
+        // Exactly one form: an id beside any other member is the form sentence, never an id check.
+        val mixed = mapOf(
+            "id and identity" to buildJsonObject { put("id", 1); put("blueprint", "svc"); put("identifier", "a") },
+            "id and repository" to buildJsonObject { put("id", 1); put("repository", "https://h/a") },
+            "id and blueprint" to buildJsonObject { put("id", 1); put("blueprint", "svc") },
+            "all three" to buildJsonObject {
+                put("id", 1)
+                put("blueprint", "svc")
+                put("identifier", "a")
+                put("repository", "https://h/a")
+            },
+            "a bad id beside a repository" to buildJsonObject { put("id", 0); put("repository", "https://h/a") },
+        )
+        mixed.forEach { (label, entity) -> assertEquals(ResultDetail.ENTITY_FORM, detailOf(row(entity = entity)), label) }
     }
 
     @Test
@@ -162,9 +211,10 @@ class ConformanceReportValidationTest {
         ).forEach { assertEquals(ResultDetail.REPOSITORY, detailOf(row(entity = repository(it))), it.replace(Regex("\\p{Cntrl}"), "?")) }
         // The query and the fragment never reach the index or the lookup.
         assertEquals(EntityTarget.Repository("https://h/x"), valid(row(entity = repository("https://H/x?token=abc#frag"))).target)
-        // The ssh form is matchable as written.
-        val ssh = valid(row(entity = repository("git@github.com:acme/app.git"))).target
-        assertEquals(EntityTarget.Repository("git@github.com:acme/app"), ssh)
+        // The ssh and scp forms fold to the one https address (2.45.0).
+        listOf("git@github.com:acme/app.git", "ssh://git@github.com:22/acme/app", "http://GitHub.com/acme/app/").forEach {
+            assertEquals(EntityTarget.Repository("https://github.com/acme/app"), valid(row(entity = repository(it))).target, it)
+        }
     }
 
     @Test

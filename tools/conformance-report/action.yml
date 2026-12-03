@@ -21,8 +21,12 @@ inputs:
   verdict:
     description: pass, fail or error.
     required: true
+  entity-id:
+    description: Toadie's id of the entity (the `entity.id` of the due-work answer; it survives a rename and a change of repository address). Give this, or repository, or blueprint and identifier. When it is set the repository default is not used.
+    required: false
+    default: ""
   repository:
-    description: The repository address of the entity (matched against the entity's repository property). Give this, or blueprint and identifier.
+    description: The repository address of the entity (matched against the entity's repository property). Give this, or entity-id, or blueprint and identifier.
     required: false
     default: ${{ github.server_url }}/${{ github.repository }}
   blueprint:
@@ -60,19 +64,21 @@ runs:
         INPUT_REPOSITORY: ${{ inputs.repository }}
         INPUT_BLUEPRINT: ${{ inputs.blueprint }}
         INPUT_IDENTIFIER: ${{ inputs.identifier }}
+        INPUT_ENTITY_ID: ${{ inputs.entity-id }}
         INPUT_EVIDENCE: ${{ inputs.evidence }}
         INPUT_MESSAGE: ${{ inputs.message }}
         INPUT_RUN_ID: ${{ inputs.run-id }}
       run: |
         set -eu
-        # An entity named by blueprint and identifier replaces the repository default.
-        if [ -n "$INPUT_BLUEPRINT" ] || [ -n "$INPUT_IDENTIFIER" ]; then
+        # An entity named by id, or by blueprint and identifier, replaces the repository default.
+        if [ -n "$INPUT_ENTITY_ID" ] || [ -n "$INPUT_BLUEPRINT" ] || [ -n "$INPUT_IDENTIFIER" ]; then
           INPUT_REPOSITORY=
         fi
         set -- --url "$INPUT_URL" --rule "$INPUT_RULE" --check "$INPUT_CHECK" --verdict "$INPUT_VERDICT"
         if [ -n "$INPUT_REPOSITORY" ]; then set -- "$@" --repository "$INPUT_REPOSITORY"; fi
         if [ -n "$INPUT_BLUEPRINT" ]; then set -- "$@" --blueprint "$INPUT_BLUEPRINT"; fi
         if [ -n "$INPUT_IDENTIFIER" ]; then set -- "$@" --identifier "$INPUT_IDENTIFIER"; fi
+        if [ -n "$INPUT_ENTITY_ID" ]; then set -- "$@" --entity-id "$INPUT_ENTITY_ID"; fi
         if [ -n "$INPUT_EVIDENCE" ]; then set -- "$@" --evidence "$INPUT_EVIDENCE"; fi
         if [ -n "$INPUT_MESSAGE" ]; then set -- "$@" --message "$INPUT_MESSAGE"; fi
         if [ -n "$INPUT_RUN_ID" ]; then set -- "$@" --run-id "$INPUT_RUN_ID"; fi
