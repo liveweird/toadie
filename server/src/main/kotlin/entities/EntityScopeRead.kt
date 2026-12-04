@@ -75,7 +75,8 @@ private suspend fun EntityService.loadScopeWorkspace(reservation: ReadLedger.Res
     val schema = QuerySchema(graphBlueprints, loadActiveHierarchies())
     // Every row is decoded by a scope evaluation (the skeletons always, the properties of what a WHERE or the undetermined count reads),
     // so each is admitted at the decoded-row ratio, not the lookup-target one: the estimate must stay conservative.
-    val readSet = loadReadSet(Op.FALSE, blueprintsByIdentifier.keys, blueprintsByIdentifier, reservation, ENTITY_TARGET_ROW_RATIO)
+    val admission = ReadAdmission(targetRatio = ENTITY_SKELETON_ROW_RATIO)
+    val readSet = loadReadSet(Op.FALSE, blueprintsByIdentifier.keys, blueprintsByIdentifier, reservation, admission)
     return ScopeWorkspace(readSet.rows, schema)
 }
 

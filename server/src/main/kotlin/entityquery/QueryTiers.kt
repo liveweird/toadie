@@ -78,5 +78,5 @@ internal fun nodeValue(key: String, row: QueryRow): JsonElement? = when (key) {
     FILL_TIER_META -> row.fillTier?.let { JsonPrimitive(it) }
     RULES_META -> row.rulesMeta
     VIOLATIONS_META -> row.violationsMeta
-    else -> candidateValue(key, row.candidate)
+    else -> candidateValue(key, if (key in QUERY_META_PROPERTIES) row.metaCandidate else row.candidate)
 }

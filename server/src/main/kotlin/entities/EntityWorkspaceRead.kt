@@ -253,6 +253,43 @@ internal fun narrowTargets(
     return relationTargets + ownershipTargets + computedTargets + SYSTEM_TEAM_BLUEPRINT + SYSTEM_USER_BLUEPRINT
 }
 
+/**
+ * What [loadReadSet] prepays per row, as multiples of the row's stored raw bytes (`EntityReadBudget.kt` carries the calibration):
+ * a SHOWN row at [shownRatio] (the SKELETON ratio by default: the graph/Errors scans keep relations and team only and decode
+ * `properties` in passing), a TARGET-only row at [targetRatio] (raw only by default; the scope read and a graph query, which
+ * decode every row's skeleton, pass the skeleton ratio) and any row, shown or target, of a blueprint named in
+ * [fullRowBlueprints] — one whose decoded `properties` the reader RETAINS, as a query that reads them does — at
+ * [ENTITY_FULL_ROW_RATIO] at least.
+ */
+internal data class ReadAdmission(
+    val shownRatio: Long = ENTITY_SKELETON_ROW_RATIO,
+    val targetRatio: Long = ENTITY_TARGET_ADMISSION_RATIO,
+    val fullRowBlueprints: Set<String> = emptySet(),
+)
+
+private class RowLength(val id: UInt, val blueprintId: UInt, val raw: Long)
+
+/** The up-front estimate for [lengths] (`loadReadSet`): every row at its ratio, plus the scan's one transient full decode. */
+private fun ReadAdmission.estimate(
+    lengths: List<RowLength>,
+    shownIds: Set<UInt>,
+    blueprintsByIdentifier: Map<String, ReadActiveBlueprint>,
+): Long {
+    val fullBlueprintIds = fullRowBlueprints.mapNotNull { blueprintsByIdentifier[it]?.id }.toSet()
+    var estimate = 0L
+    var largestShownRaw = 0L
+    for (row in lengths) {
+        val shown = row.id in shownIds
+        val full = row.blueprintId in fullBlueprintIds
+        val base = if (shown) shownRatio else targetRatio
+        estimate += row.raw * if (full) maxOf(base, ENTITY_FULL_ROW_RATIO) else base
+        if (shown) largestShownRaw = maxOf(largestShownRaw, row.raw)
+    }
+    // The one row a scan decodes in passing (`peekFull`) is garbage once counted, but it is alive while counted.
+    if (shownRatio < ENTITY_FULL_ROW_RATIO) estimate += largestShownRaw * ENTITY_FULL_ROW_RATIO
+    return estimate
+}
+
 internal class ReadSet(val rows: List<WorkspaceRow>, val snapshot: EntitySnapshot)
 
 /**
@@ -263,16 +300,15 @@ internal class ReadSet(val rows: List<WorkspaceRow>, val snapshot: EntitySnapsho
  * `EntityService`, so it runs inside whatever `suspendTransaction`/`writeTransaction` the caller
  * already opened). BEFORE a single document/team value crosses the wire, [reservation] RESERVES
  * the whole estimate of the combined row set — per row `octet_length(document) +
- * octet_length(team)` weighted by [ENTITY_SHOWN_ROW_RATIO] for a shown row (decoded in full, so
- * prepaid) and [ENTITY_TARGET_ADMISSION_RATIO] for a row loaded only as a target (raw only; the
- * few target rows actually decoded are charged as overflow) — in ONE all-or-nothing step: an
+ * octet_length(team)` weighted by [admission] (a shown row at [ReadAdmission.shownRatio], a row of a
+ * [ReadAdmission.fullRowBlueprints] blueprint at the full ratio, plus the largest shown row at [ENTITY_FULL_ROW_RATIO] for the one row a
+ * scan decodes in passing, [WorkspaceRow.peekFull]; a row loaded only as a target at [ReadAdmission.targetRatio], the few
+ * decoded ones charged as overflow) — in ONE all-or-nothing step: an
  * over-budget workspace is refused (`ReadBudgetExceeded`) before its bytes are ever fetched, and
  * nothing is held while a read is being refused. Rows come back RAW ([WorkspaceRow.skeleton]/
  * [WorkspaceRow.full] decode only when actually touched, after this call returns) and their
  * decode charges DRAW DOWN that prepaid pool (`ReadLedger.Reservation.charge`) instead of moving
  * the shared total; only an overrun is reserved on top.
- * [targetAdmissionRatio] weighs a row loaded only as a target: [ENTITY_TARGET_ADMISSION_RATIO] for the usual reads, which decode
- * only a few of them, and [ENTITY_TARGET_ROW_RATIO] for the conformance scope read (`EntityScopeRead.kt`), which decodes EVERY row.
  * [reservation] = `null` exempts writers (`create`/`update`, already serialized by the V28 lock)
  * from both the admission check and the later decode charges.
  */
@@ -281,7 +317,7 @@ internal suspend fun loadReadSet(
     targetIdentifiers: Set<String>,
     blueprintsByIdentifier: Map<String, ReadActiveBlueprint>,
     reservation: ReadLedger.Reservation?,
-    targetAdmissionRatio: Long = ENTITY_TARGET_ADMISSION_RATIO,
+    admission: ReadAdmission = ReadAdmission(),
 ): ReadSet {
     val blueprintsById = blueprintsByIdentifier.values.associateBy { it.id }
     val targetIds = targetIdentifiers.mapNotNull { blueprintsByIdentifier[it]?.id }
@@ -294,13 +330,12 @@ internal suspend fun loadReadSet(
     reservation?.let {
         val docLen = octetLengthOf(ReadEntities.document)
         val teamLen = octetLengthOf(ReadEntities.team)
-        var shownRaw = 0L
-        var targetOnlyRaw = 0L
-        ReadEntities.select(ReadEntities.id, docLen, teamLen).where { combinedPredicate }
-            .map { row -> row[ReadEntities.id].value to ((row[docLen] ?: 0L) + (row[teamLen] ?: 0L)) }
+        val lengths = ReadEntities.select(ReadEntities.id, ReadEntities.blueprintId, docLen, teamLen).where { combinedPredicate }
+            .map { row ->
+                RowLength(row[ReadEntities.id].value, row[ReadEntities.blueprintId].value, (row[docLen] ?: 0L) + (row[teamLen] ?: 0L))
+            }
             .toList()
-            .forEach { (id, raw) -> if (id in shownIds) shownRaw += raw else targetOnlyRaw += raw }
-        it.reserve(shownRaw * ENTITY_SHOWN_ROW_RATIO + targetOnlyRaw * targetAdmissionRatio)
+        it.reserve(admission.estimate(lengths, shownIds, blueprintsByIdentifier))
     }
 
     val rows = ReadEntities.selectAll().where { combinedPredicate }

@@ -20,7 +20,10 @@ import ch.nokillswit.entityquery.QueryResult
 import ch.nokillswit.entityquery.QuerySchema
 import ch.nokillswit.entityquery.QueryUse
 import ch.nokillswit.entityquery.VariableSlots
+import ch.nokillswit.entityquery.PropertyReads
 import ch.nokillswit.entityquery.conformanceReads
+import ch.nokillswit.entityquery.propertyReads
+import ch.nokillswit.entityquery.resolve
 import ch.nokillswit.entityquery.parseEntityQuery
 import ch.nokillswit.entityquery.validateAndBind
 import ch.nokillswit.entityquery.validateEntityQuery
@@ -69,6 +72,8 @@ internal data class ParsedQuery(
     val textLength: Int,
     /** Which conformance metas the query reads (a pure AST walk): decides whether any conformance fact is loaded. */
     val conformanceReads: QueryConformanceReads,
+    /** Whose decoded `properties` the query keeps alive (a pure AST walk): decides which rows the read admits at the full ratio. */
+    val propertyReads: PropertyReads,
 )
 
 /** [graph]'s query orchestration payload — non-null only when [EntityGraphFilter.query] is present. */
@@ -136,7 +141,7 @@ internal suspend fun <T> EntityService.withParsedQuery(query: String?, block: su
         throw TooManyRequestsException("Too many entity queries are being evaluated — retry shortly")
     }
     try {
-        return block(ParsedQuery(parsed, slots, schema.hierarchies, text.length, parsed.conformanceReads()))
+        return block(ParsedQuery(parsed, slots, schema.hierarchies, text.length, parsed.conformanceReads(), parsed.propertyReads()))
     } finally {
         querySlots.release()
     }
@@ -225,7 +230,15 @@ private suspend fun EntityService.materializeGraph(
     } else {
         narrowTargets(scope.candidates.map { it.definition }, definitionsByIdentifier, computed = false)
     }
-    val readSet = loadReadSet(scope.predicate, targets, blueprintsByIdentifier, reservation)
+    // A query evaluation decodes EVERY row's relations and team (the skeleton ratio, targets included) and keeps `properties` only of
+    // the rows whose blueprints it reads; the full ratio is prepaid for those alone.
+    val admission = parsedQuery?.let {
+        ReadAdmission(
+            targetRatio = ENTITY_SKELETON_ROW_RATIO,
+            fullRowBlueprints = it.propertyReads.resolve(blueprintsByIdentifier.keys),
+        )
+    } ?: ReadAdmission()
+    val readSet = loadReadSet(scope.predicate, targets, blueprintsByIdentifier, reservation, admission)
     val shownRows = readSet.rows.filter { it.shown }
 
     // One pass per shown row: the skeleton (relations + stored team, retained and charged) supplies the graph source and the effective

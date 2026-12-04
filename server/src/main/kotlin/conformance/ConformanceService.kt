@@ -46,7 +46,7 @@ internal const val DEFAULT_MAX_RULES = 1000
 
 /**
  * What one rule read reserves against the read ledger, per stored document byte: the raw text held (1) + the decoded body (~4.5, the
- * `ENTITY_SHOWN_ROW_RATIO` derivation: JSON heap is ~1.5x raw for relations and ~4.5x for properties) + the response copy sharing it,
+ * `ENTITY_FULL_ROW_RATIO` derivation: JSON heap is ~1.5x raw for relations and ~4.5x for properties) + the response copy sharing it,
  * rounded up to the entity read's own 8. A 4 MiB push (the body cap) reserves 32 MiB of the 64 MiB ledger.
  */
 internal const val RULE_READ_RATIO = 8L

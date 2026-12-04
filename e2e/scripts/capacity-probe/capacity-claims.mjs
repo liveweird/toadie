@@ -6,8 +6,8 @@
 
 import {
   backendCell, backendCells, browserScenario, containerFlags, databaseBytes, entitiesTableBytes, eventsBytes, knownAnswer,
-  LEDGER_BYTES, MAX_ENTITIES_TOTAL, memoryLimitBytes, msPerDocument, peakHwmKb, queryCell, READ_LINE_BYTES, telemetryMax,
-  waveMidpoint, waveMsPerDocument, workspaceBytes,
+  LEDGER_BYTES, MAX_ENTITIES_TOTAL, memoryLimitBytes, msPerDocument, peakHwmKb, queryCell, READ_LINE_BYTES, READ_LINE_LABEL, telemetryMax,
+  waveMidpoint, waveMsPerDocument, workspaceBytes, WRITE_CAP_BYTES,
 } from './capacity-data.mjs'
 import { classify } from './thresholds.mjs'
 import { judgeBackendCell, judgeShowEverything } from './capacity-verdicts.mjs'
@@ -76,6 +76,9 @@ function runPair(ctx, differ) {
 
 // ---- predictions ---------------------------------------------------------------------------------------
 
+const P1_TITLE = `A whole-workspace read reserves 3 x W (plus 8 x its largest row): floor(${READ_LINE_LABEL} / W) of them fit, the rest get an immediate 429`
+const P2_TITLE = 'A workspace up to the 16 MiB write cap is read by one user (the graph, the Errors report and property-free queries), because one read reserves 3 x W'
+
 function p1(ctx) {
   const lines = []
   let corrected = false
@@ -92,10 +95,10 @@ function p1(ctx) {
       if (expected429 !== seen) corrected = true
       return `K=${k} first-try 429 ${share(cell.summary.firstTry.share429)} (${expected429 ? 'predicted' : 'not predicted'})`
     })
-    lines.push(`${rung.run.name} rung ${num(rung.rung)}: W ${mib(w)}, ${admitted} reads admitted at once; ${observed.join('; ')}; ledger peak ${peak === undefined ? NM : `${round(peak / (8 * w))} x 8W`} of ${mib(LEDGER_BYTES)}`)
+    lines.push(`${rung.run.name} rung ${num(rung.rung)}: W ${mib(w)}, ${admitted} reads admitted at once; ${observed.join('; ')}; ledger peak ${peak === undefined ? NM : `${round(peak / (3 * w))} x 3W`} of ${mib(LEDGER_BYTES)}`)
   }
-  if (lines.length === 0) return result('P1', 'A whole-workspace read reserves 8 x W: floor(8 MiB / W) of them fit, the rest get an immediate 429', 'not measured', 'no rung has a B10 (entity graph) cell at K=5 or K=20: run the backend phase')
-  return result('P1', 'A whole-workspace read reserves 8 x W: floor(8 MiB / W) of them fit, the rest get an immediate 429', corrected ? 'corrected' : 'held', lines)
+  if (lines.length === 0) return result('P1', P1_TITLE, 'not measured', 'no rung has a B10 (entity graph) cell at K=5 or K=20: run the backend phase')
+  return result('P1', P1_TITLE, corrected ? 'corrected' : 'held', lines)
 }
 
 function p2(ctx) {
@@ -104,17 +107,17 @@ function p2(ctx) {
   const rungs = allRungs(ctx)
   for (const rung of rungs) {
     const w = workspaceBytes(rung)
-    if (!w || w <= READ_LINE_BYTES) continue
+    if (!w || w > WRITE_CAP_BYTES) continue
     const k1 = backendCell(rung, 'B10', 'whole', 1)
     if (!k1?.summary) continue
     const refused = k1.summary.failureStatuses.includes(400) || k1.summary.firstTry.ok === 0
-    lines.push(`${rung.run.name} rung ${num(rung.rung)}: W ${mib(w)} is above the 8 MiB line; the graph read for one user ${refused ? `was refused (${k1.summary.afterRetry.statuses})` : 'was answered'}`)
-    if (verdict !== 'corrected') verdict = refused ? 'held' : 'corrected'
+    lines.push(`${rung.run.name} rung ${num(rung.rung)}: W ${mib(w)} (${share(w / WRITE_CAP_BYTES)} of the 16 MiB write cap); the graph read for one user ${refused ? `was refused (${k1.summary.afterRetry.statuses})` : 'was answered'}`)
+    if (verdict !== 'corrected') verdict = refused ? 'corrected' : 'held'
   }
-  if (verdict) return result('P2', 'Above W = 8 MiB one whole-workspace read is refused for a single user while writes are still accepted up to 16 MiB', verdict, lines)
+  if (verdict) return result('P2', P2_TITLE, verdict, lines)
   const largest = rungs.map((rung) => workspaceBytes(rung)).filter(Boolean)
-  return result('P2', 'Above W = 8 MiB one whole-workspace read is refused for a single user while writes are still accepted up to 16 MiB', 'not measured',
-    largest.length === 0 ? 'no workspace size was recorded' : `no rung reached the line: the largest W is ${mib(Math.max(...largest))} (${share(Math.max(...largest) / READ_LINE_BYTES)} of 8 MiB); the count cap binds first at this payload profile (rich payloads reach it, 7,600 entities predicted)`)
+  return result('P2', P2_TITLE, 'not measured',
+    largest.length === 0 ? 'no workspace size was recorded' : `no rung has a B10 (entity graph) cell at K=1: the largest W is ${mib(Math.max(...largest))} (${share(Math.max(...largest) / WRITE_CAP_BYTES)} of the 16 MiB write cap)`)
 }
 
 function p3(ctx) {

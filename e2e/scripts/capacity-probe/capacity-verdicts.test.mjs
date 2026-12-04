@@ -32,7 +32,7 @@ test('a whole-workspace read uses the heavy row, and its 429 share the 20% band'
   assert.ok(over.reasons.some((entry) => entry.kind === '429'))
 })
 
-test('a refused whole-workspace read is broken even when nothing else is slow, and names the 8 MiB line', () => {
+test('a refused whole-workspace read is broken even when nothing else is slow, and names the 21.3 MiB line', () => {
   const judged = judgeBackendCell(backendCell('B10', 1, {
     firstTry: { statuses: '400x12', ok: 0, p50: undefined, p95: undefined },
     afterRetry: { statuses: '400x12', failures: 12, failureShare: 1, timeToSuccessP95: undefined },
@@ -42,7 +42,7 @@ test('a refused whole-workspace read is broken even when nothing else is slow, a
   assert.equal(judged.reasons.find((entry) => entry.kind === 'refused').verdict, 'breaks')
   const found = collectFindings(runFromRecords({ name: 'r', events: [{ ...backendCell('B10', 1, { firstTry: { ok: 0, p95: undefined }, afterRetry: { statuses: '400x12', failures: 12, failureShare: 1 }, rest: { failureStatuses: [400], n: 12 } }), variant: 'whole', name: 'entity graph' }] }))
   assert.equal(found[0].kind, 'refused')
-  assert.match(found[0].limit, /8 MiB/)
+  assert.match(found[0].limit, /21\.3 MiB/)
 })
 
 test('server errors anywhere in the answers break the cell; a transport error counts as one', () => {

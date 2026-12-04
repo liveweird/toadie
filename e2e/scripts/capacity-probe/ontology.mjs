@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 import { loadSamples } from '../graphql-smoke/orchestration.mjs'
+import { READ_LINE_BYTES, READ_LINE_LABEL } from './capacity-data.mjs'
 import { command, repositoryRoot } from '../graphql-smoke/support.mjs'
 import { startConformance } from './conformance.mjs'
 import { activeTotal, importDocuments } from './load.mjs'
@@ -153,7 +154,7 @@ export function renderPrepared({ plan, org }, options) {
   const lines = [`## Ontology plan (seed ${org.seed}, profile ${org.profile}, sources ${org.sources})`, '']
   lines.push(renderPlan(plan, [
     ['W MiB', (rung) => mib(org.truth.rungs[rung.index].bytes)],
-    ['% of 8 MiB', (rung) => `${(org.truth.rungs[rung.index].bytes / 8388608 * 100).toFixed(0)}`],
+    ['% of 21.3 MiB', (rung) => `${(org.truth.rungs[rung.index].bytes / READ_LINE_BYTES * 100).toFixed(0)}`],
     ['stale', (rung) => String(org.truth.rungs[rung.index].stale.total)],
   ]))
   lines.push('', `Documents: ${org.stats.entities} valid + ${org.invalid.length} deliberately invalid, ${org.stats.batches} batches of at most 200`)
@@ -365,7 +366,7 @@ async function runRung({
 
   const before = { database: await databaseSnapshot(stack.names.postgres), process: await appMemory(stack.names.app) }
   record('snapshot', { rung: rung.requested, when: 'before-phases', ...before })
-  log(`  W = ${mib(before.database.workspaceBytes)} MiB (${(before.database.workspaceBytes / 8388608 * 100).toFixed(0)}% of the 8 MiB read line), ${before.database.activeEntities} active entities`)
+  log(`  W = ${mib(before.database.workspaceBytes)} MiB (${(before.database.workspaceBytes / READ_LINE_BYTES * 100).toFixed(0)}% of the ${READ_LINE_LABEL} read line), ${before.database.activeEntities} active entities`)
 
   // Known answer: the drift made exactly the stale entities the generator counted (also settles that the PUT is accepted with entities present).
   for (const blueprint of ['service', 'api', 'dataset', 'resource']) {

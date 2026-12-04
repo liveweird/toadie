@@ -12,6 +12,7 @@ import ch.nokillswit.entities.hopTargetIdentifiers
 import ch.nokillswit.entities.relationsOnlyDocument
 import ch.nokillswit.entities.teamValues
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 
 /**
  * The in-memory graph `QueryEvaluator.kt` walks — one snapshot per query, built from the SAME
@@ -47,18 +48,25 @@ class QueryRow internal constructor(
      * `by lazy` so a traversal-only query (a WHERE/RETURN that never reads `v.someProperty`)
      * never triggers [EntityRowView.properties]' lazy decode/charge (2.4.0).
      */
-    val candidate: QueryCandidate by lazy {
-        QueryCandidate(
-            identifier = row.identifier,
-            title = row.title,
-            blueprint = blueprint.identifier,
-            icon = row.icon,
-            team = team,
-            createdAt = row.createdAt,
-            updatedAt = row.updatedAt,
-            properties = row.properties,
-        )
-    }
+    val candidate: QueryCandidate by lazy { candidateWith(row.properties) }
+
+    /**
+     * [candidate] without the row's `properties` (an empty object): what [nodeValue] resolves the seven shared metas
+     * (`$identifier`, `$title`, `$team`, …) against, so reading one never decodes (or charges for) the document (2.47.0 —
+     * `QueryReads.kt`'s `propertyReads` is the static twin of this split).
+     */
+    val metaCandidate: QueryCandidate by lazy { candidateWith(JsonObject(emptyMap())) }
+
+    private fun candidateWith(properties: JsonObject) = QueryCandidate(
+        identifier = row.identifier,
+        title = row.title,
+        blueprint = blueprint.identifier,
+        icon = row.icon,
+        team = team,
+        createdAt = row.createdAt,
+        updatedAt = row.updatedAt,
+        properties = properties,
+    )
 
     /**
      * `n.$fillTier` (2.18.0, `QueryTiers.kt`): lazy and memoized. The row's `properties` are decoded

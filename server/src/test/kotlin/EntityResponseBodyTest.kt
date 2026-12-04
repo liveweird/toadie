@@ -258,7 +258,11 @@ class EntityResponseBodyTest {
                 errorsSibling.close()
             }
             // One body chunk more room and the very same request is answered: the refusal above was the response, not the admission.
-            val roomy = ledger.open().apply { reserve(READ_BUDGET_BYTES - graphEstimate - CHARGED_BODY_CHUNK_BYTES - ledger.inFlightBytes) }
+            // Since 2.47.0 the admission estimate is the skeleton ratio, so the response DTO's own estimate (768 B for three nodes) no
+            // longer fits the prepaid pool: the room is the estimate, one body chunk and that DTO charge (rounded up to 4 KiB).
+            val roomy = ledger.open().apply {
+                reserve(READ_BUDGET_BYTES - graphEstimate - CHARGED_BODY_CHUNK_BYTES - DTO_CHARGE_SLACK_BYTES - ledger.inFlightBytes)
+            }
             try {
                 assertEquals(HttpStatusCode.OK, client.get("/api/v1/entities/graph?blueprint=$bp").status)
             } finally {
@@ -271,5 +275,9 @@ class EntityResponseBodyTest {
             TestEntities.remove(*ids.toTypedArray())
             TestBlueprints.remove(bp)
         }
+    }
+
+    private companion object {
+        const val DTO_CHARGE_SLACK_BYTES = 4096L
     }
 }

@@ -1,7 +1,10 @@
 package ch.nokillswit
 
+import ch.nokillswit.entityquery.PropertyReads
 import ch.nokillswit.entityquery.SubjectReads
 import ch.nokillswit.entityquery.parseEntityQuery
+import ch.nokillswit.entityquery.propertyReads
+import ch.nokillswit.entityquery.resolve
 import ch.nokillswit.entityquery.subjectReads
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -72,5 +75,82 @@ class QueryReadsTest {
     @Test
     fun `a query without a WHERE reads nothing but still has a subject`() {
         assertEquals(SubjectReads(listOf("service"), emptySet()), reads("MATCH (s:service) RETURN s"))
+    }
+
+    private fun propertyReads(text: String): PropertyReads = parseEntityQuery(text).propertyReads()
+
+    private fun blueprints(vararg labels: String) = PropertyReads.Blueprints(labels.toSet())
+
+    @Test
+    fun `a traversal that reads no property decodes none`() {
+        assertEquals(PropertyReads.None, propertyReads("MATCH (s:service)-[:owns]->(t:team) RETURN s, t"))
+        assertEquals(PropertyReads.None, propertyReads("MATCH (s:service {\$identifier: 'x'}) OPTIONAL MATCH (s)-[*1..2]-(m) RETURN s, m"))
+    }
+
+    @Test
+    fun `the metas that need no document are not property reads`() {
+        val text = "MATCH (s:service) WHERE s.\$team = 'x' AND s.\$title CONTAINS 'p' AND s.\$tier = 1 " +
+            "AND 'r' IN s.\$rules AND 'r' IN s.\$violations RETURN s"
+        assertEquals(PropertyReads.None, propertyReads(text))
+    }
+
+    @Test
+    fun `a labelled property read names that blueprint`() {
+        assertEquals(blueprints("service"), propertyReads("MATCH (s:service) WHERE s.tier = 'gold' RETURN s"))
+        assertEquals(blueprints("service"), propertyReads("MATCH (s:service {tier: 'gold'}) RETURN s"))
+        assertEquals(blueprints("service", "api"), propertyReads("MATCH (s:service|api) WHERE s.tier = 'gold' RETURN s"))
+        assertEquals(
+            blueprints("service", "team"),
+            propertyReads("MATCH (s:service)-[:owns]->(t:team) WHERE s.a = 1 AND t.b = 2 RETURN s"),
+        )
+    }
+
+    @Test
+    fun `every comparison form on either side counts`() {
+        val text = "MATCH (s:service)-->(t:team) WHERE NOT (s.a = 1 OR 1 < t.b) AND 'x' IN t.c AND s.d IS NULL AND t.e RETURN s"
+        assertEquals(blueprints("service", "team"), propertyReads(text))
+        assertEquals(blueprints("team"), propertyReads("MATCH (s:service)-->(t:team) WHERE 1 = t.b RETURN s"))
+    }
+
+    @Test
+    fun `a variable with no labelled mention reads every blueprint`() {
+        assertEquals(PropertyReads.All, propertyReads("MATCH (s) WHERE s.tier = 'gold' RETURN s"))
+        assertEquals(PropertyReads.All, propertyReads("MATCH (s)-->(t:team) WHERE s.tier = 'gold' RETURN s"))
+        assertEquals(PropertyReads.All, propertyReads("MATCH ({tier: 'gold'}) RETURN *"))
+        // One unlabelled read is enough, whatever else the query names.
+        assertEquals(PropertyReads.All, propertyReads("MATCH (s:service)-->(t) WHERE s.a = 1 AND t.b = 2 RETURN s"))
+    }
+
+    @Test
+    fun `a label on any mention of the variable counts, OPTIONAL MATCH and EXISTS included`() {
+        assertEquals(blueprints("service"), propertyReads("MATCH (s)-->(t:team) MATCH (s:service) WHERE s.a = 1 RETURN s"))
+        assertEquals(
+            blueprints("team"),
+            propertyReads("MATCH (s:service) OPTIONAL MATCH (s)-->(t:team) WHERE t.name = 'x' RETURN s, t"),
+        )
+        assertEquals(
+            blueprints("team"),
+            propertyReads("MATCH (s:service) WHERE EXISTS { (s)-->(t:team) WHERE t.name = 'x' } RETURN s"),
+        )
+        assertEquals(
+            blueprints("team"),
+            propertyReads("MATCH (s:service) WHERE EXISTS { (s)-->(t:team {name: 'x'}) } RETURN s"),
+        )
+    }
+
+    @Test
+    fun `fillTier reads the document`() {
+        assertEquals(blueprints("service"), propertyReads("MATCH (s:service) WHERE s.\$fillTier >= 2 RETURN s"))
+        assertEquals(PropertyReads.All, propertyReads("MATCH (s) WHERE s.\$fillTier >= 2 RETURN s"))
+        assertEquals(blueprints("service"), propertyReads("MATCH (s:service {\$fillTier: 1}) RETURN s"))
+    }
+
+    @Test
+    fun `resolve maps labels onto blueprint identifiers case-insensitively, or onto all of them`() {
+        val identifiers = setOf("service", "team", "api")
+        assertEquals(emptySet(), PropertyReads.None.resolve(identifiers))
+        assertEquals(identifiers, PropertyReads.All.resolve(identifiers))
+        assertEquals(setOf("service", "api"), blueprints("Service", "api").resolve(identifiers))
+        assertEquals(identifiers, blueprints("service", "nowhere").resolve(identifiers))
     }
 }

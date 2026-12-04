@@ -533,11 +533,15 @@ pinned once rather than duplicated per page.
 
 **Entity read budget (2.4.0, prepaid admission 2.19.0).** `EntityReadBudgetTest` is the pure suite
 (no database): `estimatedHeapBytes` per shape (`JsonNull`, a scalar, an array, an object, nesting),
-the write-cap pin (`MAX_WORKSPACE_DOCUMENT_BYTES` admitted at `ENTITY_TARGET_ADMISSION_RATIO` and
-decoded at worst `ENTITY_TARGET_ROW_RATIO` fits `READ_BUDGET_BYTES`: a PAGED read over a cap-sized
-workspace always fits alone; the unpaged ceiling is 8 MiB), and the
-calibration pin — the baseline ontology's sample documents decode within `ENTITY_SHOWN_ROW_RATIO`
-and `ENTITY_TARGET_ROW_RATIO` (workspace-level sums). `ReadLedgerTest` is the pure ledger suite
+the write-cap pin (`MAX_WORKSPACE_DOCUMENT_BYTES x ENTITY_SKELETON_ROW_RATIO <= READ_BUDGET_BYTES`, one
+invariant for the paged readers and, since 2.47.0, the graph/Errors scan: a whole-workspace read over a cap-sized workspace
+always fits alone), and the calibration pin — the baseline ontology's sample documents AND three committed probe-shaped
+fixtures (`server/src/test/resources/read-budget/{lean,typical,rich}.json`, ~200 entities each, emitted from the capacity probe's
+`generateOrg` in `EntityRequest` shape) decode within `ENTITY_FULL_ROW_RATIO` and `ENTITY_SKELETON_ROW_RATIO` (workspace-level
+sums; the ESTIMATOR's figures, not a heap measurement). `QueryReadsTest` pins `Query.propertyReads()` (none / named blueprints /
+all, `OPTIONAL MATCH`, `EXISTS`, inline maps and `$fillTier` counted, the metas not). `EntityReadLineTest` pins the line itself on a
+workspace between capacity / 8 and capacity / 3: the graph, a property-free query (also by `$identifier`) and the Errors report
+answer, the conversion export and a query that reads a property refuse (400 alone, 429 beside a sibling). `ReadLedgerTest` is the pure ledger suite
 (`infra/concurrency/ReadLedger.kt`): `reserve` admits its whole estimate at once and releases it
 on close, an estimate that alone exceeds capacity is `ownRequest = true`, one that only fails
 beside a SIBLING is `ownRequest = false` and leaves the sibling's room untouched, decode charges

@@ -121,7 +121,8 @@ private suspend fun EntityService.materializeExport(
     } else {
         shownPredicate or (EntityService.Entities.blueprintId inList needsProperties.map { blueprintsByIdentifier.getValue(it).id })
     }
-    val readSet = loadReadSet(widened, targets, blueprintsByIdentifier, reservation)
+    // The export keeps every shown row's decoded properties until its answer is encoded, so shown rows are admitted FULL.
+    val readSet = loadReadSet(widened, targets, blueprintsByIdentifier, reservation, ReadAdmission(shownRatio = ENTITY_FULL_ROW_RATIO))
     val shownIds: Set<UInt> = if (needsProperties.isEmpty()) {
         readSet.rows.filter { it.shown }.map { it.id }.toSet()
     } else {

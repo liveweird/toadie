@@ -1,9 +1,9 @@
 package ch.nokillswit
 
 import ch.nokillswit.blueprints.blueprintJson
-import ch.nokillswit.entities.ENTITY_SHOWN_ROW_RATIO
+import ch.nokillswit.entities.ENTITY_FULL_ROW_RATIO
+import ch.nokillswit.entities.ENTITY_SKELETON_ROW_RATIO
 import ch.nokillswit.entities.ENTITY_TARGET_ADMISSION_RATIO
-import ch.nokillswit.entities.ENTITY_TARGET_ROW_RATIO
 import ch.nokillswit.entities.EntityRequest
 import ch.nokillswit.entities.MAX_WORKSPACE_DOCUMENT_BYTES
 import ch.nokillswit.entities.documentByteSize
@@ -27,52 +27,60 @@ import kotlinx.serialization.json.buildJsonObject
 class EntityReadBudgetTest {
 
     @Test
-    fun `a paged read over a cap-sized workspace always fits alone`() {
-        // .claude/docs/persistence.md / entities/Entity.kt: a PAGED read (list/read) admits the
-        // workspace's target rows at raw x ENTITY_TARGET_ADMISSION_RATIO and then charges the ones it
-        // actually decodes (relations/team only, properties are decoded on demand) as overflow, at
-        // worst ENTITY_TARGET_ROW_RATIO x raw in total. A workspace sitting right at its write-time
-        // cap therefore never blows the read ledger just by being read, even if every row were
-        // decoded. The UNPAGED graph/errors reads prepay every shown row at ENTITY_SHOWN_ROW_RATIO, so
-        // their ceiling is READ_BUDGET_BYTES / ENTITY_SHOWN_ROW_RATIO = 8 MiB of stored workspace —
-        // half the write cap — beyond which they are refused with the named 400
-        // (`.claude/docs/security.md` "Entity read memory budget").
+    fun `a whole-workspace read over a cap-sized workspace always fits alone`() {
+        // .claude/docs/persistence.md / entities/Entity.kt: every whole-workspace reader — the paged list/read (target rows admitted
+        // at raw x ENTITY_TARGET_ADMISSION_RATIO, the decoded ones charged as overflow) and, since 2.47.0, the graph and the Errors
+        // report (shown rows at raw x ENTITY_SKELETON_ROW_RATIO, properties decoded in passing) — keeps at worst a row's raw string
+        // and its decoded relations/team: ENTITY_SKELETON_ROW_RATIO x raw. A workspace sitting right at its write-time cap therefore
+        // never blows the read ledger just by being read. Readers that RETAIN properties (the conversion export, a query that reads
+        // them) are admitted at ENTITY_FULL_ROW_RATIO and refuse earlier, with the named 400.
         assertTrue(
-            MAX_WORKSPACE_DOCUMENT_BYTES * ENTITY_TARGET_ADMISSION_RATIO <= READ_BUDGET_BYTES,
-            "admission of a cap-sized workspace must fit READ_BUDGET_BYTES ($READ_BUDGET_BYTES)",
+            MAX_WORKSPACE_DOCUMENT_BYTES * ENTITY_SKELETON_ROW_RATIO <= READ_BUDGET_BYTES,
+            "MAX_WORKSPACE_DOCUMENT_BYTES ($MAX_WORKSPACE_DOCUMENT_BYTES) * ENTITY_SKELETON_ROW_RATIO " +
+                "($ENTITY_SKELETON_ROW_RATIO) must fit READ_BUDGET_BYTES ($READ_BUDGET_BYTES)",
         )
-        assertTrue(
-            MAX_WORKSPACE_DOCUMENT_BYTES * ENTITY_TARGET_ROW_RATIO <= READ_BUDGET_BYTES,
-            "MAX_WORKSPACE_DOCUMENT_BYTES ($MAX_WORKSPACE_DOCUMENT_BYTES) * ENTITY_TARGET_ROW_RATIO " +
-                "($ENTITY_TARGET_ROW_RATIO) must fit READ_BUDGET_BYTES ($READ_BUDGET_BYTES)",
-        )
+        assertTrue(ENTITY_TARGET_ADMISSION_RATIO <= ENTITY_SKELETON_ROW_RATIO && ENTITY_SKELETON_ROW_RATIO < ENTITY_FULL_ROW_RATIO)
     }
 
     @Test
-    fun `the baseline ontology's documents decode within the shown- and target-row ratios`() {
-        // The calibration pin behind ENTITY_SHOWN_ROW_RATIO / ENTITY_TARGET_ROW_RATIO (the worst-case
-        // decode of a target row): workspace-level
-        // sums over the Port sample, raw = the stored encoding the service writes (document + team).
-        var raw = 0L
-        var allEstimate = 0L
-        var skeletonEstimate = 0L
-        SampleData.numberedFiles("entities")
+    fun `the baseline ontology's documents decode within the full- and skeleton-row ratios`() {
+        // The calibration pin behind ENTITY_FULL_ROW_RATIO / ENTITY_SKELETON_ROW_RATIO: workspace-level sums over the Port sample,
+        // raw = the stored encoding the service writes (document + team).
+        val sample = SampleData.numberedFiles("entities")
             .flatMap { blueprintJson.decodeFromString<List<EntityRequest>>(it.readText()) }
-            .forEach { request ->
-                val document = request.toDocument()
-                raw += documentByteSize(document, request.team)
-                val skeleton = estimatedHeapBytes(document.relations) + (request.team?.let(::estimatedHeapBytes) ?: 0L)
-                skeletonEstimate += skeleton
-                allEstimate += skeleton + estimatedHeapBytes(document.properties)
-            }
-        assertTrue(raw > 0)
+        assertRatiosHold("sample", sample)
+    }
+
+    @Test
+    fun `the capacity probe's lean, typical and rich shapes decode within the same ratios`() {
+        // `server/src/test/resources/read-budget/{lean,typical,rich}.json`: ~200 entities each, generated by the capacity probe's
+        // `generateOrg` (e2e/scripts/capacity-probe/org.mjs, rungs [200], default seed) in the EntityRequest shape — the profiles
+        // the probe measures the read line with. The figures are the ESTIMATOR's (estimatedHeapBytes), not a heap measurement.
+        listOf("lean", "typical", "rich").forEach { profile ->
+            val text = checkNotNull(javaClass.getResource("/read-budget/$profile.json")) { "read-budget/$profile.json" }.readText()
+            assertRatiosHold(profile, blueprintJson.decodeFromString<List<EntityRequest>>(text))
+        }
+    }
+
+    private fun assertRatiosHold(name: String, requests: List<EntityRequest>) {
+        var raw = 0L
+        var fullEstimate = 0L
+        var skeletonEstimate = 0L
+        requests.forEach { request ->
+            val document = request.toDocument()
+            raw += documentByteSize(document, request.team)
+            val skeleton = estimatedHeapBytes(document.relations) + (request.team?.let(::estimatedHeapBytes) ?: 0L)
+            skeletonEstimate += skeleton
+            fullEstimate += skeleton + estimatedHeapBytes(document.properties)
+        }
+        assertTrue(raw > 0, "$name: no documents")
         assertTrue(
-            raw + allEstimate <= ENTITY_SHOWN_ROW_RATIO * raw,
-            "shown rows: raw $raw + decoded $allEstimate must stay within $ENTITY_SHOWN_ROW_RATIO x raw",
+            raw + fullEstimate <= ENTITY_FULL_ROW_RATIO * raw,
+            "$name full rows: raw $raw + decoded $fullEstimate must stay within $ENTITY_FULL_ROW_RATIO x raw",
         )
         assertTrue(
-            raw + skeletonEstimate <= ENTITY_TARGET_ROW_RATIO * raw,
-            "target rows: raw $raw + relations/team $skeletonEstimate must stay within $ENTITY_TARGET_ROW_RATIO x raw",
+            raw + skeletonEstimate <= ENTITY_SKELETON_ROW_RATIO * raw,
+            "$name skeleton rows: raw $raw + relations/team $skeletonEstimate must stay within $ENTITY_SKELETON_ROW_RATIO x raw",
         )
     }
 
