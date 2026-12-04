@@ -150,6 +150,48 @@ class ReadLedgerTest {
     }
 
     @Test
+    fun `after recycle a charge reuses what is held and moves the shared total only past it`() {
+        val ledger = ReadLedger(capacity = 1000)
+        ledger.open().use { reservation ->
+            reservation.reserve(300)
+            reservation.charge(300) // the decode drew the whole pool down
+            reservation.charge(100) // 100 past it: reserved on top, held is now 400
+            assertEquals(400L, ledger.inFlightBytes)
+            reservation.recycle()
+            // Everything held (400) is reusable again: the shared total does not move for the next 400 ...
+            reservation.charge(250)
+            reservation.charge(150)
+            assertEquals(400L, ledger.inFlightBytes)
+            // ... and only the part past `held` is reserved on top.
+            reservation.charge(50)
+            assertEquals(450L, ledger.inFlightBytes)
+            assertEquals(850L, reservation.charged, "charged counts every presented byte")
+        }
+        assertEquals(0L, ledger.inFlightBytes)
+    }
+
+    @Test
+    fun `a recycled reservation still holds its room for a sibling and refuses its own overrun as before`() {
+        val ledger = ReadLedger(capacity = 1000)
+        ledger.open().use { first ->
+            first.reserve(600)
+            first.recycle()
+            ledger.open().use { second ->
+                // The sibling still sees the 600 as occupied: recycle never frees the shared total.
+                val contention = assertFailsWith<ReadBudgetExceeded> { second.reserve(401) }
+                assertFalse(contention.ownRequest)
+            }
+            first.charge(600)
+            assertEquals(600L, ledger.inFlightBytes)
+            // Past held, an overrun that fits only alone is the sibling-free case: refused as the reader's own request.
+            val own = assertFailsWith<ReadBudgetExceeded> { first.charge(401) }
+            assertTrue(own.ownRequest)
+            assertEquals(600L, ledger.inFlightBytes)
+        }
+        assertEquals(0L, ledger.inFlightBytes)
+    }
+
+    @Test
     fun `when estimates sum beyond capacity exactly the reads that fit are admitted and the rest are refused up front`() {
         val ledger = ReadLedger(capacity = 100)
         val reservations = List(7) { ledger.open() }

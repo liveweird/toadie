@@ -73,7 +73,10 @@ ch.nokillswit
 │                       URL fetch and the jq evaluator; ReadLedger.kt — the process-wide read memory
 │                       ledger (`READ_BUDGET_BYTES`, `ReadLedger`/`ReadBudgetExceeded`,
 │                       `throwReadBudgetHttp`), relocated from entities/ in 2.19.0 — see
-│                       `.claude/docs/security.md` "Entity read memory budget";
+│                       `.claude/docs/security.md` "Entity read memory budget"; ChargedJsonBody.kt
+│                       (2.47.0) — a JSON response encoded into 64 KiB chunks charged to a read
+│                       reservation (`graphBody`/`errorsBody`), "The response of a whole-workspace
+│                       read is built inside its reservation";
 │                       BoundedTtlStore.kt — the one bounded, expiring, keyed in-memory store
 │                       (`BoundedTtlStore`/`WhenFull`: `admit`/`issue`/`update`/`remove`, each one
 │                       critical section under a single lock, expiry swept at admission, REFUSE or

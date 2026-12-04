@@ -153,7 +153,8 @@ fun Application.configureEntityRoutes() {
                 call.caller()
                 val query = call.request.queryParameters.optionalString("query")
                 requireQueryLength(query)
-                call.respondEntity(HttpStatusCode.OK, entityService.graph(call.entityGraphFilter(query)))
+                // The body is built and encoded inside the read reservation (`graphBody`), the same bytes `respondEntity` would send.
+                call.respond(entityService.graphBody(call.entityGraphFilter(query)).toContent(HttpStatusCode.OK))
             }
             // 2.5.0: the Port-world Errors report — a pure read, never audited (the
             // `/check`/`/errors`/export rule, `.claude/docs/authorization.md`). The `query`
@@ -162,7 +163,8 @@ fun Application.configureEntityRoutes() {
             get<EntitiesRoute.Errors> {
                 val caller = call.caller()
                 // The conformance rule-health rows ride the report only while the feature is on (2.39.0).
-                call.respondEntity(HttpStatusCode.OK, entityService.errors(call.entityGraphFilter(), caller.userId, conformanceEnabled))
+                val body = entityService.errorsBody(call.entityGraphFilter(), caller.userId, conformanceEnabled)
+                call.respond(body.toContent(HttpStatusCode.OK))
             }
             // 2.9.0: source references & HTTP re-sync — the SSRF-guarded fetch, verbatim from
             // `catalog/CatalogFileRoutes.kt` (`.claude/docs/security.md` "Outbound URL fetch").

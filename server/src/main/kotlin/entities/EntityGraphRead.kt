@@ -1,6 +1,7 @@
 package ch.nokillswit.entities
 
 import ch.nokillswit.authz.TooManyRequestsException
+import ch.nokillswit.blueprints.blueprintJson
 import ch.nokillswit.entityquery.QueryConformanceReads
 import ch.nokillswit.entityquery.EntityQueryInvalidException
 import ch.nokillswit.entityquery.InMemoryQueryExecutor
@@ -23,6 +24,7 @@ import ch.nokillswit.entityquery.conformanceReads
 import ch.nokillswit.entityquery.parseEntityQuery
 import ch.nokillswit.entityquery.validateAndBind
 import ch.nokillswit.entityquery.validateEntityQuery
+import ch.nokillswit.infra.concurrency.ChargedJsonBody
 import ch.nokillswit.infra.concurrency.READ_BUDGET_BYTES
 import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
 import ch.nokillswit.infra.concurrency.ReadLedger
@@ -143,16 +145,54 @@ internal suspend fun <T> EntityService.withParsedQuery(query: String?, block: su
 private suspend fun EntityService.graphWithPlan(filter: EntityGraphFilter, parsed: ParsedQuery?): EntityGraph {
     readLedger.open().use { reservation ->
         try {
-            val materialized = suspendTransaction(database) { materializeGraph(filter, parsed, reservation) }
-                ?: return EntityGraph(emptyList(), emptyList())
-            val sources = materialized.queryPlan?.let { plan ->
-                narrowByQuery(materialized.sources, materialized.graphBlueprintsById, plan)
-            } ?: materialized.sources
-            return buildEntityGraph(sources, materialized.graphBlueprintsById, materialized.findings)
+            return buildGraph(filter, parsed, reservation)
         } catch (cause: ReadBudgetExceeded) {
             throwReadBudgetQuery(cause)
         }
     }
+}
+
+/**
+ * [graph]'s ROUTE form (2.47.0): the JSON the response carries, built and ENCODED inside the one reservation
+ * (`.claude/docs/security.md` "The response of a whole-workspace read is built inside its reservation"). [buildGraph] returns only
+ * the DTO, so the decoded rows and sources are out of scope when [ReadLedger.Reservation.recycle] declares what was charged for
+ * them unreachable; the DTO's estimate and the encoded chunks are then charged against that same room, and a response that
+ * outweighs it is refused as any other overrun (`400` alone, `429` beside a sibling). The reservation closes once the body is
+ * complete. [graph] stays the in-process seam returning the DTO.
+ */
+suspend fun EntityService.graphBody(filter: EntityGraphFilter): ChargedJsonBody =
+    withParsedQuery(filter.query) { parsed ->
+        readLedger.open().use { reservation ->
+            try {
+                val graph = buildGraph(filter, parsed, reservation)
+                reservation.recycle()
+                reservation.charge(graphResponseEstimate(graph))
+                ChargedJsonBody.encode(reservation, blueprintJson, EntityGraph.serializer(), graph)
+            } catch (cause: ReadBudgetExceeded) {
+                throwReadBudgetQuery(cause)
+            }
+        }
+    }
+
+private const val GRAPH_NODE_RESPONSE_BYTES = 256L
+private const val GRAPH_EDGE_RESPONSE_BYTES = 128L
+
+/** The estimated heap of the built [EntityGraph] DTO (what stays alive while it is encoded). */
+internal fun graphResponseEstimate(graph: EntityGraph): Long =
+    graph.nodes.size * GRAPH_NODE_RESPONSE_BYTES + graph.edges.size * GRAPH_EDGE_RESPONSE_BYTES
+
+/** The whole graph read minus its reservation: loads, narrows by the query and builds the DTO — and returns ONLY that. */
+private suspend fun EntityService.buildGraph(
+    filter: EntityGraphFilter,
+    parsed: ParsedQuery?,
+    reservation: ReadLedger.Reservation,
+): EntityGraph {
+    val materialized = suspendTransaction(database) { materializeGraph(filter, parsed, reservation) }
+        ?: return EntityGraph(emptyList(), emptyList())
+    val sources = materialized.queryPlan?.let { plan ->
+        narrowByQuery(materialized.sources, materialized.graphBlueprintsById, plan)
+    } ?: materialized.sources
+    return buildEntityGraph(sources, materialized.graphBlueprintsById, materialized.findings)
 }
 
 /**

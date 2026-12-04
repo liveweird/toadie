@@ -560,7 +560,7 @@ capacity P admits it (peak still P, nothing in flight afterwards) and P - 1 refu
 without concurrency: a second reservation pre-reserves the shared ledger (`reserve(capacity - 1)`), so `list` and `graph`
 answer `TooManyRequestsException` (never the own-request `400`) and succeed once it closes with
 zero bytes left in flight; the writer exemption is pinned by `create`/`update` succeeding on a
-capacity-1 ledger that refuses every read. Existing
+capacity-1 ledger that refuses every read. 2.47.0 adds the response side: `ReadLedgerTest` pins `recycle()` (after it a charge moves the shared total only past `held`, and a sibling still sees the room as occupied), `ChargedJsonBodyTest` the chunked encoding (byte-identical to `blueprintJson.encodeToString` for ASCII and non-Latin-1 text and across chunk boundaries, one 64 KiB charge per chunk, a refusal surfacing unchanged), and `EntityResponseBodyTest` the routes (same bytes, `Content-Type`, `Content-Length`, gzip) and the refusals when the response outweighs the decode estimate (private ledger capacity = the read's measured `peak`: `400` alone; a sibling leaving exactly that room on a roomy ledger: `429`; over HTTP the app's ledger gets the sibling, the `429` is the response's and one chunk more room answers it). Existing
 pins across `EntityTest`, `EntityQueryRouteTest`, `EntityGraphTest`, `QueryEvaluatorTest`,
 `QueryEvaluatorScaleTest`, `QueryTckCasesTest`, and `EntityAggregationTest` stay GREEN unchanged
 (the default-capacity ledger never trips at ordinary test-fixture scale) — `EntityGraphTest`'s
