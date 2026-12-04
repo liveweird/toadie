@@ -1,17 +1,21 @@
 import { useState, type MouseEvent, type ReactNode } from "react";
-import { Alert, Anchor, Badge, Group, Paper, Select, Stack, Table, Text, Title } from "@mantine/core";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { Alert, Anchor, Badge, Button, Group, Paper, Select, Stack, Table, Text, Title } from "@mantine/core";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconShieldCheck } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink, useParams } from "react-router-dom";
 import {
+  getConformanceRevisionReset,
   getConformanceRule,
   getConformanceSummary,
   listConformanceRecords,
+  resetConformanceRevision,
   type ConformanceRecordStatus,
 } from "../api/conformance";
 import { ApiError } from "../api/http";
+import { isAdmin } from "../api/session";
 import AdrLink from "../components/AdrLink";
+import ConfirmActionModal from "../components/ConfirmActionModal";
 import ConformanceReviewCell from "../components/ConformanceReviewCell";
 import ConformanceStatusBadge from "../components/ConformanceStatusBadge";
 import ConformanceWaiverNote from "../components/ConformanceWaiverNote";
@@ -28,7 +32,8 @@ import { conformancePath, conformanceRulePath } from "../utils/conformanceLinks"
 import { entityGraphPath, entityViewPath } from "../utils/entityLinks";
 import { ruleScopeQuery, ruleViolationsQuery } from "../utils/queryTemplates";
 import { formatDateTime, relativeTimeAgo } from "../utils/relativeTime";
-import { loadErrorMessage } from "../utils/saveError";
+import { loadErrorMessage, saveErrorMessage } from "../utils/saveError";
+import { showSuccessToast } from "../utils/toast";
 
 const RECORD_COLUMN_COUNT = 7;
 const INITIAL_PAGE_SIZE = 20;
@@ -142,6 +147,7 @@ function ConformanceRuleView({ ruleKey: key }: { ruleKey: string }) {
               </Group>
             )}
             <AdrLink url={ruleData.url} adrKey={ruleData.key} />
+            {isAdmin() && <RevisionReset ruleKey={ruleData.key} revision={ruleData.revision} />}
           </>
         }
       />
@@ -374,6 +380,7 @@ function ConformanceRuleView({ ruleKey: key }: { ruleKey: string }) {
                           status={record.status}
                           mode={record.mode}
                           freshUntil={record.freshUntil}
+                          discounted={record.discounted === true}
                         />
                         {record.waiver !== null && <ConformanceWaiverNote waiver={record.waiver} />}
                       </Stack>
@@ -439,5 +446,80 @@ function Tile({ label, value, color, hint }: { label: string; value: number; col
         {label}
       </Text>
     </Paper>
+  );
+}
+
+/**
+ * The ADMIN revision reset (2.45.0, V57): a default-variant "Reset revision" button behind a confirm dialog that names the stored
+ * revision, and a gray badge while a reset waits for its next push. Rendered by admins only (the reads are `403` otherwise), so the
+ * state query never fires for anyone else. A refusal stays inline in the open dialog; success toasts and closes.
+ */
+function RevisionReset({ ruleKey, revision }: { ruleKey: string; revision: number }) {
+  const { t, i18n } = useTranslation();
+  const queryClient = useQueryClient();
+  const [opened, setOpened] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const queryKey = ["conformance", "revisionReset", ruleKey];
+  const state = useQuery({
+    queryKey,
+    queryFn: () => getConformanceRevisionReset(ruleKey),
+    enabled: isAdmin(),
+    retry: false,
+  });
+  const reset = useMutation({
+    mutationFn: () => resetConformanceRevision(ruleKey),
+    onSuccess: (data) => {
+      queryClient.setQueryData(queryKey, data);
+      setOpened(false);
+      showSuccessToast(t("conformance.reset.toast"));
+    },
+    onError: (err) =>
+      setError(
+        saveErrorMessage(err, t, {
+          notFound: "conformance.reset.error.notFound",
+          failedStatus: "common.error.actionFailedStatus",
+          failed: "conformance.reset.error.failed",
+        }),
+      ),
+  });
+
+  return (
+    <>
+      {state.data?.resetAt != null && (
+        <Badge variant="light" color="gray" size="sm" tt="none" title={formatDateTime(state.data.resetAt, i18n.language)}>
+          {t("conformance.reset.pending")}
+        </Badge>
+      )}
+      <Button
+        variant="default"
+        size="xs"
+        onClick={() => {
+          setError(null);
+          setOpened(true);
+        }}
+      >
+        {t("conformance.reset.action")}
+      </Button>
+      <ConfirmActionModal
+        opened={opened}
+        onClose={() => setOpened(false)}
+        title={t("conformance.reset.title", { key: ruleKey })}
+        message={
+          <>
+            {t("conformance.reset.body", { key: ruleKey, revision })}
+            {error && (
+              <Text span c="red" display="block" mt="sm" role="alert">
+                {error}
+              </Text>
+            )}
+          </>
+        }
+        cancelLabel={t("common.action.cancel")}
+        confirmLabel={t("conformance.reset.confirm")}
+        confirmColor="orange"
+        onConfirm={() => reset.mutate()}
+        loading={reset.isPending}
+      />
+    </>
   );
 }

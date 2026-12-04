@@ -276,7 +276,12 @@ describe("RuleInstructions", () => {
     const RLO = "‮";
     const PDF = "‬";
 
+    // The tree pass strips every bidirectional control (below), so the three tests that feed raw ones switch it off for their one
+    // parse: the renderer's own isolation is the defence left behind it.
+    const withoutTreePass = () => vi.mocked(ruleInstructionsPlugin).mockImplementationOnce(() => () => undefined);
+
     test("a right-to-left override in the label is isolated from the host hint, which is forced left-to-right", async () => {
+      withoutTreePass();
       // Without isolation the override paints the host reversed: "(elpmaxe.live.hammurabi.example.com)".
       const { container } = await show(`[Open the ADR${RLO}](https://moc.elpmaxe.ibarummah.evil.example/adr/7)${PDF}`);
       const link = screen.getByRole("link");
@@ -306,6 +311,7 @@ describe("RuleInstructions", () => {
       ["U+202E (right-to-left override)", "\u202e"],
       ["U+200F (right-to-left mark)", "\u200f"],
     ])("%s inside a label stays inside the label element, never in the hint", async (_name, mark) => {
+      withoutTreePass();
       await show(`[Docs ${mark} more](https://hammurabi.example/a) [Open](https://evil.example/y)`);
       const links = screen.getAllByRole("link");
       expect(links).toHaveLength(2);
@@ -318,6 +324,7 @@ describe("RuleInstructions", () => {
     });
 
     test("an image link label is isolated the same way", async () => {
+      withoutTreePass();
       await show(`![Logo${RLO}](https://img.example/x.png)`);
       const [label, hint] = Array.from(screen.getByRole("link").querySelectorAll("bdi"));
       expect(label).toHaveTextContent(`Image: Logo${RLO}`);
@@ -578,6 +585,47 @@ describe("RuleInstructions", () => {
       const { container } = await show("x".repeat(3000), { raw: true });
       await screen.findByText(/^x+$/);
       expect(container.querySelector("p")).toHaveStyle({ overflowWrap: "anywhere" });
+    });
+  });
+  describe("bidirectional controls decoded from character references", () => {
+    /** The 14 code points the server refuses in a rule's text. */
+    const BIDI = [
+      0x061c, 0x200e, 0x200f, 0x2028, 0x2029, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069,
+    ];
+    const BIDI_PATTERN = /[\u061C\u200E\u200F\u2028\u2029\u202A-\u202E\u2066-\u2069]/;
+
+    test.each([
+      ["hex", BIDI.map((cp) => `&#x${cp.toString(16)};`)],
+      ["decimal", BIDI.map((cp) => `&#${cp};`)],
+    ])("a %s reference to any of the 14 never reaches the DOM", async (_name, references) => {
+      const { container } = await show(`before ${references.join("")} after`);
+      expect(container.textContent).toContain("before  after");
+      expect(container.textContent).not.toMatch(BIDI_PATTERN);
+    });
+
+    test("the named references (&lrm; &rlm;) are stripped too, in text, code-adjacent text, link labels, alt text and titles", async () => {
+      const { container } = await show(
+        [
+          "left&lrm;right and &rlm;mark `inline&#x202E;code`",
+          "",
+          "[the &#8238;label](https://example.com/&#x202E;x \"ti&#x2066;tle\")",
+          "",
+          "![al&#x202E;t](https://example.com/p.png)",
+        ].join("\n"),
+      );
+      expect(container.textContent).toContain("leftright and mark");
+      expect(container.innerHTML).not.toMatch(BIDI_PATTERN);
+      for (const el of Array.from(container.querySelectorAll("*"))) {
+        for (const attr of Array.from(el.attributes)) expect(attr.value).not.toMatch(BIDI_PATTERN);
+      }
+    });
+
+    test("the plugin's plain fallback of an over-deep document carries none either", async () => {
+      vi.mocked(exceedsNestingBudget).mockReturnValueOnce(false);
+      const text = `${">".repeat(MAX_TREE_DEPTH + 1)} bidi \u202Ehere`;
+      const { container } = await show(text, { raw: true });
+      await screen.findByText(/here$/);
+      expect(container.querySelector("p")?.textContent).toBe(`${">".repeat(MAX_TREE_DEPTH + 1)} bidi here`);
     });
   });
 });

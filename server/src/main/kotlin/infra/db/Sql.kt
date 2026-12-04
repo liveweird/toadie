@@ -1,8 +1,12 @@
 package ch.nokillswit.infra.db
 
+import kotlinx.coroutines.flow.toList
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import org.jetbrains.exposed.v1.core.CustomFunction
 import org.jetbrains.exposed.v1.core.Expression
 import org.jetbrains.exposed.v1.core.ExpressionWithColumnType
+import org.jetbrains.exposed.v1.core.IColumnType
 import org.jetbrains.exposed.v1.core.LikeEscapeOp
 import org.jetbrains.exposed.v1.core.LikePattern
 import org.jetbrains.exposed.v1.core.LongColumnType
@@ -10,7 +14,9 @@ import org.jetbrains.exposed.v1.core.LowerCase
 import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.QueryBuilder
 import org.jetbrains.exposed.v1.core.TextColumnType
+import org.jetbrains.exposed.v1.core.statements.StatementType
 import org.jetbrains.exposed.v1.core.stringParam
+import org.jetbrains.exposed.v1.r2dbc.transactions.TransactionManager
 
 /** A single JSON path segment: identifier-only, guarding [jsonArrayContains]/[requireSimplePath]'s literal splice. */
 private val SIMPLE_JSON_PATH_SEGMENT = Regex("[A-Za-z0-9_]+")
@@ -141,12 +147,14 @@ fun Expression<String>.jsonObjectValueIn(path: List<String>, key: String, values
  * string ARRAY — no nested path, unlike [jsonArrayContains]/[jsonTextEqualsFolded]: this is the
  * `entities.team` shape, exactly what the client sent. Renders `EXISTS (SELECT 1 FROM
  * jsonb_array_elements_text(CASE WHEN jsonb_typeof(CAST(col AS jsonb)) = 'array' THEN
- * CAST(col AS jsonb) ELSE jsonb_build_array(CAST(col AS jsonb)) END) elem WHERE LOWER(elem) = ?)`
+ * CAST(col AS jsonb) ELSE jsonb_build_array(CAST(col AS jsonb)) END) elem WHERE LOWER(elem) = LOWER(?))`
  * — wrapping a scalar in `jsonb_build_array` lets ONE predicate serve both stored shapes, and
  * `jsonb_array_elements_text` (rather than `jsonb_exists`, which cannot fold case) lets every
  * element be compared case-insensitively. A NULL column folds to `jsonb_build_array(NULL)` =
  * `[null]`, whose one element extracts to SQL NULL, so NULL never matches — exactly what a
- * membership filter over an optional column should do. [value] is bound lowercased.
+ * membership filter over an optional column should do. [value] is bound RAW and folded by the
+ * database's own `LOWER(?)`, the same function that folds the element — never Kotlin's
+ * `lowercase()`, which differs for non-ASCII (`.claude/docs/persistence.md` "Identity folding").
  */
 fun Expression<String?>.jsonStringOrArrayContainsFolded(value: String): Op<Boolean> = object : Op<Boolean>() {
     override fun toQueryBuilder(queryBuilder: QueryBuilder) {
@@ -157,7 +165,7 @@ fun Expression<String?>.jsonStringOrArrayContainsFolded(value: String): Op<Boole
         queryBuilder.append(" AS jsonb) ELSE jsonb_build_array(CAST(")
         queryBuilder.append(this@jsonStringOrArrayContainsFolded)
         queryBuilder.append(" AS jsonb)) END) elem WHERE LOWER(elem) = ")
-        queryBuilder.append(stringParam(value.lowercase()))
+        queryBuilder.append(LowerCase(stringParam(value)))
         queryBuilder.append(")")
     }
 }
@@ -239,3 +247,31 @@ private fun requireSimplePath(path: List<String>) {
  */
 fun <T> T?.orVanished(resource: String, id: Any, phase: String = "between create and re-read"): T =
     this ?: error("$resource $id vanished $phase")
+
+/**
+ * The ONE statement [lowerByDatabase] runs, whatever the number of values: they travel as ONE JSON array text parameter and come back in
+ * order (`WITH ORDINALITY`), so the text never depends on the input size (r2dbc-postgresql caches every distinct SQL text as a named
+ * prepared statement for the life of the pooled connection — the `FOLD_IDENTITIES_SQL` rule).
+ */
+internal const val LOWER_BY_DATABASE_SQL = """
+    SELECT lower(t.e)
+      FROM jsonb_array_elements_text(CAST(? AS jsonb)) WITH ORDINALITY AS t(e, n)
+     ORDER BY t.n
+"""
+
+/**
+ * [values] folded by PostgreSQL `lower()` in ONE statement, answered in the same order (`.claude/docs/persistence.md` "Identity folding"):
+ * the fold an entity identifier's unique index and every SQL filter use, which Kotlin's `lowercase()` does NOT reproduce for non-ASCII
+ * (a Greek final sigma, a dotted capital I). Runs in the CALLER's transaction; no statement for an empty list. Callers pass strings
+ * without U+0000 (`jsonb` cannot hold one) — the entity identifier grammar already excludes it.
+ */
+suspend fun lowerByDatabase(values: List<String>): List<String> {
+    if (values.isEmpty()) return emptyList()
+    val json = JsonArray(values.map(::JsonPrimitive)).toString()
+    val args = listOf<Pair<IColumnType<*>, Any?>>(TextColumnType() to json)
+    val folded = TransactionManager.current()
+        .exec(LOWER_BY_DATABASE_SQL.trimIndent(), args, StatementType.SELECT) { row -> checkNotNull(row.get(0, String::class.java)) }
+        ?.toList().orEmpty().filterNotNull()
+    check(folded.size == values.size) { "the database folded ${folded.size} of ${values.size} values" }
+    return folded
+}

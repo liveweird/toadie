@@ -16,7 +16,7 @@ usage() {
   cat <<'EOF'
 Usage:
   report.sh --rule ADR-0042 --check CHECK_ID \
-            (--repository URL | --blueprint BLUEPRINT --identifier IDENTIFIER) \
+            (--entity-id ID | --repository URL | --blueprint BLUEPRINT --identifier IDENTIFIER) \
             --verdict pass|fail|error \
             [--evidence URL] [--message TEXT] [--run-id ID] [--checked-at EPOCH_MS] [--url TOADIE_URL]
 
@@ -25,6 +25,8 @@ Reports one check result to Toadie. Environment:
   TOADIE_URL              the Toadie base URL, when --url is not given (https only;
                           http only for localhost and 127.0.0.1)
 
+Name the entity by exactly one form. --entity-id is Toadie's id of the entity (the `entity.id` of the due-work
+answer): it survives a rename and a change of repository address, so prefer it when you know it.
 --run-id defaults to GITHUB_RUN_ID-GITHUB_RUN_ATTEMPT on GitHub Actions and to
 CI_PIPELINE_ID-CI_JOB_ID on GitLab CI; elsewhere it is required. A retry reuses it.
 --checked-at defaults to now (epoch milliseconds).
@@ -63,6 +65,7 @@ check=
 repository=
 blueprint=
 identifier=
+entity_id=
 verdict=
 evidence=
 message=
@@ -77,7 +80,7 @@ while [ $# -gt 0 ]; do
       usage
       exit 0
       ;;
-    --rule | --check | --repository | --blueprint | --identifier | --verdict | --evidence | --message | --run-id | --checked-at | --url)
+    --rule | --check | --repository | --blueprint | --identifier | --entity-id | --verdict | --evidence | --message | --run-id | --checked-at | --url)
       [ $# -ge 2 ] || die3 "$1 needs a value"
       case " $seen " in
         *" $1 "*) die3 "$1 is given more than once" ;;
@@ -89,6 +92,7 @@ while [ $# -gt 0 ]; do
         --repository) repository=$2 ;;
         --blueprint) blueprint=$2 ;;
         --identifier) identifier=$2 ;;
+        --entity-id) entity_id=$2 ;;
         --verdict) verdict=$2 ;;
         --evidence) evidence=$2 ;;
         --message) message=$2 ;;
@@ -106,9 +110,15 @@ done
 [ -n "$rule" ] || die3 "--rule is required"
 [ -n "$check" ] || die3 "--check is required"
 [ -n "$verdict" ] || die3 "--verdict is required"
-if [ -n "$repository" ]; then
-  [ -z "$blueprint" ] && [ -z "$identifier" ] || die3 "give --repository or --blueprint with --identifier, not both"
-else
+_forms=0
+[ -z "$repository" ] || _forms=$((_forms + 1))
+[ -z "$blueprint" ] && [ -z "$identifier" ] || _forms=$((_forms + 1))
+[ -z "$entity_id" ] || _forms=$((_forms + 1))
+[ "$_forms" -le 1 ] || die3 "give exactly one of --entity-id, --repository, or --blueprint together with --identifier"
+if [ "$_forms" -eq 0 ]; then
+  die3 "give --entity-id, --repository, or --blueprint together with --identifier"
+fi
+if [ -z "$repository" ] && [ -z "$entity_id" ]; then
   [ -n "$blueprint" ] && [ -n "$identifier" ] || die3 "give --repository, or --blueprint together with --identifier"
 fi
 
@@ -118,10 +128,18 @@ case $verdict in
   *) die3 "--verdict must be pass, fail or error" ;;
 esac
 
-for pair in "rule:$rule" "check:$check" "repository:$repository" "blueprint:$blueprint" "identifier:$identifier" \
+for pair in "rule:$rule" "check:$check" "repository:$repository" "blueprint:$blueprint" "identifier:$identifier" "entity-id:$entity_id" \
   "evidence:$evidence" "message:$message" "run-id:$run_id" "checked-at:$checked_at" "url:$base_url"; do
   require_clean "--${pair%%:*}" "${pair#*:}"
 done
+
+# Toadie's entity id: digits only, no leading zero, at most 2147483647 (the server refuses anything else as INVALID).
+if [ -n "$entity_id" ]; then
+  case $entity_id in
+    0* | *[!0-9]*) die3 "--entity-id must be an integer from 1 to 2147483647 (digits only, no leading zero)" ;;
+  esac
+  [ "${#entity_id}" -le 10 ] && [ "$entity_id" -le 2147483647 ] || die3 "--entity-id must be an integer from 1 to 2147483647"
+fi
 
 if [ -z "$run_id" ]; then
   if [ -n "${GITHUB_RUN_ID:-}" ]; then
@@ -197,7 +215,9 @@ answer="$work/answer.json"
 headers="$work/headers.txt"
 errors="$work/curl.err"
 
-if [ -n "$repository" ]; then
+if [ -n "$entity_id" ]; then
+  entity="{\"id\":$entity_id}"
+elif [ -n "$repository" ]; then
   entity="{\"repository\":\"$(json_escape "$repository")\"}"
 else
   entity="{\"blueprint\":\"$(json_escape "$blueprint")\",\"identifier\":\"$(json_escape "$identifier")\"}"

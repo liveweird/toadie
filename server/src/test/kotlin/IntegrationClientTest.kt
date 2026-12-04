@@ -320,7 +320,8 @@ class IntegrationClientTest {
         val ownerId = TestUsers.seed(uniqueEmail("intc-rules"), "pw")
         val service = TestIntegrationClients.service
         for (scope in listOf(IntegrationScope.RULES, IntegrationScope.REPORT)) {
-            val created = service.create(uniqueName("intc-${scope.name.lowercase()}"), ownerId, scope)
+            val checkIds = listOf("intc-check").takeIf { scope == IntegrationScope.REPORT }
+            val created = service.create(uniqueName("intc-${scope.name.lowercase()}"), ownerId, scope, checkIds)
             val principal = assertNotNull(service.authenticate(created.apiKey))
             assertEquals(scope, principal.scope)
             assertEquals(created.serviceUserId, principal.writerId())

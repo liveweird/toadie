@@ -15,7 +15,10 @@ turns the newest results into a status per entity. The runner API is described i
 2. Create a client with the scope **Report**. Use ONE client per runner, so a result is attributable and the runner can be revoked.
 3. Copy the key. **It is shown once.** Store it as a CI secret (for GitHub: `TOADIE_CONFORMANCE_KEY`) and read
    "Keeping the key safe" below before you wire it into a pipeline.
-4. If the runner leaks or retires, revoke the client on the same page. Its stored results stay in force until a fresher result
+4. Bind the key. Since 2.45.0 an administrator names the check ids the key may poll and report: on the same page, fill
+   **Check ids** for the Report client (Integration clients, Report scope; 1 to 50 ids). A key created earlier is
+   **Unrestricted** until it is bound. A bound key gets a `403` for any other check id, on the due poll and on a result alike.
+5. If the runner leaks or retires, revoke the client on the same page. Its stored results stay in force until a fresher result
    arrives or the freshness window passes.
 
 The conformance API must be on (`CONFORMANCE_ENABLED=true` with `INTEGRATION_ENABLED=true`). Otherwise every call is a `404`.
@@ -35,12 +38,17 @@ tools/conformance-report/report.sh \
   --evidence "$RUN_URL"
 ```
 
-Name the entity by repository address (`--repository`) or by identity (`--blueprint` with `--identifier`), not both.
+Name the entity by exactly one of: its Toadie id (`--entity-id`), its repository address (`--repository`) or its identity
+(`--blueprint` with `--identifier`). **Prefer the id when you know it**: the due-work answer (`GET /integration/conformance/v1/due`)
+lists every due entity's `id`, and the id survives a rename of the entity and a change of its repository address, which the
+other two forms do not (a repository address is matched as of the last reconciliation, and any signed-in user can set it on
+another entity). The script refuses two forms together.
 
 | Option | Meaning |
 |---|---|
 | `--rule` | The rule key, such as `ADR-0042`. |
 | `--check` | The check id in force for the entity (the rule's, or its override's). A different one is `MODE_MISMATCH`. |
+| `--entity-id` | Toadie's id of the entity (the `entity.id` of the due-work answer): digits only, no leading zero, 1 to 2147483647. |
 | `--repository` | The entity's repository address. |
 | `--blueprint`, `--identifier` | The entity's identity. |
 | `--verdict` | `pass`, `fail` or `error` (any case). Use `error` when the check could not run. |
@@ -83,7 +91,8 @@ one-sentence reason.
 
 ## 3. Keeping the key safe
 
-A Report key can report a result for ANY automated rule, so treat it like a deploy credential.
+An unbound Report key can report a result for ANY automated rule (a bound one only for its check ids), so treat it like a deploy
+credential.
 
 - **Report only from the default branch.** Run the report from a `push` to the default branch or from a `schedule`, never from
   `pull_request_target` and never on a fork's pull request. A branch or pull-request run would also report the verdict of
@@ -149,8 +158,10 @@ jobs:
           verdict: ${{ needs.check.outputs.verdict || 'error' }}
 ```
 
-The action defaults `repository` to this repository's URL and `evidence` to the workflow run's URL. Give `blueprint` and
-`identifier` instead of the repository to name the entity by identity. Every input goes to the script through the
+The action defaults `repository` to this repository's URL and `evidence` to the workflow run's URL. Give `entity-id` (preferred
+when you know it), or `blueprint` and `identifier`, instead of the repository to name the entity another way; any of them
+replaces the repository default, including a `repository` you set explicitly (the action cannot tell it from the default, so it
+never refuses the pair the way the script does). Every input goes to the script through the
 environment, never into the shell text. Pin `<ref>` to a tag or a commit.
 
 The action runs the script with `sh`, so it needs a Linux or macOS runner: Windows runners are not supported. The repository
@@ -185,7 +196,8 @@ short:
   refused whole with `429` and `Retry-After`.
 - Repeating a report with the same key and run id is safe: it stores nothing the second time.
 - The repository address is normalised and matched against the entities' repository property as of the last reconciliation, so
-  a new or changed address can need a few minutes. The SSH and the HTTPS form of one repository are different addresses.
+  a new or changed address can need a few minutes. The HTTPS, `http://`, `ssh://` and `git@host:path` spellings of one repository
+  are one address (Toadie folds them to `https://host/path`), so the form your runner knows is the form to report.
 - An `ERROR` verdict never makes an entity Compliant or Non-compliant and never replaces an older Pass or Fail.
 - **An evidence link, a message and a repository address are visible to every Toadie user and to Hammurabi: never put a secret
   or a pre-signed URL in them.**

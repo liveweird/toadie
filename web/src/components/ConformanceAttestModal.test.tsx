@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient } from "@tanstack/react-query";
 import ConformanceAttestModal from "./ConformanceAttestModal";
 import { conformanceAttestation, conformanceRule, pageOf } from "../test/fixtures";
+import { shouldRetryQuery } from "../api/http";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
 import { renderWithProviders, screen, waitFor, within } from "../test/render";
 
@@ -18,7 +19,14 @@ const ATTEST = "/api/v1/entities/5/conformance/ADR-0007/attestations";
 const ENTITY = { blueprint: "service", identifier: "checkout", overridden: false };
 
 function setup(
-  overrides: { post?: MockRoute["respond"]; history?: unknown; rule?: MockRoute["respond"]; entity?: Partial<typeof ENTITY> } = {},
+  overrides: {
+    post?: MockRoute["respond"];
+    history?: unknown;
+    rule?: MockRoute["respond"];
+    entity?: Partial<typeof ENTITY>;
+    /** The app's own retry rule (`shouldRetryQuery`, no delay) instead of the suite's no-retry client. */
+    appRetry?: boolean;
+  } = {},
 ) {
   const posted: unknown[] = [];
   const fetchMock = mockFetch([
@@ -36,10 +44,12 @@ function setup(
   ]);
   vi.stubGlobal("fetch", fetchMock);
   const onClose = vi.fn();
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: overrides.appRetry ? { retry: shouldRetryQuery, retryDelay: 0 } : { retry: false } },
+  });
   const invalidate = vi.spyOn(queryClient, "invalidateQueries");
   renderWithProviders(<ConformanceAttestModal entityId={5} ruleKey="ADR-0007" entity={{ ...ENTITY, ...overrides.entity }} onClose={onClose} />, { queryClient });
-  return { posted, onClose, invalidate, fetchMock };
+  return { posted, onClose, invalidate, fetchMock, queryClient };
 }
 
 async function fill(user: ReturnType<typeof userEvent.setup>, opts: { verdict?: "Passes" | "Fails"; note?: string; evidence?: string }) {
@@ -75,6 +85,21 @@ describe("ConformanceAttestModal", () => {
     expect(within(region).getByRole("listitem")).toHaveTextContent("not markdown");
     expect(region.querySelector("b")).toBeNull();
     expect(region).toHaveTextContent("<b>x</b>");
+  });
+
+  test("the rule read is retried through the app's retry rule when the read ledger answers 429, and is kept for five minutes", async () => {
+    let calls = 0;
+    const { queryClient } = setup({
+      appRetry: true,
+      rule: () => {
+        calls += 1;
+        return calls === 1 ? jsonResponse(429, { title: "Too Many Requests", status: 429 }) : jsonResponse(200, RULE);
+      },
+    });
+    const region = await screen.findByRole("region", { name: "Review instructions" });
+    expect(await within(region).findByText("Check the TLS config.")).toBeInTheDocument();
+    expect(calls).toBe(2);
+    expect(queryClient.getQueryCache().find({ queryKey: ["conformance", "rule", "ADR-0007"] })?.observers[0].options.staleTime).toBe(300_000);
   });
 
   test("the verdict has no default, and the evidence hint warns about secrets", async () => {

@@ -838,6 +838,7 @@ describe("the conformance runner kit", () => {
   const BASE_ARGS = ["--rule", "ADR-0042", "--check", "chk-1", "--repository", REPOSITORY, "--verdict", "pass", "--run-id", "run-1", "--checked-at", "1700000000000"];
 
   const NO_RUN_ID_ARGS = BASE_ARGS.slice(0, 8); // rule, check, repository and verdict only
+  const entityIdArgs = (id) => ["--rule", "ADR-0042", "--check", "chk-1", "--entity-id", id, "--verdict", "pass", "--run-id", "run-1", "--checked-at", "1700000000000"];
 
   let scratch;
   let stubBin;
@@ -1033,6 +1034,18 @@ printf '200'
     expect(JSON.parse(fake.requests[0].body).runId).toBe("77-9");
   }, 30_000);
 
+  it("names the entity by its id with --entity-id: a JSON number, never a string", async () => {
+    answer = { status: 200, headers: { "Content-Type": "application/json" }, body: rowAnswer("ACCEPTED") };
+    for (const id of ["1", "42", "2147483647"]) {
+      fake.requests.length = 0;
+      const result = await runKit({ env: { TOADIE_URL: fake.url }, args: entityIdArgs(id) });
+      expect(result.code, result.stderr).toBe(0);
+      expect(fake.requests[0].body).toContain(`"entity":{"id":${id}}`); // the id is a literal number in the body
+      expect(JSON.parse(fake.requests[0].body).results[0].entity).toEqual({ id: Number(id) });
+    }
+    expect(execFileSync("sh", [reportPath, "--help"], { encoding: "utf8" })).toContain("--entity-id");
+  }, 30_000);
+
   it("hands the key to curl on stdin only: never an argument, never the environment", async () => {
     for (const shell of SHELLS) {
       const out = freshDir();
@@ -1077,6 +1090,22 @@ printf '200'
     ["both --repository and --identifier", { args: [...BASE_ARGS, "--identifier", "payments"] }],
     ["neither --repository nor --blueprint", { args: ["--rule", "ADR-0042", "--check", "chk-1", "--verdict", "pass", "--run-id", "r"] }],
     ["--blueprint without --identifier", { args: ["--rule", "ADR-0042", "--check", "chk-1", "--blueprint", "service", "--verdict", "pass", "--run-id", "r"] }],
+    ["--entity-id and --repository", { args: [...BASE_ARGS, "--entity-id", "5"] }],
+    ["--entity-id and --blueprint", { args: [...entityIdArgs("5"), "--blueprint", "service"] }],
+    ["--entity-id and --identifier", { args: [...entityIdArgs("5"), "--identifier", "payments"] }],
+    ["--entity-id with the whole identity", { args: [...entityIdArgs("5"), "--blueprint", "service", "--identifier", "payments"] }],
+    ["all three forms", { args: [...BASE_ARGS, "--entity-id", "5", "--blueprint", "service", "--identifier", "payments"] }],
+    ["an --entity-id of zero", { args: entityIdArgs("0") }],
+    ["an --entity-id with a leading zero", { args: entityIdArgs("007") }],
+    ["a non-numeric --entity-id", { args: entityIdArgs("12ab") }],
+    ["a negative --entity-id", { args: entityIdArgs("-5") }],
+    ["a fractional --entity-id", { args: entityIdArgs("1.5") }],
+    ["an --entity-id with a plus sign", { args: entityIdArgs("+5") }],
+    ["an --entity-id with an exponent", { args: entityIdArgs("1e2") }],
+    ["an --entity-id with a space", { args: entityIdArgs("1 2") }],
+    ["an --entity-id one past 2147483647", { args: entityIdArgs("2147483648") }],
+    ["an --entity-id of eleven digits", { args: entityIdArgs("12345678901") }],
+    ["a repeated --entity-id", { args: [...entityIdArgs("5"), "--entity-id", "5"] }],
     ["a repeated --rule", { args: [...BASE_ARGS, "--rule", "ADR-0099"] }],
     ["a repeated --verdict", { args: [...BASE_ARGS, "--verdict", "fail"] }],
     ["a repeated --url with the same value", { args: [...BASE_ARGS, "--url", "https://a.example.test", "--url", "https://a.example.test"] }],
@@ -1131,6 +1160,7 @@ printf '200'
       INPUT_REPOSITORY: REPOSITORY,
       INPUT_BLUEPRINT: "",
       INPUT_IDENTIFIER: "",
+      INPUT_ENTITY_ID: "",
       INPUT_EVIDENCE: "",
       INPUT_MESSAGE: hostileMessage,
       INPUT_RUN_ID: "run-9",
@@ -1149,5 +1179,46 @@ printf '200'
       expect(existsSync(join(actionDir, "pwned"))).toBe(false);
       expect(existsSync(join(actionDir, "pwned2"))).toBe(false);
     }
+  }, 30_000);
+
+  it("lets an entity id replace the action's repository default, exactly as a blueprint or an identifier does", async () => {
+    const actionDir = freshDir();
+    copyFileSync(reportPath, join(actionDir, "report.sh"));
+    const runScript = join(actionDir, "run.sh");
+    writeFileSync(runScript, step.run);
+    expect(action.inputs["entity-id"].required).toBe(false);
+    expect(action.inputs["entity-id"].default).toBe("");
+    const inputs = {
+      INPUT_URL: "https://toadie.example.test",
+      INPUT_RULE: "ADR-0042",
+      INPUT_CHECK: "chk-1",
+      INPUT_VERDICT: "pass",
+      INPUT_REPOSITORY: REPOSITORY, // the action's default, set by the workflow's own repository
+      INPUT_BLUEPRINT: "",
+      INPUT_IDENTIFIER: "",
+      INPUT_ENTITY_ID: "42",
+      INPUT_EVIDENCE: "",
+      INPUT_MESSAGE: "",
+      INPUT_RUN_ID: "run-id-form",
+      GITHUB_ACTION_PATH: actionDir,
+    };
+    for (const shell of SHELLS) {
+      const out = freshDir();
+      const result = await runKit({ shell, script: runScript, args: [], stubOut: out, env: inputs });
+      expect(result.code, `${shell}: ${result.stdout}${result.stderr}`).toBe(0);
+      const argv = readFileSync(join(out, "argv"), "utf8");
+      expect(argv).not.toContain(REPOSITORY);
+      expect(JSON.parse(readFileSync(join(out, "body"), "utf8")).results[0].entity).toEqual({ id: 42 });
+      // Without an id the repository default still applies.
+      const plainOut = freshDir();
+      const plain = await runKit({ shell, script: runScript, args: [], stubOut: plainOut, env: { ...inputs, INPUT_ENTITY_ID: "" } });
+      expect(plain.code, `${shell}: ${plain.stdout}${plain.stderr}`).toBe(0);
+      expect(JSON.parse(readFileSync(join(plainOut, "body"), "utf8")).results[0].entity).toEqual({ repository: REPOSITORY });
+    }
+    // A hostile id value is passed as one argument and refused by the script, never run.
+    const hostileOut = freshDir();
+    const hostile = await runKit({ script: runScript, args: [], stubOut: hostileOut, env: { ...inputs, INPUT_ENTITY_ID: "1; touch pwned" } });
+    expect(hostile.code).toBe(3);
+    expect(existsSync(join(hostileOut, "argv"))).toBe(false);
   }, 30_000);
 });

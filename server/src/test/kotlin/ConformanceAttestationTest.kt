@@ -512,7 +512,12 @@ class ConformanceAttestationTest {
         TestUsers.seed(email, "pw")
         val session = jsonClient().login(email, "pw").body<ch.nokillswit.auth.LoginResponse>()
         val keys = ch.nokillswit.integration.IntegrationScope.entries.map {
-            TestIntegrationClients.service.create("cf-att-${it.name.lowercase()}-${UUID.randomUUID()}", owner, it)
+            TestIntegrationClients.service.create(
+                "cf-att-${it.name.lowercase()}-${UUID.randomUUID()}",
+                owner,
+                it,
+                listOf("cf-att-check").takeIf { _ -> it == ch.nokillswit.integration.IntegrationScope.REPORT },
+            )
         }
         try {
             val credentials = keys.map { it.apiKey } + session.refreshToken

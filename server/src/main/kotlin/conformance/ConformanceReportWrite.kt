@@ -7,6 +7,7 @@ import ch.nokillswit.infra.db.lockingTransaction
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
 import org.jetbrains.exposed.v1.core.IColumnType
+import org.jetbrains.exposed.v1.core.IntegerColumnType
 import org.jetbrains.exposed.v1.core.LowerCase
 import org.jetbrains.exposed.v1.core.VarCharColumnType
 import org.jetbrains.exposed.v1.core.dao.id.EntityID
@@ -25,11 +26,13 @@ import org.jetbrains.exposed.v1.r2dbc.update
  * `lockingTransaction(LOCK_CONFORMANCE_RULES)`, the package's writer protocol (a rule pushed meanwhile waits behind it, or the batch
  * behind the push, and every row is judged against the state the batch saw), opened only when at least one row passed its own bounds, and
  * never a second transaction inside it. The statement count is bounded by a CONSTANT whatever the batch size (never one per row), all
- * set-based: six reads (the rules by key, the identity targets folded by PostgreSQL's `lower()` in one constant statement, the entities by
- * identity and by repository — at most two per address, two being enough to call it ambiguous — the open records of the exact
- * (rule, entity) pairs, the stored results of this key's run id), the multi-row insert
+ * set-based: six reads, seven when a row names an id (the rules by key, the identity targets folded by PostgreSQL's `lower()` in one
+ * constant statement, the entities by identity and by repository — at most two per address, two being enough to call it ambiguous —
+ * the entities by id, only when a row names one, the open records of the exact (rule, entity) pairs, the stored results of this key's
+ * run id), the multi-row insert
  * of the accepted rows (`insertRows`: the binary decomposition of at most 200 rows, so at most seven statements, and no `ON CONFLICT`),
- * and the flag read and clear (two). Every `IN` list is chunked at [IN_CHUNK], the reconciler's size.
+ * and the discount flag read, the re-check flag read and the clear (three). Every `IN` list is chunked at [IN_CHUNK], the
+ * reconciler's size.
  */
 
 /** Ids per `IN (...)` list: the reconciler's chunk size. A batch holds at most 200 rows, so no list reaches it today. */
@@ -38,7 +41,7 @@ private const val IN_CHUNK = 1000
 /** Entities one repository address resolves to: two are enough to call it ambiguous, so a third is never read. */
 private const val MAX_ENTITIES_PER_ADDRESS = 2
 
-/** One row's verdict of the judging: its status, the entity it resolved to (any status) and the fixed sentence of a refusal. */
+/** One row's verdict: its status, the entity it echoes (an id row's only when ACCEPTED or DUPLICATE), the fixed refusal sentence. */
 private class Judgement(val status: ResultRowStatus, val entity: LiveEntity?, val detail: String?, val recordId: UInt?)
 
 private class LiveEntity(val id: UInt, val blueprint: String, val identifier: String) {
@@ -61,6 +64,8 @@ private class BatchFacts(
      */
     val folded: Map<EntityTarget.Identity, Pair<String, String>>,
     val byRepository: Map<String, List<LiveEntity>>,
+    /** The live entities the batch names by id (a missing key is no match: an unknown id and a soft-deleted entity or blueprint alike). */
+    val byId: Map<UInt, LiveEntity>,
     /** The OPEN record of each `(rule id, entity id)` pair, with its mode and check id in force. */
     val records: Map<Pair<UInt, UInt>, OpenRecord>,
     /** The records that already hold a result of this reporting key's run id. */
@@ -69,6 +74,7 @@ private class BatchFacts(
     fun matching(target: EntityTarget): List<LiveEntity> = when (target) {
         is EntityTarget.Identity -> listOfNotNull(folded[target]?.let { byIdentity[it] })
         is EntityTarget.Repository -> byRepository[target.address].orEmpty()
+        is EntityTarget.Id -> listOfNotNull(byId[target.id])
     }
 }
 
@@ -78,7 +84,11 @@ private class BatchFacts(
  * takes it. The reporter is the key's service account ([reporterId]) and [reporterName] the client's name, snapshotted into each row.
  * Status precedence (the contract's table): INVALID, UNKNOWN_RULE, RULE_NOT_ACTIVE, UNKNOWN_ENTITY, AMBIGUOUS_ENTITY, NOT_IN_SCOPE,
  * MODE_MISMATCH, DUPLICATE, ACCEPTED. DUPLICATE is per `(reporter, runId, record)` (T-CR-5, the unique index of V54); two rows of one batch
- * naming one record: the first that would be accepted is, the later is a DUPLICATE.
+ * naming one record: the first that would be accepted is, the later is a DUPLICATE. A DISCOUNTED reporter (V59) is judged and stored
+ * exactly like any other (the same statements, the same `ACCEPTED`): only the clearing of a re-check request is skipped, because the
+ * record heads ignore its rows. The flag is read UNDER the write lock ([isDiscountedReporter]), never taken from the authentication that
+ * preceded the lock: an administrator's discount takes the same lock, so a batch either committed before it (and the discount re-stamps
+ * the requests the batch cleared) or sees the flag.
  */
 suspend fun ConformanceService.reportResults(
     request: ConformanceResultsRequest,
@@ -92,7 +102,9 @@ suspend fun ConformanceService.reportResults(
     val judged: Map<Int, Judgement> = if (valid.isEmpty()) {
         emptyMap()
     } else {
-        lockingTransaction(database, LOCK_CONFORMANCE_RULES) { judgeAndStore(valid, request.runId, reporterId, reporterName, clock()) }
+        lockingTransaction(database, LOCK_CONFORMANCE_RULES) {
+            judgeAndStore(valid, request.runId, reporterId, reporterName, clock())
+        }
     }
     return ConformanceResultsResponse(
         checks.mapIndexed { index, check ->
@@ -143,7 +155,11 @@ private fun judge(row: ValidRow, facts: BatchFacts, claimed: MutableSet<UInt>): 
     return if (refusal == null) {
         Judgement(ResultRowStatus.ACCEPTED, entity, null, record?.id)
     } else {
-        Judgement(refusal.first, entity, refusal.second, null)
+        // An id names nothing the key already knows, and ids are sequential: a refused id row echoes no
+        // entity, so the key cannot page the directory (CONTRACT.md 6.2, T-CR-10). DUPLICATE is a row it
+        // could report on, so it keeps the echo like ACCEPTED.
+        val echoed = entity.takeUnless { row.target is EntityTarget.Id && refusal.first != ResultRowStatus.DUPLICATE }
+        Judgement(refusal.first, echoed, refusal.second, null)
     }
 }
 
@@ -155,7 +171,9 @@ private suspend fun loadFacts(rows: List<ValidRow>, reporterId: UInt, runId: Str
     val byIdentity = if (folded.isEmpty()) emptyMap() else entitiesByIdentity(folded.values.toSet())
     val byRepository = targets.filterIsInstance<EntityTarget.Repository>().map { it.address }.toSet()
         .let { if (it.isEmpty()) emptyMap() else entitiesByRepository(it) }
-    val resolved = BatchFacts(rules, byIdentity, folded, byRepository, emptyMap(), emptySet())
+    val byId = targets.filterIsInstance<EntityTarget.Id>().map { it.id }.toSet()
+        .let { if (it.isEmpty()) emptyMap() else entitiesById(it) }
+    val resolved = BatchFacts(rules, byIdentity, folded, byRepository, byId, emptyMap(), emptySet())
     // Only the (rule, entity) pairs the batch names AND that resolved to one rule and one entity: exact, never a cross product.
     val pairs = rows.mapNotNull { row ->
         val rule = rules[row.rule]
@@ -164,7 +182,7 @@ private suspend fun loadFacts(rows: List<ValidRow>, reporterId: UInt, runId: Str
     }.toSet()
     val records = if (pairs.isEmpty()) emptyMap() else openRecords(pairs)
     val stored = if (records.isEmpty()) emptySet() else recordsWithRun(reporterId, runId, records.values.mapTo(HashSet()) { it.id })
-    return BatchFacts(rules, byIdentity, folded, byRepository, records, stored)
+    return BatchFacts(rules, byIdentity, folded, byRepository, byId, records, stored)
 }
 
 private suspend fun storedRules(keys: Set<String>): Map<String, StoredRule> {
@@ -199,6 +217,20 @@ private suspend fun entitiesByIdentity(wanted: Set<Pair<String, String>>): Map<P
                 (it[lowerBlueprint] to it[lowerIdentifier]) to
                     LiveEntity(it[entities.id].value, it[blueprints.identifier], it[entities.identifier])
             }
+            .toList()
+    }.toMap()
+}
+
+/** The live entities of these ids (active entity, active blueprint: the identity read's predicate), three scalar columns, one `IN` list. */
+private suspend fun entitiesById(ids: Set<UInt>): Map<UInt, LiveEntity> {
+    val entities = EntityService.Entities
+    val blueprints = BlueprintService.Blueprints
+    return ids.chunked(IN_CHUNK).flatMap { chunk ->
+        val wanted = chunk.map { EntityID(it, entities) }
+        (entities innerJoin blueprints)
+            .select(entities.id, blueprints.identifier, entities.identifier)
+            .where { (entities.id inList wanted) and (entities.markedAsDeleted eq false) and (blueprints.markedAsDeleted eq false) }
+            .map { it[entities.id].value to LiveEntity(it[entities.id].value, it[blueprints.identifier], it[entities.identifier]) }
             .toList()
     }.toMap()
 }
@@ -262,9 +294,16 @@ private suspend fun recordsWithRun(reporterId: UInt, runId: String, recordIds: S
 /**
  * Inserts the accepted rows as multi-row statements (`insertRows`, never `ON CONFLICT DO NOTHING`: under the lock a conflict cannot
  * happen, and if one did it must fail loudly rather than report ACCEPTED for a row that was not stored), then clears the pending
- * re-check flag of every record that got a PASS or FAIL checked at or after it (an `ERROR` never clears it).
+ * re-check flag of every record that got a PASS or FAIL checked at or after it (an `ERROR` never clears it, and neither does any row of a
+ * discounted key: V59, read here, under the lock, by [isDiscountedReporter]).
  */
-private suspend fun store(accepted: List<Pair<ValidRow, UInt>>, runId: String, reporterId: UInt, reporterName: String, createdAt: Long) {
+private suspend fun store(
+    accepted: List<Pair<ValidRow, UInt>>,
+    runId: String,
+    reporterId: UInt,
+    reporterName: String,
+    createdAt: Long,
+) {
     if (accepted.isEmpty()) return
     val results = ConformanceService.Results
     results.insertRows(accepted) { (row, recordId) ->
@@ -280,8 +319,17 @@ private suspend fun store(accepted: List<Pair<ValidRow, UInt>>, runId: String, r
         this[results.checkId] = row.checkId
         this[results.runId] = runId
     }
-    clearRechecks(accepted.filter { it.first.verdict != ConformanceVerdict.ERROR })
+    // A DISCOUNTED key's rows are stored (the record heads skip them) but never answer a person's re-check request: that stays pending.
+    val decisive = accepted.filter { it.first.verdict != ConformanceVerdict.ERROR }
+    if (decisive.isNotEmpty() && !isDiscountedReporter(reporterId)) clearRechecks(decisive)
 }
+
+/** Whether the key paired with the service account [reporterId] is discounted NOW: one constant statement, under the write lock. */
+private suspend fun isDiscountedReporter(reporterId: UInt): Boolean = TransactionManager.current().exec(
+    "SELECT EXISTS (SELECT 1 FROM integration_clients c WHERE c.service_user_id = ? AND c.results_discounted_at IS NOT NULL)",
+    listOf(IntegerColumnType() to reporterId.toInt()),
+    StatementType.SELECT,
+) { row -> row.get(0, Boolean::class.javaObjectType) == true }?.toList()?.single() == true
 
 private suspend fun clearRechecks(decisive: List<Pair<ValidRow, UInt>>) {
     if (decisive.isEmpty()) return

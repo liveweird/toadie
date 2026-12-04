@@ -145,15 +145,23 @@ lose access; the retained creator reference is provenance, not delegated user au
   | `/integration/conformance/v1` rule routes: scope preview, rules, waivers (2.42.0), summary, records (only while `CONFORMANCE_ENABLED`) | 403 | 403 | yes | 403 |
   | `/integration/conformance/v1/due` and `…/results` (only while `CONFORMANCE_ENABLED`) | 403 | 403 | 403 | yes |
 
-  The `rules` and `report` keys therefore never see the MCP or GraphQL paths. A per-key allowance
+  The `rules` and `report` keys therefore never see the MCP or GraphQL paths. **A `report` key is bound to check ids (2.45.0, V58):**
+  1-50 ids of the push grammar, mandatory on creation (`IntegrationClientRequest.checkIds`, a `400` for any other scope or an
+  empty/duplicate/over-long list), editable by an ADMIN on a live `report` key (`PUT /api/v1/integration-clients/{id}/check-ids`,
+  `409` for another scope or a revoked key), `NULL` (UNRESTRICTED) only on a row created before 2.45.0. `GET …/due` and
+  `POST …/results` refuse any check id outside the bound list with `403` + `integration.check_denied`, after the scope gate and
+  before the body is judged (`requireBoundCheckIds`); the order of answers is in `.claude/docs/conformance.md`. Separately an ADMIN
+  can DISCOUNT a `report` key's results (V59, `PUT …/results-discount`): its rows stay stored and are still answered `ACCEPTED`, but
+  statuses, due work and the records views ignore them (`.claude/docs/conformance.md` "Discounted results"). A per-key allowance
   refusal (120 requests a minute per key) is `429` with `Retry-After` (whole seconds until the
   window reopens); so is a `results` batch over the key's row budget (`conformance.resultRowsPerMinute` or the 24-hour `conformance.resultRowsPerDay`, two more `ClientBudget` windows of the same limiter, both spent or neither), whole batch or nothing.
 - **Reference:** `integration/IntegrationClient.kt` (`IntegrationScope`),
   `integration/IntegrationClientService.kt` (`create`, `revoke`, `authenticate`,
   `IntegrationClientPrincipal.writerId()`), `integration/Integration.kt`
-  (`requireIntegrationScope`), `V42__integration_client_scope_and_service_user.sql`,
-  `V52__create_conformance.sql`.
-- **Enforcement:** `IntegrationClientTest`, `ConformanceIntegrationTest`, `MigrationChecksumTest`.
+  (`requireIntegrationScope`, `requireBoundCheckIds`), `V42__integration_client_scope_and_service_user.sql`,
+  `V52__create_conformance.sql`, `V58__integration_client_check_ids.sql`, `V59__integration_client_results_discount.sql`.
+- **Enforcement:** `IntegrationClientTest`, `IntegrationClientBindingTest`, `ConformanceCheckBindingTest`,
+  `ConformanceDiscountTest`, `ConformanceIntegrationTest`, `MigrationChecksumTest`.
 - **Exception:** rows created before 2.15.0 keep `scope = read` and no service user (the V42
   CHECK permits it); they cannot be upgraded — create a new client for `write`.
 

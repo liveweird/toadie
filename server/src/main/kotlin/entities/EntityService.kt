@@ -17,6 +17,7 @@ import ch.nokillswit.infra.concurrency.ReadLedger
 import ch.nokillswit.infra.concurrency.throwReadBudgetHttp
 import ch.nokillswit.infra.db.bumpOntologyRevision
 import ch.nokillswit.infra.db.lockingTransaction
+import ch.nokillswit.infra.db.lowerByDatabase
 import ch.nokillswit.infra.db.octetLength
 import ch.nokillswit.infra.db.ontologyReadTransaction
 import ch.nokillswit.infra.db.wakeAfterCommit
@@ -36,6 +37,7 @@ import kotlinx.serialization.json.JsonObject
 import org.jetbrains.exposed.v1.core.Column
 import org.jetbrains.exposed.v1.core.JoinType
 import org.jetbrains.exposed.v1.core.LongColumnType
+import org.jetbrains.exposed.v1.core.LowerCase
 import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.Sum
@@ -467,41 +469,52 @@ class EntityService(
      * snapshot in this file follows) and existing-row lookups case-insensitively (the
      * partial-unique-index convention).
      */
-    suspend fun importSnapshot(): EntityImportSnapshot = suspendTransaction(database) {
+    suspend fun importSnapshot(requestIdentifiers: Collection<String> = emptyList()): EntityImportSnapshot = suspendTransaction(database) {
         val activeBlueprints = loadActiveBlueprints()
         val blueprints = activeBlueprints.map { EntityImportBlueprint(it.id, it.identifier, it.definition) }
         val documentBytesExpr = octetLength(Entities.document)
         val teamBytesExpr = octetLength(Entities.team)
+        val foldedExpr = LowerCase(Entities.identifier)
         val rows = Entities
-            .select(Entities.blueprintId, Entities.identifier, Entities.id, Entities.updatedAt, documentBytesExpr, teamBytesExpr)
+            .select(
+                Entities.blueprintId, Entities.identifier, foldedExpr, Entities.id, Entities.updatedAt,
+                documentBytesExpr, teamBytesExpr,
+            )
             .where { active() }
             .map {
                 ImportSnapshotRow(
                     it[Entities.blueprintId].value,
                     it[Entities.identifier],
+                    it[foldedExpr],
                     it[Entities.id].value,
                     it[Entities.updatedAt],
                     (it.getOrNull(documentBytesExpr) ?: 0L) + (it.getOrNull(teamBytesExpr) ?: 0L),
                 )
             }
             .toList()
+        // The request's spellings folded by the DATABASE in this same transaction (`.claude/docs/persistence.md` "Identity folding").
+        val distinctRequested = requestIdentifiers.distinct()
+        val requestFolds = distinctRequested.zip(lowerByDatabase(distinctRequested)).toMap()
         val identifiersByBlueprint = rows.groupBy({ it.blueprintId }, { it.identifier to it.id })
+        val storedFolds = rows.groupBy({ it.blueprintId }, { it.identifier to it.folded }).mapValues { it.value.toMap() }
         val countsByBlueprint = rows.groupingBy { it.blueprintId }.eachCount().mapValues { it.value.toLong() }
         val bytesById = rows.associate { it.id to it.bytes }
         val updatedAtById = rows.associate { it.id to it.updatedAt }
         EntityImportSnapshot(
             blueprints, identifiersByBlueprint, rows.size.toLong(), countsByBlueprint,
             documentBytes = rows.sumOf { it.bytes }, bytesById = bytesById, updatedAtById = updatedAtById,
+            storedFolds = storedFolds, requestFolds = requestFolds,
         )
     }
 
     /**
-     * One [importSnapshot] row's identity, its write-version stamp ([Entities.updatedAt]) and its stored
+     * One [importSnapshot] row's identity (and the database's fold of it), its write-version stamp ([Entities.updatedAt]) and its stored
      * document+team byte size — never the text (`.claude/docs/persistence.md`).
      */
     private data class ImportSnapshotRow(
         val blueprintId: UInt,
         val identifier: String,
+        val folded: String,
         val id: UInt,
         val updatedAt: Long,
         val bytes: Long,

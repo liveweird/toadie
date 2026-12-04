@@ -66,12 +66,14 @@ internal fun sanitizeRulePush(pathKey: String, push: ConformanceRulePush): Confo
     if (push.adrId < 1) throw BadRequestException("adrId must be positive")
     if (push.revision < 0) throw BadRequestException("revision must not be negative")
     val name = sanitizeSingleLine(push.name, "name")
+    requireNoBidiControl(name, "name")
     if (name.length !in 1..MAX_RULE_NAME_LENGTH) throw BadRequestException("name must be 1-$MAX_RULE_NAME_LENGTH characters")
     if (!STATUS_REGEX.matches(push.status)) throw BadRequestException("status must match ^[A-Z][A-Z0-9_]{0,31}\$")
     if (push.deleted && push.status != WITHDRAWN_STATUS) {
         throw BadRequestException("deleted may only be true with status $WITHDRAWN_STATUS")
     }
     requireRuleUrl(push.url)
+    requireNoBidiControl(push.url, "url")
     push.supersededBy?.let {
         requireRuleKey(it, "supersededBy")
         if (it == push.key) throw BadRequestException("supersededBy must not name the rule itself")
@@ -84,6 +86,11 @@ internal fun sanitizeRulePush(pathKey: String, push: ConformanceRulePush): Confo
         enforcement = sanitizeEnforcement(push.enforcement),
         overrides = sanitizeOverrides(push.overrides),
     )
+}
+
+/** A rule's free text (name, url, every instructions block) refuses the bidirectional controls an attestation's note does. */
+private fun requireNoBidiControl(text: String, field: String) {
+    if (hasBidiControl(text)) throw BadRequestException("$field must not contain bidirectional control characters")
 }
 
 private fun requireRuleUrl(url: String) = requireWebUrl(url, "url", RULE_URL_SCHEMES, MAX_RULE_URL_LENGTH, shownSchemes = "http(s)")
@@ -155,6 +162,7 @@ private fun sanitizeModeBody(
             throw BadRequestException("$field.manual.cadenceDays must be $MIN_CADENCE_DAYS-$MAX_CADENCE_DAYS")
         }
         val instructions = sanitizeMultiLine(manual.instructions, "$field.manual.instructions")
+        requireNoBidiControl(instructions, "$field.manual.instructions")
         if (instructions.length > MAX_INSTRUCTIONS_LENGTH) {
             throw BadRequestException("$field.manual.instructions must be at most $MAX_INSTRUCTIONS_LENGTH characters")
         }

@@ -7,7 +7,11 @@ S6's security reviews of both sides included (Toadie's fixes shipped in 2.42.1, 
 - H-CR-2 (deep links, 6.12, documentation only), T-CR-4 (an optional `detail` on refused result rows, 6.9) and T-CR-5 (`DUPLICATE` is per
   reporting key, 6.9);
 - H-CR-3 (the stored revision in the 6.5 answer), CR-C (the 6.5 bounds), T-CR-6 (the non-null `waiver` on a 6.7 row) and T-CR-7 (the 6.5 size
-  caps).
+  caps);
+- T-CR-8 (one canonical repository address for the HTTPS, HTTP and SSH forms, 6.2), T-CR-9 (a `report` key bound to its check ids,
+  6.1), T-CR-10 (a result row may name its entity by `id`, 6.2 and 6.9) and T-CR-11 (no bidirectional control characters in a rule's
+  `name`, `url` and `instructions`, 6.4). Toadie implements them in 2.45.0. T-CR-8 to T-CR-10 change nothing Hammurabi sends or
+  reads; T-CR-11 narrows what a rule push may carry.
 
 **Mirrored byte-for-byte.** This file sits beside the contract fixtures in BOTH repositories, at
 `server/src/test/resources/conformance-contract/v1/CONTRACT.md` in `~/Sources/hammurabi` and in `~/Sources/toadie`, and the two copies are
@@ -162,9 +166,15 @@ does, because writes are attributed to it.
 | Scope | Holder | May call |
 |---|---|---|
 | `rules` | Hammurabi (one key per deployment) | 6.3–6.7 |
-| `report` | each runner (one key per runner, so results are attributable and revocable) | 6.8–6.9 |
+| `report` | each runner (one key per runner, so results are attributable and revocable) | 6.8–6.9, for the check ids the key is bound to |
 
 - A `read` or `write` key calling a conformance endpoint gets `403`. A `rules` or `report` key never sees the MCP or GraphQL write paths.
+- A `report` key is bound to a list of check ids (T-CR-9): 1–50 ids of the `checkId` grammar (`^[a-z0-9][a-z0-9._-]{0,63}$`), named
+  by a Toadie administrator when the key is created and editable afterwards. A bound key gets `403`:
+  - from 6.8 when `checkId` is not in its list, whether or not the value is well-formed (a missing `checkId` stays a `400`);
+  - from 6.9 when any row names a `checkId` that is not in its list. The whole request is refused: no row is judged or stored.
+
+  A key created before Toadie 2.45.0 is unbound (any check id) until an administrator binds it.
 - The scope value names are open decision D6.
 - The paths are under `/integration/conformance/v1/` and answer `404` while `INTEGRATION_ENABLED` is false, as the other integration paths do.
 
@@ -174,6 +184,7 @@ Everywhere an entity is named, it is **one of** these:
 ```json
 { "blueprint": "service", "identifier": "payments-api" }
 { "repository": "https://github.com/acme/payments-api" }
+{ "id": 311 }
 ```
 - **By identity:** `blueprint` + `identifier` is Toadie's identity, matched case-insensitively like `findByIdentity`.
   Both follow Toadie's entity-write grammar (CR-A); in a rule push (6.4) a value outside it is a `400`:
@@ -183,10 +194,24 @@ Everywhere an entity is named, it is **one of** these:
   - lengths count UTF-16 code units, so a letter outside the Basic Multilingual Plane counts as 2.
 - **By repository:** for runners that know only their repository. Toadie matches it against the property named in
   `CONFORMANCE_REPOSITORY_PROPERTY` (default `repository`; the sample `service` blueprint has it as a `url`). Matching rules:
-  - both sides are normalised: lowercased scheme and host, no trailing `/`, no trailing `.git`;
+  - both sides are normalised to one canonical form, `https://host/path` (T-CR-8): lowercased scheme and host, no trailing `/`, no
+    trailing `.git`;
+  - `http://host/path` is read as `https://host/path`;
+  - the SSH forms are read as `https://host/path` too, with the user and the SSH port dropped: `ssh://[user@]host[:port]/path` and
+    the scp form `[user@]host:path` (`git@github.com:acme/payments-api.git` is `https://github.com/acme/payments-api`);
+  - a value in another scheme (`git://`, `file://`, …) keeps its scheme, and a value that is not a URL or an scp form is compared
+    as written;
+  - the canonical form is an identity for matching, not necessarily an address that can be fetched;
   - zero matches → `UNKNOWN_ENTITY`;
   - more than one match → `AMBIGUOUS_ENTITY`;
   - the match must also be in the rule's scope, otherwise `NOT_IN_SCOPE`.
+- **By id (T-CR-10):** `id` is Toadie's numeric entity id, the one 6.8 and every response carry: an integer from 1 to 2147483647.
+  Only a result row (6.9) may use it. Wherever this contract names an entity by `blueprint` + `identifier` with no `repository`
+  (6.4 overrides, 6.5 waivers), `id` is not allowed either. An id that is not an active entity is `UNKNOWN_ENTITY`; the scope and
+  mode checks are those of the other forms. An id does not change when the entity is renamed or its repository address changes,
+  so a runner that got it from 6.8 should report with it. A row that names its entity by id echoes the resolved `entity` only when
+  it is `ACCEPTED` or `DUPLICATE`; every other status answers `entity: null`, so an id never reveals an entity the key could not
+  report on.
 - **Responses** always carry the resolved `{id, blueprint, identifier, title}`, except the 6.8 and 6.9 entity objects, which carry no
   `title` (their fixtures are authoritative).
 
@@ -256,6 +281,10 @@ Everywhere an entity is named, it is **one of** these:
 - `overrides[].entity` must use `blueprint` + `identifier` (6.2 grammar). `repository` is not allowed here. At most 200 overrides;
   two naming the same entity (case-insensitively) are a `400`. Every override is validated on every push, closing pushes included,
   so Hammurabi sends `overrides: []` on every terminal or deleted push.
+- `name`, `url` and every `instructions` (the rule's and each override's) must be free of Unicode bidirectional control characters
+  (T-CR-11): U+061C, U+200E, U+200F, U+2028, U+2029, U+202A–U+202E and U+2066–U+2069, the set a waiver's texts are held to (6.5).
+  A push that carries one is a `400` with the default problem type, closing pushes included, so Hammurabi keeps them out of what
+  it sends. A rule stored before Toadie 2.45.0 keeps its text until its next push.
 - `deleted`: optional boolean, default `false` (H-CR-1).
   - Absent and `false` mean the same. Hammurabi leaves the field out unless it is `true`.
   - `true` is sent only on the soft-delete push, together with `status: "WITHDRAWN"`. Toadie handles it like any `WITHDRAWN` push
@@ -367,7 +396,9 @@ The order is oldest result first. `limit` ≤ 200.
                "reason": "STALE" } ] }
 ```
 - `reason` is the record's status (`UNKNOWN`, `ADOPTING` or `STALE`), or `RECHECK` for a record due only because of a re-check flag.
-- `entity.repository` is the entity's normalised repository address, or `null` when it has none.
+- `entity.repository` is the entity's repository address in the canonical form of 6.2 (an SSH or `http://` address is answered as
+  its `https://host/path` form), or `null` when it has none. `entity.id` is the id a 6.9 row may report with.
+- A key bound to check ids (6.1) gets `403` for a `checkId` outside its list.
 
 Polling this endpoint is the **only** way Toadie "triggers" a check. Toadie never calls out to a runner.
 
@@ -399,7 +430,7 @@ entity import's idiom.
 | `DUPLICATE` | The same reporting key already stored a result with this `runId` on the entity's current record for the rule (T-CR-5). Nothing is written, so a retry is safe. Another key may reuse a run id; after the entity re-enters scope, a retry lands on the new record. |
 | `UNKNOWN_RULE` | No rule with that key has been pushed. |
 | `RULE_NOT_ACTIVE` | The rule is not `ACTIVE`. |
-| `UNKNOWN_ENTITY` | No entity matches. |
+| `UNKNOWN_ENTITY` | No active entity matches the identity, the repository address or the id. |
 | `AMBIGUOUS_ENTITY` | More than one entity matches the repository. |
 | `NOT_IN_SCOPE` | The entity is not in the rule's scope. |
 | `MODE_MISMATCH` | The entity's effective mode is `MANUAL`, or `checkId` differs from the effective one. |
@@ -414,10 +445,13 @@ value. `ACCEPTED` rows omit it (T-CR-4).
 - `evidenceUrl`: optional; https, ASCII, no credentials, ≤ 2000 characters. It is stored as text and **never fetched**.
 - `message`: optional; ≤ 500 characters, single line, sanitised.
 - `runId`: 1–128 printable ASCII characters, no whitespace.
-- `entity`: exactly one form, the 6.2 identity or `repository` (≤ 500 characters). Matching by repository is as of the last
-  reconciliation, and every active entity whose blueprint declares the repository property counts toward `AMBIGUOUS_ENTITY`.
+- `entity`: exactly one form: the 6.2 identity, `repository` (≤ 500 characters) or `id` (an integer from 1 to 2147483647; T-CR-10).
+  Matching by repository is as of the last reconciliation, and every active entity whose blueprint declares the repository
+  property counts toward `AMBIGUOUS_ENTITY`. Matching by id is as of the request.
 
-A request-level `400` is returned for 0 or more than 200 rows, or for a malformed body.
+A request-level `400` is returned for 0 or more than 200 rows, or for a malformed body. A request-level `403` is returned to a key
+bound to check ids (6.1) when any row names a `checkId` outside its list; it comes before the row-count `400`, and a body that
+cannot be read is still a `400`.
 
 ### 6.10 People endpoints in Toadie (JWT, `/api/v1`; Toadie-internal, listed so Hammurabi knows they exist)
 

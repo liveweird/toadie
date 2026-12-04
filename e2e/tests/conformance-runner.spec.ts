@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { APIRequestContext } from "@playwright/test";
-import { expect, login, test, uniqueText, waitForApi } from "./helpers";
+import { expect, lastIntegrationClientsPage, login, readyDialog, test, uniqueText, waitForApi } from "./helpers";
 
 // ADR conformance, phase 3 "Automated" (2.41.0): a CI runner holding a `report`-scope key fetches its due work
 // (`GET /integration/conformance/v1/due`) and reports PASS/FAIL/ERROR results (`POST .../results`); freshness drives the
@@ -161,10 +161,15 @@ test("an automated rule gets runner results, goes stale and fresh again, and a r
       [uniqueText("e2e-conf-rules"), "rules"],
       [reportClientName, "report"],
     ] as const) {
-      const client = await request.post("/api/v1/integration-clients", { headers: adminHeaders, data: { name, scope } });
+      // A `report` key is bound to its check ids at creation (2.45.0); the rules key takes none.
+      const client = await request.post("/api/v1/integration-clients", {
+        headers: adminHeaders,
+        data: scope === "report" ? { name, scope, checkIds: [checkId] } : { name, scope },
+      });
       expect(client.status()).toBe(201);
-      const created = (await client.json()) as { client: { id: number; scope: string }; apiKey: string };
+      const created = (await client.json()) as { client: { id: number; scope: string; checkIds?: string[] }; apiKey: string };
       expect(created.client.scope).toBe(scope);
+      if (scope === "report") expect(created.client.checkIds).toEqual([checkId]);
       clientIds.push(created.client.id);
       if (scope === "rules") rulesKey = created.apiKey;
       else reportKey = created.apiKey;
@@ -312,6 +317,175 @@ test("an automated rule gets runner results, goes stale and fresh again, and a r
     }
     for (const id of entityIds) {
       const removed = await request.delete(`/api/v1/entities/${id}`, { headers: adminHeaders });
+      expect([204, 404]).toContain(removed.status());
+    }
+    if (blueprintId !== undefined) {
+      const removed = await request.delete(`/api/v1/blueprints/${blueprintId}`, { headers: adminHeaders });
+      expect([204, 404]).toContain(removed.status());
+    }
+  }
+});
+
+test("an administrator discounts a runner key's results and the record becomes due again", async ({ page, request }) => {
+  test.slow();
+  await login(page);
+  const adminToken = await page.evaluate(() => localStorage.getItem("toadie.auth.token"));
+  expect(adminToken !== null, "the admin login must provide setup/cleanup authorization").toBe(true);
+  const adminHeaders = { Authorization: `Bearer ${adminToken}` };
+  const baseUrl = new URL(page.url()).origin;
+
+  const status = await request.get("/api/v1/conformance/status", { headers: adminHeaders });
+  const enabled = status.ok() && ((await status.json()) as { enabled: boolean }).enabled;
+  if (process.env.CI) expect(enabled, "CI must run the stack with CONFORMANCE_ENABLED=true").toBe(true);
+  test.skip(!enabled, "ADR conformance is not enabled on this stack (CONFORMANCE_ENABLED) — nothing is observable");
+
+  const blueprintIdentifier = uniqueText("e2e-disc");
+  const entityIdentifier = `${blueprintIdentifier}-in`;
+  const repository = `https://git.example.com/e2e/${blueprintIdentifier}-in`;
+  const ruleKey = uniqueAdrKey();
+  const ruleName = `Discount rule ${blueprintIdentifier}`;
+  const checkId = `chk-${blueprintIdentifier}`;
+  const reportClientName = uniqueText("e2e-disc-report");
+  const rule: RuleDocument = {
+    key: ruleKey,
+    adrId: 900_004,
+    revision: 1,
+    name: ruleName,
+    status: "ACTIVE",
+    url: "https://hammurabi.example.com/adrs/900004",
+    supersededBy: null,
+    scope: { query: `MATCH (s:\`${blueprintIdentifier}\`) RETURN s` },
+    enforcement: { mode: "AUTOMATED", automated: { checkId, freshnessDays: 7 }, manual: null, complyBy: null },
+    overrides: [],
+  };
+
+  let blueprintId: number | undefined;
+  let entityId: number | undefined;
+  const clientIds: number[] = [];
+  let rulesKey: string | undefined;
+  let reportKey: string | undefined;
+  let pushed = false;
+
+  try {
+    const blueprint = await request.post("/api/v1/blueprints", {
+      headers: adminHeaders,
+      data: {
+        identifier: blueprintIdentifier,
+        title: "E2E Conformance discount",
+        schema: { properties: { repository: { type: "string", title: "Repository" } }, required: [] },
+      },
+    });
+    expect(blueprint.status()).toBe(201);
+    blueprintId = ((await blueprint.json()) as { id: number }).id;
+    const entity = await request.post("/api/v1/entities", {
+      headers: adminHeaders,
+      data: { blueprint: blueprintIdentifier, identifier: entityIdentifier, title: `Entity ${entityIdentifier}`, properties: { repository }, relations: {} },
+    });
+    expect(entity.status()).toBe(201);
+    entityId = ((await entity.json()) as { id: number }).id;
+
+    for (const [name, scope] of [
+      [uniqueText("e2e-disc-rules"), "rules"],
+      [reportClientName, "report"],
+    ] as const) {
+      const client = await request.post("/api/v1/integration-clients", {
+        headers: adminHeaders,
+        data: scope === "report" ? { name, scope, checkIds: [checkId] } : { name, scope },
+      });
+      expect(client.status()).toBe(201);
+      const created = (await client.json()) as { client: { id: number }; apiKey: string };
+      clientIds.push(created.client.id);
+      if (scope === "rules") rulesKey = created.apiKey;
+      else reportKey = created.apiKey;
+    }
+    if (rulesKey === undefined || reportKey === undefined) throw new Error("both integration keys must have been minted");
+    const rulesHeaders = { Authorization: `Bearer ${rulesKey}` };
+    const reportHeaders = { Authorization: `Bearer ${reportKey}` };
+
+    await pushRule(request, rulesKey, rule);
+    pushed = true;
+    const readDue = async (): Promise<DueItem[]> => {
+      const due = await request.get(`${DUE_PATH}?checkId=${encodeURIComponent(checkId)}`, { headers: reportHeaders });
+      expect(due.status(), "reading the runner's due work").toBe(200);
+      return ((await due.json()) as { items: DueItem[] }).items;
+    };
+    // Reconciled AND indexed (the repository index lands at the end of the cycle): the entity is due and carries its address.
+    await expect
+      .poll(
+        async () => {
+          const read = await request.get(`${RULES_BASE}/${ruleKey}`, { headers: rulesHeaders });
+          if (read.status() !== 200) return `HTTP ${read.status()}`;
+          const items = await readDue();
+          return items.find((item) => item.entity.identifier === entityIdentifier)?.entity.repository === repository ? "indexed" : "pending";
+        },
+        { message: `${ruleKey} must be reconciled and indexed`, timeout: RECONCILE_TIMEOUT_MS, intervals: [POLL_INTERVAL_MS] },
+      )
+      .toBe("indexed");
+
+    // 1. The key reports a PASS: the entity is Compliant and leaves the due work.
+    const passed = await report(baseUrl, reportKey, [
+      "--rule", ruleKey, "--check", checkId, "--repository", repository, "--verdict", "pass", "--run-id", uniqueText("run-disc"),
+    ]);
+    expect(passed.code, `report.sh answered: ${passed.stdout}${passed.stderr}`).toBe(0);
+    expect(passed.stdout).toContain(`${ruleKey} ${checkId}: ACCEPTED`);
+    expect((await readDue()).map((item) => item.entity.identifier)).not.toContain(entityIdentifier);
+    await page.goto(`/entities/${entityId}/edit`);
+    const row = page.getByRole("row").filter({ hasText: ruleKey });
+    await expect(row.getByText("Compliant", { exact: true })).toBeVisible();
+    await expect(row.getByText("Discounted result ignored")).toHaveCount(0);
+
+    // 2. The administrator discounts the key's results from the Integration clients page.
+    await page.goto("/integration-clients");
+    await lastIntegrationClientsPage(page);
+    const clientRow = page.getByRole("row").filter({ hasText: reportClientName });
+    await expect(clientRow.getByText(checkId, { exact: true })).toBeVisible();
+    await clientRow.getByRole("button", { name: `Operations for ${reportClientName}` }).click();
+    await page.getByRole("menuitem", { name: `Discount the results of ${reportClientName}` }).click();
+    const dialog = await readyDialog(page, "Discount this key's results?");
+    const [discounted] = await Promise.all([
+      waitForApi(page, { method: "PUT", path: `/api/v1/integration-clients/${clientIds[1]}/results-discount` }),
+      dialog.getByRole("button", { name: "Discount results", exact: true }).click(),
+    ]);
+    expect(discounted.status()).toBe(200);
+    await expect(dialog).not.toBeVisible();
+    await expect(clientRow.getByText("Results discounted", { exact: true })).toBeVisible();
+
+    // 3. The PASS no longer counts: the record is due again and the entity's row says why.
+    expect((await readDue()).find((item) => item.entity.identifier === entityIdentifier)?.reason).toBe("UNKNOWN");
+    await page.goto(`/entities/${entityId}/edit`);
+    await expect(row.getByText("Unknown", { exact: true })).toBeVisible();
+    await expect(row.getByText("Discounted result ignored")).toBeVisible();
+
+    // 4. Counting the results again restores the PASS: Compliant, off the due work, no badge.
+    await page.goto("/integration-clients");
+    await lastIntegrationClientsPage(page);
+    await clientRow.getByRole("button", { name: `Operations for ${reportClientName}` }).click();
+    await page.getByRole("menuitem", { name: `Count the results of ${reportClientName} again` }).click();
+    const countDialog = await readyDialog(page, "Count this key's results again?");
+    const [counted] = await Promise.all([
+      waitForApi(page, { method: "PUT", path: `/api/v1/integration-clients/${clientIds[1]}/results-discount` }),
+      countDialog.getByRole("button", { name: "Count results again", exact: true }).click(),
+    ]);
+    expect(counted.status()).toBe(200);
+    await expect(countDialog).not.toBeVisible();
+    expect((await readDue()).map((item) => item.entity.identifier)).not.toContain(entityIdentifier);
+    await page.goto(`/entities/${entityId}/edit`);
+    await expect(row.getByText("Compliant", { exact: true })).toBeVisible();
+    await expect(row.getByText("Discounted result ignored")).toHaveCount(0);
+  } finally {
+    if (pushed && rulesKey) {
+      const withdrawn = await request.put(`${RULES_BASE}/${ruleKey}`, {
+        headers: { Authorization: `Bearer ${rulesKey}` },
+        data: { ...rule, revision: rule.revision + 1, status: "WITHDRAWN", deleted: true },
+      });
+      expect(withdrawn.status(), `withdrawing ${ruleKey}`).toBe(200);
+    }
+    for (const id of clientIds) {
+      const revoked = await request.post(`/api/v1/integration-clients/${id}/revoke`, { headers: adminHeaders });
+      expect([204, 409]).toContain(revoked.status());
+    }
+    if (entityId !== undefined) {
+      const removed = await request.delete(`/api/v1/entities/${entityId}`, { headers: adminHeaders });
       expect([204, 404]).toContain(removed.status());
     }
     if (blueprintId !== undefined) {

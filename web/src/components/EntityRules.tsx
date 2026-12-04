@@ -201,6 +201,7 @@ function EntityRulesList({
                       mode={row.mode}
                       freshUntil={row.freshUntil}
                       message={row.message}
+                      discounted={row.discounted === true}
                     />
                     {row.waiver !== null && <ConformanceWaiverNote waiver={row.waiver} />}
                     {row.mode === "AUTOMATED" &&

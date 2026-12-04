@@ -122,6 +122,8 @@ class InMemoryQueryGraph(
     override val hierarchies: Set<String>,
     private val conformance: QueryConformance = QueryConformance.NONE,
 ) : QueryGraph {
+    // Every `lowercase()` below folds a BLUEPRINT identifier, a relation target or a hierarchy id (ASCII by their grammar). Entity
+    // identifiers are keyed byte-exact here, never folded in Kotlin (`.claude/docs/persistence.md` "Identity folding").
     private val foldedBlueprints: Map<String, GraphBlueprint> = blueprints.values.associateBy { it.identifier.lowercase() }
     private val definitionsByIdentifier: Map<String, BlueprintDefinition> = blueprints.values.associate { it.identifier to it.definition }
 

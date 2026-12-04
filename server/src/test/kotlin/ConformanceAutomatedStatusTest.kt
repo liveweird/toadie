@@ -168,8 +168,9 @@ class ConformanceAutomatedStatusTest {
                 assertEquals(3, summary.getValue("UNKNOWN").jsonPrimitive.int)
                 assertEquals(
                     client.integration("$key/records", created.apiKey).bodyAsText(),
-                    reader.get("/api/v1/conformance/rules/$key/records").bodyAsText(),
-                    "the people twin answers exactly what the integration read answers",
+                    // The people's rows add Toadie's own `discounted` marker (2.45.0), an explicit null while no discounted key reported.
+                    reader.get("/api/v1/conformance/rules/$key/records").bodyAsText().replace(",\"discounted\":null", ""),
+                    "the people twin answers exactly what the integration read answers, less `discounted`",
                 )
                 assertEquals(
                     client.integration("$key/summary", created.apiKey).bodyAsText(),
@@ -215,7 +216,7 @@ class ConformanceAutomatedStatusTest {
                 )
                 assertEquals(
                     client.integration("$key/records", created.apiKey).bodyAsText(),
-                    reader.get("/api/v1/conformance/rules/$key/records").bodyAsText(),
+                    reader.get("/api/v1/conformance/rules/$key/records").bodyAsText().replace(",\"discounted\":null", ""),
                 )
 
                 // A new result restarts the window from its own checkedAt, and the newest of two in one millisecond is the greater id.

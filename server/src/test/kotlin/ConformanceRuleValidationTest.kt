@@ -185,6 +185,35 @@ class ConformanceRuleValidationTest {
         assertRejected(valid().copy(overrides = listOf(bad)))
     }
 
+    /** The Unicode `Bidi_Control` set plus the line and paragraph separators: the code points an attestation's note already refuses. */
+    private val bidiControls: List<Char> =
+        listOf('\u061C', '\u200E', '\u200F', '\u2028', '\u2029') + ('\u202A'..'\u202E') + ('\u2066'..'\u2069')
+
+    @Test
+    fun `a rule's name, url and every instructions block refuse bidirectional controls`() {
+        fun manualRule(instructions: String) =
+            valid().copy(enforcement = enforcement(ConformanceMode.MANUAL, null, manual(instructions = instructions)))
+        val message = "must not contain bidirectional control characters"
+        assertEquals(14, bidiControls.size)
+        bidiControls.forEach { c ->
+            assertRejected(valid().copy(name = "a${c}b"), fragment = "name $message")
+            // The URL parser refuses some of them first (a separator is not a legal URI character): still a 400 naming the field.
+            assertRejected(valid().copy(url = "https://example.com/a${c}b"), fragment = "url")
+            assertRejected(manualRule("check${c}by hand"), fragment = "enforcement.manual.instructions $message")
+            val overridden = valid().copy(
+                overrides = listOf(
+                    ConformanceOverride(
+                        ConformanceEntityRef("service", "legacy"), ConformanceMode.MANUAL, manual = manual(instructions = "by${c}hand"),
+                    ),
+                ),
+            )
+            assertRejected(overridden, fragment = "overrides[0].manual.instructions $message")
+        }
+        // The same text without the controls, and ordinary non-ASCII, still passes.
+        sanitizeRulePush(key, valid().copy(name = "Règle — zażółć gęślą jaźń"))
+        sanitizeRulePush(key, manualRule("line one\nline two"))
+    }
+
     @Test
     fun `preview sampleSize is 0 to 50`() {
         listOf(0, 20, 50).forEach { requirePreviewRequest(ScopePreviewRequest("MATCH (s) RETURN s", it)) }

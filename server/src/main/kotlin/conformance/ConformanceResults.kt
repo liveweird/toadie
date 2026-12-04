@@ -17,6 +17,7 @@ import kotlinx.serialization.Serializable
 import org.jetbrains.exposed.v1.core.Column
 import org.jetbrains.exposed.v1.core.IColumnType
 import org.jetbrains.exposed.v1.core.IntegerColumnType
+import org.jetbrains.exposed.v1.core.LongColumnType
 import org.jetbrains.exposed.v1.core.VarCharColumnType
 import org.jetbrains.exposed.v1.core.statements.StatementType
 import org.jetbrains.exposed.v1.r2dbc.transactions.TransactionManager
@@ -181,9 +182,99 @@ internal suspend fun latestRunnerHeadsOf(recordIds: Collection<UInt>): Map<UInt,
 }
 
 /**
- * The SQL text of the newest-runner-result read (`?` placeholders for the record predicate only): internal so a test can EXPLAIN exactly
- * the shipped statement. The runner's phase of [newestAttestationSql], and like it an index-ordered top-1 PER RECORD, so O(records)
- * whatever the number of results.
+ * The reporters whose runner rows no head counts (V59): the service accounts of the DISCOUNTED `report` keys, as a constant, uncorrelated
+ * subquery (a handful of rows at most, planned once as a hashed set, `NULL`-free by its own predicate so `NOT IN` is safe). Shared by
+ * [newestRunnerHeadSql] and the due read (`dueSql`).
+ */
+internal const val DISCOUNTED_REPORTERS_SQL =
+    "SELECT c.service_user_id FROM integration_clients c WHERE c.results_discounted_at IS NOT NULL AND c.service_user_id IS NOT NULL"
+
+/**
+ * The re-check requests a key's PASS/FAIL cleared, requested again (V59, [discount][ch.nokillswit.integration.IntegrationClientService]):
+ * ONE set-based `UPDATE` stamping `recheck_requested_at = [now]` on every OPEN AUTOMATED record whose request is clear and whose newest
+ * PASS/FAIL runner result of the record's check id in force, IGNORING the discount (the probe of the marker shape of
+ * [newestRunnerHeadSql]), came from [reporterId]: that result stops counting, so the request it answered is pending again (the
+ * stamp is [now]: a cleared request keeps no time, and a record that never had one cannot be told apart, so it reads as due again too,
+ * which it is, being its newest counted result gone). A record whose newest result is another key's is not touched. Must
+ * run in the caller's `LOCK_CONFORMANCE_RULES` transaction, the one a result batch judges and stores under.
+ */
+internal suspend fun restampRechecksClearedBy(reporterId: UInt, now: Long) {
+    val sql = """
+        UPDATE conformance_records r SET recheck_requested_at = ?
+        WHERE r.left_at IS NULL AND r.mode = '${ConformanceMode.AUTOMATED.name}' AND r.recheck_requested_at IS NULL
+          AND ($NEWEST_DECISIVE_REPORTER_SQL) = ?
+    """.trimIndent()
+    TransactionManager.current().exec(sql, listOf(LongColumnType() to now, IntegerColumnType() to reporterId.toInt()))
+}
+
+/**
+ * Counting a key again (V59) withdraws exactly the requests [restampRechecksClearedBy] stamped when it was discounted: an OPEN
+ * AUTOMATED record whose request still carries the discount's instant [stampedAt] and whose newest PASS/FAIL runner result is still
+ * [reporterId]'s. Its PASS/FAIL counts again, and it had answered that request. A person's request made after the discount carries
+ * a later instant and stays, and so does every record another key has answered since. Same lock as the stamp.
+ */
+internal suspend fun withdrawRechecksStampedBy(reporterId: UInt, stampedAt: Long) {
+    val sql = """
+        UPDATE conformance_records r SET recheck_requested_at = NULL
+        WHERE r.left_at IS NULL AND r.mode = '${ConformanceMode.AUTOMATED.name}' AND r.recheck_requested_at = ?
+          AND ($NEWEST_DECISIVE_REPORTER_SQL) = ?
+    """.trimIndent()
+    TransactionManager.current().exec(sql, listOf(LongColumnType() to stampedAt, IntegerColumnType() to reporterId.toInt()))
+}
+
+/** The reporter of a record `r`'s newest PASS/FAIL runner result of its check id in force, ignoring any discount. */
+private const val NEWEST_DECISIVE_REPORTER_SQL = """
+            SELECT y.reporter_id FROM conformance_results y
+            WHERE y.record_id = r.id AND y.check_id = r.check_id AND y.source = '$SOURCE_RUNNER'
+              AND y.verdict IN ('PASS', 'FAIL')
+            ORDER BY y.checked_at DESC, y.id DESC
+            LIMIT 1"""
+
+/**
+ * The runner heads of a people's view (V59): the same [heads] the plain read gives, plus the ids of the records whose newest PASS/FAIL
+ * runner result came from a DISCOUNTED key ([discounted], ignored by the heads; such a record may have no head at all).
+ */
+internal class MarkedRunnerHeads(val heads: Map<UInt, ResultHead>, val discounted: Set<UInt>)
+
+/** [latestRunnerHeadsOfOpenRecords] with the discount marker (a rule's records page). */
+internal suspend fun markedRunnerHeadsOfOpenRecords(ruleId: UInt): MarkedRunnerHeads =
+    markedHeadsOf(newestRunnerHeadSql(OPEN_AUTOMATED_RECORDS, withDiscountMarker = true), listOf(IntegerColumnType() to ruleId.toInt()))
+
+/** [latestRunnerHeadsOf] with the discount marker (an entity's Rules section). */
+internal suspend fun markedRunnerHeadsOf(recordIds: Collection<UInt>): MarkedRunnerHeads {
+    if (recordIds.isEmpty()) return MarkedRunnerHeads(emptyMap(), emptySet())
+    return markedHeadsOf(
+        newestRunnerHeadSql("r.id IN (${recordIds.joinToString(", ") { "?" }})", withDiscountMarker = true),
+        recordIds.map { IntegerColumnType() to it.toInt() },
+    )
+}
+
+private suspend fun markedHeadsOf(sql: String, args: List<Pair<IColumnType<*>, Any?>>): MarkedRunnerHeads {
+    val rows = TransactionManager.current().exec(sql, args, StatementType.SELECT) { row ->
+        val recordId = checkNotNull(row.get(0, Int::class.javaObjectType)).toUInt()
+        val resultId = row.get(1, Int::class.javaObjectType)
+        val head = if (resultId == null) {
+            null
+        } else {
+            ResultHead(
+                recordId = recordId,
+                resultId = resultId.toUInt(),
+                verdict = ConformanceVerdict.valueOf(checkNotNull(row.get(2, String::class.java))),
+                checkedAt = checkNotNull(row.get(3, Long::class.javaObjectType)),
+            )
+        }
+        Triple(recordId, head, row.get(4, Boolean::class.javaObjectType) == true)
+    }?.toList().orEmpty().filterNotNull()
+    return MarkedRunnerHeads(
+        heads = rows.mapNotNull { it.second }.associateBy { it.recordId },
+        discounted = rows.filter { it.third }.mapTo(HashSet()) { it.first },
+    )
+}
+
+/**
+ * The SQL text of the newest-runner-result read (`?` placeholders for the record predicate only): internal so a test can EXPLAIN
+ * exactly the shipped statement. The runner's phase of [newestAttestationSql], and like it an index-ordered top-1 PER RECORD, so
+ * O(records) whatever the number of results.
  *
  * It takes TWO probes per record, each over its own partial index of V54: the newest PASS/FAIL (`idx_conformance_results_runner_decisive`),
  * and, only when there is none (`d.id IS NULL`, a one-time filter), the newest `ERROR` (`idx_conformance_results_runner_error`). A single
@@ -192,20 +283,49 @@ internal suspend fun latestRunnerHeadsOf(recordIds: Collection<UInt>): Map<UInt,
  * on the RECORD's check id in force (the rule's current one, or its override's; V55), so an amendment of the check id resets the status
  * while the old results are kept, and no join to the rule is needed.
  *
+ * Both probes skip the rows of a DISCOUNTED reporter (`y.reporter_id NOT IN (`[DISCOUNTED_REPORTERS_SQL]`)`, V59): the filter rides the
+ * same index scan, so the top-1 stays index-ordered and under a limit, and its only cost is walking the discounted key's NEWER rows (none
+ * for a key nobody discounted) until an honest result arrives.
+ *
+ * With [withDiscountMarker] (the people's views: a rule's records page and an entity's Rules section) a third probe `u` takes the newest
+ * PASS/FAIL IGNORING the discount, the statement gains a boolean fifth column (`u`'s reporter is discounted: the record's newest PASS/FAIL
+ * came from a discounted key and was ignored), and a record whose only PASS/FAIL is discounted is kept with null head columns. The
+ * summary, `$violations`, the MCP tools and the machine records use the plain statement: they never learn of a discount.
+ *
  * `'RUNNER'`, `'ERROR'`, `'PASS'` and `'FAIL'` are LITERALS in the text (from the constants below), never bound parameters: a generic plan
  * cannot prove a partial index's predicate from a parameter. The verdict list excludes any other stored value, like the attestation read.
  */
-internal fun newestRunnerHeadSql(recordPredicate: String): String {
+internal fun newestRunnerHeadSql(recordPredicate: String, withDiscountMarker: Boolean = false): String {
     val error = ConformanceVerdict.ERROR.name
     val decisive = "'${ConformanceVerdict.PASS.name}', '${ConformanceVerdict.FAIL.name}'"
+    val counted = "AND y.reporter_id NOT IN ($DISCOUNTED_REPORTERS_SQL)"
+    val marker = if (withDiscountMarker) ", COALESCE(u.reporter_id IN ($DISCOUNTED_REPORTERS_SQL), FALSE)" else ""
+    val markerProbe = if (withDiscountMarker) {
+        """
+        LEFT JOIN LATERAL (
+            SELECT y.reporter_id
+            FROM conformance_results y
+            WHERE y.record_id = r.id AND y.check_id = r.check_id AND y.source = '$SOURCE_RUNNER'
+              AND y.verdict IN ($decisive)
+            ORDER BY y.checked_at DESC, y.id DESC
+            LIMIT 1
+        ) u ON TRUE"""
+    } else {
+        ""
+    }
+    val kept = if (withDiscountMarker) {
+        "(d.id IS NOT NULL OR x.id IS NOT NULL OR u.reporter_id IS NOT NULL)"
+    } else {
+        "(d.id IS NOT NULL OR x.id IS NOT NULL)"
+    }
     return """
-        SELECT r.id, COALESCE(d.id, x.id), COALESCE(d.verdict, x.verdict), COALESCE(d.checked_at, x.checked_at)
+        SELECT r.id, COALESCE(d.id, x.id), COALESCE(d.verdict, x.verdict), COALESCE(d.checked_at, x.checked_at)$marker
         FROM conformance_records r
         LEFT JOIN LATERAL (
             SELECT y.id, y.verdict, y.checked_at
             FROM conformance_results y
             WHERE y.record_id = r.id AND y.check_id = r.check_id AND y.source = '$SOURCE_RUNNER'
-              AND y.verdict IN ($decisive)
+              AND y.verdict IN ($decisive) $counted
             ORDER BY y.checked_at DESC, y.id DESC
             LIMIT 1
         ) d ON TRUE
@@ -213,11 +333,11 @@ internal fun newestRunnerHeadSql(recordPredicate: String): String {
             SELECT y.id, y.verdict, y.checked_at
             FROM conformance_results y
             WHERE d.id IS NULL AND y.record_id = r.id AND y.check_id = r.check_id AND y.source = '$SOURCE_RUNNER'
-              AND y.verdict = '$error'
+              AND y.verdict = '$error' $counted
             ORDER BY y.checked_at DESC, y.id DESC
             LIMIT 1
-        ) x ON TRUE
-        WHERE $recordPredicate AND (d.id IS NOT NULL OR x.id IS NOT NULL)
+        ) x ON TRUE$markerProbe
+        WHERE $recordPredicate AND $kept
     """.trimIndent()
 }
 

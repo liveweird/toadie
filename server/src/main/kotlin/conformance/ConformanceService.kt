@@ -7,8 +7,11 @@ import ch.nokillswit.entities.checkQuery
 import ch.nokillswit.entities.evaluateScopeText
 import ch.nokillswit.entityquery.QueryDiagnostic
 import ch.nokillswit.entityquery.QueryUse
+import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
+import ch.nokillswit.infra.concurrency.throwReadBudgetHttp
 import ch.nokillswit.infra.db.lockingTransaction
 import ch.nokillswit.users.UserService
+import io.ktor.serialization.kotlinx.json.DefaultJson
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.util.AttributeKey
 import kotlinx.coroutines.flow.map
@@ -41,6 +44,13 @@ internal const val SCOPE_INVALID = "SCOPE_INVALID"
 /** The most rule rows the mirror holds unless configured otherwise (`conformance.maxRules`). */
 internal const val DEFAULT_MAX_RULES = 1000
 
+/**
+ * What one rule read reserves against the read ledger, per stored document byte: the raw text held (1) + the decoded body (~4.5, the
+ * `ENTITY_SHOWN_ROW_RATIO` derivation: JSON heap is ~1.5x raw for relations and ~4.5x for properties) + the response copy sharing it,
+ * rounded up to the entity read's own 8. A 4 MiB push (the body cap) reserves 32 MiB of the 64 MiB ledger.
+ */
+internal const val RULE_READ_RATIO = 8L
+
 /** The most bytes the stored rule documents may total across every row: a thousand multi-MiB rules must not be able to fill the disk. */
 internal const val MAX_RULE_DOCUMENT_BYTES = 64L * 1024 * 1024
 
@@ -55,8 +65,14 @@ internal const val LOCK_CONFORMANCE_RULES = "LOCK TABLE conformance_rules IN SHA
  */
 class ConformanceRegistryFullException(detail: String) : BadRequestException(detail)
 
-/** The stored head of a rule: what [ConformanceService.pushRule] orders a push against. */
-internal class StoredRuleHead(val revision: Long, val scopeHealth: String?)
+/**
+ * The stored head of a rule: what [ConformanceService.pushRule] orders a push against. [resetPending] is V57's `revision_reset_at` being
+ * set: the revision floor is lifted until the next applied push.
+ */
+internal class StoredRuleHead(val revision: Long, val scopeHealth: String?, val resetPending: Boolean = false) {
+    /** A push at [pushed] changes nothing: the floor is in force and the push is at or below it. */
+    fun holds(pushed: Long): Boolean = !resetPending && pushed <= revision
+}
 
 /** [ConformanceService.pushRule]'s outcome: the STORED revision and scope health, and whether this push changed them. */
 class PushResult(val key: String, val revision: Long, val applied: Boolean, val scopeHealth: String?)
@@ -85,6 +101,10 @@ class ConformanceService(
         val key = varchar("key", length = 40)
         val adrId = long("adr_id")
         val revision = long("revision")
+
+        // V57: epoch millis of an ADMIN reset waiting for its next push (the revision floor is lifted until a push applies and writes
+        // null back); null = the floor is in force.
+        val revisionResetAt = long("revision_reset_at").nullable()
         val name = varchar("name", length = 300)
         val status = varchar("status", length = 32)
         val deleted = bool("deleted").default(false)
@@ -207,6 +227,9 @@ class ConformanceService(
 
     private val json = Json
 
+    /** What `plugins/Serialization.kt`'s `ContentNegotiation { json() }` encodes with, so the text equals `respond(response)`. */
+    private val responseJson = DefaultJson
+
     /**
      * Applies one pushed rule (section 6.4): `revision` at or below the stored one changes nothing and answers
      * the STORED revision; otherwise every column is written. A non-`ACTIVE` status closes every open record
@@ -221,15 +244,15 @@ class ConformanceService(
         val overrideKeys = suspendTransaction(database) {
             requireDistinctEntities(rule.overrides.map { it.entity }, "overrides must not name an entity twice")
         }
-        readHead(rule.key)?.takeIf { rule.revision <= it.revision }?.let { return it.unchanged(rule.key) }
+        readHead(rule.key)?.takeIf { it.holds(rule.revision) }?.let { return it.unchanged(rule.key) }
         // A scope may not read the conformance metas (`QueryUse.SCOPE`): such a rule is stored SCOPE_INVALID, never refused.
         val scopeInvalid = rule.status == ACTIVE_STATUS && entities.checkQuery(rule.scope.query, QueryUse.SCOPE).isNotEmpty()
         val health = if (scopeInvalid) SCOPE_INVALID else null
         return lockingTransaction(database, LOCK_CONFORMANCE_RULES) {
-            val existing = Rules.select(Rules.id, Rules.revision, Rules.scopeHealth, Rules.scopeQuery, Rules.status)
+            val existing = Rules.select(Rules.id, Rules.revision, Rules.revisionResetAt, Rules.scopeHealth, Rules.scopeQuery, Rules.status)
                 .where { Rules.key eq rule.key }.singleOrNull()
-            val head = existing?.let { StoredRuleHead(it[Rules.revision], it[Rules.scopeHealth]) }
-            if (head != null && rule.revision <= head.revision) return@lockingTransaction head.unchanged(rule.key)
+            val head = existing?.let { StoredRuleHead(it[Rules.revision], it[Rules.scopeHealth], it[Rules.revisionResetAt] != null) }
+            if (head != null && head.holds(rule.revision)) return@lockingTransaction head.unchanged(rule.key)
             requireRoomFor(rule, isNew = existing == null)
             val now = clock()
             val amend = existing?.let { ScopeAmendment.of(it, rule, health) } ?: ScopeAmendment(health, resetsReconciliation = false)
@@ -300,6 +323,8 @@ class ConformanceService(
         statement[Rules.key] = rule.key
         statement[Rules.adrId] = rule.adrId
         statement[Rules.revision] = rule.revision
+        // An applied push always writes the floor back (V57): a reset was waiting for exactly this push.
+        statement[Rules.revisionResetAt] = null
         statement[Rules.name] = rule.name
         statement[Rules.status] = rule.status
         statement[Rules.deleted] = rule.deleted
@@ -322,35 +347,97 @@ class ConformanceService(
 
     private suspend fun readHead(key: String): StoredRuleHead? = suspendTransaction(database) {
         // The head only: `document` can be megabytes and an unbudgeted content read must not ride a stale-push check.
-        Rules.select(Rules.revision, Rules.scopeHealth).where { Rules.key eq key }.singleOrNull()
-            ?.let { StoredRuleHead(it[Rules.revision], it[Rules.scopeHealth]) }
+        Rules.select(Rules.revision, Rules.revisionResetAt, Rules.scopeHealth).where { Rules.key eq key }.singleOrNull()
+            ?.let { StoredRuleHead(it[Rules.revision], it[Rules.scopeHealth], it[Rules.revisionResetAt] != null) }
     }
 
     private fun StoredRuleHead.unchanged(key: String) = PushResult(key, revision, applied = false, scopeHealth = scopeHealth)
 
-    /** The stored rule — deleted rules included, with `deleted` always present — or null when the key was never pushed. */
-    suspend fun readRule(key: String): ConformanceRuleResponse? {
+    /**
+     * The ADMIN reset of [key]'s revision floors (V57, `.claude/docs/conformance.md` "Revision reset"): the rule's own floor is
+     * lifted until the next push applies (`revision_reset_at` is stamped with the clock), and the waiver set's floor is reset
+     * through `waivers_revision = NULL`. Nothing else is touched — the stored rule, its records, overrides and waivers stay as they were.
+     * Any stored rule qualifies, a deleted or closed one included. Under the one rules lock, so it orders against a concurrent push.
+     * Returns the revision it left, the waiver revision it cleared (null when there was none) and the instant, or null for an unknown key.
+     */
+    suspend fun resetRevisionFloors(key: String): ConformanceRevisionReset? = lockingTransaction(database, LOCK_CONFORMANCE_RULES) {
+        val row = Rules.select(Rules.id, Rules.revision, Rules.waiversRevision).where { Rules.key eq key }.singleOrNull()
+            ?: return@lockingTransaction null
+        val now = clock()
+        Rules.update({ Rules.id eq row[Rules.id].value }) {
+            it[revisionResetAt] = now
+            it[waiversRevision] = null
+        }
+        ConformanceRevisionReset(key, row[Rules.revision], row[Rules.waiversRevision], now)
+    }
+
+    /** The reset state of [key]: `resetAt` is set while a reset waits for its next push. Null for an unknown key. */
+    suspend fun revisionResetState(key: String): ConformanceRevisionReset? = suspendTransaction(database) {
+        Rules.select(Rules.revision, Rules.waiversRevision, Rules.revisionResetAt).where { Rules.key eq key }.singleOrNull()
+            ?.let { ConformanceRevisionReset(key, it[Rules.revision], it[Rules.waiversRevision], it[Rules.revisionResetAt]) }
+    }
+
+    /**
+     * The stored rule — deleted rules included, with `deleted` always present — or null when the key was never pushed. NOT budgeted:
+     * the routes answer through [readRuleBody]; this is the in-process seam (the reconciler's and the tests' reads).
+     */
+    internal suspend fun readRule(key: String): ConformanceRuleResponse? {
         requireRuleKey(key, "path key")
         return suspendTransaction(database) {
-            Rules.selectAll().where { Rules.key eq key }.singleOrNull()?.let { row ->
-                val body = json.decodeFromString(ConformanceRuleBody.serializer(), row[Rules.document])
-                ConformanceRuleResponse(
-                    key = row[Rules.key],
-                    adrId = row[Rules.adrId],
-                    revision = row[Rules.revision],
-                    name = row[Rules.name],
-                    status = row[Rules.status],
-                    deleted = row[Rules.deleted],
-                    url = row[Rules.url],
-                    supersededBy = row[Rules.supersededBy],
-                    scope = body.scope,
-                    enforcement = body.enforcement,
-                    overrides = body.overrides,
-                    scopeHealth = row[Rules.scopeHealth],
-                    lastReconciledAt = row[Rules.lastReconciledAt],
-                )
+            Rules.selectAll().where { Rules.key eq key }.singleOrNull()?.let(::ruleResponse)
+        }
+    }
+
+    /**
+     * The JSON text of `GET …/rules/{key}`, or null when the key was never pushed (a `404` that reserved nothing). The stored
+     * `document` can be megabytes (the push body cap is 4 MiB) and both routes answer any authenticated caller or `rules` key, so
+     * the read is admitted through the one [ch.nokillswit.infra.concurrency.ReadLedger] (`.claude/docs/security.md`
+     * "Whole-workspace content reads are admitted through the one read ledger"): the row's size is read first (a scalar, never the
+     * text), [RULE_READ_RATIO] times it is reserved, the row is read, any growth over the reserved size is charged, and the
+     * response is ENCODED inside the reservation (the `ConversionImportService.entityDocumentsBody` idiom) so it is released only
+     * once nothing but the finished text is left. A refusal is the ledger's `429` (or the `400` when this one rule is larger than
+     * the whole budget).
+     */
+    suspend fun readRuleBody(key: String): String? {
+        requireRuleKey(key, "path key")
+        val size = suspendTransaction(database) {
+            val length = octetLength(Rules.document)
+            Rules.select(length).where { Rules.key eq key }.singleOrNull()?.let { it[length] ?: 0L }
+        } ?: return null
+        entities.readLedger.open().use { reservation ->
+            try {
+                reservation.reserve(size * RULE_READ_RATIO)
+                val (response, readSize) = suspendTransaction(database) {
+                    val length = octetLength(Rules.document)
+                    Rules.select(Rules.columns + length).where { Rules.key eq key }.singleOrNull()
+                        ?.let { ruleResponse(it) to (it[length] ?: 0L) }
+                } ?: return null
+                // Drawn from what the reservation prepaid; only a row that grew since the size read reserves on top.
+                reservation.charge(readSize * RULE_READ_RATIO)
+                return responseJson.encodeToString(ConformanceRuleResponse.serializer(), response)
+            } catch (cause: ReadBudgetExceeded) {
+                throwReadBudgetHttp(cause, "conformance")
             }
         }
+    }
+
+    private fun ruleResponse(row: ResultRow): ConformanceRuleResponse {
+        val body = json.decodeFromString(ConformanceRuleBody.serializer(), row[Rules.document])
+        return ConformanceRuleResponse(
+            key = row[Rules.key],
+            adrId = row[Rules.adrId],
+            revision = row[Rules.revision],
+            name = row[Rules.name],
+            status = row[Rules.status],
+            deleted = row[Rules.deleted],
+            url = row[Rules.url],
+            supersededBy = row[Rules.supersededBy],
+            scope = body.scope,
+            enforcement = body.enforcement,
+            overrides = body.overrides,
+            scopeHealth = row[Rules.scopeHealth],
+            lastReconciledAt = row[Rules.lastReconciledAt],
+        )
     }
 
     /**

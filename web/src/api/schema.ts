@@ -80,11 +80,64 @@ export interface paths {
         /**
          * Revoke an integration client's key
          * @description ADMIN only. Terminal: the key stops authenticating immediately and can never be
-         *     re-enabled (create a new client instead) — keys are immutable, so there is no
-         *     PUT or DELETE on this resource; revocation IS the removal (the row stays listed
-         *     as the audit trail). Repeating the action on an already-revoked client is `409`.
+         *     re-enabled (create a new client instead) — keys are immutable (a `report` key's check ids and results
+         *     discount are separate resources, not the key), so there is no DELETE on this resource; revocation IS the
+         *     removal (the row stays listed as the audit trail). Repeating the action on an already-revoked client is `409`.
          */
         post: operations["revokeIntegrationClient"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integration-clients/{id}/check-ids": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace a report key's check ids
+         * @description ADMIN only. Replaces the whole list of check ids a LIVE `report` key may fetch work for and report on (1-50 distinct ids of the
+         *     push grammar `^[a-z0-9][a-z0-9._-]{0,63}$`, stored sorted). Binding a key created before 2.45.0 (`checkIds` null, UNRESTRICTED) is
+         *     this same call. Only the bound list is editable: the key and its scope stay immutable. Order of answers: `401`, `403`, `400`, `404`,
+         *     `409` (the client is not a `report` key, or is revoked). An unchanged list is a `200` that writes and audits nothing; a real change is
+         *     audited as `integration_client.check_ids_changed`. The new list applies to the key's next request.
+         */
+        put: operations["setIntegrationClientCheckIds"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integration-clients/{id}/results-discount": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Discount or count a report key's results
+         * @description ADMIN only. `discounted: true` makes every record head and the due work list ignore the result rows this `report` key reported
+         *     (rows are never updated or deleted, so `false` counts them again): its rows are still stored and answered `ACCEPTED`, but a record
+         *     whose only PASS or FAIL came from it is UNKNOWN and due again, and a PASS or FAIL of it never clears a re-check request. Valid on a
+         *     live or a revoked key. Order of answers: `401`, `403`, `400`, `404`, `409` (the client is not a `report` key). A call that changes
+         *     nothing is a `200` that audits nothing; a real change is audited as `integration_client.results_discounted` or
+         *     `integration_client.results_counted`.
+         */
+        put: operations["setIntegrationClientResultsDiscount"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3003,11 +3056,50 @@ export interface paths {
          * Get a stored rule
          * @description Any authenticated user. Exactly what `getConformanceRule` of the machine surface answers (the same service call and schema): the
          *     stored rule document — `deleted` always present — plus `scopeHealth` and `lastReconciledAt`. A rule pushed as deleted is
-         *     still readable. `404` if the key was never pushed, or while conformance is not enabled.
+         *     still readable. `404` if the key was never pushed, or while conformance is not enabled. The stored document can be megabytes,
+         *     so the read is admitted through the server's read memory budget: `429` when other reads hold the room (retry shortly), `400` when
+         *     this one rule is larger than the whole budget.
          */
         get: operations["getConformanceRuleForPeople"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/conformance/rules/{key}/revision-reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The rule's key — Hammurabi's ADR key. */
+                key: components["parameters"]["ConformanceRuleKey"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Whether a rule's revision floors are waiting for a reset push
+         * @description ADMIN only. `resetAt` is the instant of an ADMIN reset that has not met its next push yet (`null`: the floors are in force);
+         *     `revision` is the stored rule revision and `waiversRevision` the stored waiver-set revision (`null`: none, or reset). Order of
+         *     answers: `401`, `403` (not an admin), `404` while conformance is not enabled, `400` for a malformed path key, `404` for a key
+         *     that was never pushed.
+         */
+        get: operations["getConformanceRuleRevisionReset"];
+        put?: never;
+        /**
+         * Reset a rule's revision floors
+         * @description ADMIN only. The rule mirror is last-writer-wins on `revision` and so is the waiver set: a push at or below the stored revision
+         *     changes nothing. A rule once pushed at a far-too-high revision therefore ignores every later push; this lifts BOTH floors so the
+         *     next rule push of any revision applies (and writes the floor back) and the next waiver-set push of any revision applies. The
+         *     stored rule, its records, overrides and waivers stay exactly as they are; the rule read keeps answering the stored revision until
+         *     that push. Stop the source of the high revision first: a stale in-flight push may apply once after the reset, and the next
+         *     higher revision then corrects it. Any stored rule qualifies, a deleted or closed one included. Repeating it re-stamps `resetAt`.
+         *     No request body is read. The answer is the state it left: `revision` (kept), `waiversRevision` (the one it cleared; `null`
+         *     when there was none) and `resetAt`. Same order of answers as the GET. Audited as `conformance.rule_revision_reset`.
+         */
+        post: operations["resetConformanceRuleRevision"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3050,9 +3142,9 @@ export interface paths {
         };
         /**
          * A rule's current records
-         * @description Any authenticated user. Exactly what `listConformanceRuleRecords` of the machine surface answers (the same service call and
-         *     schemas): one page of the rule's CURRENT records, worst status first, then by identifier; there is no `sort` parameter (any
-         *     value is a `400`). `404` if the key was never pushed, or while conformance is not enabled.
+         * @description Any authenticated user. What `listConformanceRuleRecords` of the machine surface answers (the same statuses, rows and order),
+         *     plus Toadie's own `discounted` marker on each row: one page of the rule's CURRENT records, worst status first, then by identifier;
+         *     there is no `sort` parameter (any value is a `400`). `404` if the key was never pushed, or while conformance is not enabled.
          */
         get: operations["listConformanceRuleRecordsForPeople"];
         put?: never;
@@ -3107,7 +3199,8 @@ export interface paths {
          * @description Scope `rules`. The stored rule document — `deleted` always present, `false` included — plus
          *     `scopeHealth` and `lastReconciledAt`. A rule pushed as deleted is still readable (it is the
          *     mirror of Hammurabi's soft delete). `404` if the key was never pushed, or when the conformance
-         *     surface is not enabled.
+         *     surface is not enabled. The read is admitted through the server's read memory budget after the scope check and the admission
+         *     limit: `429` while other reads hold the room, `400` when this one rule is larger than the whole budget.
          */
         get: operations["getConformanceRule"];
         /**
@@ -3259,10 +3352,14 @@ export interface paths {
          *
          *     `reason` is the record's status (`UNKNOWN`, `ADOPTING` or `STALE`) when it is due by status, or `RECHECK` for a record that has a
          *     fresh result and is due only because of a re-check request. `entity.repository` is the entity's NORMALISED repository address as of the
-         *     last reconciliation (lower-cased scheme and host, no credentials, query or fragment, no trailing `/` or `.git`), or `null` when it has none.
+         *     last reconciliation (canonical form `https://host/path`: lower-cased scheme and host, `http`, `ssh://` and `git@host:path` addresses folded to
+         *     `https`, no credentials, query or fragment, no trailing `/` or `.git`), or `null` when it has none.
          *     Polling is the only way Toadie "triggers" a check; it never calls a runner. A pure read: never audited. A `report` key can learn,
-         *     for any check id, the due entities' ids, identities and repository addresses with their rule keys. The key's scope is checked
-         *     after authentication and before the parameters, so a key of another scope gets `403` whatever it sends.
+         *     for any check id, the due entities' ids, identities and repository addresses with their rule keys, unless it is BOUND (2.45.0): a
+         *     key bound to check ids gets `403` for any `checkId` outside its list (even a malformed one), audited as `integration.check_denied`
+         *     with no value; a key created before 2.45.0 is unrestricted until an administrator binds it. A result row of a DISCOUNTED key is
+         *     ignored here: a record whose only PASS or FAIL came from it is due again. The key's scope is checked after authentication and
+         *     before the parameters, so a key of another scope gets `403` whatever it sends; the check-id `403` follows, before the `400`s.
          */
         get: operations["listConformanceDueWork"];
         put?: never;
@@ -3296,10 +3393,12 @@ export interface paths {
          *     rule (another key may reuse a run id; after the entity re-enters scope a retry lands on the new record; of two rows of one batch
          *     naming one record the first is judged and the later is a duplicate), so a retry of a whole batch is safe. An entity named by
          *     `repository` is matched against the normalised repository index as of the last reconciliation, and every active entity whose
-         *     blueprint declares the repository property counts toward `AMBIGUOUS_ENTITY`, in scope or not. A row that is not `ACCEPTED` may carry
+         *     blueprint declares the repository property counts toward `AMBIGUOUS_ENTITY`, in scope or not. An entity named by `id` is matched
+         *     exactly (an unknown id, or the id of a deleted entity or of one whose blueprint is deleted, is `UNKNOWN_ENTITY`). A row that is not `ACCEPTED` may carry
          *     `detail`: one fixed sentence naming the broken bound or the reason, never a submitted value. `entity` is the one live entity the
-         *     row's reference resolved to, whatever the status of a row that passed its own bounds, else `null`; an `INVALID` row is never
-         *     resolved, so its `entity` is always `null`.
+         *     row's reference resolved to, else `null` (an `INVALID` row is never resolved, so its `entity` is always `null`). A row naming its
+         *     entity by `id` echoes it only when `ACCEPTED` or `DUPLICATE`: ids are sequential, so echoing a refused id row would let any
+         *     `report` key page the entity directory. Identity and repository rows echo the entity they resolved to on any status.
          *
          *     A `PASS` or `FAIL` clears a pending re-check request of its record when its `checkedAt` is at or after the request; an `ERROR`
          *     never judges a record (it stays UNKNOWN, or keeps its older verdict) and never clears the request. The evidence link is stored
@@ -3308,9 +3407,12 @@ export interface paths {
          *     Limits: the 2 MiB body cap (`413`), the integration's five-second body deadline and thirty-second service deadline (`408`), the
          *     per-key request allowance, and per-key ROW budgets (`conformance.resultRowsPerMinute`, 1200 by default, and `conformance.resultRowsPerDay`, 20000 by
          *     default over a 24-hour window, both per process): a batch over the remainder of EITHER is refused whole with `429` and `Retry-After`
-         *     (hours, for a full day), before any database work, spending none of either budget. Order of answers: `401`, the
+         *     (hours, for a full day), before any database work, spending none of either budget. A key BOUND to check ids (2.45.0) refuses the whole batch with
+         *     `403` when ANY row names a string `checkId` outside its list (audited as `integration.check_denied` with a count, never a value; nothing is stored and
+         *     no row budget is spent); a row without a string `checkId` stays that row's `INVALID`. A DISCOUNTED key's rows are stored and answered `ACCEPTED`
+         *     like any other, but no record head counts them and they never clear a re-check request. Order of answers: `401`, the
          *     per-key `429`, `403`, the runner-slot `429` (a `report` key may have ONE runner request in flight, `Retry-After` 5), the admission `429`, the body
-         *     `408`/`413`/`400` (a body nested deeper than 8 levels or holding more than 10,000 JSON values is a `400` before it is parsed), the row-budget `429`,
+         *     `408`/`413`/`400` (a body nested deeper than 8 levels or holding more than 10,000 JSON values is a `400` before it is parsed), the check-id `403`, the request-level `400`, the row-budget `429`,
          *     `408`, `200`. Audited once per batch as `conformance.results_reported` (counts only: never the run id, a URL or a message; also when the
          *     service deadline fires, then with `completed: false`).
          */
@@ -3334,6 +3436,16 @@ export interface components {
              * @enum {string}
              */
             scope: "read" | "write" | "rules" | "report";
+            /** @description REQUIRED for scope `report` (2.45.0): the check ids the key may fetch work for and report on, 1-50 distinct ids of the push grammar. A `400` for any other scope. Edited later through `PUT …/check-ids`. */
+            checkIds?: string[];
+        };
+        IntegrationClientCheckIdsRequest: {
+            /** @description The whole new list (1-50 distinct check ids of the push grammar). */
+            checkIds: string[];
+        };
+        IntegrationClientResultsDiscountRequest: {
+            /** @description true = ignore this key's results; false = count them again. */
+            discounted: boolean;
         };
         IntegrationClientResponse: {
             /** Format: int32 */
@@ -3356,6 +3468,13 @@ export interface components {
              * @enum {string}
              */
             scope: "read" | "write" | "rules" | "report";
+            /** @description A `report` key's check ids, sorted. Null on every other scope, and on a `report` key created before 2.45.0 (UNRESTRICTED: it may name any check id until an administrator binds it). */
+            checkIds?: string[] | null;
+            /**
+             * Format: int64
+             * @description Epoch millis an administrator discounted this `report` key's results (every record head and the due work list ignore them); null = counted, and always null on any other scope.
+             */
+            resultsDiscountedAt?: number | null;
         };
         IntegrationClientCreateResponse: {
             client: components["schemas"]["IntegrationClientResponse"];
@@ -5122,6 +5241,8 @@ export interface components {
             recheckRequestedAt: number | null;
             /** @description The waiver in force (6.7's): non-null exactly when `status` is `EXEMPT`, which also has `dueOn` and `freshUntil` null (the row's `mode` and `latest` stay the underlying ones). */
             waiver: components["schemas"]["ConformanceWaiver"] | null;
+            /** @description Toadie's own member: `true` on an AUTOMATED row whose newest PASS or FAIL runner result came from a DISCOUNTED `report` key and is ignored by the status (so `latest` is an older honest result, or null); null otherwise. */
+            discounted: boolean | null;
         };
         EntityConformancePage: {
             items: components["schemas"]["EntityConformanceRow"][];
@@ -5625,7 +5746,7 @@ export interface components {
         };
         ConformanceManual: {
             cadenceDays: number;
-            /** @description Markdown — what the reviewer checks. Blank is accepted. */
+            /** @description Markdown — what the reviewer checks. Blank is accepted. Control characters other than line breaks and tabs, and any bidirectional control or line/paragraph separator, are a `400`. */
             instructions: string;
         };
         /** @description `mode` decides which of `automated` and `manual` is non-null (the other is `null` or absent); a mismatch is a `400`. */
@@ -5657,7 +5778,7 @@ export interface components {
              * @description Hammurabi's per-rule revision; last-writer-wins.
              */
             revision: number;
-            /** @description Single line. */
+            /** @description Single line, trimmed; no control or bidirectional character. */
             name: string;
             /** @description A token, not a closed enum. Only `ACTIVE` enforces; anything else closes every record. */
             status: string;
@@ -5666,7 +5787,7 @@ export interface components {
              * @default false
              */
             deleted: boolean;
-            /** @description Absolute http(s) URL of the ADR, no credentials. */
+            /** @description Absolute http(s) URL of the ADR, no credentials, no bidirectional control character. */
             url: string;
             /** @description The successor's key (any status, never the rule's own key). Shown as a link; records do not move. */
             supersededBy?: string | null;
@@ -5787,6 +5908,24 @@ export interface components {
              */
             evaluatedAt: number;
         };
+        ConformanceRevisionReset: {
+            key: string;
+            /**
+             * Format: int64
+             * @description The stored rule revision (a reset keeps it).
+             */
+            revision: number;
+            /**
+             * Format: int64
+             * @description The stored waiver-set revision. On the POST the one the reset cleared (`null` when no set was ever pushed), on the GET the current one (`null` after a reset or when none was pushed).
+             */
+            waiversRevision: number | null;
+            /**
+             * Format: int64
+             * @description Epoch millis of a reset still waiting for its next push; `null` when the floors are in force.
+             */
+            resetAt: number | null;
+        };
         ConformanceRecheckResponse: {
             /**
              * Format: int64
@@ -5799,7 +5938,7 @@ export interface components {
             id: number;
             blueprint: string;
             identifier: string;
-            /** @description The entity's NORMALISED repository address as of the last reconciliation (no credentials, query or fragment); null when it has none. */
+            /** @description The entity's NORMALISED repository address as of the last reconciliation (canonical form `https://host/path`: lower-cased scheme and host, `http` and `ssh` and the scp form `git@host:path` folded to `https`, no credentials, query, fragment, trailing `/` or `.git`); null when it has none. */
             repository: string | null;
         };
         ConformanceDueItem: {
@@ -5815,12 +5954,17 @@ export interface components {
         ConformanceDueResponse: {
             items: components["schemas"]["ConformanceDueItem"][];
         };
-        /** @description Exactly one form, the identity (`blueprint` and `identifier`) or a `repository`. */
+        /** @description Exactly one form: the identity (`blueprint` and `identifier`), a `repository`, or the entity's `id`. A row naming the entity by `id` (the `entity.id` of the due-work answer) keeps matching after the entity is renamed or its repository address changes; an `id` of a deleted or unknown entity is `UNKNOWN_ENTITY`, never a different entity. Any other combination, or none, is `INVALID`. */
         ConformanceResultEntityRef: {
             blueprint?: string;
             /** @description The entity identifier grammar: 1-200 characters, not `.` or `..`. */
             identifier?: string;
-            /** @description A repository address of printable ASCII without whitespace, not starting with `-`; matched against the normalised repository index (lower-cased scheme and host, userinfo, query and fragment dropped, no trailing `/` or `.git`). A value carrying credentials (`user:password@`) is `INVALID`. */
+            /**
+             * Format: int64
+             * @description Toadie's id of the entity, a JSON integer literal (a string, a fraction or an exponent is `INVALID`). An explicit `null` reads as absent.
+             */
+            id?: number;
+            /** @description A repository address of printable ASCII without whitespace, not starting with `-`; matched against the normalised repository index (canonical form `https://host/path`: `http`, `ssh://` and `git@host:path` spellings fold to `https`; lower-cased scheme and host, userinfo, query and fragment dropped, no trailing `/` or `.git`). A value carrying credentials (`user:password@`) is `INVALID`. */
             repository?: string;
         };
         /** @description One result of a check. A row that breaks any bound is answered `INVALID` (never a request-level `400`). */
@@ -5850,7 +5994,7 @@ export interface components {
             index: number;
             /** @enum {string} */
             status: "ACCEPTED" | "DUPLICATE" | "UNKNOWN_RULE" | "RULE_NOT_ACTIVE" | "UNKNOWN_ENTITY" | "AMBIGUOUS_ENTITY" | "NOT_IN_SCOPE" | "MODE_MISMATCH" | "INVALID";
-            /** @description The one live entity the row's reference resolved to (whatever the status), else null. */
+            /** @description The one live entity the row's reference resolved to, else null. An `INVALID` row is never resolved. A row naming its entity by `id` echoes it only when `ACCEPTED` or `DUPLICATE`; identity and repository rows echo it on any status. */
             entity: {
                 /** Format: int64 */
                 id: number;
@@ -5959,6 +6103,51 @@ export interface components {
         };
         ConformanceRecordPage: {
             items: components["schemas"]["ConformanceRecord"][];
+            page: number;
+            pageSize: number;
+            /**
+             * Format: int64
+             * @description Row count after filters, before pagination.
+             */
+            total: number;
+        };
+        ConformanceRuleRecord: {
+            entity: {
+                /** Format: int64 */
+                id: number;
+                blueprint: string;
+                identifier: string;
+                title: string;
+                /** @description The entity's PRIMARY team (the first effective value); null = unowned. */
+                team: string | null;
+            };
+            status: components["schemas"]["ConformanceRecordStatus"];
+            /**
+             * @description The mode in force for this record's entity (the rule's, or the entity's override's).
+             * @enum {string}
+             */
+            mode: "AUTOMATED" | "MANUAL";
+            /**
+             * Format: int64
+             * @description Epoch millis the entity entered the rule's scope.
+             */
+            enteredAt: number;
+            /** @description The newest result of the record's mode (an attestation, or the runner's); null until one exists. */
+            latest: components["schemas"]["ConformanceLatest"] | null;
+            /**
+             * Format: int64
+             * @description Epoch millis an AUTOMATED row's newest PASS or FAIL stops being fresh: its `checkedAt` plus the freshness window in force (the rule's `freshnessDays`, or its override's) in days, an instant (not a UTC date like `dueOn`). The row is STALE once it is in the past. Null until a PASS or FAIL exists, and for a MANUAL row.
+             */
+            freshUntil: number | null;
+            /** @description A MANUAL row's next review, a UTC date (`YYYY-MM-DD`): the first review is due on the later of `complyBy` and the day the entity entered scope plus the cadence in force (the rule's, or its override's), every later one the newest attestation's day plus the cadence; the row is STALE from the day after. Null for an AUTOMATED row. */
+            dueOn: string | null;
+            /** @description The waiver in force: non-null exactly when `status` is `EXEMPT` (T-CR-6). An `EXEMPT` row has `freshUntil` and `dueOn` null, while `mode` and `latest` stay the underlying ones. */
+            waiver: components["schemas"]["ConformanceWaiver"] | null;
+            /** @description Toadie's own member (6.7's row has none): `true` when this AUTOMATED record's newest PASS or FAIL runner result came from a DISCOUNTED `report` key and is ignored by the status (so `latest` is an older honest result, or null); null otherwise. */
+            discounted: boolean | null;
+        };
+        ConformanceRuleRecordPage: {
+            items: components["schemas"]["ConformanceRuleRecord"][];
             page: number;
             pageSize: number;
             /**
@@ -6375,6 +6564,102 @@ export interface operations {
             };
             404: components["responses"]["NotFound"];
             /** @description Client is already revoked */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    setIntegrationClientCheckIds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IntegrationClientCheckIdsRequest"];
+            };
+        };
+        responses: {
+            /** @description The client with its new list */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationClientResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description Caller is not ADMIN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description The client is not a `report` key, or is revoked */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    setIntegrationClientResultsDiscount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IntegrationClientResultsDiscountRequest"];
+            };
+        };
+        responses: {
+            /** @description The client with its new flag */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationClientResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description Caller is not ADMIN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description The client is not a `report` key */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9646,6 +9931,63 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    getConformanceRuleRevisionReset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The rule's key — Hammurabi's ADR key. */
+                key: components["parameters"]["ConformanceRuleKey"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The reset state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConformanceRevisionReset"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    resetConformanceRuleRevision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The rule's key — Hammurabi's ADR key. */
+                key: components["parameters"]["ConformanceRuleKey"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The state after the reset */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConformanceRevisionReset"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             500: components["responses"]["InternalServerError"];
         };
     };
@@ -9703,7 +10045,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ConformanceRecordPage"];
+                    "application/json": components["schemas"]["ConformanceRuleRecordPage"];
                 };
             };
             400: components["responses"]["BadRequest"];

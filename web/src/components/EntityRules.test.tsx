@@ -65,6 +65,25 @@ describe("EntityRules", () => {
     expect(fetchStub).toHaveBeenCalledWith(`${ROUTE}?page=1&pageSize=10`, expect.anything());
   });
 
+  test("a rule whose newest runner result was discounted carries the badge; the others do not", async () => {
+    serve(() =>
+      jsonResponse(
+        200,
+        pageOf([
+          entityConformanceRow({ key: "ADR-0042", discounted: true }),
+          entityConformanceRow({ key: "ADR-0007", name: "Use TLS everywhere", discounted: null }),
+        ]),
+      ),
+    );
+    renderWithProviders(<EntityRules entityId={5} blueprint="service" identifier="checkout" />);
+
+    const table = await screen.findByRole("table", { name: "Rules" });
+    const flagged = within(table).getByRole("link", { name: "ADR-0042" }).closest("tr")!;
+    expect(within(flagged).getByText("Discounted result ignored")).toBeInTheDocument();
+    const plain = within(table).getByRole("link", { name: "ADR-0007" }).closest("tr")!;
+    expect(within(plain).queryByText("Discounted result ignored")).not.toBeInTheDocument();
+  });
+
   test("an entity in no scope shows the empty note", async () => {
     serve(() => jsonResponse(200, pageOf([])));
     renderWithProviders(<EntityRules entityId={5} blueprint="service" identifier="checkout" />);

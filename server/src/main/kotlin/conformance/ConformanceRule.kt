@@ -108,6 +108,14 @@ data class ConformanceRuleResponse(
     val lastReconciledAt: Long?,
 )
 
+/**
+ * `GET`/`POST /api/v1/conformance/rules/{key}/revision-reset` (V57): the stored [revision] (kept), the waiver set's
+ * revision ([waiversRevision]: on the POST the one it CLEARED, on the GET the current one, null = none or reset) and
+ * [resetAt], the instant of a reset still waiting for its next push (null = the floor is in force).
+ */
+@Serializable
+data class ConformanceRevisionReset(val key: String, val revision: Long, val waiversRevision: Long?, val resetAt: Long?)
+
 /** `POST /integration/conformance/v1/scope/preview`. */
 @Serializable
 data class ScopePreviewRequest(val query: String, val sampleSize: Int = DEFAULT_PREVIEW_SAMPLE_SIZE)

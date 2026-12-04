@@ -1,5 +1,9 @@
 package ch.nokillswit.integration
 
+import ch.nokillswit.conformance.LOCK_CONFORMANCE_RULES
+import ch.nokillswit.conformance.restampRechecksClearedBy
+import ch.nokillswit.conformance.withdrawRechecksStampedBy
+import ch.nokillswit.infra.db.lockingTransaction
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.applyPaging
 import ch.nokillswit.infra.paging.toPage
@@ -15,6 +19,9 @@ import java.util.Base64
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.singleOrNull
 import kotlinx.coroutines.flow.toList
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.Json
 import org.jetbrains.exposed.v1.core.*
 import org.jetbrains.exposed.v1.core.dao.id.UIntIdTable
 import org.jetbrains.exposed.v1.r2dbc.*
@@ -36,6 +43,10 @@ data class IntegrationClientPrincipal(
     val name: String,
     val scope: IntegrationScope,
     val serviceUserId: UInt?,
+    /** A bound `report` key's check ids (2.45.0); null = unbound (every other scope, and a `report` key created before V58). */
+    val checkIds: Set<String>? = null,
+    /** A `report` key whose results an administrator discounted (V59): its rows are stored but ignored by the record heads. */
+    val resultsDiscounted: Boolean = false,
 )
 
 /**
@@ -52,6 +63,29 @@ enum class RevokeOutcome { REVOKED, NOT_FOUND, ALREADY_REVOKED }
  *  account id (null for a pre-V42 row that never got one), so the route can audit it without a
  *  second read. */
 data class RevokeResult(val outcome: RevokeOutcome, val serviceUserId: UInt?)
+
+/** What an edit of a client's check ids or discount flag did. */
+enum class ClientEditOutcome { CHANGED, UNCHANGED, NOT_FOUND, NOT_REPORT, REVOKED }
+
+/**
+ * [IntegrationClientService.setCheckIds]'s result: the outcome, the stored list before and after (sorted, null = unbound) and the
+ * client's service account for the audit.
+ */
+data class CheckIdsChange(
+    val outcome: ClientEditOutcome,
+    val before: List<String>? = null,
+    val after: List<String>? = null,
+    val serviceUserId: UInt? = null,
+)
+
+/** [IntegrationClientService.setResultsDiscount]'s result: the outcome and the client's service account for the audit. */
+data class ResultsDiscountChange(val outcome: ClientEditOutcome, val serviceUserId: UInt? = null)
+
+private val checkIdsSerializer = ListSerializer(String.serializer())
+
+private fun encodeCheckIds(checkIds: List<String>): String = Json.encodeToString(checkIdsSerializer, checkIds)
+
+private fun decodeCheckIds(stored: String?): List<String>? = stored?.let { Json.decodeFromString(checkIdsSerializer, it) }
 
 /** SHA-256 hex digest — the at-rest form of every API key. No bcrypt work factor needed:
  *  keys contain 256 bits of server-generated randomness, not human-chosen secrets. */
@@ -76,6 +110,10 @@ class IntegrationClientService(val database: R2dbcDatabase) {
         val revokedAt = long("revoked_at").nullable()
         val scope = varchar("scope", length = 10)
         val serviceUserId = reference("service_user_id", UserService.Users).nullable()
+        /** V58: a `report` key's sorted JSON array of check ids; NULL = unrestricted (or not a `report` key). */
+        val checkIds = text("check_ids").nullable()
+        /** V59: when a `report` key's results were discounted; NULL = counted. */
+        val resultsDiscountedAt = long("results_discounted_at").nullable()
     }
 
     /** The result of [create]: the new client's id, its one-time plaintext key, and the
@@ -88,7 +126,9 @@ class IntegrationClientService(val database: R2dbcDatabase) {
      * as `read` with `service_user_id` NULL, the one state the V42 CHECK permits without a
      * service user), the service account (name = the client's own, email
      * `integration-client-<clientId>@toadie.invalid`), then ONE update setting the requested
-     * scope and `service_user_id` together, so `write` never exists without its service user.
+     * scope, `service_user_id` and (V58, a `report` key only) the check ids together, so `write` never
+     * exists without its service user nor a bound key without its scope. A `report` key MUST carry
+     * 1..50 check ids ([validatedClientCheckIds], a `400` before any statement).
      * The service account's discarded password is hashed with bcrypt BEFORE the transaction
      * opens ([discardedServiceAccountPasswordHash]'s own contract) so the CPU-bound hash never
      * runs while this create holds a pooled connection.
@@ -97,8 +137,10 @@ class IntegrationClientService(val database: R2dbcDatabase) {
         name: String,
         createdBy: UInt,
         scope: IntegrationScope = IntegrationScope.READ,
+        checkIds: List<String>? = null,
     ): IntegrationClientCreated {
         validateIntegrationClientName(name)
+        val storedCheckIds = validatedClientCheckIds(scope, checkIds)?.let(::encodeCheckIds)
         val serviceAccountPasswordHash = discardedServiceAccountPasswordHash()
         return suspendTransaction(database) {
             val rawKey = generateApiKey()
@@ -118,6 +160,7 @@ class IntegrationClientService(val database: R2dbcDatabase) {
             IntegrationClients.update({ IntegrationClients.id eq clientId }) {
                 it[IntegrationClients.scope] = scope.name.lowercase()
                 it[IntegrationClients.serviceUserId] = serviceUserId
+                it[IntegrationClients.checkIds] = storedCheckIds
             }
             IntegrationClientCreated(id = clientId, apiKey = rawKey, serviceUserId = serviceUserId)
         }
@@ -163,6 +206,70 @@ class IntegrationClientService(val database: R2dbcDatabase) {
         RevokeResult(RevokeOutcome.REVOKED, serviceUserId)
     }
 
+    /**
+     * Replaces a live `report` key's check ids (2.45.0, V58): the row is locked, so two edits serialise and the audited before/after are
+     * truthful. [checkIds] is validated here as well as in the route; an unchanged list writes nothing ([ClientEditOutcome.UNCHANGED]).
+     * A client that is not a `report` key, or is revoked, is refused ([ClientEditOutcome.NOT_REPORT], [ClientEditOutcome.REVOKED]).
+     */
+    suspend fun setCheckIds(id: UInt, checkIds: List<String>): CheckIdsChange {
+        val after = requireReportCheckIds(checkIds)
+        return suspendTransaction(database) {
+            val row = IntegrationClients.selectAll().where { IntegrationClients.id eq id }.forUpdate().singleOrNull()
+                ?: return@suspendTransaction CheckIdsChange(ClientEditOutcome.NOT_FOUND)
+            val serviceUserId = row[IntegrationClients.serviceUserId]?.value
+            val before = decodeCheckIds(row[IntegrationClients.checkIds])
+            when {
+                row[IntegrationClients.scope] != IntegrationScope.REPORT.name.lowercase() ->
+                    CheckIdsChange(ClientEditOutcome.NOT_REPORT, before, null, serviceUserId)
+                row[IntegrationClients.revokedAt] != null -> CheckIdsChange(ClientEditOutcome.REVOKED, before, null, serviceUserId)
+                before == after -> CheckIdsChange(ClientEditOutcome.UNCHANGED, before, after, serviceUserId)
+                else -> {
+                    IntegrationClients.update({ IntegrationClients.id eq id }) { it[IntegrationClients.checkIds] = encodeCheckIds(after) }
+                    CheckIdsChange(ClientEditOutcome.CHANGED, before, after, serviceUserId)
+                }
+            }
+        }
+    }
+
+    /**
+     * Sets ([discounted]) or clears a `report` key's results discount (2.45.0, V59). Valid on a live or a revoked key; the result rows
+     * themselves are never touched. A no-op is [ClientEditOutcome.UNCHANGED]; a client that is not a `report` key is
+     * [ClientEditOutcome.NOT_REPORT].
+     *
+     * It runs under `LOCK_CONFORMANCE_RULES`, the lock a runner's result batch judges and stores under (the first lock either takes; the
+     * client row's `FOR UPDATE` comes after it, and no path takes them the other way round), so a batch either committed before the
+     * discount or reads the flag. Setting it also asks again for every re-check the key's PASS/FAIL cleared
+     * ([restampRechecksClearedBy], in the same transaction): the discounted result no longer answers it.
+     */
+    suspend fun setResultsDiscount(id: UInt, discounted: Boolean): ResultsDiscountChange =
+        lockingTransaction(database, LOCK_CONFORMANCE_RULES) {
+            val row = IntegrationClients.selectAll().where { IntegrationClients.id eq id }.forUpdate().singleOrNull()
+                ?: return@lockingTransaction ResultsDiscountChange(ClientEditOutcome.NOT_FOUND)
+            val serviceUserId = row[IntegrationClients.serviceUserId]?.value
+            when {
+                row[IntegrationClients.scope] != IntegrationScope.REPORT.name.lowercase() ->
+                    ResultsDiscountChange(ClientEditOutcome.NOT_REPORT, serviceUserId)
+                (row[IntegrationClients.resultsDiscountedAt] != null) == discounted ->
+                    ResultsDiscountChange(ClientEditOutcome.UNCHANGED, serviceUserId)
+                else -> {
+                    val now = System.currentTimeMillis()
+                    val discountedAt = row[IntegrationClients.resultsDiscountedAt]
+                    IntegrationClients.update({ IntegrationClients.id eq id }) {
+                        it[resultsDiscountedAt] = if (discounted) now else null
+                    }
+                    // The discount stamps at its own instant, so counting again can withdraw exactly those requests.
+                    if (serviceUserId != null) {
+                        if (discounted) {
+                            restampRechecksClearedBy(serviceUserId, now)
+                        } else if (discountedAt != null) {
+                            withdrawRechecksStampedBy(serviceUserId, discountedAt)
+                        }
+                    }
+                    ResultsDiscountChange(ClientEditOutcome.CHANGED, serviceUserId)
+                }
+            }
+        }
+
     /** The bearer-provider lookup: non-revoked hash match → principal (stamping `last_used_at`), else null. */
     suspend fun authenticate(rawKey: String): IntegrationClientPrincipal? = suspendTransaction(database) {
         val row = IntegrationClients.selectAll()
@@ -182,6 +289,8 @@ class IntegrationClientService(val database: R2dbcDatabase) {
             name = row[IntegrationClients.name],
             scope = IntegrationScope.valueOf(row[IntegrationClients.scope].uppercase()),
             serviceUserId = row[IntegrationClients.serviceUserId]?.value,
+            checkIds = decodeCheckIds(row[IntegrationClients.checkIds])?.toSet(),
+            resultsDiscounted = row[IntegrationClients.resultsDiscountedAt] != null,
         )
     }
 
@@ -198,6 +307,8 @@ class IntegrationClientService(val database: R2dbcDatabase) {
         IntegrationClients.lastUsedAt,
         IntegrationClients.revokedAt,
         IntegrationClients.scope,
+        IntegrationClients.checkIds,
+        IntegrationClients.resultsDiscountedAt,
         UserService.Users.name,
     )
 
@@ -210,5 +321,7 @@ class IntegrationClientService(val database: R2dbcDatabase) {
         revoked = this[IntegrationClients.revokedAt] != null,
         revokedAt = this[IntegrationClients.revokedAt],
         scope = IntegrationScope.valueOf(this[IntegrationClients.scope].uppercase()),
+        checkIds = decodeCheckIds(this[IntegrationClients.checkIds]),
+        resultsDiscountedAt = this[IntegrationClients.resultsDiscountedAt],
     )
 }

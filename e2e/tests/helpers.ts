@@ -287,6 +287,17 @@ export async function seedEntityChain(
  * state persists per view in localStorage (toadie.viewSettings.*), so within one test a
  * revisited page restores the panel open — a blind toggle click would close it again.
  */
+/**
+ * Show the Integration clients page that holds the newest clients. The list is oldest first and paged, and parallel
+ * journeys keep adding clients, so the pager is read only after the list has loaded (its total is shown): a
+ * "Last page" read before that is still disabled and would leave the journey on page one.
+ */
+export async function lastIntegrationClientsPage(page: Page): Promise<void> {
+  await expect(page.getByText(/ total$/)).toBeVisible();
+  const lastPage = page.getByRole("button", { name: "Last page" });
+  if (await lastPage.isEnabled()) await lastPage.click();
+}
+
 export async function openFilters(page: Page): Promise<void> {
   const toggle = page.getByRole("button", { name: "Filters" });
   await expect(toggle).toBeVisible();

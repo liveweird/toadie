@@ -5,6 +5,7 @@ import ch.nokillswit.authz.ConflictException
 import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.authz.caller
 import ch.nokillswit.authz.orNotFound
+import ch.nokillswit.authz.requireAdmin
 import ch.nokillswit.auth.CONFORMANCE_ATTEST_RATE_LIMIT
 import ch.nokillswit.integration.receiveBoundedBody
 import ch.nokillswit.integration.requireJsonContentType
@@ -12,8 +13,11 @@ import ch.nokillswit.infra.paging.SortField
 import ch.nokillswit.infra.paging.optionalString
 import ch.nokillswit.infra.paging.parsePaging
 import ch.nokillswit.infra.paging.singleValue
+import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.TextContent
+import io.ktor.http.withCharset
 import io.ktor.resources.Resource
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
@@ -53,6 +57,11 @@ class ConformanceRoute {
             @Serializable
             @Resource("records")
             class Records(val parent: Key)
+
+            /** ADMIN-only (V57): lifts the rule's revision floor and its waiver set's until the next push. */
+            @Serializable
+            @Resource("revision-reset")
+            class RevisionReset(val parent: Key)
         }
     }
 }
@@ -151,11 +160,13 @@ fun Application.configureConformanceRoutes() {
                 )
                 call.respond(HttpStatusCode.OK, service.listRules(paging))
             }
-            // The next three answer what their integration counterparts answer: the same service calls, the same schemas.
+            // The next three answer what their integration counterparts answer (the records page adds only `discounted`, 2.45.0):
+            // the same service calls.
             get<ConformanceRoute.Rules.Key> { route ->
                 call.caller()
                 call.requireEnabled()
-                call.respond(HttpStatusCode.OK, service.readRule(route.key).orNotFound("Rule"))
+                // The ledger-budgeted body, ENCODED inside the service's reservation (`readRuleBody`): the same bytes `respond` would send.
+                call.respond(TextContent(service.readRuleBody(route.key).orNotFound("Rule"), JSON_UTF8, HttpStatusCode.OK))
             }
             get<ConformanceRoute.Rules.Key.Summary> { route ->
                 call.caller()
@@ -170,7 +181,32 @@ fun Application.configureConformanceRoutes() {
                 val parameters = call.request.queryParameters
                 val status = parseStatusFilter(parameters.singleValue("status"))
                 val team = parameters.optionalString("team")
-                call.respond(HttpStatusCode.OK, service.records(route.parent.key, status, team, paging).orNotFound("Rule"))
+                // The people's rows add Toadie's own `discounted` marker (2.45.0, V59); the machine route's stay 6.7's exactly.
+                call.respond(HttpStatusCode.OK, service.recordsForPeople(route.parent.key, status, team, paging).orNotFound("Rule"))
+            }
+            // The ADMIN reset of a rule's revision floors (V57). Order of answers: 401, 403 (not an admin), the disabled 404, 400 (the path
+            // key), 404 (unknown key). The GET is the pending state the page's badge reads; the POST audits and answers it.
+            get<ConformanceRoute.Rules.Key.RevisionReset> { route ->
+                requireAdmin(call.caller())
+                call.requireEnabled()
+                requireRuleKey(route.parent.key, "path key")
+                call.respond(HttpStatusCode.OK, service.revisionResetState(route.parent.key).orNotFound("Rule"))
+            }
+            post<ConformanceRoute.Rules.Key.RevisionReset> { route ->
+                val caller = call.caller()
+                requireAdmin(caller)
+                call.requireEnabled()
+                requireRuleKey(route.parent.key, "path key")
+                val reset = service.resetRevisionFloors(route.parent.key).orNotFound("Rule")
+                // `revision` is the stored one the reset left in place, `waiversRevision` the one it cleared (null = none).
+                audit(
+                    "conformance.rule_revision_reset",
+                    "byUserId" to caller.userId.toLong(),
+                    "key" to reset.key,
+                    "revision" to reset.revision,
+                    "waiversRevision" to reset.waiversRevision,
+                )
+                call.respond(HttpStatusCode.OK, reset)
             }
             get<EntityConformanceRoute.Attestations> { route ->
                 call.caller()
@@ -234,3 +270,6 @@ fun Application.configureConformanceRoutes() {
         }
     }
 }
+
+/** What `ContentNegotiation { json() }` labels a JSON body: the label of a text answer that must equal `respond(value)`. */
+private val JSON_UTF8 = ContentType.Application.Json.withCharset(Charsets.UTF_8)

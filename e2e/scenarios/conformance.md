@@ -1,4 +1,4 @@
-# ADR conformance (Hammurabi rules, scope, records and manual attestation, 2.39.0, 2.40.0; hostile instructions, 2.43.0)
+# ADR conformance (Hammurabi rules, scope, records and manual attestation, 2.39.0, 2.40.0; hostile instructions, 2.43.0; revision reset, 2.45.0)
 
 - **Spec**: [tests/conformance.spec.ts](../tests/conformance.spec.ts)
 - **Actors**: the seed administrator (`admin@toadie.local`) and one throwaway integration client of
@@ -70,12 +70,15 @@ skips locally without `CONFORMANCE_ENABLED` and fails under `CI`.
      the tag-shaped words intact, a run of `>` characters, no `blockquote` element; typing a note works;
      **Cancel** closes the dialog.
 3. The admin clicks **Attest** on the second rule, whose instructions hold a link whose label ends in a
-   right-to-left override (U+202E) over the address `https://moc.elpmaxe.ibarummah.evil.example/adr/7`, a
+   right-to-left override over the address `https://moc.elpmaxe.ibarummah.evil.example/adr/7`, a
    link whose label contains an autolink (`https://hammurabi.example/adr/7`) over `https://evil.example/login`,
    a link whose label has a hard break and a `<br>`, and a line of two links
    (`Docs` over `https://hammurabi.example/docs`, `Open the review form` over `https://evil.example/review`)
-   wrapped in right-to-left marks (U+200F), which makes the paragraph right-to-left.
-   - *Expected*: exactly five anchors and none nested; no `<br>` in the region; the five host hints read,
+   wrapped in right-to-left marks. Since 2.45.0 a push carrying a raw bidirectional control is a `400`
+   (T-CR-11), so the override and the marks arrive as Markdown character references (`&#x202E;`, `&#8236;`,
+   `&rlm;`), which the Markdown parser decodes.
+   - *Expected*: the region's text holds none of the 14 bidirectional controls (the renderer strips the decoded
+     ones); exactly five anchors and none nested; no `<br>` in the region; the five host hints read,
      in order, `(moc.elpmaxe.ibarummah.evil.example)`, `(evil.example)`, `(third.example)`, `(hammurabi.example)`
      and `(evil.example)` — the real hosts, each in a left-to-right `bdi` whose computed `unicode-bidi` is
      `isolate`; every anchor is `dir="ltr"`, opens a new tab (`target="_blank"`, `rel` with `noopener`) and its
@@ -83,6 +86,33 @@ skips locally without `CONFORMANCE_ENABLED` and fails under `CI`.
      at the right edge of its OWN label (within 24 px) and on its centre line, so "Open the review form" is
      never painted beside `(hammurabi.example)`; typing a note works and **Cancel** closes the dialog.
 4. In a `finally` the journey withdraws both rules, revokes the client and deletes the entity and the blueprint.
+
+## Scenario: an administrator resets a rule stuck on a high revision and the next push applies
+
+The mirror is last-writer-wins on `revision`, so a rule once pushed at a far-too-high revision ignores every later
+push (2.45.0, V57). The journey uses its own throwaway blueprint `e2e-conf-reset-…`, one `rules`-scope integration
+client and ONE rule under a unique `ADR-<nine digits>` key; like the others it skips locally without
+`CONFORMANCE_ENABLED` and fails under `CI`.
+
+1. The admin signs in, probes `GET /api/v1/conformance/status`, creates the blueprint and the client, and the
+   key pushes the rule at revision 100, then again at revision 5.
+   - *Expected*: `200`; the first push `applied: true` at revision 100; the second `applied: false` and still
+     answering revision 100 (the rule is stuck).
+2. The admin opens the rule's page `/ontology/conformance/{key}`.
+   - *Expected*: the heading is the key; there is a **Reset revision** button and no "Revision reset — waiting
+     for the next push" badge.
+3. The admin clicks **Reset revision**, waits for the **Reset the revision of {key}** dialog and confirms (the `POST
+   /api/v1/conformance/rules/{key}/revision-reset` is registered before the click).
+   - *Expected*: the dialog names "stored at revision 100"; the `POST` is `200`; the dialog closes; the gray
+     "Revision reset — waiting for the next push" badge shows; the machine read of the rule still answers
+     revision 100 and the old name (the reset changes nothing stored).
+4. The key pushes revision 5 again with a new name, then revision 4.
+   - *Expected*: revision 5 is `applied: true` and the rule now reads revision 5 and the new name; revision 4 is
+     `applied: false` and still answers 5 (the floor is back).
+5. The admin reloads the page.
+   - *Expected*: the new name is shown and the waiting badge is gone.
+6. In a `finally` the journey withdraws the rule (`WITHDRAWN`, `deleted: true`, the next revision), revokes the
+   client and deletes the blueprint.
 
 ## Not covered here (and why)
 

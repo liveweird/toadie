@@ -13,7 +13,8 @@ export type ConformanceRuleListPage = components["schemas"]["ConformanceRuleList
 export type ConformanceRuleListItem = components["schemas"]["ConformanceRuleListItem"];
 export type ConformanceRule = components["schemas"]["ConformanceRule"];
 export type ConformanceRuleSummary = components["schemas"]["ConformanceRuleSummary"];
-export type ConformanceRecordPage = components["schemas"]["ConformanceRecordPage"];
+// The people's records route answers Toadie's own row (the machine 6.7 row plus `discounted`, 2.45.0).
+export type ConformanceRecordPage = components["schemas"]["ConformanceRuleRecordPage"];
 export type ConformanceRecord = ConformanceRecordPage["items"][number];
 export type EntityConformancePage = components["schemas"]["EntityConformancePage"];
 export type EntityConformanceRow = EntityConformancePage["items"][number];
@@ -23,6 +24,7 @@ export type ConformanceAttestation = components["schemas"]["ConformanceAttestati
 export type ConformanceAttestationPage = components["schemas"]["ConformanceAttestationPage"];
 export type ConformanceAttestationRequest = components["schemas"]["ConformanceAttestationRequest"];
 type ConformanceRecheckResponse = components["schemas"]["ConformanceRecheckResponse"];
+export type ConformanceRevisionReset = components["schemas"]["ConformanceRevisionReset"];
 export type ConformanceRulesQuery = NonNullable<paths["/api/v1/conformance/rules"]["get"]["parameters"]["query"]>;
 
 const BASE = "/api/v1/conformance";
@@ -93,4 +95,14 @@ export async function createEntityConformanceAttestation(
     method: "POST",
     body: JSON.stringify(body),
   });
+}
+
+/** ADMIN: whether a reset of the rule's revision floors waits for its next push (`resetAt` non-null). */
+export async function getConformanceRevisionReset(key: string): Promise<ConformanceRevisionReset> {
+  return jsonRequest<ConformanceRevisionReset>(`${ruleBase(key)}/revision-reset`);
+}
+
+/** ADMIN (2.45.0): lifts the rule's revision floor and its waiver set's until the next push applies. No body; audited. */
+export async function resetConformanceRevision(key: string): Promise<ConformanceRevisionReset> {
+  return jsonRequest<ConformanceRevisionReset>(`${ruleBase(key)}/revision-reset`, { method: "POST" });
 }

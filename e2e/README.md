@@ -669,6 +669,9 @@ the same commit** — this list is the coverage map, the scenario file is the de
   nested block quotes read as plain text and the dialog stays responsive (typing, Cancel), while link tricks (a
   right-to-left override in a label, an autolink inside a link, a hard break and `<br>` in a label) give exactly
   one anchor per link, none nested, and host hints that are the real hosts in an isolated left-to-right `bdi`.
+  A third test (2.45.0): a rule pushed at revision 100 ignores a push at revision 5 (`applied: false`); the admin opens its page, **Reset revision**
+  confirms (`POST …/revision-reset` `200`, the waiting badge, the stored rule still at 100), the next push at revision 5 applies and a push at 4
+  does not (the floor is back), a reload drops the badge; the rule is withdrawn, the client revoked and the blueprint deleted in a `finally`.
 - [`conformance-runner.spec.ts`](scenarios/conformance-runner.md) — ADR conformance, automated rules (2.41.0): a throwaway
   blueprint with an in-scope entity, two in-scope twins sharing a repository and an out-of-scope one, a `rules` and a
   `report` integration client and one AUTOMATED rule; the runner's due work lists the three in-scope entities as UNKNOWN,
@@ -676,7 +679,10 @@ the same commit** — this list is the coverage map, the scenario file is the de
   needs `sh` and `curl` on the machine that runs the spec, as on `ubuntu-latest`) reports a 29-day-old PASS (the row reads
   Stale), then a fresh PASS with evidence (Compliant, "Fresh until", the reporter, the evidence link), a repeated run id
   (DUPLICATE), the twins' repository (AMBIGUOUS_ENTITY, exit 2) and the out-of-scope one (NOT_IN_SCOPE); **Request re-check**
-  shows "Re-check requested", the due work lists the entity as RECHECK and a new PASS answers it. Rule withdrawn, clients
+  shows "Re-check requested", the due work lists the entity as RECHECK and a new PASS answers it. The report key is created
+  bound to the rule's check id (2.45.0). A second test (2.45.0) has an administrator discount that key's results from the
+  Integration clients page: its earlier PASS no longer counts, the entity is due again as UNKNOWN and its Rules row reads
+  Unknown with "Discounted result ignored"; counting the results again restores Compliant. Rule withdrawn, clients
   revoked in a `finally`. Skips locally without `CONFORMANCE_ENABLED`; fails in CI.
 - [`conformance-waivers.spec.ts`](scenarios/conformance-waivers.md) — ADR conformance, waivers and overrides (2.42.0): a
   throwaway blueprint with two in-scope entities, a `rules` integration client and one AUTOMATED rule whose override makes one
@@ -692,6 +698,9 @@ the same commit** — this list is the coverage map, the scenario file is the de
   key/reveal/copy access on a narrow screen; the key reads the paged blueprint
   collection through GraphQL, a regular user cannot see or open the management page, and revoking
   the key makes the same GraphQL request return 401; disposable user and client are cleaned up.
+  A second test (2.45.0, needs `CONFORMANCE_ENABLED`) creates a **Report** key with a check id (the button waits for one),
+  proves its due-work request answers 200 for the bound id and 403 for another, adds a second id through **Edit check ids**
+  and sees the key accepted for it; the client is revoked in a `finally`.
 - [`round-trip.spec.ts`](scenarios/round-trip.md) — the YAML round-trip: two pasted documents
   dry-run as Would-be-created (the Check button, nothing stored), import as Created, export
   downloads them as one `---`-separated file, and re-importing the export reports every row

@@ -8,6 +8,9 @@ import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
 import { readStoredJson, writeStoredJson } from "../hooks/useStoredState";
 import { renderWithProviders } from "../test/render";
 
+const toast = vi.hoisted(() => vi.fn());
+vi.mock("../utils/toast", () => ({ showSuccessToast: toast }));
+
 function PathProbe() {
   return <div data-testid="probe">{useLocation().pathname}</div>;
 }
@@ -186,6 +189,26 @@ describe("ConformanceRule page", () => {
       expect(within(automated).getByText("Automated")).toBeInTheDocument();
       const manual = within(table).getByRole("link", { name: "billing-api" }).closest("tr")!;
       expect(within(manual).getByText("Manual review")).toBeInTheDocument();
+    });
+
+    test("a record whose newest runner result was discounted carries the badge", async () => {
+      renderRule([
+        {
+          match: "/api/v1/conformance/rules/ADR-0042/records",
+          respond: {
+            status: 200,
+            body: pageOf([
+              conformanceRecord({ entity: { id: 5, identifier: "checkout" }, mode: "AUTOMATED", discounted: true }),
+              conformanceRecord({ entity: { id: 6, identifier: "billing-api", blueprint: "api" }, mode: "AUTOMATED" }),
+            ]),
+          },
+        },
+      ]);
+      const table = await screen.findByRole("table", { name: "Entities in scope" });
+      const flagged = (await within(table).findByRole("link", { name: "checkout" })).closest("tr")!;
+      expect(within(flagged).getByText("Discounted result ignored")).toBeInTheDocument();
+      const plain = within(table).getByRole("link", { name: "billing-api" }).closest("tr")!;
+      expect(within(plain).queryByText("Discounted result ignored")).not.toBeInTheDocument();
     });
 
     test("an exempt record shows its waiver note and no due text", async () => {
@@ -472,5 +495,77 @@ describe("ConformanceRule page", () => {
     expect(within(row).getByText(/by runner-ci/)).toBeInTheDocument();
     expect(within(row).getByText(/^Stale since /)).toBeInTheDocument();
     expect(within(row).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  describe("the ADMIN revision reset (2.45.0)", () => {
+    const RESET = "/api/v1/conformance/rules/ADR-0042/revision-reset";
+    const pending = { key: "ADR-0042", revision: 100, waiversRevision: null, resetAt: 1_700_000_000_000 };
+    const idle = { key: "ADR-0042", revision: 100, waiversRevision: 7, resetAt: null };
+    const stuck = {
+      match: "/api/v1/conformance/rules/ADR-0042",
+      respond: { status: 200, body: conformanceRule({ key: "ADR-0042", revision: 100 }) },
+    };
+
+    beforeEach(() => {
+      toast.mockClear();
+      localStorage.setItem("toadie.auth.roles", JSON.stringify(["ADMIN"]));
+    });
+
+    test("a signed-in user who is not an admin sees no reset button and the state is never read", async () => {
+      localStorage.setItem("toadie.auth.roles", "[]");
+      const fetchStub = renderRule([stuck]);
+      await screen.findByText("Services expose a health endpoint");
+      expect(screen.queryByRole("button", { name: "Reset revision" })).not.toBeInTheDocument();
+      expect(fetchStub.mock.calls.some(([url]) => String(url).includes("revision-reset"))).toBe(false);
+    });
+
+    test("the dialog names the stored revision, a confirm POSTs, toasts, closes and shows the waiting badge", async () => {
+      const user = userEvent.setup();
+      let resetDone = false;
+      const fetchStub = renderRule([
+        stuck,
+        {
+          method: "POST",
+          match: RESET,
+          respond: () => {
+            resetDone = true;
+            return jsonResponse(200, { ...pending, waiversRevision: 7 });
+          },
+        },
+        { match: RESET, respond: () => jsonResponse(200, resetDone ? pending : idle) },
+      ]);
+
+      expect(screen.queryByText("Revision reset — waiting for the next push")).not.toBeInTheDocument();
+      await user.click(await screen.findByRole("button", { name: "Reset revision" }));
+      const dialog = await screen.findByRole("dialog", { name: "Reset the revision of ADR-0042" });
+      expect(within(dialog).getByText(/stored at revision 100/)).toBeInTheDocument();
+      await user.click(within(dialog).getByRole("button", { name: "Reset revision" }));
+
+      await waitFor(() => expect(toast).toHaveBeenCalledWith("Revision reset"));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(await screen.findByText("Revision reset — waiting for the next push")).toBeInTheDocument();
+      const posts = fetchStub.mock.calls.filter(([, init]) => init?.method === "POST");
+      expect(posts).toHaveLength(1);
+      expect(posts[0][0]).toBe(RESET);
+    });
+
+    test("the badge shows while the state read says a reset is waiting", async () => {
+      renderRule([stuck, { match: RESET, respond: { status: 200, body: pending } }]);
+      expect(await screen.findByText("Revision reset — waiting for the next push")).toBeInTheDocument();
+    });
+
+    test("a refusal stays inline in the open dialog with no toast", async () => {
+      const user = userEvent.setup();
+      renderRule([
+        stuck,
+        { method: "POST", match: RESET, respond: { status: 404, body: { title: "Not Found", status: 404 } } },
+        { match: RESET, respond: { status: 200, body: idle } },
+      ]);
+      await user.click(await screen.findByRole("button", { name: "Reset revision" }));
+      const dialog = await screen.findByRole("dialog", { name: "Reset the revision of ADR-0042" });
+      await user.click(within(dialog).getByRole("button", { name: "Reset revision" }));
+      expect(await within(dialog).findByRole("alert")).toHaveTextContent(/no longer exists/);
+      expect(toast).not.toHaveBeenCalled();
+    });
   });
 });

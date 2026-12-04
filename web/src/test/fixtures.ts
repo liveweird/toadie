@@ -221,6 +221,7 @@ export function conformanceRecord(overrides: Partial<Omit<ConformanceRecord, "en
     freshUntil: null,
     dueOn: null,
     waiver: null,
+    discounted: null,
     ...rest,
   };
 }
@@ -240,6 +241,7 @@ export function entityConformanceRow(overrides: Partial<EntityConformanceRow> = 
     message: null,
     recheckRequestedAt: null,
     waiver: null,
+    discounted: null,
     ...overrides,
   };
 }

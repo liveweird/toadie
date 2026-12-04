@@ -2,6 +2,7 @@ package ch.nokillswit.conformance
 
 import ch.nokillswit.blueprints.BlueprintService
 import ch.nokillswit.entities.EntityService
+import ch.nokillswit.infra.db.lowerByDatabase
 import ch.nokillswit.infra.db.ontologyReadTransaction
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.PageResponse
@@ -50,6 +51,24 @@ data class ConformanceRecordRow(
     val waiver: ConformanceWaiver?,
 )
 
+/**
+ * One row of `GET /api/v1/conformance/rules/{key}/records` (the PEOPLE's route, 2.45.0): [ConformanceRecordRow] plus Toadie's own
+ * `discounted` — `true` when the record's newest PASS/FAIL runner result came from a DISCOUNTED `report` key (V59) and is ignored by the
+ * status, otherwise null. The machine route (6.7) keeps [ConformanceRecordRow]: a discount is never part of Hammurabi's contract.
+ */
+@Serializable
+data class ConformanceRuleRecordRow(
+    val entity: ConformanceRecordEntity,
+    val status: String,
+    val mode: String,
+    val enteredAt: Long,
+    val latest: ConformanceLatest?,
+    val freshUntil: Long?,
+    val dueOn: String?,
+    val waiver: ConformanceWaiver?,
+    val discounted: Boolean?,
+)
+
 /** One team's line of the summary: the records it owns by status, zero counts omitted. */
 @Serializable
 data class ConformanceTeamSummary(val team: String?, val total: Int, val byStatus: Map<String, Int>)
@@ -77,6 +96,8 @@ private class RuleView(
     /** The rule's head, read in the same snapshot as [records] (the MCP `rule_summary`'s `rule`). */
     val brief: ConformanceRuleBrief,
     val records: List<CurrentRecord>,
+    /** [records] narrowed to the `teamFilter` [currentView] was given (all of them without one), folded by PostgreSQL `lower()`. */
+    val teamRecords: List<CurrentRecord>,
     /** The wire `latest` of the records the caller's `detailsFor` selector picked, by record id (empty without a selector). */
     val details: Map<UInt, ConformanceLatest>,
     /** The wire waiver of the picked records that are EXEMPT, by waiver row id (empty without a selector). */
@@ -99,6 +120,10 @@ internal class CurrentRecord(
     /** The row id of the waiver naming this entity, when one was ever pushed (in force or not: only an EXEMPT [status] serves it). */
     val waiverRowId: Long? = null,
 ) {
+    /** The newest PASS/FAIL runner result of an AUTOMATED record came from a DISCOUNTED key (V59; set only by the marker shape). */
+    var discounted: Boolean = false
+        internal set
+
     val primaryTeam: String? get() = team.firstOrNull()
     val status: ConformanceStatus get() = standing.status
     val dueOn: LocalDate? get() = standing.dueOn
@@ -133,6 +158,8 @@ fun parseStatusFilter(raw: String?): ConformanceStatus? {
  */
 private suspend fun ConformanceService.currentView(
     key: String,
+    withDiscountMarker: Boolean = false,
+    teamFilter: String? = null,
     detailsFor: ((List<CurrentRecord>) -> List<CurrentRecord>)? = null,
 ): RuleView? {
     requireRuleKey(key, "path key")
@@ -163,8 +190,11 @@ private suspend fun ConformanceService.currentView(
                 .toList()
             // Each record is judged by ITS mode in force (V55), so a rule can hold both kinds: one head read per mode that is present.
             val modes = rows.mapTo(HashSet()) { ConformanceMode.valueOf(checkNotNull(it[stored.mode])) }
-            val heads = (if (ConformanceMode.MANUAL in modes) latestHeadsOfOpenRecords(ruleId) else emptyMap()) +
-                (if (ConformanceMode.AUTOMATED in modes) latestRunnerHeadsOfOpenRecords(ruleId) else emptyMap())
+            // The people's records page reads the runner heads WITH the discount marker (V59); no other reader learns of a discount.
+            val automated = ConformanceMode.AUTOMATED in modes
+            val marked = if (automated && withDiscountMarker) markedRunnerHeadsOfOpenRecords(ruleId) else null
+            val runnerHeads = marked?.heads ?: if (automated) latestRunnerHeadsOfOpenRecords(ruleId) else emptyMap()
+            val heads = (if (ConformanceMode.MANUAL in modes) latestHeadsOfOpenRecords(ruleId) else emptyMap()) + runnerHeads
             rows.map {
                 val head = heads[it[stored.id].value]
                 val mode = ConformanceMode.valueOf(checkNotNull(it[stored.mode]))
@@ -189,14 +219,15 @@ private suspend fun ConformanceService.currentView(
                     standing = standing,
                     latest = head,
                     waiverRowId = it.getOrNull(waivers.id)?.value,
-                )
+                ).also { record ->
+                    record.discounted = mode == ConformanceMode.AUTOMATED && marked != null && record.recordId in marked.discounted
+                }
             }
         } else {
             emptyList()
         }
-        val picked = detailsFor?.invoke(records).orEmpty()
-        val details = latestDetails(picked.mapNotNull { it.latest })
-        val waiverDetails = waiverDetails(picked.filter { it.status == ConformanceStatus.EXEMPT }.mapNotNull { it.waiverRowId })
+        val teamRecords = narrowToTeam(records, teamFilter)
+        val picked = detailsFor?.invoke(teamRecords).orEmpty()
         RuleView(
             key = rule[rules.key],
             revision = rule[rules.revision],
@@ -205,8 +236,9 @@ private suspend fun ConformanceService.currentView(
             undetermined = rule[rules.undeterminedCount],
             brief = briefOf(rule),
             records = records,
-            details = details,
-            waivers = waiverDetails,
+            teamRecords = teamRecords,
+            details = latestDetails(picked.mapNotNull { it.latest }),
+            waivers = waiverDetails(picked.filter { it.status == ConformanceStatus.EXEMPT }.mapNotNull { it.waiverRowId }),
         )
     }
 }
@@ -253,6 +285,19 @@ private fun statusCounts(rows: List<CurrentRecord>, keepZeros: Boolean): Map<Str
 }
 
 /**
+ * The filter, order and page cut shared by [records] and [recordsForPeople]: the records of [status] (all when null), worst status first
+ * then by identifier, cut to [paging]'s page. Returns the page's rows and the total of the matching ones.
+ */
+private fun recordsPager(status: ConformanceStatus?, paging: PageRequest): (List<CurrentRecord>) -> Pair<List<CurrentRecord>, Long> =
+    { records ->
+        inMemoryPage(
+            records.filter { status == null || it.status == status }.sortedWith(SEVERITY_THEN_IDENTIFIER),
+            paging.page,
+            paging.pageSize,
+        )
+    }
+
+/**
  * Section 6.7: one page of the rule's current records, worst status first then by identifier (blueprint and id break ties), optionally
  * narrowed to one [status] and one primary [team] (case-insensitive, like the entity list's `team` filter). `mode` is the record's mode
  * in force (the rule's, or its entity's override's). The page's `latest` (evidence URL, reporter) is loaded in the snapshot that
@@ -264,12 +309,9 @@ suspend fun ConformanceService.records(
     team: String?,
     paging: PageRequest,
 ): PageResponse<ConformanceRecordRow>? {
-    fun matching(records: List<CurrentRecord>) = records
-        .filter { (status == null || it.status == status) && (team == null || it.primaryTeam.equals(team, ignoreCase = true)) }
-        .sortedWith(SEVERITY_THEN_IDENTIFIER)
-    fun pageOf(records: List<CurrentRecord>) = inMemoryPage(matching(records), paging.page, paging.pageSize)
-    val view = currentView(key) { pageOf(it).first } ?: return null
-    val (items, total) = pageOf(view.records)
+    val pageOf = recordsPager(status, paging)
+    val view = currentView(key, teamFilter = team, detailsFor = { pageOf(it).first }) ?: return null
+    val (items, total) = pageOf(view.teamRecords)
     return PageResponse(
         items = items.map {
             ConformanceRecordRow(
@@ -287,4 +329,58 @@ suspend fun ConformanceService.records(
         pageSize = paging.pageSize,
         total = total,
     )
+}
+
+/**
+ * [records] for the PEOPLE's route (`GET /api/v1/conformance/rules/{key}/records`): the same rows, statuses and order, read with the
+ * discount marker (V59), so a record whose newest runner PASS/FAIL came from a discounted key says so
+ * ([ConformanceRuleRecordRow.discounted]).
+ */
+suspend fun ConformanceService.recordsForPeople(
+    key: String,
+    status: ConformanceStatus?,
+    team: String?,
+    paging: PageRequest,
+): PageResponse<ConformanceRuleRecordRow>? {
+    val pageOf = recordsPager(status, paging)
+    val view = currentView(key, withDiscountMarker = true, teamFilter = team) { pageOf(it).first } ?: return null
+    val (items, total) = pageOf(view.teamRecords)
+    return PageResponse(
+        items = items.map {
+            ConformanceRuleRecordRow(
+                entity = ConformanceRecordEntity(it.entityId, it.blueprint, it.identifier, it.title, it.primaryTeam),
+                status = it.status.name,
+                mode = it.mode.name,
+                enteredAt = it.enteredAt,
+                latest = view.details[it.recordId],
+                freshUntil = it.freshUntil,
+                dueOn = it.dueOn?.toString(),
+                waiver = if (it.status == ConformanceStatus.EXEMPT) it.waiverRowId?.let(view.waivers::get) else null,
+                discounted = if (it.discounted) true else null,
+            )
+        },
+        page = paging.page,
+        pageSize = paging.pageSize,
+        total = total,
+    )
+}
+
+/**
+ * The primary teams of [records] that equal [filter] under PostgreSQL `lower()` — the entity list's `team` filter fold
+ * (persistence.md "Identity folding"): one constant statement over the filter and the distinct team values, in the caller's
+ * transaction. A value or filter holding U+0000 matches nothing and is never sent.
+ */
+private suspend fun narrowToTeam(records: List<CurrentRecord>, filter: String?): List<CurrentRecord> {
+    if (filter == null) return records
+    val teams = teamsFolding(filter, records)
+    return records.filter { it.primaryTeam in teams }
+}
+
+private suspend fun teamsFolding(filter: String, records: List<CurrentRecord>): Set<String> {
+    if ('\u0000' in filter) return emptySet()
+    val teams = records.mapNotNullTo(LinkedHashSet()) { it.primaryTeam }.filterNot { '\u0000' in it }
+    if (teams.isEmpty()) return emptySet()
+    val folded = lowerByDatabase(listOf(filter) + teams)
+    val wanted = folded.first()
+    return teams.filterIndexedTo(HashSet()) { index, _ -> folded[index + 1] == wanted }
 }
