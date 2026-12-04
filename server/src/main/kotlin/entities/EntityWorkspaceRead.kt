@@ -78,7 +78,8 @@ internal data class RawEntityColumns(
  * One row loaded by [loadReadSet] — RAW only inside its own transaction, no decode
  * (`.claude/docs/persistence.md` "Entity read memory budget"). [skeleton] decodes `relations` +
  * `team` and charges [reservation] exactly once (memoized); [full] additionally decodes
- * `properties` and charges again, exactly once. [view] is the [EntityRowView] every
+ * `properties` and charges again, exactly once; [peekFull] decodes `properties` for a one-shot scan
+ * WITHOUT charging or memoizing. [view] is the [EntityRowView] every
  * computed-property/aggregation/query lookup actually touches — its `properties` accessor is the
  * ONE thing in this whole read path that can still throw [ReadBudgetExceeded] after the
  * transaction that loaded the row has already closed (the query-evaluation path).
@@ -122,6 +123,21 @@ internal class WorkspaceRow(
         val row = base.copy(document = EntityDocument(properties, base.document.relations))
         fullRow = row
         return row
+    }
+
+    /**
+     * The full row for a reader that only SCANS [properties][EntityDocument.properties] once and keeps nothing
+     * (the graph's and the Errors report's findings count, the scope read's undetermined count): the memoized
+     * [full] row if something already paid for it (a query evaluation), otherwise a FRESH decode that is neither
+     * stored on this row nor charged to the reservation — the decoded properties are garbage as soon as the caller
+     * has counted them, so a scan never grows the retained workspace. [skeleton] is still memoized and charged
+     * (relations and team are what every reader keeps).
+     */
+    fun peekFull(): IndexedRow {
+        fullRow?.let { return it }
+        val base = skeleton()
+        val properties = partialDocumentJson.decodeFromString<DocumentPropertiesOnly>(raw.documentRaw).properties
+        return base.copy(document = EntityDocument(properties, base.document.relations))
     }
 
     val view: EntityRowView = WorkspaceRowView(this)

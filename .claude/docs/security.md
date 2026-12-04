@@ -460,7 +460,8 @@ read set (`entities/EntityWorkspaceRead.kt`'s `loadReadSet`, `.claude/docs/persi
   `EntityReadBudgetTest`). (2) A per-row, per-tier DECODE charge — `estimatedHeapBytes`
   of the relations/team (`WorkspaceRow.skeleton()`) or additionally the properties
   (`WorkspaceRow.full()`), once each, memoized — that DRAWS DOWN the prepaid pool: the shared
-  total does not move. Only the excess beyond the pool is reserved on top (and can still be
+  total does not move. A scan reader (graph, Errors, scope) decodes properties in passing through
+  `WorkspaceRow.peekFull()`: charged to nothing and retained nowhere, since nothing keeps them. Only the excess beyond the pool is reserved on top (and can still be
   refused). N concurrent whole-workspace reads therefore admit exactly floor(capacity /
   estimate) and the rest answer `429` at once, instead of every read discovering the overflow row
   by row and all of them failing. Everything releases at once via

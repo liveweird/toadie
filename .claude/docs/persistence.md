@@ -398,7 +398,12 @@ EntityComputed.kt`) decodes and charges lazily: `WorkspaceRow.skeleton()` (relat
 `WorkspaceRow.full()` (adds `properties`) each decode and charge the SAME reservation ONCE,
 memoized — the charge DRAWS DOWN the prepaid estimate and only an overrun moves the shared
 ledger (`.claude/docs/security.md` "Entity read memory budget") — so an aggregation that only counts inbound relations (`EntityIndex.inbound`, built
-from `skeleton()`) never touches — or charges for — a target row's `properties` at all.
+from `skeleton()`) never touches — or charges for — a target row's `properties` at all. A
+reader that only SCANS the properties once (the graph's and the Errors report's `entityFindings`
+count, the conformance scope read's undetermined count) calls `WorkspaceRow.peekFull()` instead:
+the memoized `full()` row if a query evaluation already paid for it, otherwise a fresh decode that
+is neither stored on the row nor charged — the properties are garbage once counted, and relations,
+team and the effective team come from the one `skeleton()` pass.
 `reservation = null` exempts `create`/`update` (writers, already serialized by the V28 lock)
 from both the admission check and the later decode charges — `narrowTargets`/`loadReadSet` are
 otherwise identical for reads and writes.

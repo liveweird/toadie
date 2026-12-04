@@ -188,25 +188,27 @@ private suspend fun EntityService.materializeGraph(
     val readSet = loadReadSet(scope.predicate, targets, blueprintsByIdentifier, reservation)
     val shownRows = readSet.rows.filter { it.shown }
 
+    // One pass per shown row: the skeleton (relations + stored team, retained and charged) supplies the graph source and the effective
+    // team — a relations-only document is all the ownership walk reads — while the properties are decoded in passing, only to count the
+    // findings, and dropped (`peekFull`).
+    val findingsByRowId = HashMap<UInt, Int>(shownRows.size)
     val sources = shownRows.map { workspaceRow ->
         val definition = blueprintsById.getValue(workspaceRow.blueprintId).definition
-        val decoded = workspaceRow.full()
+        val skeleton = workspaceRow.skeleton()
+        findingsByRowId[workspaceRow.id] = entityFindings(
+            workspaceRow.peekFull().document, definition, readSet.snapshot.targetExists, skeleton.team,
+        ).size
         EntityGraphSource(
             id = workspaceRow.id,
             blueprintId = workspaceRow.blueprintId,
             identifier = workspaceRow.identifier,
             title = workspaceRow.title,
             icon = workspaceRow.icon,
-            relations = decoded.document.relations,
+            relations = skeleton.document.relations,
             team = teamValues(
-                effectiveTeam(decoded.team, decoded.document, definition, definitionsByIdentifier, readSet.snapshot.rowLookup),
+                effectiveTeam(skeleton.team, skeleton.document, definition, definitionsByIdentifier, readSet.snapshot.rowLookup),
             ),
         )
-    }
-    val findingsByRowId = shownRows.associate { workspaceRow ->
-        val decoded = workspaceRow.full()
-        val definition = blueprintsById.getValue(workspaceRow.blueprintId).definition
-        workspaceRow.id to entityFindings(decoded.document, definition, readSet.snapshot.targetExists, decoded.team).size
     }
 
     val graphBlueprintsById = blueprintsById.mapValues {

@@ -127,7 +127,7 @@ private suspend fun countUndetermined(
         budget.checkpoint()
         val readable = readableByBlueprint[row.blueprint].orEmpty()
         if (readable.isEmpty()) continue
-        val properties = row.full().document.properties
+        val properties = row.peekFull().document.properties
         if (readable.any { isNull(properties[it]) }) undetermined++
     }
     return undetermined

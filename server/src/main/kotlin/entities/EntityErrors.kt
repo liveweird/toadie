@@ -234,10 +234,11 @@ internal data class EntityErrorSubjects(
 )
 
 /**
- * Builds the entity-row subjects (every SHOWN [ReadSet] row, decoded once via [WorkspaceRow.full])
+ * Builds the entity-row subjects (every SHOWN [ReadSet] row: relations/team from [WorkspaceRow.skeleton], properties decoded in
+ * passing by [WorkspaceRow.peekFull] for the findings and never retained)
  * and the blueprint-row candidates (the filter-narrowed set [EntityService.errors] already
  * resolved) — the `entities/EntityWorkspaceRead.kt` idiom: a plain function taking its inputs as
- * parameters, no ambient `EntityService` receiver. Not `suspend`: [WorkspaceRow.full] and
+ * parameters, no ambient `EntityService` receiver. Not `suspend`: [WorkspaceRow.peekFull] and
  * [entityFindings] never touch the database themselves, but the caller runs this inside its own
  * transaction anyway (the `materializeGraph` posture) since the rows it decodes were loaded there.
  */
@@ -250,9 +251,9 @@ internal fun materializeEntityErrorSubjects(
 ): Pair<List<EntityErrorEntitySubject>, List<EntityErrorBlueprintCandidate>> {
     val entities = readSet.rows.filter { it.shown }.map { row ->
         val blueprint = blueprintsById.getValue(row.blueprintId)
-        val decoded = row.full()
+        val skeleton = row.skeleton()
         val effective =
-            effectiveTeam(decoded.team, decoded.document, blueprint.definition, definitionsByIdentifier, readSet.snapshot.rowLookup)
+            effectiveTeam(skeleton.team, skeleton.document, blueprint.definition, definitionsByIdentifier, readSet.snapshot.rowLookup)
         EntityErrorEntitySubject(
             id = row.id,
             blueprintId = row.blueprintId,
@@ -261,7 +262,7 @@ internal fun materializeEntityErrorSubjects(
             identifier = row.identifier,
             title = row.title,
             team = teamValues(effective),
-            findings = entityFindings(decoded.document, blueprint.definition, readSet.snapshot.targetExists, decoded.team)
+            findings = entityFindings(row.peekFull().document, blueprint.definition, readSet.snapshot.targetExists, skeleton.team)
                 .also { budget?.retainFindings(it) },
             sourceUrl = row.sourceUrl,
         )
