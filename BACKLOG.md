@@ -124,14 +124,14 @@ Measured with the capacity probe (`e2e/README.md`, "Capacity probe") on owned st
 up to the 10,000-entity cap: typical payloads (~517 B per entity), rich (~1.1 KB), conformance
 on, 2 CPUs, and sources none and all. Each item quotes the probe figure that confirmed it.
 
-- [new] **The read line sits below the write cap.** A whole-workspace read reserves 8 x W of the
+- [next] **The read line sits below the write cap.** A whole-workspace read reserves 8 x W of the
   64 MiB ledger, so any W above 8 MiB is refused (`WORKSPACE_TOO_LARGE`) even for one user, while
   writes are admitted up to 16 MiB. With rich payloads W crossed 8 MiB at ~7,300 entities (8.24 MiB
   at 7,488, 10.98 MiB at 9,941): from there the Entity graph, every query, the Errors report and the
   catalog export are refused for everyone, though the data saved fine. Align the two (a smaller
   per-read factor, a bigger ledger, or a write cap at the read line) and measure the heap again.
 
-- [new] **Heavy reads are refused instead of waiting.** The read ledger and the four
+- [next] **Heavy reads are refused instead of waiting.** The read ledger and the four
   `MAX_CONCURRENT_ENTITY_QUERIES` slots answer an immediate `429` when full. With typical data at
   10,000 entities, five concurrent Entity graph or Errors reads got a first-try `429` 45% of the
   time and 30% still failed after the SPA's retries; queries were refused from five in flight at
