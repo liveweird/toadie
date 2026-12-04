@@ -165,7 +165,7 @@ same documents byte for byte (the digest is printed and written to the manifest)
 of the ladder, so every rung is a valid smaller organisation, and the caps (2,000 per blueprint,
 10,000 total less 50 slots kept for the write probes) hold on every rung.
 
-What one rung does (the measuring phases are modules in `phase-*.mjs`; `backend`, `writes` and `query` are described below, `browser` arrives with its step):
+What one rung does (the measuring phases are modules in `phase-*.mjs`; `backend`, `writes`, `query` and `browser` are described below):
 dry-run the wave's first batch with `/import/check`, import the wave through the real API in batches
 of at most 200 (timed per batch; about 0.5% deliberately invalid rows, which must be refused with
 their expected `INVALID`/`CONFLICT` and are counted apart from failures; `--sources` stamps
@@ -236,6 +236,32 @@ the LAST rung (the stress pack: about 100,000 records at 90 rules). After each r
 cycle (read from the people's rules list) and posts runner results for due work (2,000 rows a rung, 400 with `--quick`, about
 15% FAIL, paced under the key's row window) so `$violations` is not empty. With conformance on, the query suite adds Q21 and Q22
 (`$rules` / `$violations` of the first rule).
+
+**Browser phase (`--phases browser`, S5).** Real Chromium, driven by the Playwright *library* from a
+standalone script (`browser.mjs`, `browser-scenarios.mjs`, `phase-browser.mjs`; no `test()`, nothing
+under `tests/`, so `check:scenarios` and CI's browser suite never see it), walks the production SPA
+the probe's own app serves. It uses `channel: "chromium"` (the new headless mode, which gets the GPU
+path; the default headless shell rasterises in software and misreports zoom), a 1440 x 900 viewport,
+and records the user agent and the WebGL renderer string (`browser-environment` in `events.jsonl`) so
+a software rasteriser is visible in the artefacts. Every repetition is a fresh context that signs in
+through the real form (not measured) and then navigates with a full page load. Scenarios: F1 Entities
+list (next page, sort, a search, 60 rows), F2 entity page (hub service, then a workload by client-side
+navigation), F3 entity editor with pickers-ready and the list-request count and bytes, F4 Entity graph
+(blueprint pill off and on, **Show everything** through the badge's clear button and the gate panel,
+one zoom-out click), F5 graph with only the service and api pills, F6 Entity hierarchy (expand all,
+scroll in steps, pin), F7 Errors report (scroll, class chip), F8 bulk change up to the Preview (never
+Confirm: it ticks whole branches until just under the 200 cap, and only the mounted rows can be
+reached, so the figure actually selected is recorded), F9 conformance page and one rule (needs
+`--conformance on`), F10 Blueprints page (needs `--filler-blueprints`), F11 graph while three API
+graph reads loop. `--quick` runs the core scenarios (F1-F4, F6, F7), one repetition; otherwise three
+repetitions (the first, cold one reported apart) plus one at 4x CPU throttling (the main thread
+only: the layout worker is not throttled). Per repetition: time to ready (navigation start to the
+scenario's marker), time to quiet (the end of the last long task of the chain that starts within 500 ms
+of the previous end), long tasks (count, longest, blocking time over 50 ms), JS heap after a forced GC
+and DOM node count (CDP `Performance.getMetrics`), API requests (count, wire and decoded bytes, the
+largest response), and per action step its time, long tasks and outcome. A failed step, an Alert or a
+layout that does not finish is a recorded outcome (`layout-failed`, `timeout`), never a thrown error.
+`--headed` shows the window.
 
 Artefacts: append-only `events.jsonl` plus `manifest.json` under `--out`, default
 `capacity-results/<id>/` (git-ignored), flushed after every record so a failed run keeps what it
