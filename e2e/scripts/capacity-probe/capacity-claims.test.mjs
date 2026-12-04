@@ -51,20 +51,20 @@ test('growth and bestSeries read the widest run, and an exponent needs more than
 })
 
 test('P1 compares the predicted number of admitted reads with the first-try 429s', () => {
-  const w = 2 * MIB // floor(8 MiB / 2 MiB) = 4 reads admitted
+  const w = 2 * MIB // floor(18.1 MiB / 2 MiB) = 9 reads admitted
   const refused = run('a', [snapshot(5000, 5000, w), cell(5000, 'B10', 'whole', 20, { firstTry: { share429: 0.4 } })])
   assert.equal(get(predictions(ctxOf(refused)), 'P1').verdict, 'held')
   const wrong = run('b', [snapshot(5000, 5000, w), cell(5000, 'B10', 'whole', 20, { firstTry: { share429: 0 } })])
   assert.equal(get(predictions(ctxOf(wrong)), 'P1').verdict, 'corrected')
 })
 
-test('P2 needs a rung above the 8 MiB line: refused for one user holds, an answered read corrects, nothing reached is not measured', () => {
+test('P2 is a workspace up to the write cap read by one user: an answered read holds, a refused one corrects, no graph cell is not measured', () => {
   const refusedCell = cell(7500, 'B10', 'whole', 1, { firstTry: { ok: 0, p95: undefined }, afterRetry: { statuses: '400x9', failures: 9, failureShare: 1 }, rest: { failureStatuses: [400] } })
-  assert.equal(get(predictions(ctxOf(run('a', [snapshot(7500, 7500, 9 * MIB), refusedCell]))), 'P2').verdict, 'held')
-  assert.equal(get(predictions(ctxOf(run('b', [snapshot(7500, 7500, 9 * MIB), cell(7500, 'B10', 'whole', 1)]))), 'P2').verdict, 'corrected')
+  assert.equal(get(predictions(ctxOf(run('a', [snapshot(7500, 7500, 9 * MIB), cell(7500, 'B10', 'whole', 1)]))), 'P2').verdict, 'held')
+  assert.equal(get(predictions(ctxOf(run('b', [snapshot(7500, 7500, 9 * MIB), refusedCell]))), 'P2').verdict, 'corrected')
   const none = get(predictions(ctxOf(run('c', [snapshot(1000, 1000, 0.5 * MIB)]))), 'P2')
   assert.equal(none.verdict, 'not measured')
-  assert.match(none.evidence[0], /no rung reached the line/)
+  assert.match(none.evidence[0], /no rung has a B10 \(entity graph\) cell at K=1/)
 })
 
 test('P3 (list cost grows with N) and P4 (import cost per document grows about linearly) need a wide enough span', () => {

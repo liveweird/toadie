@@ -284,7 +284,7 @@ class EntityService(
     ): RowLookup {
         val definitionsByIdentifier = blueprintsByIdentifier.mapValues { it.value.definition }
         val targets = narrowTargets(definitions, definitionsByIdentifier, computed = false)
-        return loadReadSet(Op.FALSE, targets, blueprintsByIdentifier, reservation).snapshot.rowLookup
+        return loadReadSet(Op.FALSE, targets, blueprintsByIdentifier, reservation, TARGETS_ONLY_ADMISSION).snapshot.rowLookup
     }
 
     /** One entity row as [toResponse] needs it — decoded ONCE, before computed-property evaluation runs OUTSIDE the transaction. */
@@ -428,7 +428,7 @@ class EntityService(
                     // widen to, which is what can scale unboundedly across the workspace.
                     val definitions = rows.mapNotNull { blueprintsById[it.blueprintId]?.definition }
                     val targets = narrowTargets(definitions, definitionsByIdentifier, computed = true)
-                    val readSet = loadReadSet(Op.FALSE, targets, blueprintsByIdentifier, reservation)
+                    val readSet = loadReadSet(Op.FALSE, targets, blueprintsByIdentifier, reservation, TARGETS_ONLY_ADMISSION)
                     val context = EntityContext(blueprintsById, definitionsByIdentifier, readSet.snapshot, jq, now)
                     Materialized(Triple(rows, total, revision), context)
                 }
@@ -453,7 +453,7 @@ class EntityService(
                     val definitionsByIdentifier = activeBlueprints.associate { it.identifier to it.definition }
                     val definition = blueprintsById[row[Entities.blueprintId].value]?.definition
                     val targets = narrowTargets(listOfNotNull(definition), definitionsByIdentifier, computed = true)
-                    val readSet = loadReadSet(Op.FALSE, targets, blueprintsByIdentifier, reservation)
+                    val readSet = loadReadSet(Op.FALSE, targets, blueprintsByIdentifier, reservation, TARGETS_ONLY_ADMISSION)
                     val context = EntityContext(blueprintsById, definitionsByIdentifier, readSet.snapshot, jq, now)
                     Materialized(row.toRawEntity(budget), context)
                 } ?: return null
@@ -542,7 +542,7 @@ class EntityService(
             // Writers are exempt from the read budget (`reservation = null`) — already serialized
             // by the V28 lock, at most one raw candidate set at a time (`.claude/docs/persistence.md`).
             val targets = narrowTargets(listOf(blueprint.definition), definitionsByIdentifier, computed = true)
-            val readSet = loadReadSet(Op.FALSE, targets, blueprintsByIdentifier, reservation = null)
+            val readSet = loadReadSet(Op.FALSE, targets, blueprintsByIdentifier, reservation = null, TARGETS_ONLY_ADMISSION)
             val findings = entityFindings(document, blueprint.definition, readSet.snapshot.targetExists, request.team)
             requireNoFindings(findings)
             val id = insertRow(request, blueprint.id, document, callerId, now, source)
@@ -727,7 +727,7 @@ class EntityService(
         checkDocumentByteBudget(documentByteSize(document, team).toLong(), replacingBytes)
         val definitionsByIdentifierForTargets = blueprintsByIdentifier.mapValues { it.value.definition }
         val baseTargets = narrowTargets(listOf(currentBlueprint.definition), definitionsByIdentifierForTargets, computed = false)
-        val baseSnapshot = loadReadSet(Op.FALSE, baseTargets, blueprintsByIdentifier, reservation = null).snapshot
+        val baseSnapshot = loadReadSet(Op.FALSE, baseTargets, blueprintsByIdentifier, reservation = null, TARGETS_ONLY_ADMISSION).snapshot
         // The SELECT backing baseSnapshot runs before THIS row's identifier rename is written,
         // so a self-blueprint relation naming the row's own NEW identifier would be wrongly
         // rejected; treat it as a synthetic self-match.

@@ -41,9 +41,10 @@ const val MAX_ENTITY_TEAM_LENGTH = 100
 const val MAX_ENTITY_DOCUMENT_BYTES = 256 * 1024
 
 // The WORKSPACE-wide budget of stored document + team bytes over active rows (2.4.0), enforced
-// on create/replace/import under the V28 lock: at most READ_BUDGET_BYTES / ENTITY_TARGET_ROW_RATIO,
-// so a PAGED read over a whole workspace fits with its decoded relations/team beside it (the
-// unpaged graph/errors ceiling is lower — `EntityReadBudgetTest`). Sample data is ~16 KiB.
+// on create/replace/import under the V28 lock: at most READ_BUDGET_BYTES / ENTITY_SKELETON_ROW_RATIO,
+// so a whole-workspace read (paged, or the graph/Errors scan since 2.47.0) fits with its decoded
+// relations/team beside it (`EntityReadBudgetTest`). The conversion export and a query that reads
+// properties are admitted at ENTITY_FULL_ROW_RATIO and still refuse earlier. Sample data is ~16 KiB.
 const val MAX_WORKSPACE_DOCUMENT_BYTES = 16L * 1024 * 1024
 
 @Serializable

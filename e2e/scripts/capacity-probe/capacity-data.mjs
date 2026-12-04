@@ -5,11 +5,17 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 
-export const READ_LINE_BYTES = 8 * 1048576 // a whole-workspace read is refused above this W (plan 1.3)
+export const LEDGER_BYTES = 64 * 1048576
+// Since 2.47.0 a whole-workspace graph/Errors read reserves 3 x W (the skeleton ratio, ENTITY_SKELETON_ROW_RATIO; plus 8 x its largest row),
+// so a single read is refused above this W: the ledger / 3, above the 16 MiB write cap. The conversion export and a query that reads
+// properties still reserve 8 x W.
+// 2.47.0: rows are admitted at 3x their document plus a fixed 1 KiB each (ROW_OVERHEAD_BYTES), so the line is quoted at the
+// 10,000-entity cap (an ASCII workspace; a predominantly non-Latin-1 one reads about 13.5 MiB, `.claude/docs/security.md`).
+export const READ_LINE_BYTES = Math.floor((LEDGER_BYTES - 10000 * 1024) / 3)
+export const READ_LINE_LABEL = `${(READ_LINE_BYTES / 1048576).toFixed(1)} MiB`
 export const WRITE_CAP_BYTES = 16 * 1048576
 export const MAX_ENTITIES_TOTAL = 10_000
 export const MAX_ENTITIES_PER_BLUEPRINT = 2_000
-export const LEDGER_BYTES = 64 * 1048576
 
 /** Parses JSON lines; a line that does not parse (a run killed mid-write) is counted, never fatal. */
 export function parseEvents(text) {

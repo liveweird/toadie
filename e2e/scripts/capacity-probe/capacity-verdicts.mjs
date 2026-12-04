@@ -2,7 +2,7 @@
 // "breaks" into the findings the report orders under "Where it breaks first". Pure: records in, plain objects out.
 //
 // A verdict carries its `reasons`: `{ kind, text }`, where `kind` names the failure class so the report can say which
-// limit is behind it (a refused whole-workspace read points at the 8 MiB line, a deadline hit at the 2-second budget).
+// limit is behind it (a refused whole-workspace read points at the read line, a deadline hit at the 2-second budget).
 
 import {
   containerFlags, memoryLimitBytes, peakHwmKb, telemetryMax,
@@ -240,8 +240,8 @@ export function gcShare(rung) {
 // ---- the limit behind a break ----------------------------------------------------------------------------
 
 const LIMITS = {
-  refused: 'the 8 MiB per-read line: a whole-workspace read reserves 8 x W of the 64 MiB ledger and a single read over 8 MiB is a 400 (WORKSPACE_TOO_LARGE)',
-  429: 'the read ledger: 64 MiB process-wide, all-or-nothing, no wait queue (whole-workspace reads reserve 8 x W)',
+  refused: 'the per-read line (about 18 MiB at 10,000 entities): a whole-workspace read reserves 3 x W plus 1 KiB a row of the 64 MiB ledger (8 x W for the export and for a query that reads properties) and a single read over its line is a 400 (WORKSPACE_TOO_LARGE)',
+  429: 'the read ledger: 64 MiB process-wide, all-or-nothing, no wait queue (whole-workspace reads reserve 3 x W)',
   deadline: 'the 2-second query deadline',
   binding: 'the 100,000-binding query cap',
   layout: 'the SPA layout worker failing on Show everything (the 300-node gate is bypassed deliberately)',

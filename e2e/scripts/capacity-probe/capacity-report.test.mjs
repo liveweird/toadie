@@ -60,7 +60,7 @@ test('every prediction and every candidate has a row with a verdict, and the con
   for (let index = 1; index <= 19; index += 1) assert.match(candidates, new RegExp(`\\| O${index} \\|.*\\| (\\*\\*confirmed\\*\\*|dismissed|inconclusive) \\|`))
   assert.match(candidates, /\| O9 \|.*\| \*\*confirmed\*\* \|.*layout-failed.*\| Fix the layout worker failure/)
   assert.match(predictions, /\| P3 \|.*\| held \|.*B1 service K=1 p95 13\.4 ms at N=296 to 30\.7 ms at N=992/)
-  assert.match(predictions, /\| P2 \|.*\| not measured \| no rung reached the line: the largest W is 0\.46 MiB/)
+  assert.match(predictions, /\| P2 \|.*\| held \| run-a rung 300: W 0\.13 MiB .*the graph read for one user was answered/)
 })
 
 test('a cell the runs did not produce is written out, never blank: the conformance run has no back end or browser records', () => {
@@ -87,15 +87,15 @@ test('the query table carries the outcome histograms, the budget columns and the
   assert.match(query, /Fixed cost of the query path: Q20 \(every node\) p95/)
 })
 
-test('the workspace table gives W against the 8 MiB read line and the 16 MiB write cap, and the edges of Q20', () => {
+test('the workspace table gives W against the read line and the 16 MiB write cap, and the edges of Q20', () => {
   const workspace = section(report, 'The workspace per rung')
-  assert.match(workspace, /\| run-a \| 1,000 \| 992 \| workload 267, api_adoption 168, resource 135, service 108 \| 15 \| not recorded \| not measured \| 0\.46 MiB \| 6% \| 3% \|/)
+  assert.match(workspace, /\| run-a \| 1,000 \| 992 \| workload 267, api_adoption 168, resource 135, service 108 \| 15 \| not recorded \| not measured \| 0\.46 MiB \| 3% \| 3% \|/)
   assert.match(workspace, /\| run-b \| 1,000 \| 992 \|.*\| 3,880 \(Q20\) \| 0\.46 MiB/)
 })
 
 test('the beyond-the-cap section extrapolates W, and says when a series has no slope', () => {
   const beyond = section(report, 'Beyond the cap (25k, 50k): extrapolation from the slopes, and what would have to change')
-  assert.match(beyond, /\| 25,000 \| \d+ B x N \| 11\.\d+ MiB \| 14\d% \|/)
+  assert.match(beyond, /\| 25,000 \| \d+ B x N \| 11\.\d+ MiB \| 6\d% \|/)
   assert.match(beyond, /\| Q20 every-node query K=1 p95 \| not measured \| not measured \|/)
   assert.match(beyond, /\| B10 entity graph K=1 p95 \| 20 ms at N=296 to 75 ms at N=992 \|/)
 })

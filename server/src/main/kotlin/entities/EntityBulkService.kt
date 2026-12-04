@@ -95,14 +95,14 @@ private suspend fun EntityService.planBulk(request: EntityBulkChangeRequest): Pa
 }
 
 /**
- * The reservation the write loop keeps: the planned writes' after-documents ([documentByteSize] x [ENTITY_SHOWN_ROW_RATIO], the
+ * The reservation the write loop keeps: the planned writes' after-documents ([documentByteSize] x [ENTITY_FULL_ROW_RATIO], the
  * read's own ratio), booked all-or-nothing BEFORE the first write — a refusal is the usual `400`/`429` with nothing stored.
  */
 private fun EntityService.holdWriteSet(plans: List<BulkRowPlan>): ReadLedger.Reservation {
     val bytes = plans.filterIsInstance<BulkRowPlan.Write>().sumOf { documentByteSize(it.request).toLong() }
     val reservation = readLedger.open()
     try {
-        reservation.reserve(bytes * ENTITY_SHOWN_ROW_RATIO)
+        reservation.reserve(bytes * ENTITY_FULL_ROW_RATIO)
     } catch (cause: ReadBudgetExceeded) {
         reservation.close()
         throwReadBudgetHttp(cause, "entity")

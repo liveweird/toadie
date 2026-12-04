@@ -124,13 +124,6 @@ Measured with the capacity probe (`e2e/README.md`, "Capacity probe") on owned st
 up to the 10,000-entity cap: typical payloads (~517 B per entity), rich (~1.1 KB), conformance
 on, 2 CPUs, and sources none and all. Each item quotes the probe figure that confirmed it.
 
-- [next] **The read line sits below the write cap.** A whole-workspace read reserves 8 x W of the
-  64 MiB ledger, so any W above 8 MiB is refused (`WORKSPACE_TOO_LARGE`) even for one user, while
-  writes are admitted up to 16 MiB. With rich payloads W crossed 8 MiB at ~7,300 entities (8.24 MiB
-  at 7,488, 10.98 MiB at 9,941): from there the Entity graph, every query, the Errors report and the
-  catalog export are refused for everyone, though the data saved fine. Align the two (a smaller
-  per-read factor, a bigger ledger, or a write cap at the read line) and measure the heap again.
-
 - [next] **Heavy reads are refused instead of waiting.** The read ledger and the four
   `MAX_CONCURRENT_ENTITY_QUERIES` slots answer an immediate `429` when full. With typical data at
   10,000 entities, five concurrent Entity graph or Errors reads got a first-try `429` 45% of the
@@ -143,6 +136,15 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
   ~63.5k arguments a Chromium worker accepts (64,560 at 992 nodes), so the layout throws
   `RangeError` and the canvas shows `layout-failed` (every rung from 2,500; 7.8 s at 998). Lay out
   without clusters, keep `$team` edges out of the layout, and fall back to a clear "too large" message.
+
+- [new] **Stream the conversion export entity by entity.** Since 2.47.0 the Entity graph, the Errors
+  report and property-free queries are admitted at 3x the workspace, but the conversion export keeps
+  every exported row's properties and stays at 8x: it is refused above ~8 MiB of exported rows
+  (probe cell B13, rich payloads from ~7,300 entities). Encode and release one entity at a time.
+
+- [new] **Let the catalog graph, Errors and export wait like the entity reads.** The Backstage-world
+  whole-workspace reads (`catalog/CatalogFileService.kt`) keep refusing at once when the ledger is
+  full; once the entity reads wait (2.48.0), give the catalog reads the same bounded wait.
 
 - [new] **Load relation pickers lazily in the entity editor.** The editor pages every relation
   target's pool up front: 51 list requests and 5.6 MiB before the pickers are ready (3.5 s) at
@@ -176,6 +178,13 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
   hub-service GET answered 500 with nothing in the app log. Re-run B6 at that rung and capture it.
 
 ## Housekeeping
+
+- [new] **Make the PostgreSQL plan-shape tests deterministic.** `ConformanceLatestHeadTest`,
+  `ConformanceQueryFactsPlanTest` and `ConformanceDueTest` assert which index the planner picks over
+  the shared suite database; other tests write to the same tables, so the choice varies and four of
+  them flaked on 2026-12-04 (PR #247 and #248 push runs, green on re-run). Give each its own schema
+  or tables, pin statistics (`ANALYZE` after seeding, fixed `default_statistics_target`), or assert
+  the absence of a sequential scan only.
 
 - [new] **Bound r2dbc-postgresql's prepared-statement cache (`preparedStatementCacheQueries`, default
   unbounded).** Every request-shaped SQL text stays cached as a named prepared statement per pooled

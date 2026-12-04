@@ -27,7 +27,7 @@ class OntologyReadBudget {
     }
 
     fun retainFindings(findings: List<EntityFinding>) {
-        charge(64L + findings.sumOf { 160L + 2L * (it.code.length + it.field.length + it.message.length) })
+        charge(estimatedFindingsBytes(findings))
     }
 
     private fun charge(bytes: Long) {
@@ -37,6 +37,13 @@ class OntologyReadBudget {
 
     private fun refuse(): Nothing = throw BadRequestException("Ontology read exceeds the document budget; reduce pageSize or document size")
 }
+
+/**
+ * The estimated heap of one findings list (`64 + 160 + 2 x chars` per finding) — [OntologyReadBudget.retainFindings]'s figure, shared
+ * with the REST Errors response estimate (`errorsBody`), which charges the same shape for the rows it built.
+ */
+internal fun estimatedFindingsBytes(findings: List<EntityFinding>): Long =
+    64L + findings.sumOf { 160L + 2L * (it.code.length + it.field.length + it.message.length) }
 
 /** Keep ordinary REST reads unchanged; integration callers opt into a cumulative document cap. */
 internal inline fun <reified T> decodeForRead(raw: String, budget: OntologyReadBudget?): T =

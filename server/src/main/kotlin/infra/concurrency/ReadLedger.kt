@@ -150,6 +150,17 @@ class ReadLedger(private val capacity: Long = READ_BUDGET_BYTES) {
             chargedTotal += bytes
         }
 
+        /**
+         * Declares everything charged so far UNREACHABLE: the prepaid pool becomes all that is [held], so the charges that follow
+         * (the response built from what remains) reuse that room before reserving anything on top. The caller's duty is the other
+         * half — the decoded rows and sources must really be out of scope (a separate function returned) before it calls this; the
+         * shared total does not move, so a sibling still sees the room as occupied until [close].
+         */
+        fun recycle() {
+            check(!closed) { "reservation already closed" }
+            prepaid = held
+        }
+
         private fun add(bytes: Long) {
             while (true) {
                 val current = inFlight.get()

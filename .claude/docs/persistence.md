@@ -389,8 +389,11 @@ budget/refusal semantics). Inside ONE transaction it: (1) resolves which ids mat
 filter as `shownPredicate`, since a plain graph read genuinely IS this budget's target: it is
 unpaged); (2) when `reservation` is non-null, RESERVES (all-or-nothing, 2.19.0) the whole
 admission estimate — per row of the COMBINED (shown ∪ targets) set, in PostgreSQL,
-`octet_length(document) + octet_length(team)` weighted by `ENTITY_SHOWN_ROW_RATIO` (shown) or
-`ENTITY_TARGET_ADMISSION_RATIO` (target-only, = 1) — before a single document crosses the wire; (3) selects
+`octet_length(document) + octet_length(team)` weighted by the reader's `ReadAdmission` (2.47.0: a shown row
+at `shownRatio` — a REQUIRED parameter: `ENTITY_SKELETON_ROW_RATIO` = 3 for the graph/Errors scans, `ENTITY_FULL_ROW_RATIO` = 8 for the conversion export — plus the
+largest peeked row (`ReadAdmission.peeks`: the shown rows of the graph and Errors, every row of the scope read) at 8 for the one row a scan decodes in passing; every row also carries its raw string at JVM heap (`2 x char_length` for a non-Latin-1 document) and a per-row object overhead, `security.md` "Entity read memory budget"; a row of a `fullRowBlueprints` blueprint, the blueprints a graph
+`query` reads properties of, at 8; a target-only row at `targetRatio`, `ENTITY_TARGET_ADMISSION_RATIO` = 1 by default and 3 for
+the scope read and a graph `query`) — before a single document crosses the wire; (3) selects
 the combined row set into `WorkspaceRow`s — raw, undecoded, tagged `shown = id ∈ shownIds`. `EntitySnapshot` (also in
 `EntityWorkspaceRead.kt`) wraps the resulting rows exactly as before (`targetExists`,
 `rowLookup`, the lazily-built `inbound` index), but each row's `EntityRowView` (`entities/
@@ -398,7 +401,12 @@ EntityComputed.kt`) decodes and charges lazily: `WorkspaceRow.skeleton()` (relat
 `WorkspaceRow.full()` (adds `properties`) each decode and charge the SAME reservation ONCE,
 memoized — the charge DRAWS DOWN the prepaid estimate and only an overrun moves the shared
 ledger (`.claude/docs/security.md` "Entity read memory budget") — so an aggregation that only counts inbound relations (`EntityIndex.inbound`, built
-from `skeleton()`) never touches — or charges for — a target row's `properties` at all.
+from `skeleton()`) never touches — or charges for — a target row's `properties` at all. A
+reader that only SCANS the properties once (the graph's and the Errors report's `entityFindings`
+count, the conformance scope read's undetermined count) calls `WorkspaceRow.peekFull()` instead:
+the memoized `full()` row if a query evaluation already paid for it, otherwise a fresh decode that
+is neither stored on the row nor charged — the properties are garbage once counted, and relations,
+team and the effective team come from the one `skeleton()` pass.
 `reservation = null` exempts `create`/`update` (writers, already serialized by the V28 lock)
 from both the admission check and the later decode charges — `narrowTargets`/`loadReadSet` are
 otherwise identical for reads and writes.
@@ -421,9 +429,10 @@ read transaction, not a write path: `materializeGraph` calls `loadReadSet` with 
 BOTH ends shown, so a row the filter hid contributes neither a node nor an edge, never a virtual/
 MISSING one) and, without a `query`, `narrowTargets` of the shown blueprints as the target set
 (computed = false: a plain graph never evaluates computed properties). Each SHOWN
-`WorkspaceRow.full()` is decoded once (transiently, for `entityFindings`/`effectiveTeam` only —
-`EntityGraphSource` itself carries only `relations`, never `properties`) to compute the returned
-row's `findings`, condensed to a count. No lock is taken — a plain committed read, like the
+row is decoded in ONE pass (2.47.0): `skeleton()` (relations + stored team, retained and charged) feeds the graph source and the
+effective team, and the properties are decoded in passing by `peekFull()` only to compute the returned row's `findings`, condensed
+to a count — `EntityGraphSource` itself carries only `relations`, never `properties`, and a scan keeps no decoded properties.
+Admission is therefore at the skeleton ratio (3), not the full one (8). No lock is taken — a plain committed read, like the
 entity list.
 
 **Entity query reads (phase 7, v2.0.0).** With a `query` (`.claude/docs/entity-query-language.md`)
@@ -435,8 +444,10 @@ committed schema OUTSIDE any transaction (a refused query never reads an entity 
 Levenshtein suggestion scan never holds a pooled connection); the second is `materializeGraph`'s
 own `loadReadSet` call, this time with `targetIdentifiers` widened to EVERY active blueprint
 identifier — rather than the shown blueprints' targets only, since a traversal may pass through
-entities the `blueprint`/`q`/`team` filters hide — admission-charged exactly like the plain graph
-above, over the full workspace. After that transaction closes, `evaluateEntityQuery` (still on
+entities the `blueprint`/`q`/`team` filters hide — admission-charged like the plain graph
+above (skeleton ratio), over the full workspace — except that every row, shown or target, of the blueprints the query reads
+`properties` of (`Query.propertyReads()`, `entityquery/QueryReads.kt`: a non-meta property operand or inline key, `$fillTier`; a
+variable's blueprints are its introducing clause's labels only — first mentioned unlabelled means all blueprints) is admitted at the full ratio, because the evaluation retains those rows' decoded properties. After that transaction closes, `evaluateEntityQuery` (still on
 the request-handling coroutine, then moved to the dedicated `entity-query` pool) walks every
 `WorkspaceRow` calling `budget.checkpoint()` then `row.skeleton()` — decoding/charging relations +
 team for the WHOLE workspace under the cooperative deadline BEFORE `InMemoryQueryGraph` is built,

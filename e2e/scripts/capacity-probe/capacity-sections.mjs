@@ -5,7 +5,7 @@
 
 import {
   backendCell, browserScenario, containerFlags, databaseBytes, entitiesTableBytes, eventsBytes, largestBlueprint, LEDGER_BYTES,
-  MAX_ENTITIES_PER_BLUEPRINT, MAX_ENTITIES_TOTAL, memoryLimitBytes, msPerDocument, peakHwmKb, queryCell, READ_LINE_BYTES, telemetryMax,
+  MAX_ENTITIES_PER_BLUEPRINT, MAX_ENTITIES_TOTAL, memoryLimitBytes, msPerDocument, peakHwmKb, queryCell, READ_LINE_BYTES, READ_LINE_LABEL, telemetryMax,
   waveMidpoint, waveMsPerDocument, WRITE_CAP_BYTES, workspaceBytes,
 } from './capacity-data.mjs'
 import { bestSeries, growth } from './capacity-claims.mjs'
@@ -81,7 +81,7 @@ export function verdictSection(runs, claims, findings) {
   const missing = ['backend', 'query', 'browser', 'writes'].filter((phase) => !phaseRan(runs, (rung) => ({
     backend: rung.backend.cells.length > 0, query: rung.query.cells.length > 0, browser: rung.browser.scenarios.length > 0, writes: rung.writes.triplets.length > 0,
   })[phase]))
-  lines.push(`1. **Coverage.** ${runs.length} run(s), ${rungs.length} rung(s)${top ? `, the largest at N=${num(top.n)} (W ${mibText(workspaceBytes(top))}, ${pctText((workspaceBytes(top) ?? 0) / READ_LINE_BYTES)} of the 8 MiB read line)` : ''}; ${missing.length === 0 ? 'all four measuring phases ran' : `no records at all for: ${missing.join(', ')} (${NOT_MEASURED})`}.`)
+  lines.push(`1. **Coverage.** ${runs.length} run(s), ${rungs.length} rung(s)${top ? `, the largest at N=${num(top.n)} (W ${mibText(workspaceBytes(top))}, ${pctText((workspaceBytes(top) ?? 0) / READ_LINE_BYTES)} of the ${READ_LINE_LABEL} read line)` : ''}; ${missing.length === 0 ? 'all four measuring phases ran' : `no records at all for: ${missing.join(', ')} (${NOT_MEASURED})`}.`)
   const first = findings[0]
   lines.push(`2. **Breaks first.** ${first ? `${first.surface}, ${first.subject}, at rung ${num(first.rung)} (${first.run}): ${first.symptom}. Behind it: ${first.limit}.` : 'No judged cell reached "breaks" in these runs.'}${findings.length > 1 ? ` ${findings.length - 1} further finding(s) below.` : ''}`)
   const counts = tally(runs)
@@ -154,7 +154,7 @@ export function workspaceSection(runs) {
       rows.push(multi(runs) ? [run.name, ...row] : row)
     }
   }
-  const headers = ['Rung', 'N', 'Largest blueprints', 'Blueprints', 'Relation values', 'Graph edges', 'W', '% of 8 MiB read line', '% of 16 MiB write cap', 'Database', 'entity_events', 'Sync baselines']
+  const headers = ['Rung', 'N', 'Largest blueprints', 'Blueprints', 'Relation values', 'Graph edges', 'W', `% of ${READ_LINE_LABEL} read line`, '% of 16 MiB write cap', 'Database', 'entity_events', 'Sync baselines']
   lines.push(...table(multi(runs) ? ['Run', ...headers] : headers, rows))
   if (rows.length === 0) lines.push(NOT_MEASURED)
   lines.push('', 'Relation values per rung are printed by `--print-plan` but not stored in the artefacts; the graph edge count is the shown edges of the every-node query (Q20), present only when the query phase ran. The blueprint count is the blueprint documents imported at setup.')
@@ -462,9 +462,9 @@ export function capsSection(runs) {
   const rows = [
     ['Entities in total', `${num(MAX_ENTITIES_TOTAL)}`, top ? `largest rung N=${num(top.n)} (${pctText(top.n / MAX_ENTITIES_TOTAL)})` : NOT_MEASURED, top && top.n >= MAX_ENTITIES_TOTAL * 0.98 ? 'reached' : top ? 'not reached' : NOT_MEASURED],
     ['Entities per blueprint', `${num(MAX_ENTITIES_PER_BLUEPRINT)}`, bigBlueprint ? `largest: ${bigBlueprint.big.name} ${num(bigBlueprint.big.count)} at rung ${num(bigBlueprint.rung.rung)}` : NOT_MEASURED, bigBlueprint ? (bigBlueprint.big.count >= MAX_ENTITIES_PER_BLUEPRINT * 0.98 ? 'reached' : 'not reached') : NOT_MEASURED],
-    ['Read line (one whole-workspace read, 8 x W of the ledger)', '8 MiB of W', maxW ? `largest W ${mibText(maxW)} (${pctText(maxW / READ_LINE_BYTES)})` : NOT_MEASURED, maxW ? (maxW > READ_LINE_BYTES ? 'exceeded' : 'not reached') : NOT_MEASURED],
+    [`Read line (one whole-workspace read, 3 x W of the ledger)`, `${READ_LINE_LABEL} of W`, maxW ? `largest W ${mibText(maxW)} (${pctText(maxW / READ_LINE_BYTES)})` : NOT_MEASURED, maxW ? (maxW > READ_LINE_BYTES ? 'exceeded' : 'not reached') : NOT_MEASURED],
     ['Write cap (workspace document bytes)', '16 MiB of W', maxW ? `largest W ${mibText(maxW)} (${pctText(maxW / WRITE_CAP_BYTES)})` : NOT_MEASURED, maxW ? (maxW > WRITE_CAP_BYTES ? 'exceeded' : 'not reached') : NOT_MEASURED],
-    ['Concurrent whole-workspace reads (ledger 64 MiB)', 'floor(8 MiB / W) at once', 'see P1 and the 429 columns of B10, B12', 'see Back end'],
+    ['Concurrent whole-workspace reads (ledger 64 MiB)', `floor(${READ_LINE_LABEL} / W) at once`, 'see P1 and the 429 columns of B10, B12', 'see Back end'],
     ['Scope cap (conformance, per rule scope)', '5,000 entities', scopeRows.length ? scopeRows.join('; ') : NOT_MEASURED, scopeRows.length ? (scopeRows.some((row) => !row.endsWith(' 0 SCOPE_TOO_LARGE')) ? 'binds' : 'not reached') : NOT_MEASURED],
     ['Record cap (`$rules` / `$violations`)', '100,000 records', largestReconcile(runs), 'only the 90-rule stress pack can reach it'],
     ['Aggregation / mirror fan-out', '1,000', runs.flatMap((run) => run.rungList.flatMap((rung) => rung.knownAnswers.filter((answer) => answer.check === 'aggregation'))).some((answer) => answer.cappedAtFanOut) ? 'a hub was capped' : (rungs.some((rung) => rung.knownAnswers.some((answer) => answer.check === 'aggregation' && answer.expected > 1000)) ? 'a hub above 1,000 matched its truth' : 'no hub above 1,000 at these rungs'), 'see O12'],
@@ -585,7 +585,7 @@ export function beyondSection(runs) {
       const w = bytesPerEntity * n
       rows.push([num(n), `${num(Math.round(bytesPerEntity))} B x N`, mibText(w), pctText(w / READ_LINE_BYTES), pctText(w / WRITE_CAP_BYTES), Math.floor(READ_LINE_BYTES / w) >= 1 ? `${Math.floor(READ_LINE_BYTES / w)} at once` : 'none: refused even for one user'])
     }
-    lines.push(...table(['Entities', 'Bytes per entity (measured)', 'W', '% of the 8 MiB read line', '% of the 16 MiB write cap', 'Whole-workspace reads admitted'], rows))
+    lines.push(...table(['Entities', 'Bytes per entity (measured)', 'W', `% of the ${READ_LINE_LABEL} read line`, '% of the 16 MiB write cap', 'Whole-workspace reads admitted'], rows))
     lines.push('', `At ${num(Math.round(bytesPerEntity))} bytes per entity W reaches the read line at about ${num(Math.round(READ_LINE_BYTES / bytesPerEntity))} entities and the write cap at about ${num(Math.round(WRITE_CAP_BYTES / bytesPerEntity))}.`)
   } else lines.push(`${NOT_MEASURED}: no rung recorded W.`)
   lines.push('')
@@ -623,7 +623,7 @@ export function beyondSection(runs) {
   lines.push('', 'Linear extrapolation through the first and last rung of the widest run (a power law for the import); a series with a single rung has no slope and is not measured.', '',
     'What would have to change to hold 25,000 or 50,000 entities (the plan\'s decision D1; nothing here is built):',
     '- `MAX_ENTITIES_TOTAL` and `MAX_ENTITIES_PER_BLUEPRINT` (compile-time constants in `entities/Entity.kt`) go up.',
-    '- the 8 MiB read line and the 64 MiB ledger go up together with `-Xmx` and the 512 MiB container limit, or whole-workspace reads stop decoding the whole workspace (a snapshot cache, O4), because W at those sizes is above the read line at the typical profile.',
+    '- the 64 MiB ledger (the read line is a third of it less 1 KiB a row, ' + READ_LINE_LABEL + ' at 10,000 entities) goes up together with `-Xmx` and the 512 MiB container limit, or whole-workspace reads stop decoding the whole workspace (a snapshot cache, O4), because W at 50,000 entities is above the read line at the typical profile.',
     '- the 16 MiB workspace write cap goes up with them, or payloads shrink.',
     '- the import needs a different shape than one transaction per document with a growing cost (O5): ingest alone is hours at the quadratic rate.',
     '- the SPA needs a folded or paged graph payload (O10, O11) and a layout that survives large graphs (O9).')

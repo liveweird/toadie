@@ -40,7 +40,7 @@ internal data class StoredEntity(
  * conversion and the encoding of its response, because the decoded documents stay alive until the
  * response is built (a reservation closed before that would under-count the heap). The rows'
  * stored byte sizes [snapshot] already holds are reserved BEFORE any document is read, at the
- * shown-row ratio ([ENTITY_SHOWN_ROW_RATIO] — rows decoded in full, which a merge needs: it must
+ * shown-row ratio ([ENTITY_FULL_ROW_RATIO] — rows decoded in full, which a merge needs: it must
  * carry every stored property and relation), so even 200 maximum-size documents are admitted like
  * any other content read (`400` too large on its own, `429` contention; no write lock, no audit).
  * An id that is no longer active is simply absent.
@@ -52,7 +52,7 @@ internal suspend fun EntityService.readStoredEntities(
 ): Map<UInt, StoredEntity> {
     if (ids.isEmpty()) return emptyMap()
     return suspendTransaction(database) {
-        reservation.reserve(ids.sumOf { snapshot.bytesFor(it) } * ENTITY_SHOWN_ROW_RATIO)
+        reservation.reserve(ids.sumOf { snapshot.bytesFor(it) } * ENTITY_FULL_ROW_RATIO)
         val entities = EntityService.Entities
         val blueprints = BlueprintService.Blueprints
         // Only what a merge (or a bulk change) reads: no creator join, no source/sync columns.

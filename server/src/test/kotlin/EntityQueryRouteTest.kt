@@ -9,6 +9,7 @@ import ch.nokillswit.blueprints.PropertyDefinition
 import ch.nokillswit.blueprints.RelationDefinition
 import ch.nokillswit.blueprints.SYSTEM_TEAM_BLUEPRINT
 import ch.nokillswit.authz.TooManyRequestsException
+import ch.nokillswit.entities.ENTITY_FULL_ROW_RATIO
 import ch.nokillswit.entities.EntityFilter
 import ch.nokillswit.entities.EntityGraph
 import ch.nokillswit.entities.EntityGraphFilter
@@ -16,6 +17,7 @@ import ch.nokillswit.entityquery.EntityQueryInvalidException
 import ch.nokillswit.entities.EntityImportRequest
 import ch.nokillswit.entities.EntityImportResponse
 import ch.nokillswit.entities.EntityRequest
+import ch.nokillswit.entities.ROW_OVERHEAD_BYTES
 import ch.nokillswit.entities.graph
 import ch.nokillswit.entityquery.EntityQueryCheckRequest
 import ch.nokillswit.entityquery.EntityQueryCheckResponse
@@ -652,6 +654,11 @@ class EntityQueryRouteTest {
             assertEquals(ids.size, TestEntities.tunedService(readLedger = probe).graph(filter).nodes.size)
             val estimate = probe.peak
             assertTrue(estimate > 0)
+            // 2.47.0: three bare 32-byte documents were admitted at 8 x raw (768); the scan keeps only the skeleton (3 x raw), the
+            // per-row objects (1 KiB a decoded row) and the largest row decoded in passing (8 x 32). Whatever else the shared workspace
+            // holds, the part that scales with the stored bytes stays below the full ratio.
+            val overhead = TestConformance.activeEntityCount() * ROW_OVERHEAD_BYTES
+            assertTrue(estimate - overhead < ENTITY_FULL_ROW_RATIO * TestConformance.activeEntityRawBytes(), "admitted at $estimate")
             // Exactly that capacity admits the whole read ...
             val exact = ReadLedger(capacity = estimate)
             assertEquals(ids.size, TestEntities.tunedService(readLedger = exact).graph(filter).nodes.size)

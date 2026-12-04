@@ -1,6 +1,7 @@
 package ch.nokillswit.entities
 
 import ch.nokillswit.authz.TooManyRequestsException
+import ch.nokillswit.blueprints.blueprintJson
 import ch.nokillswit.entityquery.QueryConformanceReads
 import ch.nokillswit.entityquery.EntityQueryInvalidException
 import ch.nokillswit.entityquery.InMemoryQueryExecutor
@@ -19,10 +20,14 @@ import ch.nokillswit.entityquery.QueryResult
 import ch.nokillswit.entityquery.QuerySchema
 import ch.nokillswit.entityquery.QueryUse
 import ch.nokillswit.entityquery.VariableSlots
+import ch.nokillswit.entityquery.PropertyReads
 import ch.nokillswit.entityquery.conformanceReads
+import ch.nokillswit.entityquery.propertyReads
+import ch.nokillswit.entityquery.resolve
 import ch.nokillswit.entityquery.parseEntityQuery
 import ch.nokillswit.entityquery.validateAndBind
 import ch.nokillswit.entityquery.validateEntityQuery
+import ch.nokillswit.infra.concurrency.ChargedJsonBody
 import ch.nokillswit.infra.concurrency.READ_BUDGET_BYTES
 import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
 import ch.nokillswit.infra.concurrency.ReadLedger
@@ -67,6 +72,8 @@ internal data class ParsedQuery(
     val textLength: Int,
     /** Which conformance metas the query reads (a pure AST walk): decides whether any conformance fact is loaded. */
     val conformanceReads: QueryConformanceReads,
+    /** Whose decoded `properties` the query keeps alive (a pure AST walk): decides which rows the read admits at the full ratio. */
+    val propertyReads: PropertyReads,
 )
 
 /** [graph]'s query orchestration payload — non-null only when [EntityGraphFilter.query] is present. */
@@ -134,7 +141,7 @@ internal suspend fun <T> EntityService.withParsedQuery(query: String?, block: su
         throw TooManyRequestsException("Too many entity queries are being evaluated — retry shortly")
     }
     try {
-        return block(ParsedQuery(parsed, slots, schema.hierarchies, text.length, parsed.conformanceReads()))
+        return block(ParsedQuery(parsed, slots, schema.hierarchies, text.length, parsed.conformanceReads(), parsed.propertyReads()))
     } finally {
         querySlots.release()
     }
@@ -143,16 +150,66 @@ internal suspend fun <T> EntityService.withParsedQuery(query: String?, block: su
 private suspend fun EntityService.graphWithPlan(filter: EntityGraphFilter, parsed: ParsedQuery?): EntityGraph {
     readLedger.open().use { reservation ->
         try {
-            val materialized = suspendTransaction(database) { materializeGraph(filter, parsed, reservation) }
-                ?: return EntityGraph(emptyList(), emptyList())
-            val sources = materialized.queryPlan?.let { plan ->
-                narrowByQuery(materialized.sources, materialized.graphBlueprintsById, plan)
-            } ?: materialized.sources
-            return buildEntityGraph(sources, materialized.graphBlueprintsById, materialized.findings)
+            return buildGraph(filter, parsed, reservation)
         } catch (cause: ReadBudgetExceeded) {
             throwReadBudgetQuery(cause)
         }
     }
+}
+
+/**
+ * [graph]'s ROUTE form (2.47.0): the JSON the response carries, built and ENCODED inside the one reservation
+ * (`.claude/docs/security.md` "The response of a whole-workspace read is built inside its reservation"). [buildGraph] returns only
+ * the DTO, so the decoded rows and sources are out of scope when [ReadLedger.Reservation.recycle] declares what was charged for
+ * them unreachable; the DTO's estimate and the encoded chunks are then charged against that same room, and a response that
+ * outweighs it is refused as any other overrun (`400` alone, `429` beside a sibling). The reservation closes once the body is
+ * complete. [graph] stays the in-process seam returning the DTO.
+ */
+suspend fun EntityService.graphBody(filter: EntityGraphFilter): ChargedJsonBody =
+    withParsedQuery(filter.query) { parsed ->
+        readLedger.open().use { reservation ->
+            try {
+                val graph = buildGraph(filter, parsed, reservation)
+                reservation.recycle()
+                reservation.charge(graphResponseEstimate(graph))
+                ChargedJsonBody.encode(reservation, blueprintJson, EntityGraph.serializer(), graph)
+            } catch (cause: ReadBudgetExceeded) {
+                throwReadBudgetQuery(cause)
+            }
+        }
+    }
+
+// A node keeps its object, five or six String objects with their arrays and a list slot (~256 B before content); an edge its object, two
+// or three Strings and the hierarchies list (~160 B). The CONTENT is the strings' actual length at two bytes per char: a title or an
+// identifier outside Latin-1 makes its String UTF-16, and counting every string that way is the cheap conservative reading.
+private const val GRAPH_NODE_BASE_BYTES = 256L
+private const val GRAPH_EDGE_BASE_BYTES = 160L
+
+/** The estimated heap of the built [EntityGraph] DTO (what stays alive while it is encoded): fixed objects plus the strings' own length. */
+internal fun graphResponseEstimate(graph: EntityGraph): Long {
+    val nodes = graph.nodes.sumOf { node ->
+        GRAPH_NODE_BASE_BYTES + UTF16_BYTES_PER_CHAR *
+            (node.id.length + node.identifier.length + node.title.length + (node.icon?.length ?: 0) + node.blueprint.length)
+    }
+    val edges = graph.edges.sumOf { edge ->
+        GRAPH_EDGE_BASE_BYTES + UTF16_BYTES_PER_CHAR *
+            (edge.sourceId.length + edge.targetId.length + edge.relation.length + edge.hierarchies.sumOf { it.length })
+    }
+    return nodes + edges
+}
+
+/** The whole graph read minus its reservation: loads, narrows by the query and builds the DTO — and returns ONLY that. */
+private suspend fun EntityService.buildGraph(
+    filter: EntityGraphFilter,
+    parsed: ParsedQuery?,
+    reservation: ReadLedger.Reservation,
+): EntityGraph {
+    val materialized = suspendTransaction(database) { materializeGraph(filter, parsed, reservation) }
+        ?: return EntityGraph(emptyList(), emptyList())
+    val sources = materialized.queryPlan?.let { plan ->
+        narrowByQuery(materialized.sources, materialized.graphBlueprintsById, plan)
+    } ?: materialized.sources
+    return buildEntityGraph(sources, materialized.graphBlueprintsById, materialized.findings)
 }
 
 /**
@@ -161,9 +218,10 @@ private suspend fun EntityService.graphWithPlan(filter: EntityGraphFilter, parse
  * — the graph's own SELECT, replacing the former separate raw-row read — and whose targets
  * are EITHER the whole active workspace (a `query` may traverse through a hidden entity) OR
  * the narrower relation/ownership lookup targets of the shown blueprints (no `query`, since a
- * plain graph never evaluates computed properties). Each SHOWN row is decoded ONCE via
- * [WorkspaceRow.full] — transiently, for `entityFindings`/`effectiveTeam` only; nothing else
- * in this file re-reads its `properties`.
+ * plain graph never evaluates computed properties). Each SHOWN row's `relations`/`team` are
+ * decoded ONCE via [WorkspaceRow.skeleton] (retained, charged: the graph source and the effective team) and its
+ * `properties` once more IN PASSING via [WorkspaceRow.peekFull] — for the findings COUNT only, never retained
+ * (the findings list is dropped at once, only `.size` is kept); nothing else in this file reads them.
  */
 private suspend fun EntityService.materializeGraph(
     filter: EntityGraphFilter,
@@ -185,28 +243,39 @@ private suspend fun EntityService.materializeGraph(
     } else {
         narrowTargets(scope.candidates.map { it.definition }, definitionsByIdentifier, computed = false)
     }
-    val readSet = loadReadSet(scope.predicate, targets, blueprintsByIdentifier, reservation)
+    // A query evaluation decodes EVERY row's relations and team (the skeleton ratio, targets included) and keeps `properties` only of
+    // the rows whose blueprints it reads; the full ratio is prepaid for those alone.
+    val graphAdmission = ReadAdmission(shownRatio = ENTITY_SKELETON_ROW_RATIO, peeks = PeekedRows.SHOWN)
+    val admission = parsedQuery?.let {
+        graphAdmission.copy(
+            targetRatio = ENTITY_SKELETON_ROW_RATIO,
+            fullRowBlueprints = it.propertyReads.resolve(blueprintsByIdentifier.keys),
+        )
+    } ?: graphAdmission
+    val readSet = loadReadSet(scope.predicate, targets, blueprintsByIdentifier, reservation, admission)
     val shownRows = readSet.rows.filter { it.shown }
 
+    // One pass per shown row: the skeleton (relations + stored team, retained and charged) supplies the graph source and the effective
+    // team — a relations-only document is all the ownership walk reads — while the properties are decoded in passing, only to count the
+    // findings, and dropped (`peekFull`).
+    val findingsByRowId = HashMap<UInt, Int>(shownRows.size)
     val sources = shownRows.map { workspaceRow ->
         val definition = blueprintsById.getValue(workspaceRow.blueprintId).definition
-        val decoded = workspaceRow.full()
+        val skeleton = workspaceRow.skeleton()
+        findingsByRowId[workspaceRow.id] = entityFindings(
+            workspaceRow.peekFull().document, definition, readSet.snapshot.targetExists, skeleton.team,
+        ).size
         EntityGraphSource(
             id = workspaceRow.id,
             blueprintId = workspaceRow.blueprintId,
             identifier = workspaceRow.identifier,
             title = workspaceRow.title,
             icon = workspaceRow.icon,
-            relations = decoded.document.relations,
+            relations = skeleton.document.relations,
             team = teamValues(
-                effectiveTeam(decoded.team, decoded.document, definition, definitionsByIdentifier, readSet.snapshot.rowLookup),
+                effectiveTeam(skeleton.team, skeleton.document, definition, definitionsByIdentifier, readSet.snapshot.rowLookup),
             ),
         )
-    }
-    val findingsByRowId = shownRows.associate { workspaceRow ->
-        val decoded = workspaceRow.full()
-        val definition = blueprintsById.getValue(workspaceRow.blueprintId).definition
-        workspaceRow.id to entityFindings(decoded.document, definition, readSet.snapshot.targetExists, decoded.team).size
     }
 
     val graphBlueprintsById = blueprintsById.mapValues {

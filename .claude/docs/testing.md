@@ -533,11 +533,15 @@ pinned once rather than duplicated per page.
 
 **Entity read budget (2.4.0, prepaid admission 2.19.0).** `EntityReadBudgetTest` is the pure suite
 (no database): `estimatedHeapBytes` per shape (`JsonNull`, a scalar, an array, an object, nesting),
-the write-cap pin (`MAX_WORKSPACE_DOCUMENT_BYTES` admitted at `ENTITY_TARGET_ADMISSION_RATIO` and
-decoded at worst `ENTITY_TARGET_ROW_RATIO` fits `READ_BUDGET_BYTES`: a PAGED read over a cap-sized
-workspace always fits alone; the unpaged ceiling is 8 MiB), and the
-calibration pin — the baseline ontology's sample documents decode within `ENTITY_SHOWN_ROW_RATIO`
-and `ENTITY_TARGET_ROW_RATIO` (workspace-level sums). `ReadLedgerTest` is the pure ledger suite
+the write-cap pin (`MAX_WORKSPACE_DOCUMENT_BYTES x ENTITY_SKELETON_ROW_RATIO <= READ_BUDGET_BYTES`, one
+invariant for the paged readers and, since 2.47.0, the graph/Errors scan: a whole-workspace read over a cap-sized workspace
+always fits alone; and the per-row admission model: an ASCII workspace at the cap with 10,000 rows fits `READ_BUDGET_BYTES` with its per-row objects and peeked row, a worst-case non-Latin-1 workspace's line is lower (12 MiB fits, 14 MiB does not), and `peeks` prepays the largest SHOWN row or, for the scope read with nothing shown, the largest row of all), and the calibration pin — the baseline ontology's sample documents AND three committed probe-shaped
+fixtures (`server/src/test/resources/read-budget/{lean,typical,rich}.json`, ~200 entities each, emitted from the capacity probe's
+`generateOrg` in `EntityRequest` shape) decode within `ENTITY_FULL_ROW_RATIO` and `ENTITY_SKELETON_ROW_RATIO` (workspace-level
+sums; the ESTIMATOR's figures, not a heap measurement). `QueryReadsTest` pins `Query.propertyReads()` (none / named blueprints /
+all, `OPTIONAL MATCH`, `EXISTS`, inline maps and `$fillTier` counted, the metas not; a later clause's label never narrows an earlier clause's `WHERE` read). `EntityReadLineTest` pins the line itself on a
+workspace between capacity / 8 and capacity / 3: the graph, a property-free query (also by `$identifier`) and the Errors report
+answer, the conversion export and a query that reads a property refuse with the named 400 at a private ledger sized for the others (service level), and over HTTP the property-reading query is the ordinary 429 beside a sibling that leaves exactly the others' room (the export's 429 is not pinned there). It also pins that a UTF-16 document is admitted at twice its characters (the same shape in ASCII and with one emoji differ by about their character count). `ReadLedgerTest` is the pure ledger suite
 (`infra/concurrency/ReadLedger.kt`): `reserve` admits its whole estimate at once and releases it
 on close, an estimate that alone exceeds capacity is `ownRequest = true`, one that only fails
 beside a SIBLING is `ownRequest = false` and leaves the sibling's room untouched, decode charges
@@ -560,7 +564,7 @@ capacity P admits it (peak still P, nothing in flight afterwards) and P - 1 refu
 without concurrency: a second reservation pre-reserves the shared ledger (`reserve(capacity - 1)`), so `list` and `graph`
 answer `TooManyRequestsException` (never the own-request `400`) and succeed once it closes with
 zero bytes left in flight; the writer exemption is pinned by `create`/`update` succeeding on a
-capacity-1 ledger that refuses every read. Existing
+capacity-1 ledger that refuses every read. 2.47.0 adds the response side: `ReadLedgerTest` pins `recycle()` (after it a charge moves the shared total only past `held`, and a sibling still sees the room as occupied), `ChargedJsonBodyTest` the chunked encoding (byte-identical to `blueprintJson.encodeToString` for ASCII and non-Latin-1 text and across chunk boundaries, one 64 KiB charge per chunk, a refusal surfacing unchanged), and `EntityResponseBodyTest` the routes (same bytes, `Content-Type`, `Content-Length`, gzip) and the refusals when the response outweighs the decode estimate (private ledger capacity = the read's measured `peak`: `400` alone; a sibling leaving exactly that room on a roomy ledger: `429`; over HTTP the app's ledger gets the sibling, the `429` is the response's and one chunk more room answers it). Existing
 pins across `EntityTest`, `EntityQueryRouteTest`, `EntityGraphTest`, `QueryEvaluatorTest`,
 `QueryEvaluatorScaleTest`, `QueryTckCasesTest`, and `EntityAggregationTest` stay GREEN unchanged
 (the default-capacity ledger never trips at ordinary test-fixture scale) — `EntityGraphTest`'s
