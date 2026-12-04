@@ -279,6 +279,69 @@ tag instead of building; removing the run removes that tag only. One probe at a 
 e2e run beside it. The live run is manual; `npm run test:smoke` covers the generator, the planner,
 the override file, the import options and the argument rules, and adds no Playwright scenario.
 
+### Runs, artefacts and the capacity report (S6)
+
+The question is answered by a fixed set of runs, one at a time, each into its own artefact directory, and one report over them.
+A single invocation takes ONE `--profile`, `--sources`, `--conformance`, `--phases`, `--quick` and `--cpus` setting for every
+rung it climbs, so the plan's "full at 1,000/5,000/10,000, core at 2,500/7,500" is two invocations; the report takes several
+directories and sets them side by side. Durations are the plan's estimates, not measurements.
+
+| Run | What it answers | Command (from `e2e/`, after `export DOCKER_HOST=...` on OrbStack) | Estimate |
+|---|---|---|---|
+| R0 smoke | the pipeline works end to end; settles what the plan assumed (drift is accepted with entities present, a label-less scope, GPU Chromium, Q19) | `npm run probe:ontology -- --rungs 300 --quick --out capacity-results/R0` | 10-15 min |
+| R1 baseline | the capacity curve, `typical` payload, mixed sources, conformance off | `npm run probe:ontology -- --rungs 1000,5000,10000 --out capacity-results/R1` and `npm run probe:ontology -- --rungs 2500,7500 --quick --out capacity-results/R1b` | 2-2.5 h |
+| R2 payload | where the byte budget binds (P1, P2): `rich` payload (about 1,150 bytes per entity) | `npm run probe:ontology -- --profile rich --rungs 1000,5000,7500,10000 --phases backend,query,writes --out capacity-results/R2` and the browser at 5,000 only: `npm run probe:ontology -- --profile rich --rungs 5000 --phases browser --out capacity-results/R2b` | 1.5 h |
+| R3 conformance | reconciler cost, `$rules` / `$violations`, the 5,000 scope cap (the 90-rule stress pack lands on the last rung) | `npm run probe:ontology -- --conformance on --rules 90 --rungs 1000,5000,10000 --out capacity-results/R3` | 2 h |
+| R4 sources | the sync-baseline cost (O3) and the Errors row count (O14): the same 10,000 rung with `none`, then `all` | `npm run probe:ontology -- --sources none --rungs 10000 --phases backend --out capacity-results/R4-none` then `--sources all ... --out capacity-results/R4-all` | 2 x 20 min |
+| R5 blueprints | the blueprint axis (O18): 15, 50, 100 and 200 blueprints at 5,000 entities (15 sample blueprints + `--filler-blueprints` 0, 35, 85, 185) | `npm run probe:ontology -- --rungs 5000 --filler-blueprints 185 --phases backend,writes --out capacity-results/R5-200` (and 0, 35, 85) | 40 min |
+| R6 cpu | CPU sensitivity: the 10,000 rung with a 2-CPU limit on the probe's own app container | `npm run probe:ontology -- --cpus 2 --rungs 10000 --phases backend,query --out capacity-results/R6` | 35 min |
+| R7 continuity | the first probe, unchanged, to compare with the 2026-10-24 numbers | `npm run probe:capacity -- --entities 10000 --files 0` | 15 min |
+
+Minimum useful answer: R0 + R1 (about 3 hours of machine time); R0-R3 is about 6.5 hours, everything about 9, almost all unattended.
+`--print-plan` (no Docker) prints the rung table, the realised bytes and the digest of the generated documents first.
+
+Requirements for the live runs: Node 26, Docker with Compose (on OrbStack `export
+DOCKER_HOST=unix://$HOME/.orbstack/run/docker.sock`), bash, curl and jq (the sample loaders), `npx playwright install chromium`
+for the browser phase (a GPU-capable Chromium: the artefacts record the renderer string, and a software rasteriser is flagged in
+the report), and a quiet machine: one probe at a time, no Gradle build or e2e run
+beside it, the load generator and the browser share the host with the stack. The report itself needs only Node and the artefact
+directories.
+
+**Disposable-only, for every entry point.** `probe:ontology` (like `probe:capacity`) creates and removes only its own
+`toadie-cap-<time>-<random>` Compose project, image tag and volume, takes no URL, project, namespace or volume option, publishes
+only a loopback port Docker chooses, never calls `/fetch` or `/sync` (the `sourceUrl` values sit under a reserved example domain
+and are never resolved), and records the long-lived `toadie` and `toadie-check` containers' start times before and after. The
+live run never touches the long-lived stacks and is never part of CI: `npm run test:smoke` is hermetic (no Docker, no network).
+`probe:report` is a pure reader: it opens `events.jsonl` and `manifest.json` in the directories it is given, starts nothing,
+calls no Docker command and no URL, and writes one markdown file.
+
+**Where the artefacts go.** Each run writes append-only `events.jsonl` (flushed after every record, so a run that dies keeps what
+it measured) and `manifest.json` under `--out`; the default is `e2e/capacity-results/<project id>/` (git-ignored). Give every run
+of the table an explicit `--out capacity-results/<name>` so the report command stays readable. The files list environment KEYS
+only, never values, tokens, passwords or keys. A directory that already holds a `manifest.json` is refused (pick another name).
+
+**Rendering the report.**
+
+```bash
+cd e2e
+npm run probe:report -- capacity-results/R0                                   # one run: writes capacity-results/R0/capacity-report.md
+npm run probe:report -- capacity-results/R1,capacity-results/R1b,capacity-results/R3 --out ../capacity-report.md
+npm run probe:report -- capacity-results/R1 --out -                            # print instead of writing
+```
+
+The report follows the plan's section 6: the verdict in five lines, the setup and its caveats, the workspace, the ingest, the
+back end, query language and front end per rung (a verdict of `ok` / `watch` / `breaks` per cell against the thresholds in
+`scripts/capacity-probe/thresholds.mjs`, the plan's table 3.8, one file to edit if you disagree with a number), conformance on
+against off, server resources, **where it breaks first** (every `breaks`, ordered by rung and surface, with the limit behind it),
+which cap binds where, the capacity statement per profile and concurrency, the extrapolation beyond the shipped caps, the
+predictions P1-P8 (held or corrected) and the optimisation candidates O1-O19 (confirmed, dismissed or inconclusive, each with its
+evidence and a next step). The same artefacts always render the same text. A cell the runs did not produce is written
+`not measured`; a read the server refused is `refused (...)`; a Show-everything layout failure in the browser is a `**breaks**`
+cell with its failure class (`layout-failed`, and whether the worker failed at once or the 30-second deadline elapsed), never a
+missing number. A prediction or candidate that needs a rung or a second run the artefacts do not hold says which one (for
+example O3 needs a `--sources none` and a `--sources all` run at the same rung). Several directories are matched by rung and
+profile (conformance on against off, sources `none` against `all`, with and without `JAVA_OPTS`, different filler counts).
+
 ## Parallel execution
 
 The suite runs on **4 workers by default** (`E2E_WORKERS` overrides; `E2E_WORKERS=1` restores
