@@ -51,7 +51,7 @@ test('growth and bestSeries read the widest run, and an exponent needs more than
 })
 
 test('P1 compares the predicted number of admitted reads with the first-try 429s', () => {
-  const w = 2 * MIB // floor(21.3 MiB / 2 MiB) = 10 reads admitted
+  const w = 2 * MIB // floor(18.1 MiB / 2 MiB) = 9 reads admitted
   const refused = run('a', [snapshot(5000, 5000, w), cell(5000, 'B10', 'whole', 20, { firstTry: { share429: 0.4 } })])
   assert.equal(get(predictions(ctxOf(refused)), 'P1').verdict, 'held')
   const wrong = run('b', [snapshot(5000, 5000, w), cell(5000, 'B10', 'whole', 20, { firstTry: { share429: 0 } })])

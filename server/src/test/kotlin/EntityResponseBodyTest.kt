@@ -3,7 +3,9 @@ package ch.nokillswit
 import ch.nokillswit.auth.LoginResponse
 import ch.nokillswit.authz.TooManyRequestsException
 import ch.nokillswit.blueprints.BlueprintRequest
+import ch.nokillswit.blueprints.BlueprintResponse
 import ch.nokillswit.blueprints.BlueprintSchema
+import ch.nokillswit.blueprints.PropertyDefinition
 import ch.nokillswit.blueprints.blueprintJson
 import ch.nokillswit.entities.EntityErrorsReport
 import ch.nokillswit.entities.EntityGraph
@@ -277,7 +279,56 @@ class EntityResponseBodyTest {
         }
     }
 
+    @Test
+    fun `Errors charges each subject's findings as it is built, so a findings-heavy report is refused early`() = testApplication {
+        startApp()
+        val client = seededClient("ent-rb-findings", UserRole.ADMIN)
+        val bp = unique("bp-rb-findings")
+        val ids = mutableListOf<String>()
+        try {
+            val created = client.seedBlueprint(bp).also { assertEquals(HttpStatusCode.Created, it.status) }.body<BlueprintResponse>()
+            ids += client.seed(bp, FINDINGS_ENTITIES)
+            // Then the blueprint grows 200 required properties: every stored entity now carries 200 REQUIRED_MISSING findings.
+            val required = List(FINDINGS_REQUIRED) { "required-property-number-$it" }
+            val stricter = BlueprintRequest(
+                identifier = bp, title = "Usługi płatnicze",
+                schema = BlueprintSchema(properties = required.associateWith { PropertyDefinition(type = "string") }, required = required),
+            )
+            assertEquals(HttpStatusCode.NoContent, client.putJson("/api/v1/blueprints/${created.id}", stricter).status)
+            val filter = EntityGraphFilter(listOf(bp), q = null)
+
+            // The admission estimate (rows only) is tiny; the findings are megabytes. A ledger that fits the first and not the second
+            // refuses the DTO seam itself — before the findings list of the last subject is on the heap, not at the response.
+            val capacity = 512L * 1024
+            val ledger = ReadLedger(capacity = capacity)
+            assertFailsWith<BadRequestException> { TestEntities.tunedService(readLedger = ledger).errors(filter, 1u) }
+            assertEquals(0L, ledger.inFlightBytes)
+            assertTrue(ledger.peak <= capacity, "the refusal is booked inside the ledger, never above it")
+            // The same workspace is answered by a roomy ledger (so the refusal was the findings, not the rows).
+            val roomy = ReadLedger()
+            val report = TestEntities.tunedService(readLedger = roomy).errors(filter, 1u)
+            assertEquals(
+                FINDINGS_REQUIRED,
+                report.entities.first { it.identifier == ids.first() }.findings.count { it.code == "REQUIRED_MISSING" },
+            )
+            assertTrue(roomy.peak > capacity, "the findings are what the read holds: peak ${roomy.peak}")
+            // Beside a sibling the same read is the ordinary contention 429.
+            val busy = ReadLedger(capacity = 4L * 1024 * 1024)
+            val sibling = busy.open().apply { reserve(3584L * 1024) }
+            try {
+                assertFailsWith<TooManyRequestsException> { TestEntities.tunedService(readLedger = busy).errors(filter, 1u) }
+            } finally {
+                sibling.close()
+            }
+        } finally {
+            TestEntities.remove(*ids.toTypedArray())
+            TestBlueprints.remove(bp)
+        }
+    }
+
     private companion object {
         const val DTO_CHARGE_SLACK_BYTES = 4096L
+        const val FINDINGS_ENTITIES = 20
+        const val FINDINGS_REQUIRED = 200
     }
 }

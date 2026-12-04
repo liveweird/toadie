@@ -179,12 +179,24 @@ suspend fun EntityService.graphBody(filter: EntityGraphFilter): ChargedJsonBody 
         }
     }
 
-private const val GRAPH_NODE_RESPONSE_BYTES = 256L
-private const val GRAPH_EDGE_RESPONSE_BYTES = 128L
+// A node keeps its object, five or six String objects with their arrays and a list slot (~256 B before content); an edge its object, two
+// or three Strings and the hierarchies list (~160 B). The CONTENT is the strings' actual length at two bytes per char: a title or an
+// identifier outside Latin-1 makes its String UTF-16, and counting every string that way is the cheap conservative reading.
+private const val GRAPH_NODE_BASE_BYTES = 256L
+private const val GRAPH_EDGE_BASE_BYTES = 160L
 
-/** The estimated heap of the built [EntityGraph] DTO (what stays alive while it is encoded). */
-internal fun graphResponseEstimate(graph: EntityGraph): Long =
-    graph.nodes.size * GRAPH_NODE_RESPONSE_BYTES + graph.edges.size * GRAPH_EDGE_RESPONSE_BYTES
+/** The estimated heap of the built [EntityGraph] DTO (what stays alive while it is encoded): fixed objects plus the strings' own length. */
+internal fun graphResponseEstimate(graph: EntityGraph): Long {
+    val nodes = graph.nodes.sumOf { node ->
+        GRAPH_NODE_BASE_BYTES + UTF16_BYTES_PER_CHAR *
+            (node.id.length + node.identifier.length + node.title.length + (node.icon?.length ?: 0) + node.blueprint.length)
+    }
+    val edges = graph.edges.sumOf { edge ->
+        GRAPH_EDGE_BASE_BYTES + UTF16_BYTES_PER_CHAR *
+            (edge.sourceId.length + edge.targetId.length + edge.relation.length + edge.hierarchies.sumOf { it.length })
+    }
+    return nodes + edges
+}
 
 /** The whole graph read minus its reservation: loads, narrows by the query and builds the DTO — and returns ONLY that. */
 private suspend fun EntityService.buildGraph(
@@ -206,9 +218,10 @@ private suspend fun EntityService.buildGraph(
  * — the graph's own SELECT, replacing the former separate raw-row read — and whose targets
  * are EITHER the whole active workspace (a `query` may traverse through a hidden entity) OR
  * the narrower relation/ownership lookup targets of the shown blueprints (no `query`, since a
- * plain graph never evaluates computed properties). Each SHOWN row is decoded ONCE via
- * [WorkspaceRow.full] — transiently, for `entityFindings`/`effectiveTeam` only; nothing else
- * in this file re-reads its `properties`.
+ * plain graph never evaluates computed properties). Each SHOWN row's `relations`/`team` are
+ * decoded ONCE via [WorkspaceRow.skeleton] (retained, charged: the graph source and the effective team) and its
+ * `properties` once more IN PASSING via [WorkspaceRow.peekFull] — for the findings COUNT only, never retained
+ * (the findings list is dropped at once, only `.size` is kept); nothing else in this file reads them.
  */
 private suspend fun EntityService.materializeGraph(
     filter: EntityGraphFilter,
@@ -232,12 +245,13 @@ private suspend fun EntityService.materializeGraph(
     }
     // A query evaluation decodes EVERY row's relations and team (the skeleton ratio, targets included) and keeps `properties` only of
     // the rows whose blueprints it reads; the full ratio is prepaid for those alone.
+    val graphAdmission = ReadAdmission(shownRatio = ENTITY_SKELETON_ROW_RATIO, peeks = PeekedRows.SHOWN)
     val admission = parsedQuery?.let {
-        ReadAdmission(
+        graphAdmission.copy(
             targetRatio = ENTITY_SKELETON_ROW_RATIO,
             fullRowBlueprints = it.propertyReads.resolve(blueprintsByIdentifier.keys),
         )
-    } ?: ReadAdmission()
+    } ?: graphAdmission
     val readSet = loadReadSet(scope.predicate, targets, blueprintsByIdentifier, reservation, admission)
     val shownRows = readSet.rows.filter { it.shown }
 

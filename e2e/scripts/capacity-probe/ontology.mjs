@@ -154,7 +154,7 @@ export function renderPrepared({ plan, org }, options) {
   const lines = [`## Ontology plan (seed ${org.seed}, profile ${org.profile}, sources ${org.sources})`, '']
   lines.push(renderPlan(plan, [
     ['W MiB', (rung) => mib(org.truth.rungs[rung.index].bytes)],
-    ['% of 21.3 MiB', (rung) => `${(org.truth.rungs[rung.index].bytes / READ_LINE_BYTES * 100).toFixed(0)}`],
+    [`% of ${READ_LINE_LABEL}`, (rung) => `${(org.truth.rungs[rung.index].bytes / READ_LINE_BYTES * 100).toFixed(0)}`],
     ['stale', (rung) => String(org.truth.rungs[rung.index].stale.total)],
   ]))
   lines.push('', `Documents: ${org.stats.entities} valid + ${org.invalid.length} deliberately invalid, ${org.stats.batches} batches of at most 200`)

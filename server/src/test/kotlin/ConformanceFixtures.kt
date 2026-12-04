@@ -391,6 +391,12 @@ object TestConformance {
             .map { (it[t.document].toByteArray().size + (it[t.team]?.toByteArray()?.size ?: 0)).toLong() }.toList().sum()
     }
 
+    /** The active entity rows: what the per-row admission overhead (`ROW_OVERHEAD_BYTES`) multiplies. */
+    suspend fun activeEntityCount(): Long = suspendTransaction(sharedDatabaseForTests()) {
+        val t = EntityService.Entities
+        t.selectAll().where { t.markedAsDeleted eq false }.count()
+    }
+
     suspend fun ruleCount(): Int = suspendTransaction(sharedDatabaseForTests()) {
         ConformanceService.Rules.selectAll().count().toInt()
     }

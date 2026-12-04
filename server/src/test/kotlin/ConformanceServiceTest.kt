@@ -402,14 +402,24 @@ class ConformanceServiceTest {
             client.createEntity(entity(bp, id, listOf("quarkus")))
             val raw = TestConformance.activeEntityRawBytes()
             assertTrue(raw > 0)
-            // Twice the raw size fits the old raw-only estimate but not three times it: refused up front.
+            // The reservation (its peak on a roomy ledger) is three times the raw size plus the per-row objects, not the raw size alone.
+            val probe = ReadLedger()
+            assertEquals(1, TestConformance.service(TestEntities.tunedService(readLedger = probe)).previewScope(query).total)
+            val estimate = probe.peak
+            assertTrue(estimate >= raw * 3, "the reservation is three times the raw size, was $estimate for $raw")
+            // Twice the raw size would fit the old raw-only estimate but not this one: refused up front.
             val tight = TestEntities.tunedService(readLedger = ReadLedger(capacity = raw * 2))
             val refused = TestConformance.service(tight).previewScope(query)
             assertEquals(QueryDiagnosticCodes.WORKSPACE_TOO_LARGE, refused.diagnostics.single().code)
             assertPermitsReturned(tight)
-            val fitting = ReadLedger(capacity = raw * 4)
+            // Exactly the estimate admits the read, one byte less refuses it.
+            val fitting = ReadLedger(capacity = estimate)
             assertEquals(1, TestConformance.service(TestEntities.tunedService(readLedger = fitting)).previewScope(query).total)
-            assertTrue(fitting.peak >= raw * 3, "the reservation is three times the raw size, was ${fitting.peak} for $raw")
+            val oneShort = TestEntities.tunedService(readLedger = ReadLedger(capacity = estimate - 1))
+            assertEquals(
+                QueryDiagnosticCodes.WORKSPACE_TOO_LARGE,
+                TestConformance.service(oneShort).previewScope(query).diagnostics.single().code,
+            )
         } finally {
             TestEntities.remove(id)
             TestBlueprints.remove(bp)

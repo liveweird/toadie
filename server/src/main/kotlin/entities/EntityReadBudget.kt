@@ -34,10 +34,33 @@ fun estimatedHeapBytes(element: JsonElement): Long = when (element) {
 //    (probe shapes, estimator figures: 2.87 / 2.20 / 1.54). What a scan reader that decodes properties IN PASSING keeps
 //    (graph, Errors report: `WorkspaceRow.peekFull`), and the worst case a paged read pins against the write cap.
 // A SHOWN row is admitted at the reader's `ReadAdmission.shownRatio` (a row of a blueprint whose properties the reader RETAINS
-// — `ReadAdmission.fullRowBlueprints` — at the full ratio), plus the largest shown row x FULL for the one row being decoded in
-// passing; a TARGET-only row (a lookup/validation target, mostly never decoded) at `ReadAdmission.targetRatio`, the rows that ARE
-// decoded being charged as overflow. A dense-JSON workspace can decode past its estimate; that overrun is charged on top (the
-// ledger's overflow) rather than admitted for free.
+// — `ReadAdmission.fullRowBlueprints` — at the full ratio), plus the largest peeked row x FULL for the one row being decoded in
+// passing (`ReadAdmission.peeks`); a TARGET-only row (a lookup/validation target, mostly never decoded) at `ReadAdmission.targetRatio`, the
+// rows that ARE decoded being charged as overflow. A dense-JSON workspace can decode past its estimate; that overrun is charged on top
+// (the ledger's overflow) rather than admitted for free.
+//
+// What the ratios do NOT model (2.47.0 fix round), admitted per row instead (`RowLength.admitted`):
+//  - the raw string's own heap: the JVM keeps a Latin-1 String at one byte per char but ANY other character makes the whole String
+//    UTF-16, so a row whose `octet_length` differs from its `char_length` is admitted at `2 x char_length` for that string (at most the
+//    octets for a text of mostly 2-byte characters, up to twice them for ASCII with one non-Latin-1 character);
+//  - the per-row objects around the strings: the WorkspaceRow and RawEntityColumns, the identifier/title/icon/source strings, the
+//    snapshot's key and map entry, and — for a decoded row — IndexedRow, EntityDocument, the row view and the graph source or Errors
+//    subject. Measured shapes put them at 0.6-1 KiB; ROW_OVERHEAD_BYTES is the round upper figure.
 const val ENTITY_FULL_ROW_RATIO = 8L
 const val ENTITY_TARGET_ADMISSION_RATIO = 1L
 const val ENTITY_SKELETON_ROW_RATIO = 3L
+
+/** Per-row objects of a row that is DECODED (any ratio above 1): see the model notes above. */
+const val ROW_OVERHEAD_BYTES = 1024L
+
+/**
+ * Per-row objects of a row kept RAW only (a lookup/validation target at ratio 1): the WorkspaceRow, its RawEntityColumns, the
+ * identifier/title strings and the snapshot's key + map entry, without the decode-side objects — about a quarter of a decoded row's.
+ */
+const val TARGET_ROW_OVERHEAD_BYTES = 256L
+
+internal fun rowOverheadBytes(ratio: Long): Long =
+    if (ratio > ENTITY_TARGET_ADMISSION_RATIO) ROW_OVERHEAD_BYTES else TARGET_ROW_OVERHEAD_BYTES
+
+/** A String outside Latin-1 is UTF-16 on the heap: the response estimates count every string's chars at this width (conservative). */
+internal const val UTF16_BYTES_PER_CHAR = 2L

@@ -54,7 +54,11 @@ class EntityReadLineTest {
     }
 
     /** Sixteen entities carrying 16 KiB of free text each: the workspace's bytes are overwhelmingly properties. */
-    private suspend fun HttpClient.seed(blueprint: String): List<String> {
+    private suspend fun HttpClient.seed(
+        blueprint: String,
+        notes: String = "n".repeat(NOTES_BYTES),
+        count: Int = ENTITY_COUNT,
+    ): List<String> {
         postJson(
             "/api/v1/blueprints",
             BlueprintRequest(
@@ -63,7 +67,7 @@ class EntityReadLineTest {
                 schema = BlueprintSchema(properties = mapOf("notes" to PropertyDefinition(type = "string"))),
             ),
         )
-        return List(ENTITY_COUNT) { index ->
+        return List(count) { index ->
             val identifier = unique("ent-rl")
             postJson(
                 "/api/v1/entities",
@@ -71,7 +75,7 @@ class EntityReadLineTest {
                     blueprint = blueprint,
                     identifier = identifier,
                     title = "Note $index",
-                    properties = buildJsonObject { put("notes", JsonPrimitive("n".repeat(NOTES_BYTES))) },
+                    properties = buildJsonObject { put("notes", JsonPrimitive(notes)) },
                 ),
             )
             identifier
@@ -157,9 +161,35 @@ class EntityReadLineTest {
             }
         }
 
+    @Test
+    fun `a document that is UTF-16 on the heap is admitted at twice its characters`() = testApplication {
+        startApp()
+        val client = seededClient("ent-rl-utf16", UserRole.ADMIN)
+        val ascii = unique("bp-rl-ascii")
+        val wide = unique("bp-rl-wide")
+        val ids = mutableListOf<String>()
+        try {
+            // Same shape and (to within the 3 extra octets of one emoji) the same stored bytes: only the JVM's String width differs.
+            ids += client.seed(ascii, notes = "n".repeat(WIDE_NOTES_CHARS), count = WIDE_ENTITY_COUNT)
+            ids += client.seed(wide, notes = "n".repeat(WIDE_NOTES_CHARS) + "\uD83D\uDE00", count = WIDE_ENTITY_COUNT)
+            val asciiPeak = peakOf { it.graph(EntityGraphFilter(listOf(ascii), q = null)) }
+            val widePeak = peakOf { it.graph(EntityGraphFilter(listOf(wide), q = null)) }
+            // Each wide row's raw string is ~2 x chars instead of ~1 x chars: at least WIDE_NOTES_CHARS more per row, and the largest
+            // peeked row is prepaid at the full ratio once more.
+            val extra = WIDE_ENTITY_COUNT * WIDE_NOTES_CHARS * 9L / 10
+            assertTrue(widePeak - asciiPeak >= extra, "wide $widePeak vs ascii $asciiPeak must differ by at least $extra")
+        } finally {
+            TestEntities.remove(*ids.toTypedArray())
+            TestBlueprints.remove(ascii)
+            TestBlueprints.remove(wide)
+        }
+    }
+
     private companion object {
         const val ENTITY_COUNT = 16
         const val NOTES_BYTES = 16 * 1024
         const val RESPONSE_HEADROOM_BYTES = 256L * 1024
+        const val WIDE_ENTITY_COUNT = 10
+        const val WIDE_NOTES_CHARS = 2000
     }
 }

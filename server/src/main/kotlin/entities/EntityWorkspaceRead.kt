@@ -49,6 +49,15 @@ private fun active(): Op<Boolean> = ReadEntities.markedAsDeleted eq false
  */
 private fun octetLengthOf(column: Expression<*>): CustomFunction<Long?> = CustomFunction("octet_length", LongColumnType(), column)
 
+/**
+ * `char_length(column)` — the CHARACTER count, [octetLengthOf]'s companion: where the two agree the value is ASCII and the JVM keeps it
+ * as one byte per character (compact strings), where they differ it may be stored as UTF-16 (two bytes per character,
+ * [RowLength.rawHeap]). Unlike `octet_length` PostgreSQL has to read (and decompress) a TOASTed value to count it, but the row scan that
+ * follows reads it anyway, so the cost is one more pass inside the database over bytes that are about to be fetched, and nothing
+ * on the wire.
+ */
+private fun charLengthOf(column: Expression<*>): CustomFunction<Long?> = CustomFunction("char_length", LongColumnType(), column)
+
 /** Decodes ONLY the `relations` (or `properties`) top-level key of a stored document — see [WorkspaceRow]. */
 @kotlinx.serialization.Serializable
 private data class DocumentRelationsOnly(val relations: JsonObject = JsonObject(emptyMap()))
@@ -253,41 +262,72 @@ internal fun narrowTargets(
     return relationTargets + ownershipTargets + computedTargets + SYSTEM_TEAM_BLUEPRINT + SYSTEM_USER_BLUEPRINT
 }
 
+/** Which rows a reader decodes IN PASSING ([WorkspaceRow.peekFull]) — [loadReadSet] prepays the largest of them at the full ratio. */
+internal enum class PeekedRows {
+    /** None: the reader keeps what it decodes (or decodes nothing). */
+    NONE,
+
+    /** The shown rows (the graph, the Errors report: findings are counted for what is shown). */
+    SHOWN,
+
+    /** Every loaded row (the scope read's undetermined count walks the subject blueprints' rows, shown or not). */
+    ALL,
+}
+
 /**
- * What [loadReadSet] prepays per row, as multiples of the row's stored raw bytes (`EntityReadBudget.kt` carries the calibration):
- * a SHOWN row at [shownRatio] (the SKELETON ratio by default: the graph/Errors scans keep relations and team only and decode
- * `properties` in passing), a TARGET-only row at [targetRatio] (raw only by default; the scope read and a graph query, which
- * decode every row's skeleton, pass the skeleton ratio) and any row, shown or target, of a blueprint named in
- * [fullRowBlueprints] — one whose decoded `properties` the reader RETAINS, as a query that reads them does — at
- * [ENTITY_FULL_ROW_RATIO] at least.
+ * What [loadReadSet] prepays per row (`EntityReadBudget.kt` carries the calibration): a SHOWN row at [shownRatio] — REQUIRED, so a new
+ * reader must choose (the SKELETON ratio for a scan that keeps relations and team only and decodes `properties` in passing, the FULL
+ * ratio for one that retains them) —, a TARGET-only row at [targetRatio] (raw only by default; the scope read and a graph query, which
+ * decode every row's skeleton, pass the skeleton ratio), any row, shown or target, of a blueprint named in [fullRowBlueprints] — one
+ * whose decoded `properties` the reader RETAINS, as a query that reads them does — at [ENTITY_FULL_ROW_RATIO] at least, and, for the
+ * rows named by [peeks], the one largest row decoded in passing at the full ratio on top.
  */
 internal data class ReadAdmission(
-    val shownRatio: Long = ENTITY_SKELETON_ROW_RATIO,
+    val shownRatio: Long,
     val targetRatio: Long = ENTITY_TARGET_ADMISSION_RATIO,
     val fullRowBlueprints: Set<String> = emptySet(),
+    val peeks: PeekedRows = PeekedRows.NONE,
 )
 
-private class RowLength(val id: UInt, val blueprintId: UInt, val raw: Long)
+/** For a reader that loads only lookup/validation TARGETS (no shown predicate): `shownRatio` is never applied, so it is the safe one. */
+internal val TARGETS_ONLY_ADMISSION = ReadAdmission(shownRatio = ENTITY_FULL_ROW_RATIO)
+
+/**
+ * One row's stored size: [octets] = `octet_length(document) + octet_length(team)` (what the ledger is calibrated in), [chars] = the same
+ * with `char_length`. PostgreSQL stores UTF-8; the JVM keeps a String of Latin-1 content at one byte per char but ANY other character
+ * turns the whole String into UTF-16 (two bytes per char), so the raw string's heap is [octets] when the two agree (ASCII) and
+ * `2 x chars` otherwise (which is at most the octets for a text of mostly 2-byte characters and up to twice them for ASCII with one
+ * non-Latin-1 character).
+ */
+internal class RowLength(val id: UInt, val blueprintId: UInt, val octets: Long, val chars: Long) {
+    val rawHeap: Long get() = if (octets == chars) octets else 2L * chars
+
+    /** The row admitted at [ratio] x its octets, with its raw heap counted as stored and the per-row objects ([rowOverheadBytes]) added. */
+    fun admitted(ratio: Long): Long = (ratio - 1) * octets + rawHeap + rowOverheadBytes(ratio)
+}
 
 /** The up-front estimate for [lengths] (`loadReadSet`): every row at its ratio, plus the scan's one transient full decode. */
-private fun ReadAdmission.estimate(
+internal fun ReadAdmission.estimate(
     lengths: List<RowLength>,
     shownIds: Set<UInt>,
     blueprintsByIdentifier: Map<String, ReadActiveBlueprint>,
 ): Long {
     val fullBlueprintIds = fullRowBlueprints.mapNotNull { blueprintsByIdentifier[it]?.id }.toSet()
     var estimate = 0L
-    var largestShownRaw = 0L
+    var largestPeeked = 0L
     for (row in lengths) {
         val shown = row.id in shownIds
-        val full = row.blueprintId in fullBlueprintIds
         val base = if (shown) shownRatio else targetRatio
-        estimate += row.raw * if (full) maxOf(base, ENTITY_FULL_ROW_RATIO) else base
-        if (shown) largestShownRaw = maxOf(largestShownRaw, row.raw)
+        estimate += row.admitted(if (row.blueprintId in fullBlueprintIds) maxOf(base, ENTITY_FULL_ROW_RATIO) else base)
+        val peeked = when (peeks) {
+            PeekedRows.NONE -> false
+            PeekedRows.SHOWN -> shown
+            PeekedRows.ALL -> true
+        }
+        // The one row a scan decodes in passing (`peekFull`) is garbage once counted, but it is alive while counted.
+        if (peeked) largestPeeked = maxOf(largestPeeked, (ENTITY_FULL_ROW_RATIO - 1) * row.octets + row.rawHeap)
     }
-    // The one row a scan decodes in passing (`peekFull`) is garbage once counted, but it is alive while counted.
-    if (shownRatio < ENTITY_FULL_ROW_RATIO) estimate += largestShownRaw * ENTITY_FULL_ROW_RATIO
-    return estimate
+    return estimate + largestPeeked
 }
 
 internal class ReadSet(val rows: List<WorkspaceRow>, val snapshot: EntitySnapshot)
@@ -301,9 +341,10 @@ internal class ReadSet(val rows: List<WorkspaceRow>, val snapshot: EntitySnapsho
  * already opened). BEFORE a single document/team value crosses the wire, [reservation] RESERVES
  * the whole estimate of the combined row set — per row `octet_length(document) +
  * octet_length(team)` weighted by [admission] (a shown row at [ReadAdmission.shownRatio], a row of a
- * [ReadAdmission.fullRowBlueprints] blueprint at the full ratio, plus the largest shown row at [ENTITY_FULL_ROW_RATIO] for the one row a
- * scan decodes in passing, [WorkspaceRow.peekFull]; a row loaded only as a target at [ReadAdmission.targetRatio], the few
- * decoded ones charged as overflow) — in ONE all-or-nothing step: an
+ * [ReadAdmission.fullRowBlueprints] blueprint at the full ratio, a row loaded only as a target at [ReadAdmission.targetRatio], the few
+ * decoded ones charged as overflow; the raw string counted at its JVM heap ([RowLength.rawHeap]), a per-row object overhead
+ * ([ROW_OVERHEAD_BYTES]) on top, and the largest row a scan decodes in passing, [WorkspaceRow.peekFull], at [ENTITY_FULL_ROW_RATIO] once
+ * more) — in ONE all-or-nothing step: an
  * over-budget workspace is refused (`ReadBudgetExceeded`) before its bytes are ever fetched, and
  * nothing is held while a read is being refused. Rows come back RAW ([WorkspaceRow.skeleton]/
  * [WorkspaceRow.full] decode only when actually touched, after this call returns) and their
@@ -317,7 +358,7 @@ internal suspend fun loadReadSet(
     targetIdentifiers: Set<String>,
     blueprintsByIdentifier: Map<String, ReadActiveBlueprint>,
     reservation: ReadLedger.Reservation?,
-    admission: ReadAdmission = ReadAdmission(),
+    admission: ReadAdmission,
 ): ReadSet {
     val blueprintsById = blueprintsByIdentifier.values.associateBy { it.id }
     val targetIds = targetIdentifiers.mapNotNull { blueprintsByIdentifier[it]?.id }
@@ -330,9 +371,17 @@ internal suspend fun loadReadSet(
     reservation?.let {
         val docLen = octetLengthOf(ReadEntities.document)
         val teamLen = octetLengthOf(ReadEntities.team)
-        val lengths = ReadEntities.select(ReadEntities.id, ReadEntities.blueprintId, docLen, teamLen).where { combinedPredicate }
+        val docChars = charLengthOf(ReadEntities.document)
+        val teamChars = charLengthOf(ReadEntities.team)
+        val lengths = ReadEntities.select(ReadEntities.id, ReadEntities.blueprintId, docLen, teamLen, docChars, teamChars)
+            .where { combinedPredicate }
             .map { row ->
-                RowLength(row[ReadEntities.id].value, row[ReadEntities.blueprintId].value, (row[docLen] ?: 0L) + (row[teamLen] ?: 0L))
+                RowLength(
+                    row[ReadEntities.id].value,
+                    row[ReadEntities.blueprintId].value,
+                    octets = (row[docLen] ?: 0L) + (row[teamLen] ?: 0L),
+                    chars = (row[docChars] ?: 0L) + (row[teamChars] ?: 0L),
+                )
             }
             .toList()
         it.reserve(admission.estimate(lengths, shownIds, blueprintsByIdentifier))

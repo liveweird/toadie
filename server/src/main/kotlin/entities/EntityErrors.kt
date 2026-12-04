@@ -250,6 +250,7 @@ internal fun materializeEntityErrorSubjects(
     blueprintsById: Map<UInt, ErrorsActiveBlueprint>,
     definitionsByIdentifier: Map<String, BlueprintDefinition>,
     budget: OntologyReadBudget? = null,
+    reservation: ReadLedger.Reservation? = null,
 ): Pair<List<EntityErrorEntitySubject>, List<EntityErrorBlueprintCandidate>> {
     val entities = readSet.rows.filter { it.shown }.map { row ->
         val blueprint = blueprintsById.getValue(row.blueprintId)
@@ -265,7 +266,13 @@ internal fun materializeEntityErrorSubjects(
             title = row.title,
             team = teamValues(effective),
             findings = entityFindings(row.peekFull().document, blueprint.definition, readSet.snapshot.targetExists, skeleton.team)
-                .also { budget?.retainFindings(it) },
+                .also {
+                    budget?.retainFindings(it)
+                    // The findings are what the report RETAINS per subject, so the ledger is charged as each one is built — an entity
+                    // type with hundreds of required properties and thousands of entities missing them is refused here, not after the
+                    // whole list is on the heap. (The per-request document budget above is a separate, per-page cap.)
+                    reservation?.charge(estimatedFindingsBytes(it))
+                },
             sourceUrl = row.sourceUrl,
         )
     }
@@ -378,6 +385,10 @@ suspend fun EntityService.errorsBody(filter: EntityGraphFilter, callerId: UInt, 
     readLedger.open().use { reservation ->
         try {
             val (report, _) = buildErrorReport(reservation, filter, callerId, null, conformanceEnabled, checks, checkOutcomes)
+            // Accounting, stated once: every subject's findings were charged as it was built (peak = decoded rows + findings, so an
+            // oversized list is refused before it exists), and recycle() then frees that whole room because the rows are gone. What
+            // stays alive is the DTO — findings included — so its estimate below charges them again, deliberately: the two charges are
+            // never live together (the room is reused), and the reservation's high-water mark is the larger of the two phases.
             reservation.recycle()
             reservation.charge(errorsResponseEstimate(report))
             return ChargedJsonBody.encode(reservation, blueprintJson, EntityErrorsReport.serializer(), report)
@@ -387,12 +398,22 @@ suspend fun EntityService.errorsBody(filter: EntityGraphFilter, callerId: UInt, 
     }
 }
 
+/** The Errors report scans every shown row, keeping relations/team and counting findings over properties decoded in passing. */
+private val ERRORS_ADMISSION = ReadAdmission(shownRatio = ENTITY_SKELETON_ROW_RATIO, peeks = PeekedRows.SHOWN)
+
 private const val ERROR_ROW_RESPONSE_BYTES = 256L
 
-/** The estimated heap of the built [EntityErrorsReport] DTO: a fixed figure per row plus the findings' own (`estimatedFindingsBytes`). */
+/**
+ * The estimated heap of the built [EntityErrorsReport] DTO: a fixed figure per row, the strings the rows own at two bytes per char (the
+ * identifier/title/team of an entity row, the identifier/title of a blueprint row, the name and query text of a saved-query row — a
+ * non-Latin-1 string is UTF-16 on the heap), plus the findings' own (`estimatedFindingsBytes`).
+ */
 internal fun errorsResponseEstimate(report: EntityErrorsReport): Long {
     val rows = report.entities.size + report.blueprints.size + report.savedQueries.size + report.mappings.size + report.rules.size
-    return rows * ERROR_ROW_RESPONSE_BYTES +
+    val chars = report.entities.sumOf { it.identifier.length + it.title.length + it.team.sumOf(String::length) } +
+        report.blueprints.sumOf { it.identifier.length + it.title.length } +
+        report.savedQueries.sumOf { it.name.length + it.query.length }
+    return rows * ERROR_ROW_RESPONSE_BYTES + UTF16_BYTES_PER_CHAR * chars +
         report.entities.sumOf { estimatedFindingsBytes(it.findings) } +
         report.blueprints.sumOf { estimatedFindingsBytes(it.findings) }
 }
@@ -465,8 +486,8 @@ private suspend fun EntityService.buildErrorReport(
         val scope = shownScope(filter, activeBlueprints, reservation)
         val (entitySubjects, blueprintCandidates) = if (scope != null) {
             val targets = narrowTargets(scope.candidates.map { it.definition }, definitionsByIdentifier, computed = false)
-            val readSet = loadReadSet(scope.predicate, targets, blueprintsByIdentifier, reservation)
-            materializeEntityErrorSubjects(readSet, scope.candidates, blueprintsById, definitionsByIdentifier, budget)
+            val readSet = loadReadSet(scope.predicate, targets, blueprintsByIdentifier, reservation, ERRORS_ADMISSION)
+            materializeEntityErrorSubjects(readSet, scope.candidates, blueprintsById, definitionsByIdentifier, budget, reservation)
         } else {
             emptyList<EntityErrorEntitySubject>() to emptyList()
         }

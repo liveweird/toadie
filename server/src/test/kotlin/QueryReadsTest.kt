@@ -122,8 +122,37 @@ class QueryReadsTest {
     }
 
     @Test
-    fun `a label on any mention of the variable counts, OPTIONAL MATCH and EXISTS included`() {
-        assertEquals(blueprints("service"), propertyReads("MATCH (s)-->(t:team) MATCH (s:service) WHERE s.a = 1 RETURN s"))
+    fun `a variable's labels are its introducing clause's, and later clauses narrow nothing the earlier WHERE saw`() {
+        // The first WHERE runs while `s` is still any blueprint; the later `(s:service)` mention cannot undo that.
+        assertEquals(
+            PropertyReads.All,
+            propertyReads("MATCH (s)-->(t:team) WHERE s.notes IS NOT NULL MATCH (s:service) RETURN s"),
+        )
+        assertEquals(PropertyReads.All, propertyReads("MATCH (s)-->(t:team) MATCH (s:service) WHERE s.a = 1 RETURN s"))
+        assertEquals(
+            PropertyReads.All,
+            propertyReads("MATCH (a) WHERE a.notes IS NOT NULL OPTIONAL MATCH (a:service)-->(b) RETURN a"),
+        )
+        assertEquals(
+            PropertyReads.All,
+            propertyReads("MATCH (a) WHERE EXISTS { (a:service)-->(b:team) WHERE a.notes = 'x' } RETURN a"),
+        )
+        // A labelled introduction stays narrowed, whatever a later clause names.
+        assertEquals(
+            blueprints("service"),
+            propertyReads("MATCH (s:service)-->(t) WHERE s.notes IS NOT NULL MATCH (s)-->(u:team) RETURN s"),
+        )
+        assertEquals(
+            blueprints("service"),
+            propertyReads("MATCH (s)-->(t:team), (s:service) WHERE s.notes IS NOT NULL RETURN s"),
+        )
+        // An unlabelled inline map reads the rows its variable was introduced with, or everything when it introduces it.
+        assertEquals(blueprints("service"), propertyReads("MATCH (s:service) MATCH (s {tier: 'x'})-->(t) RETURN s"))
+        assertEquals(PropertyReads.All, propertyReads("MATCH (s {tier: 'x'})-->(t), (s:service) RETURN s"))
+    }
+
+    @Test
+    fun `OPTIONAL MATCH and EXISTS labels name the rows they themselves introduce`() {
         assertEquals(
             blueprints("team"),
             propertyReads("MATCH (s:service) OPTIONAL MATCH (s)-->(t:team) WHERE t.name = 'x' RETURN s, t"),

@@ -623,7 +623,7 @@ export function beyondSection(runs) {
   lines.push('', 'Linear extrapolation through the first and last rung of the widest run (a power law for the import); a series with a single rung has no slope and is not measured.', '',
     'What would have to change to hold 25,000 or 50,000 entities (the plan\'s decision D1; nothing here is built):',
     '- `MAX_ENTITIES_TOTAL` and `MAX_ENTITIES_PER_BLUEPRINT` (compile-time constants in `entities/Entity.kt`) go up.',
-    '- the 64 MiB ledger (the read line is a third of it, 21.3 MiB) goes up together with `-Xmx` and the 512 MiB container limit, or whole-workspace reads stop decoding the whole workspace (a snapshot cache, O4), because W at 50,000 entities is above the read line at the typical profile.',
+    '- the 64 MiB ledger (the read line is a third of it less 1 KiB a row, ' + READ_LINE_LABEL + ' at 10,000 entities) goes up together with `-Xmx` and the 512 MiB container limit, or whole-workspace reads stop decoding the whole workspace (a snapshot cache, O4), because W at 50,000 entities is above the read line at the typical profile.',
     '- the 16 MiB workspace write cap goes up with them, or payloads shrink.',
     '- the import needs a different shape than one transaction per document with a growing cost (O5): ingest alone is hours at the quadratic rate.',
     '- the SPA needs a folded or paged graph payload (O10, O11) and a layout that survives large graphs (O9).')

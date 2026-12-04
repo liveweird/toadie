@@ -831,9 +831,11 @@ class ConformanceReconcilerTest {
             val raw = TestConformance.activeEntityRawBytes()
             assertTrue(raw > 0)
             // Another read holds nearly the whole ledger: the workspace would fit by itself (not an own-request miss), but not now.
-            val ledger = ReadLedger(capacity = raw * 10)
+            // Capacity covers any admission estimate (3 x raw, the largest row at 8 x, 1 KiB a row), so only the sibling can refuse.
+            val capacity = raw * 12 + TestConformance.activeEntityCount() * ch.nokillswit.entities.ROW_OVERHEAD_BYTES
+            val ledger = ReadLedger(capacity = capacity)
             val other = ledger.open()
-            other.reserve(raw * 10 - 1)
+            other.reserve(capacity - 1)
             val tuned = TestEntities.tunedService(readLedger = ledger)
             try {
                 assertEquals(ch.nokillswit.conformance.CycleResult.SKIPPED, reconciler(tuned).runCycle(setOf(key)))

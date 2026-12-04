@@ -390,8 +390,8 @@ filter as `shownPredicate`, since a plain graph read genuinely IS this budget's 
 unpaged); (2) when `reservation` is non-null, RESERVES (all-or-nothing, 2.19.0) the whole
 admission estimate — per row of the COMBINED (shown ∪ targets) set, in PostgreSQL,
 `octet_length(document) + octet_length(team)` weighted by the reader's `ReadAdmission` (2.47.0: a shown row
-at `shownRatio` — `ENTITY_SKELETON_ROW_RATIO` = 3 by default, `ENTITY_FULL_ROW_RATIO` = 8 for the conversion export — plus the
-largest shown row at 8 for the one row a scan decodes in passing; a row of a `fullRowBlueprints` blueprint, the blueprints a graph
+at `shownRatio` — a REQUIRED parameter: `ENTITY_SKELETON_ROW_RATIO` = 3 for the graph/Errors scans, `ENTITY_FULL_ROW_RATIO` = 8 for the conversion export — plus the
+largest peeked row (`ReadAdmission.peeks`: the shown rows of the graph and Errors, every row of the scope read) at 8 for the one row a scan decodes in passing; every row also carries its raw string at JVM heap (`2 x char_length` for a non-Latin-1 document) and a per-row object overhead, `security.md` "Entity read memory budget"; a row of a `fullRowBlueprints` blueprint, the blueprints a graph
 `query` reads properties of, at 8; a target-only row at `targetRatio`, `ENTITY_TARGET_ADMISSION_RATIO` = 1 by default and 3 for
 the scope read and a graph `query`) — before a single document crosses the wire; (3) selects
 the combined row set into `WorkspaceRow`s — raw, undecoded, tagged `shown = id ∈ shownIds`. `EntitySnapshot` (also in
@@ -446,8 +446,8 @@ own `loadReadSet` call, this time with `targetIdentifiers` widened to EVERY acti
 identifier — rather than the shown blueprints' targets only, since a traversal may pass through
 entities the `blueprint`/`q`/`team` filters hide — admission-charged like the plain graph
 above (skeleton ratio), over the full workspace — except that every row, shown or target, of the blueprints the query reads
-`properties` of (`Query.propertyReads()`, `entityquery/QueryReads.kt`: a non-meta property operand or inline key, `$fillTier`; an
-unlabelled variable means all blueprints) is admitted at the full ratio, because the evaluation retains those rows' decoded properties. After that transaction closes, `evaluateEntityQuery` (still on
+`properties` of (`Query.propertyReads()`, `entityquery/QueryReads.kt`: a non-meta property operand or inline key, `$fillTier`; a
+variable's blueprints are its introducing clause's labels only — first mentioned unlabelled means all blueprints) is admitted at the full ratio, because the evaluation retains those rows' decoded properties. After that transaction closes, `evaluateEntityQuery` (still on
 the request-handling coroutine, then moved to the dedicated `entity-query` pool) walks every
 `WorkspaceRow` calling `budget.checkpoint()` then `row.skeleton()` — decoding/charging relations +
 team for the WHOLE workspace under the cooperative deadline BEFORE `InMemoryQueryGraph` is built,
