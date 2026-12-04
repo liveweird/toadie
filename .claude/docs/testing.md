@@ -593,10 +593,25 @@ generation booked (`inFlightBytes == sharedBytes`). `SharedWorkspaceSitesTest` p
 write sites (each reached from a function that bumps) and that only the shared workspace settles or adopts ledger bytes (the
 `EntityWriteSitesTest` source-scan idiom). `OntologyRevisionTest` adds the 2.49.0 write paths (`.claude/docs/persistence.md` "A
 write that changes what a whole-workspace read shows bumps the ontology revision in its own transaction"). The shared workspace is
-OFF in the shared suite (`EntityReadSettings` defaults to off): fixtures write `entities`/`blueprints` rows without a bump, every
-test service would decode the whole shared database once, and the 2.48.0 budget suites (`EntityReadBudgetTest`,
-`EntityReadLineTest`, `EntityResponseBodyTest`, `EntityReadWaitTest`, `QueryReadsTest`) pin the unshared admission arithmetic
-unchanged. The suites that turn it on create their fixtures through the services (which bump).
+OFF in the shared suite (`EntityReadSettings` defaults to off, and `TestEnvironment.configureApp` sets
+`entityRead.sharedWorkspace=false` for every test application while `application.yaml` defaults it to `true`): fixtures write
+`entities`/`blueprints` rows without a bump, every test service would decode the whole shared database once, and the 2.48.0 budget
+suites (`EntityReadBudgetTest`, `EntityReadLineTest`, `EntityResponseBodyTest`, `EntityReadWaitTest`, `QueryReadsTest`) pin the
+unshared admission arithmetic unchanged — left untouched, they are the proof that `ENTITY_SHARED_WORKSPACE=false` is 2.48.0. The
+suites that turn it on (`tunedService(sharedWorkspace = true)` or `configureApp("entityRead.sharedWorkspace" to "true")`, and the
+whole Playwright suite against the compose stack) create their fixtures through the services (which bump).
+`SharedWorkspaceReadTest` drives the READERS (`entities/EntitySharedRead.kt`, `.claude/docs/security.md` "A shared read holds only
+its own working set, beside the generation it leased"): parity with an unshared twin at one revision for the unfiltered, `blueprint`
+and `q` graphs, a property-free and a property-reading query, a `$rules` query over a fake facts source, the Errors report with
+saved queries and a scope with undetermined rows; unknown-blueprint filters; one build for several reads (concurrent readers wait
+for the build in flight); read-after-write for entity, blueprint and HIERARCHY writes; the `team` filter and the GraphQL/MCP
+`errors` building nothing; the own-request fallback (over a fake-loader generation: the lease is released first and the unshared
+read evicts it, no refusal counted); a wait for room beside the generation; a rollover under a held lease; the Errors check phase
+with and without a wait for a build in flight (a sibling reservation holding the whole ledger keeps the first build waiting under
+the build lock); a reconcile cycle's lease and its background build refused while a reader waits; and the switch (off, on through
+the routes, a malformed value refusing the boot). The byte cases measure a read's high-water mark as `snapshot().intervalPeak -
+sharedBytes` after `endInterval()`, compare it with the room function evaluated on the generation itself, and size a sibling
+reservation from it so "fits" and "refused, nothing booked" are deterministic.
 
 **Bounded TTL store.** `BoundedTtlStoreTest` is the pure suite of the bounded TTL primitive
 (`infra/concurrency/BoundedTtlStore.kt`, injected clock, no database): `admit` reports `ADMITTED` then

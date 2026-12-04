@@ -185,9 +185,29 @@ internal suspend fun EntityService.acquireQuerySlot(wait: ReadWait): Boolean {
 
 private suspend fun EntityService.graphWithPlan(filter: EntityGraphFilter, parsed: ParsedQuery?, wait: ReadWait): EntityGraph =
     try {
-        readLedger.withWaitingReservation(wait) { reservation -> buildGraph(filter, parsed, reservation) }
+        graphRead(
+            filter, wait,
+            shared = { generation, matchIds, reservation -> sharedGraph(generation, filter, matchIds, parsed, reservation) },
+            unshared = { reservation -> buildGraph(filter, parsed, reservation) },
+        )
     } catch (cause: ReadBudgetExceeded) {
         throwReadBudgetQuery(cause)
+    }
+
+/**
+ * The graph's read entry (2.49.0): over the shared workspace ([sharedOrUnshared], the ids `q` matches read in T1) unless the filter
+ * names a `team` — whose Inherited prologue is a database read of its own and stays on the 2.48.0 path, as [unshared].
+ */
+private suspend fun <T> EntityService.graphRead(
+    filter: EntityGraphFilter,
+    wait: ReadWait,
+    shared: suspend (SharedGeneration, Set<UInt>?, ReadLedger.Reservation) -> T,
+    unshared: suspend (ReadLedger.Reservation) -> T,
+): T =
+    if (filter.team != null) {
+        readLedger.withWaitingReservation(wait, read = unshared)
+    } else {
+        sharedOrUnshared(wait, { qMatchIds(filter.q) }, shared, unshared)
     }
 
 /**
@@ -201,16 +221,38 @@ private suspend fun EntityService.graphWithPlan(filter: EntityGraphFilter, parse
 suspend fun EntityService.graphBody(filter: EntityGraphFilter, wait: ReadWait = ReadWait.NONE): ChargedJsonBody =
     withParsedQuery(filter.query, wait) { parsed ->
         try {
-            readLedger.withWaitingReservation(wait) { reservation ->
-                val graph = buildGraph(filter, parsed, reservation)
-                reservation.recycle()
-                reservation.charge(graphResponseEstimate(graph))
-                ChargedJsonBody.encode(reservation, blueprintJson, EntityGraph.serializer(), graph)
-            }
+            graphRead(
+                filter, wait,
+                shared = { generation, matchIds, reservation -> sharedGraphBody(generation, filter, matchIds, parsed, reservation) },
+                unshared = { reservation ->
+                    val graph = buildGraph(filter, parsed, reservation)
+                    reservation.recycle()
+                    reservation.charge(graphResponseEstimate(graph))
+                    ChargedJsonBody.encode(reservation, blueprintJson, EntityGraph.serializer(), graph)
+                },
+            )
         } catch (cause: ReadBudgetExceeded) {
             throwReadBudgetQuery(cause)
         }
     }
+
+/**
+ * [graphBody]'s shared response (2.49.0): [sharedGraph] returns only the DTO, so the wrappers and sources are out of scope when the room
+ * is recycled; the DTO is charged at [sharedGraphResponseEstimate] and encoded inside the same reservation. The one place an unfiltered
+ * graph's body could be taken from (or kept for) the generation instead of being built per read.
+ */
+private suspend fun EntityService.sharedGraphBody(
+    generation: SharedGeneration,
+    filter: EntityGraphFilter,
+    matchIds: Set<UInt>?,
+    parsed: ParsedQuery?,
+    reservation: ReadLedger.Reservation,
+): ChargedJsonBody {
+    val graph = sharedGraph(generation, filter, matchIds, parsed, reservation)
+    reservation.recycle()
+    reservation.charge(sharedGraphResponseEstimate(graph))
+    return ChargedJsonBody.encode(reservation, blueprintJson, EntityGraph.serializer(), graph)
+}
 
 // A node keeps its object, five or six String objects with their arrays and a list slot (~256 B before content); an edge its object, two
 // or three Strings and the hierarchies list (~160 B). The CONTENT is the strings' actual length at two bytes per char: a title or an

@@ -353,13 +353,14 @@ suspend fun Application.configureDatabase() {
             null
         },
         onWriteCommitted = wakeReconciler,
-        // The 2.48.0 read waits, boot-checked by ReadWaitSettings (`entityRead.*` in application.yaml); the 2.49.0 shared-workspace
-        // switch joins these settings when its readers move onto it (it stays off until then).
+        // The 2.48.0 read waits, boot-checked by ReadWaitSettings, and the 2.49.0 shared-workspace switch (`entityRead.*` in
+        // application.yaml).
         readSettings = EntityReadSettings(
             ReadWaitSettings(
                 environment.config.property("entityRead.waitMillis").getString().toLong(),
                 environment.config.property("entityRead.integrationWaitMillis").getString().toLong(),
             ),
+            sharedWorkspace = readSharedWorkspaceSwitch(environment.config),
         ),
     )
     attributes.put(EntityServiceKey, entityService)
@@ -385,4 +386,16 @@ suspend fun Application.configureDatabase() {
         ttlMillis = environment.config.property("security.passwordReset.tokenTtlSeconds").getString().toLong()
             .also { require(it in 1..3600) { "Password reset TTL must be between 1 and 3600 seconds" } } * 1000,
     ))
+}
+
+/**
+ * `entityRead.sharedWorkspace` (`ENTITY_SHARED_WORKSPACE`, 2.49.0): whether whole-workspace reads share one decoded workspace per
+ * ontology revision. `true`/`false` in any letter case (the `conformance.enabled` idiom); anything else refuses the boot, naming the key.
+ */
+internal fun readSharedWorkspaceSwitch(config: ApplicationConfig): Boolean {
+    val key = "entityRead.sharedWorkspace"
+    val raw = config.property(key).getString()
+    val enabled = raw.lowercase().toBooleanStrictOrNull()
+    require(enabled != null) { "$key must be true or false (was \"$raw\")" }
+    return enabled
 }

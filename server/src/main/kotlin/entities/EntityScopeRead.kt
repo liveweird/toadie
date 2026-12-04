@@ -51,11 +51,13 @@ internal class ScopeEvaluation(val members: List<ScopeMember>, val undetermined:
  * both released when it ends. No free permit is a `429` before anything is read. A [background] caller's refusals are not counted in the
  * telemetry pressure figures (they are not user-facing; the caller retries on its own schedule). A
  * [ch.nokillswit.infra.concurrency.ReadBudgetExceeded] from the read or from the decode charges inside
- * [block] propagates to the caller, which maps an own-request miss and contention differently.
+ * [block] propagates to the caller, which maps an own-request miss and contention differently — as does a contention refusal of the
+ * shared workspace's lease (2.49.0). [leaseWait] (default [wait]) bounds only the wait for a shared-workspace build in flight.
  */
 internal suspend fun <T> EntityService.withScopeWorkspace(
     background: Boolean = false,
     wait: ReadWait = ReadWait.NONE,
+    leaseWait: ReadWait = wait,
     block: suspend (ScopeWorkspace) -> T,
 ): T {
     // Only a caller with a [wait] budget waits (2.48.0: the scope preview, T-CR-12); the background reconciler never does.
@@ -66,6 +68,14 @@ internal suspend fun <T> EntityService.withScopeWorkspace(
         throw TooManyRequestsException("Too many entity queries are being evaluated — retry shortly", READ_RETRY_AFTER_SECONDS)
     }
     try {
+        // 2.49.0: the shared generation of the current revision when it leaves room for this read beside it (a build in flight is
+        // waited for within [leaseWait]; a background caller never waits for one); otherwise the 2.48.0 read below.
+        sharedWorkspace?.let { scopeLease(it, background, leaseWait) }?.use { lease ->
+            val generation = lease.generation
+            if (readLedger.fitsBeside(generation.hold, generation.queryRoom(emptySet(), peek = true))) {
+                return sharedScopeRead(generation, background, wait, block)
+            }
+        }
         if (background) {
             return readLedger.open(countRefusals = false, background = true).use { reservation ->
                 block(ontologyReadTransaction(database) { loadScopeWorkspace(reservation) })

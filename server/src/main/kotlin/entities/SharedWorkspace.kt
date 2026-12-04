@@ -34,7 +34,8 @@ import org.slf4j.LoggerFactory
  * on the read ledger as its one `SharedHold` and leased by every whole-workspace read that can use it, so a read holds only its own
  * working set beside it. `.claude/docs/security.md` "A long-lived shared holder is charged to the read ledger and makes way under
  * pressure" (the ledger side) and `.claude/docs/persistence.md` "Ontology revision (V39)" (the validity key and the consistency
- * model). Nothing reads it yet: the readers move onto it in a later change, behind `EntityReadSettings.sharedWorkspace`.
+ * model). Its readers (`EntitySharedRead.kt`: the graph, the REST Errors report, the scope reads) use it behind
+ * `EntityReadSettings.sharedWorkspace` (`entityRead.sharedWorkspace`, `ENTITY_SHARED_WORKSPACE`).
  */
 
 // Operational only (never audited, `.claude/docs/observability.md` "Not audit events"): revisions, counts and sizes, no content.
@@ -133,6 +134,9 @@ internal class SharedGeneration(loaded: LoadedWorkspace, val hold: ReadLedger.Sh
     /** Id ASC, the order `loadReadSet` answers. */
     val rows: List<SharedRow> = loaded.rows
     val hierarchies: Set<String> = loaded.hierarchies
+
+    /** The active blueprints in the order the unshared reads load them (the Errors report's candidates). */
+    val blueprints: List<EntityService.ActiveBlueprint> = loaded.blueprints
     val blueprintsById: Map<UInt, EntityService.ActiveBlueprint> = loaded.blueprints.associateBy { it.id }
     val blueprintsByIdentifier: Map<String, EntityService.ActiveBlueprint> = loaded.blueprints.associateBy { it.identifier }
     val blueprintsByIdentifierFolded: Map<String, EntityService.ActiveBlueprint> =

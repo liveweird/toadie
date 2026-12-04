@@ -31,7 +31,10 @@ current findings, soft deletion, and existing read budgets have the same meaning
 `_team` and `_user` are ontology blueprints/entities and are included. Login accounts,
 Backstage catalog data and saved queries are excluded, and so is the entity query-language evaluator FROM GRAPHQL
 (and MCP). The one place a key reaches it is the `rules` scope's conformance scope preview
-(`.claude/docs/conformance.md` "Keys"). One provenance exception: `Blueprint` and `Entity` expose their creator's `createdBy` id,
+(`.claude/docs/conformance.md` "Keys"). Since 2.49.0 the scope preview evaluates over the shared workspace generation of the current
+ontology revision (`ENTITY_SHARED_WORKSPACE`), while every GraphQL and MCP entity read — `entities`/`entity`/`errors`,
+`list_entities`/`get_entity`/`ontology_errors` — stays on the per-request (unshared) path with its own `OntologyReadBudget`
+(`.claude/docs/security.md` "A shared read holds only its own working set, beside the generation it leased"). One provenance exception: `Blueprint` and `Entity` expose their creator's `createdBy` id,
 `creatorName` and `creatorDeleted` flag (the REST list's display fields), never an email or role. A second, named provenance
 exception (2.46.0, "history actors"): the MCP `get_entity_history` tool shows each event's actor in the same shape — the display
 name `userName` plus the `userDeleted` and `userServiceAccount` flags — and NEVER the login account's `userId`, which the REST event

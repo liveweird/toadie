@@ -50,8 +50,10 @@ application {
     // predictable. Startup is ~1.6 s either way; the win is memory, not startup.
     //   - UseSerialGC        : G1's concurrent threads + region metadata are pure overhead for a
     //                          small heap / few cores; SerialGC alone saved ~75 MiB here.
-    //   - Xmx256m            : the app holds no large caches; 256 MiB is comfortable headroom for
-    //                          light bursts (drop to 192m to trim ~25 MiB more if traffic stays low).
+    //   - Xmx256m            : the one long-lived cache (2.49.0, the shared entity workspace) is
+    //                          booked INSIDE the read ledger below, so nothing large lives outside it;
+    //                          256 MiB is comfortable headroom for light bursts (drop to 192m to trim
+    //                          ~25 MiB more if traffic stays low).
     //                          `infra/concurrency/ReadLedger.kt`'s READ_BUDGET_BYTES (64 MiB) is
     //                          sized off THIS value — change the two together (`.claude/docs/security.md`
     //                          "Entity read memory budget" — "Heap layout" holds the 2026-10-24

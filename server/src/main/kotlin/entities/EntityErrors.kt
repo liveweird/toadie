@@ -367,7 +367,7 @@ suspend fun EntityService.errors(
     conformanceEnabled: Boolean = false,
     wait: ReadWait = ReadWait.NONE,
 ): EntityErrorsReport {
-    val (checks, checkOutcomes) = errorCheckOutcomes()
+    val (checks, checkOutcomes) = errorCheckOutcomes(wait)
     return readErrorReport(filter, callerId, null, conformanceEnabled, checks, checkOutcomes, wait).first
 }
 
@@ -375,11 +375,12 @@ suspend fun EntityService.errors(
  * The ADMIN-marked check queries (2.46.0) are evaluated FIRST and on their own permit/reservation — never inside the report's
  * read — and never fail the report (`EntityErrorChecks.kt`). No checks marked: one tiny read, no permit, no ledger.
  */
-private suspend fun EntityService.errorCheckOutcomes(): Pair<List<ErrorCheck>, Map<UInt, ErrorCheckOutcome>> {
+private suspend fun EntityService.errorCheckOutcomes(wait: ReadWait): Pair<List<ErrorCheck>, Map<UInt, ErrorCheckOutcome>> {
     val checkSet = loadErrorChecks()
     val checks = checkSet.checks
-    // Shared between requests (SA-M2): one evaluation per (the checks' text versions, the ontology revision), single-flight.
-    return checks to errorChecksCache.outcomes(checkSet) { evaluateErrorChecks(checks) }
+    // Shared between requests (SA-M2): one evaluation per (the checks' text versions, the ontology revision), single-flight. The
+    // request's [wait] covers only a shared-workspace build in flight (2.49.0); the evaluation's own room never waits.
+    return checks to errorChecksCache.outcomes(checkSet) { evaluateErrorChecks(checks, wait = wait) }
 }
 
 /**
@@ -395,22 +396,51 @@ suspend fun EntityService.errorsBody(
     conformanceEnabled: Boolean = false,
     wait: ReadWait = ReadWait.NONE,
 ): ChargedJsonBody {
-    val (checks, checkOutcomes) = errorCheckOutcomes()
+    val (checks, checkOutcomes) = errorCheckOutcomes(wait)
+    // Accounting, stated once: every subject's findings were charged as it was built (peak = decoded rows + findings, so an
+    // oversized list is refused before it exists), and recycle() then frees that whole room because the rows are gone. What
+    // stays alive is the DTO — findings included — so its estimate below charges them again, deliberately: the two charges are
+    // never live together (the room is reused), and the reservation's high-water mark is the larger of the two phases.
+    val encode = { reservation: ReadLedger.Reservation, report: EntityErrorsReport ->
+        reservation.recycle()
+        reservation.charge(errorsResponseEstimate(report))
+        ChargedJsonBody.encode(reservation, blueprintJson, EntityErrorsReport.serializer(), report)
+    }
     try {
-        return readLedger.withWaitingReservation(wait) { reservation ->
-            val (report, _) = buildErrorReport(reservation, filter, callerId, null, conformanceEnabled, checks, checkOutcomes)
-            // Accounting, stated once: every subject's findings were charged as it was built (peak = decoded rows + findings, so an
-            // oversized list is refused before it exists), and recycle() then frees that whole room because the rows are gone. What
-            // stays alive is the DTO — findings included — so its estimate below charges them again, deliberately: the two charges are
-            // never live together (the room is reused), and the reservation's high-water mark is the larger of the two phases.
-            reservation.recycle()
-            reservation.charge(errorsResponseEstimate(report))
-            ChargedJsonBody.encode(reservation, blueprintJson, EntityErrorsReport.serializer(), report)
-        }
+        return errorsRead(
+            filter, callerId, conformanceEnabled, wait,
+            shared = { generation, probe, reservation ->
+                encode(reservation, sharedErrorReport(generation, filter, probe, checks, checkOutcomes, reservation))
+            },
+            unshared = { reservation ->
+                val (report, _) = buildErrorReport(reservation, filter, callerId, null, conformanceEnabled, checks, checkOutcomes)
+                encode(reservation, report)
+            },
+        )
     } catch (cause: ReadBudgetExceeded) {
         throwReadBudgetHttp(cause, "entity")
     }
 }
+
+/**
+ * The REST Errors report's read entry (2.49.0): over the shared workspace ([sharedOrUnshared]; T1 reads the ids `q` matches and the
+ * [ErrorInputs] the revision does not cover) unless the filter names a `team`, whose Inherited prologue stays on the 2.48.0 path.
+ */
+private suspend fun <T> EntityService.errorsRead(
+    filter: EntityGraphFilter,
+    callerId: UInt,
+    conformanceEnabled: Boolean,
+    wait: ReadWait,
+    shared: suspend (SharedGeneration, ErrorsProbe, ReadLedger.Reservation) -> T,
+    unshared: suspend (ReadLedger.Reservation) -> T,
+): T =
+    if (filter.team != null) {
+        readLedger.withWaitingReservation(wait, read = unshared)
+    } else {
+        sharedOrUnshared(
+            wait, { ErrorsProbe(qMatchIds(filter.q), loadErrorInputs(callerId, conformanceEnabled)) }, shared, unshared,
+        )
+    }
 
 /** The Errors report scans every shown row, keeping relations/team and counting findings over properties decoded in passing. */
 private val ERRORS_ADMISSION = ReadAdmission(shownRatio = ENTITY_SKELETON_ROW_RATIO, peeks = PeekedRows.SHOWN)
@@ -474,8 +504,16 @@ private suspend fun EntityService.readErrorReport(
     wait: ReadWait = ReadWait.NONE,
 ): Pair<EntityErrorsReport, Long> =
     try {
-        readLedger.withWaitingReservation(wait) { reservation ->
+        val unshared: suspend (ReadLedger.Reservation) -> Pair<EntityErrorsReport, Long> = { reservation ->
             buildErrorReport(reservation, filter, callerId, budget.forAttempt(), conformanceEnabled, checks, checkOutcomes)
+        }
+        // GraphQL and MCP (a per-request ontology budget, no caller) stay on the 2.48.0 path; the REST seam may share.
+        if (budget != null || callerId == null) {
+            readLedger.withWaitingReservation(wait, read = unshared)
+        } else {
+            errorsRead(filter, callerId, conformanceEnabled, wait, { generation, probe, reservation ->
+                sharedErrorReport(generation, filter, probe, checks, checkOutcomes, reservation) to generation.revision
+            }, unshared)
         }
     } catch (cause: ReadBudgetExceeded) {
         throwReadBudgetHttp(cause, "entity")

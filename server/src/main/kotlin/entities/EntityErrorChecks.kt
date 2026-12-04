@@ -12,6 +12,7 @@ import ch.nokillswit.entityquery.VariableSlots
 import ch.nokillswit.entityquery.conformanceReads
 import ch.nokillswit.infra.catchingFailures
 import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
+import ch.nokillswit.infra.concurrency.ReadWait
 import ch.nokillswit.infra.db.currentOntologyRevision
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
@@ -126,11 +127,13 @@ private fun notEvaluated(reason: String) =
  * Evaluates [checks] (already capped by [loadErrorChecks]) and answers one outcome per check. No checks: nothing is read and no
  * permit is taken, and neither is one when every check turns out unrunnable. Contention (no free permit, ledger contention, the
  * phase budget) is [QueryDiagnosticCodes.CHECK_NOT_EVALUATED] on each affected check; a workspace too large on its own is
- * `WORKSPACE_TOO_LARGE`; cancellation propagates unchanged.
+ * `WORKSPACE_TOO_LARGE`; cancellation propagates unchanged. [wait] is the Errors request's: it bounds only the wait for a
+ * shared-workspace build another reader has in flight (2.49.0).
  */
 internal suspend fun EntityService.evaluateErrorChecks(
     checks: List<ErrorCheck>,
     maxEntities: Int = MAX_CHECK_ENTITIES,
+    wait: ReadWait = ReadWait.NONE,
 ): Map<UInt, ErrorCheckOutcome> {
     if (checks.isEmpty()) return emptyMap()
     val outcomes = LinkedHashMap<UInt, ErrorCheckOutcome>()
@@ -139,8 +142,9 @@ internal suspend fun EntityService.evaluateErrorChecks(
     catchingFailures(
         {
             try {
-                // No wait (ReadWait.NONE): runChecks fills [outcomes] as it goes, so this read must never be retried.
-                withScopeWorkspace { workspace -> runChecks(workspace, runnable, outcomes, maxEntities) }
+                // The reservation never waits (ReadWait.NONE): runChecks fills [outcomes] as it goes, so this read must never be retried.
+                // [wait] covers only a shared-workspace build in flight (2.49.0): the checks then read the generation it publishes.
+                withScopeWorkspace(leaseWait = wait) { workspace -> runChecks(workspace, runnable, outcomes, maxEntities) }
             } catch (_: TooManyRequestsException) {
                 runnable.forEach { outcomes.putIfAbsent(it.check.id, notEvaluated("no entity-query permit was free")) }
             } catch (cause: ReadBudgetExceeded) {

@@ -204,6 +204,9 @@ by the editor's completion only while conformance is enabled.
   rules, the records, and the one or two head reads) run in the graph's own read-committed transaction, one snapshot per statement, and
   its isolation level is deliberately unchanged — so a reconcile or a waiver push that commits in between can give a transient
   mismatch (a record the heads never saw reads as having no result, a rule counted in `$rules` but not in `$violations`), never an error.
+  Since 2.49.0 a graph read over the shared workspace (`entities/EntitySharedRead.kt`) reads the facts in their OWN short
+  read-committed transaction (T3), inside the read's reservation and after the generation is leased — read-committed against the
+  workspace, the same tolerance; the workspace itself is then the generation's one snapshot, never older than the read's revision.
 - **`$violations` is the records pages' status.** Each record's status comes from the ONE `conformanceStatus` function with the enforcement in
   force on the record and the waiver naming the entity (`exemptUntil`), built exactly as `currentView` builds it and judged against the two
   workspace-wide head reads (`latestHeadsOfCurrentRecords`, `latestRunnerHeadsOfCurrentRecords`: one or two index-ordered probes per record,
@@ -304,7 +307,8 @@ SET, never rows: two bindings of the same entity count once.
 | `MAX_ERROR_CHECKS` / `MAX_CHECK_ENTITIES` / 5 s phase (2.46.0) | 10 checks marked and evaluated per Errors report / 1000 entities one check may return / the wall-clock after which no further check is started | `400` on an 11th mark / `CHECK_TOO_BROAD` / `CHECK_NOT_EVALUATED` (rows on the check, never a refusal of the report) |
 | `MAX_SUGGESTION_INPUT_CHARS` | 128 — an unknown name longer than any identifier gets no suggestion | (no refusal) |
 | `MAX_QUERY_CONFORMANCE_RECORDS` (2.42.0) | 100 000 current conformance records across the ACTIVE rules, read only when a query reads `$rules` or `$violations` (128 / 512 ledger bytes a record) | `WORKSPACE_TOO_LARGE` with its own message |
-| `READ_BUDGET_BYTES` (2.4.0, `infra/concurrency/ReadLedger.kt`) | 64 MiB process-wide, shared with every `list`/`read`/`create`/`update`/`graph` read (`.claude/docs/security.md` "Entity read memory budget"); since 2.47.0 the graph reserves 3 x W plus about 1 KiB a row (an ASCII workspace of 10,000 rows up to about 18 MiB, above the 16 MiB write cap; a mostly non-Latin-1 one has a lower line, `security.md` "Entity read memory budget"), a query that reads a property reserves 8 x W for the rows of the blueprints it reads (unlabelled variables: every blueprint) | `WORKSPACE_TOO_LARGE` (own request) or `429 Too Many Requests` (contention) — with or without a `query` |
+| `READ_BUDGET_BYTES` (2.4.0, `infra/concurrency/ReadLedger.kt`) | 64 MiB process-wide, shared with every `list`/`read`/`create`/`update`/`graph` read (`.claude/docs/security.md` "Entity read memory budget"); on the unshared path (`ENTITY_SHARED_WORKSPACE=false`, or a `team` filter) the graph reserves 3 x W plus about 1 KiB a row (an ASCII workspace of 10,000 rows up to about 18 MiB, above the 16 MiB write cap; a mostly non-Latin-1 one has a lower line, `security.md` "Entity read memory budget"), a query that reads a property reserves 8 x W for the rows of the blueprints it reads (unlabelled variables: every blueprint); since 2.49.0 a query over the shared workspace reserves 1 KiB a row plus (8 - 3) x the octets of those blueprints' rows BESIDE the held generation (`security.md` "A shared read holds only its own working set, beside the generation it leased") | `WORKSPACE_TOO_LARGE` (own request) or `429 Too Many Requests` (contention) — with or without a `query`; a query that can never fit beside the generation runs on the unshared path instead |
+| Shared-workspace build (2.49.0) | a read arriving while another builds the generation of its revision waits for that build within the same `ENTITY_READ_WAIT_MILLIS` deadline (at most `SHARED_BUILD_MAX_WAITERS` = 64 waiting) and shares the result | `429 Too Many Requests` with `Retry-After: 1` when the build does not finish in time |
 
 `QueryBudget` is COOPERATIVE: the evaluator calls `checkpoint()` per produced candidate, and
 EVERY call checks caller cancellation (`ensureActive`) and the clock (a `nanoTime` read is far
@@ -323,8 +327,9 @@ valid query arriving while four evaluations are in flight waits, queued, up to
 `ENTITY_READ_WAIT_MILLIS` (default 3 s; the integration surfaces `INTEGRATION_READ_WAIT_MILLIS`,
 2 s) for a permit and then answers `429` with `Retry-After: 1` (a refused query costs no permit;
 `.claude/docs/security.md` "Heavy reads wait briefly before a 429", 2.48.0), since each in-flight
-evaluation holds a decoded workspace on a 256 MiB heap. Caller cancellation propagates unchanged; nothing is
-quarantined or cached across requests.
+evaluation holds a decoded workspace on a 256 MiB heap (since 2.49.0 a shared read holds only its own working set beside the one
+decoded generation: the permits still bound the evaluations' CPU and working sets). Caller cancellation propagates unchanged; no
+query result is quarantined or cached across requests.
 
 ## Diagnostics (`QueryDiagnosticCodes`)
 
@@ -554,9 +559,17 @@ under 200 000 checkpoints on a deterministic ticking clock that charges 1 µs pe
 least ten times inside the 2 s budget (2 000 000 checkpoints) — and the real-clock run only logs
 elapsed time.
 
-**No snapshot cache in 2.0.0.** The documented trigger for adding one: a measured p95 above
-~500 ms for `GET …/graph?query=` on the real workspace where the DB read + decode dominates →
-a version-stamped per-instance cache keyed on `(count, max(updated_at))` of the active rows.
+**The shared workspace (2.49.0).** 2.0.0 shipped without a snapshot cache, naming its trigger: a
+p95 where the DB read + decode dominates. The 10k capacity probes measured it, and since 2.49.0 the
+graph, the Errors report, queries and scope reads share ONE decoded, immutable generation of the
+workspace per V39 ontology revision (`entities/SharedWorkspace.kt`), keyed on the revision a read
+takes as the first statement of its own snapshot rather than on `(count, max(updated_at))`: every
+service write bumps it, so a committed write is in the very next read, and a 60 s ceiling covers
+what the counter cannot see (`.claude/docs/persistence.md` "Ontology revision (V39)"). The
+generation keeps relations and team decoded and `properties` raw; a query decodes the properties
+it reads per read, charged to that read (`.claude/docs/security.md` "A shared read holds only its
+own working set, beside the generation it leased"). `ENTITY_SHARED_WORKSPACE=false` restores the
+per-request load.
 
 **The read budget (2.4.0) bounds the OTHER failure mode** the caps above do not: not slow
 evaluation, but a workspace too large to DECODE at all within the 256 MiB heap. It is a

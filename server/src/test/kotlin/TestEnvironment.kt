@@ -66,6 +66,10 @@ fun ApplicationTestBuilder.configureApp(vararg overrides: Pair<String, String>) 
                 // deterministic, and no request sits out a three-second wait behind a sibling test's read.
                 "entityRead.waitMillis" to "0",
                 "entityRead.integrationWaitMillis" to "0",
+                // 2.49.0: the suite reads unshared (.claude/docs/testing.md): fixtures write entity and blueprint rows without the ontology
+                // bump, every test app builds its own service (each would decode the whole shared database), and the 2.48.0 budget suites
+                // pin the unshared arithmetic. The shared-workspace suites opt in with "true".
+                "entityRead.sharedWorkspace" to "false",
                 *overrides,
             )
         )
