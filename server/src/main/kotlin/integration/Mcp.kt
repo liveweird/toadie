@@ -78,7 +78,8 @@ internal suspend fun ApplicationCall.respondIntegrationMcp(
                     val transport = StreamableHttpServerTransport(
                         StreamableHttpServerTransport.Configuration(enableJsonResponse = true, maxRequestBodySize = MCP_MAX_BODY_BYTES),
                     ).also { it.setSessionIdGenerator(null) }
-                    session = buildMcpServer(McpToolContext(principal, services, retained, limits)).createSession(transport)
+                    val context = McpToolContext(principal, services, retained, limits, services.entities.integrationReadWait())
+                    session = buildMcpServer(context).createSession(transport)
                     transport.handleRequest(null, call)
                 }
                 true

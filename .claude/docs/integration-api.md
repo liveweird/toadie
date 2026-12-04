@@ -362,7 +362,10 @@ Failures inside a tool are TOOL RESULTS (`isError: true`, `structuredContent = {
 `NOT_FOUND`, `CONFLICT` (+ `target`, `referrers`), `BAD_REQUEST` (a read whose OWN row set exceeds
 the read budget answers this, exactly like REST — never `BUDGET_EXCEEDED`), `BUDGET_EXCEEDED` (the
 retained-memory refusal, the response-size cap, OR read-budget CONTENTION — another in-flight
-request currently holds the room), `FORBIDDEN` (a read-scope key calling a write tool),
+request currently holds the room, after the request has waited up to `INTEGRATION_READ_WAIT_MILLIS`
+(2 s, one deadline per MCP request; the GraphQL `entities`/`entity`/`errors` fields share one per
+request too before their "Temporarily unavailable" error — `.claude/docs/security.md` "Heavy reads
+wait briefly before a 429", 2.48.0), `FORBIDDEN` (a read-scope key calling a write tool),
 `RATE_LIMITED` (a batched call beyond the first draining the exhausted per-client bucket),
 `TIMEOUT` (a read tool past the 5-second deadline), `INTERNAL` (logged with the tool name AND the
 exception class only, never its message). Only authentication, rate

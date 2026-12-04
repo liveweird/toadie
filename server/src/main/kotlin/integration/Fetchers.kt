@@ -12,6 +12,7 @@ import ch.nokillswit.entities.EntityService
 import ch.nokillswit.entities.OntologyErrorsReport
 import ch.nokillswit.entities.OntologyReadBudget
 import ch.nokillswit.entities.ontologyErrors
+import ch.nokillswit.infra.concurrency.ReadWait
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.SortField
 import ch.nokillswit.infra.paging.inMemoryPage
@@ -43,6 +44,8 @@ internal class IntegrationServices(
 internal class RequestMemo(
     private val scope: CoroutineScope,
     private val retainedReservation: IntegrationRetainedLedger.Reservation,
+    /** The request's one wait deadline for entity reads (2.48.0, T-CR-12's integration lane). */
+    val readWait: ReadWait = ReadWait.NONE,
 ) {
     private val values = mutableMapOf<RootRequestKey, Deferred<Any?>>()
     private val loadMutex = Mutex()
@@ -145,14 +148,14 @@ internal fun TypeRuntimeWiring.Builder.queryFetchers(services: IntegrationServic
         )
         val key = RootRequestKey.Entities(paging.page, paging.pageSize, filter.blueprint, filter.q, filter.team)
         environment.memo().get(key) {
-            val result = services.entities.list(filter, paging, OntologyReadBudget())
+            val result = services.entities.list(filter, paging, OntologyReadBudget(), environment.memo().readWait)
             pageEnvelope(result.items.map(::entityMap), paging, result.total) + ("revision" to result.revision.toString())
         }
     })
     .dataFetcher("entity", suspendFetcher { environment ->
         val id = environment.uintId("id")
         environment.memo().get(RootRequestKey.Entity(id)) {
-            services.entities.read(id, OntologyReadBudget())?.let(::entityMap)
+            services.entities.read(id, OntologyReadBudget(), environment.memo().readWait)?.let(::entityMap)
         }
     })
     .dataFetcher("errors", suspendFetcher { environment ->
@@ -165,7 +168,7 @@ internal fun TypeRuntimeWiring.Builder.queryFetchers(services: IntegrationServic
         val blueprintPages = environment.selectedPages("blueprints")
         val key = RootRequestKey.Errors(filter.blueprints, filter.q, filter.team, entityPages, blueprintPages)
         environment.memo().get(key) {
-            services.entities.ontologyErrors(filter, OntologyReadBudget()).toView(entityPages, blueprintPages)
+            services.entities.ontologyErrors(filter, OntologyReadBudget(), environment.memo().readWait).toView(entityPages, blueprintPages)
         }
     })
 

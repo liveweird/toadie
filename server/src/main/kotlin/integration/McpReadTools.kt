@@ -124,7 +124,7 @@ private fun Server.addListEntities(context: McpToolContext) {
             )
             val paging = request.mcpPageRequest(listOf(SortField("identifier", false), SortField("id", false)))
             val includeProperties = request.argBool("includeProperties")
-            val result = context.readBounded { budget -> context.services.entities.list(filter, paging, budget) }
+            val result = context.readBounded { budget -> context.services.entities.list(filter, paging, budget, context.readWait) }
             toolResult(
                 buildJsonObject {
                     put("items", JsonArray(result.items.map { entitySummaryJson(it, includeProperties) }))
@@ -156,7 +156,7 @@ private fun Server.addGetEntity(context: McpToolContext) {
             val identifier = request.requireString("identifier")
             val entity = context.readBounded { budget ->
                 val id = context.services.entities.findByIdentity(blueprint, identifier) ?: throw NotFoundException("Entity not found")
-                context.services.entities.read(id, budget)
+                context.services.entities.read(id, budget, context.readWait)
             } ?: throw NotFoundException("Entity not found")
             toolResult(blueprintJson.encodeToJsonElement(EntityResponse.serializer(), entity) as JsonObject)
         }
@@ -238,7 +238,7 @@ private fun Server.addOntologyErrors(context: McpToolContext) {
             val page = request.argInt("page", 1, 1, Int.MAX_VALUE)
             val pageSize = request.argInt("pageSize", DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE)
             val filter = EntityGraphFilter(blueprints = listOfNotNull(blueprint), q = null)
-            val report = context.readBounded { budget -> context.services.entities.ontologyErrors(filter, budget) }
+            val report = context.readBounded { budget -> context.services.entities.ontologyErrors(filter, budget, context.readWait) }
             val (entityItems, entityTotal) = inMemoryPage(report.entities, page, pageSize)
             val (blueprintItems, blueprintTotal) = inMemoryPage(report.blueprints, page, pageSize)
             toolResult(
