@@ -114,9 +114,32 @@ client and ONE rule under a unique `ADR-<nine digits>` key; like the others it s
 6. In a `finally` the journey withdraws the rule (`WITHDRAWN`, `deleted: true`, the next revision), revokes the
    client and deletes the blueprint.
 
+## Scenario: earlier reviews survive leaving and re-entering a rule's scope
+
+- **Owns**: one throwaway blueprint `e2e-conf-hist-…` (a string property "Zone") with one entity, one **Rules**
+  integration client and one MANUAL rule scoped `Zone = 'in'`, all removed in a `finally` (the rule is pushed as
+  `WITHDRAWN` and `deleted`). The two reviews stay with their records by design.
+
+1. The admin signs in and probes `GET /api/v1/conformance/status` (CI must see `enabled: true`; locally a disabled
+   stack skips).
+2. Through the API the admin creates the blueprint, the entity (Zone `in`) and the client; the key pushes the rule
+   and the journey polls (bounded) until the entity's `GET /api/v1/entities/{id}/conformance` has one row.
+3. The admin records a first review through the API.
+   - *Expected*: `201`.
+4. The entity is edited to Zone `out`, then back to `in` (an entity write wakes the reconciler, so each move is
+   observable by a bounded poll of the same read: 0 rows, then 1 row).
+   - *Expected*: the entity left the scope (its record closed) and re-entered it (a NEW record).
+5. The admin opens the entity editor and the **Attest** dialog of the rule.
+   - *Expected*: **Earlier reviews** lists the first review (its note) with the dimmed line **From an earlier
+     membership, closed …**.
+6. The admin records a second review in the dialog (Passes, a note) and reopens it.
+   - *Expected*: the `POST` is `201`; **Earlier reviews** lists two items, newest first: the second review with no
+     label, the first one still labelled as an earlier membership's.
+7. A `finally` withdraws the rule, revokes the client and deletes the entity and the blueprint.
+
 ## Not covered here (and why)
 
-- **Stale, the earlier-reviews list, the attestation refusals (`404`/`409`/`400`/`413`/`429`) and
+- **Stale, the attestation refusals (`404`/`409`/`400`/`413`/`429`) and
   the S3 time travel** — the status derivation is pinned by the server suite
   (`ConformanceManualStatusTest`, `ConformanceAttestationTest`), the dialog's states by its Vitest
   suite; a STALE record needs a cadence to elapse, so it is checked by hand

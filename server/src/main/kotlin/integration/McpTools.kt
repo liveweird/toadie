@@ -23,6 +23,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -53,6 +54,16 @@ internal class McpToolContext(
     internal suspend fun <T> withRequestLock(block: suspend () -> T): T = requestLock.withLock { block() }
 
     internal fun isFirstCallInRequest(): Boolean = callCount.getAndIncrement() == 0
+}
+
+/**
+ * What a tool tells [guarded] about its own call, beyond its result: the [dryRun] flag of a mode-switched write tool (rides the
+ * `integration.mcp_call` line, never any other argument) and the [fallback] answer given INSTEAD of `BUDGET_EXCEEDED` when the full
+ * result of an already-committed write cannot be returned (the committed write must not read as a refusal).
+ */
+internal class McpCallNotes {
+    var dryRun: Boolean? = null
+    var fallback: CallToolResult? = null
 }
 
 private val mcpLogger = LoggerFactory.getLogger("ch.nokillswit.integration.mcp")
@@ -94,6 +105,7 @@ internal suspend fun <T> McpToolContext.readBounded(block: suspend (OntologyRead
 internal suspend fun McpToolContext.guarded(
     tool: String,
     write: Boolean = false,
+    notes: McpCallNotes = McpCallNotes(),
     block: suspend () -> CallToolResult,
 ): CallToolResult = withRequestLock {
     val rateLimited = !isFirstCallInRequest() && !limits.allow(principal.clientId)
@@ -119,7 +131,7 @@ internal suspend fun McpToolContext.guarded(
         } catch (e: CancellationException) {
             // The call still audits (ok=false) — a deadline-cancelled import may have committed rows —
             // and the cancellation then propagates unswallowed.
-            auditMcpCall(tool, ok = false)
+            auditMcpCall(tool, ok = false, notes)
             throw e
         } catch (e: EntityInvalidException) {
             toolError("INVALID", e.message ?: "Invalid entity", buildJsonObject { put("findings", findingsJson(e.findings)) })
@@ -148,20 +160,20 @@ internal suspend fun McpToolContext.guarded(
         }
     }
     if (result.isError != true) {
-        result = chargeOrRefuse(result)
+        result = chargeOrRefuse(result, notes.fallback)
     }
-    auditMcpCall(tool, ok = result.isError != true)
+    auditMcpCall(tool, ok = result.isError != true, notes)
     result
 }
 
-private fun McpToolContext.auditMcpCall(tool: String, ok: Boolean) {
-    audit(
-        "integration.mcp_call",
+private fun McpToolContext.auditMcpCall(tool: String, ok: Boolean, notes: McpCallNotes) {
+    val fields = listOf(
         "clientId" to principal.clientId.toLong(),
         "clientName" to principal.name,
         "tool" to tool,
         "ok" to ok,
-    )
+    ) + listOfNotNull(notes.dryRun?.let { "dryRun" to it })
+    audit("integration.mcp_call", *fields.toTypedArray())
 }
 
 /** Renders [EntityFinding]s as plain JSON objects — no serializer import needed for one small shape; shared with `McpReadTools.kt`. */
@@ -175,19 +187,22 @@ internal fun findingsJson(findings: List<EntityFinding>): JsonArray = JsonArray(
     },
 )
 
-/** Refuses an oversized encoded result outright, then charges the request's shared response-memory reservation. */
-private fun McpToolContext.chargeOrRefuse(result: CallToolResult): CallToolResult {
+/**
+ * Refuses an oversized encoded result outright, then charges the request's shared response-memory reservation. A tool that already
+ * committed its work passes a [fallback] (a few hundred bytes, deliberately not charged): it is answered instead of the refusal.
+ */
+private fun McpToolContext.chargeOrRefuse(result: CallToolResult, fallback: CallToolResult?): CallToolResult {
     val structured = result.structuredContent ?: JsonObject(emptyMap())
     if (structured.toString().utf8Size() > MAX_RESPONSE_BYTES) {
-        return toolError("BUDGET_EXCEEDED", "Result exceeds the response size limit")
+        return fallback ?: toolError("BUDGET_EXCEEDED", "Result exceeds the response size limit")
     }
     return try {
         retained.charge(structured)
         result
     } catch (e: BadRequestException) {
-        toolError("BUDGET_EXCEEDED", e.message ?: "Result exceeds the response size limit")
+        fallback ?: toolError("BUDGET_EXCEEDED", e.message ?: "Result exceeds the response size limit")
     } catch (e: TooManyRequestsException) {
-        toolError("BUDGET_EXCEEDED", e.message ?: "Integration response memory is busy — retry shortly")
+        fallback ?: toolError("BUDGET_EXCEEDED", e.message ?: "Integration response memory is busy — retry shortly")
     }
 }
 
@@ -212,6 +227,18 @@ internal fun CallToolRequest.argInt(name: String, default: Int, min: Int, max: I
     if (parsed !in min..max) throw BadRequestException("$name must be between $min and $max")
     return parsed
 }
+
+/** A boolean that MUST be given (no default) and be a JSON boolean — for a flag whose silent default would be the dangerous reading. */
+internal fun CallToolRequest.requireBool(name: String): Boolean {
+    val value = rawArg(name) ?: throw BadRequestException("$name is required")
+    // A JSON boolean only: the string "false" is refused here, not read as `false` ([argBool] is lenient for optional flags).
+    val primitive = value as? JsonPrimitive
+    if (primitive == null || primitive.isString) throw BadRequestException("$name must be a boolean")
+    return primitive.content.toBooleanStrictOrNull() ?: throw BadRequestException("$name must be a boolean")
+}
+
+/** An argument of any JSON type as sent (`null` = absent or an explicit JSON `null`, the REST bulk body's rule for `value`). */
+internal fun CallToolRequest.argJson(name: String): JsonElement? = rawArg(name)?.takeUnless { it is JsonNull }
 
 internal fun CallToolRequest.argBool(name: String, default: Boolean = false): Boolean {
     val value = rawArg(name) ?: return default

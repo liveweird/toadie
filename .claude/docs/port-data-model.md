@@ -475,6 +475,48 @@ or evaluates computed properties at all, see `.claude/docs/persistence.md`).
 - **Exception**: `CALCULATION_QUARANTINED` is instance-local (the deadline quarantine's own
   caveat, `.claude/docs/security.md`) — a second instance may not agree.
 
+### Check queries on the Errors report (2.46.0)
+
+- **Applies when**: an ADMIN has marked a PUBLIC saved entity query as a check (`PUT
+  /api/v1/entity-queries/{id}/check`; the flag's own rules and the cap of 10 live in
+  `.claude/docs/entity-query-language.md` "Check queries") and `GET /api/v1/entities/errors` is read.
+- **Requirement**: the report evaluates the checks BEFORE its own read, never inside that read's reservation
+  (`EntityService.errors`: `loadErrorChecks` -> `ErrorChecksCache.outcomes` over `evaluateErrorChecks` -> `readErrorReport`). One `entity-query`
+  permit and ONE ledger reservation cover the whole phase (`withScopeWorkspace`, the conformance scope read), each
+  check runs under a FRESH query budget (`evaluateScope`), and the first check always runs while no further one is
+  started once 5 s of the phase's clock (`queryClock`) have passed. The outcomes are SHARED between requests
+  (`ErrorChecksCache`, SA-M2): one single-flight per (the checks' ids and `updatedAt`, the V39 ontology revision read
+  before the evaluation), a result served for at most 30 s, never stored while it holds a `CHECK_NOT_EVALUATED` row,
+  so concurrent and repeated reports cost ONE evaluation. Every entity a check returns gets a report-only
+  `CHECK_MATCHED` finding whose `field` is the check's NAME, on that entity's row — only for SHOWN entities, so
+  `blueprint`/`q`/`team` narrow them like any entity finding. A check's own saved-query row (`check: true`) carries
+  what stopped it, as `QueryDiagnostic`s; the evaluation NEVER fails the report. The ontology-only shape, GraphQL
+  `errors` and MCP `ontology_errors` stay check-free. The table:
+
+  | Situation | Result |
+  |---|---|
+  | no check marked | nothing read, no permit taken |
+  | its text no longer parses or validates | nothing added; the saved-query pass reports it |
+  | it reads `$rules` or `$violations` | its row, `UNSUPPORTED` (a scope-style evaluation has no conformance facts) |
+  | its own deadline or binding limit | its row, `DEADLINE_EXCEEDED` / `BINDING_LIMIT` |
+  | the workspace is too large on its own | every check's row, `WORKSPACE_TOO_LARGE` |
+  | no permit, ledger contention, the 5 s phase used up, or an unexpected failure inside that check | its row, `CHECK_NOT_EVALUATED` |
+  | it returned more than 1000 entities | its row, `CHECK_TOO_BROAD`; no entity row |
+  | otherwise | each returned entity: `CHECK_MATCHED` |
+- **Reference**: `entities/EntityErrorChecks.kt`, `entities/EntityErrors.kt` (the pure merge), `entities/EntityScopeRead.kt`
+  (the shared read), `.claude/docs/security.md` "Whole-workspace content reads are admitted through the one read ledger"
+  (the new reader), `getEntityErrors` class 8 in the OpenAPI spec.
+- **Enforcement**: `EntityErrorsQueryChecksTest` (rows for a non-admin caller, narrowing, each table row forced through
+  the clock/permit/ledger seams, the 11th never loaded, the `team` filter narrowing `CHECK_MATCHED`, an injected
+  failure inside one check, and eight concurrent reports sharing one evaluation; its "no check marked" case is the
+  pin that an unmarked query leaves the report unchanged and takes no permit), `EntityErrorsCheckTest` (the pure
+  merge), `SampleQueriesTest` (sample files 10-13 marked as checks, their four per-check counts).
+- **Exception**: a check result is up to one ontology revision (and 30 s) old by design, never older than the last
+  committed write the V39 counter saw. The CHECK PHASE degrades to `CHECK_NOT_EVALUATED` instead of answering `429`,
+  but the report's OWN read is admitted like every other whole-workspace read and can still answer `429` (contention)
+  or `400` (too large on its own); a check phase that does run holds one `entity-query` permit and a workspace-size
+  reservation for the workspace load plus at most the 5 s budget plus one query deadline (`security.md`).
+
 ### Lifecycle rules
 
 - **Blueprint delete with active entities is `409`**, naming the count — checked under the same
@@ -826,15 +868,17 @@ and `entities/EntityBulkService.kt` (the `EntityService.bulkChange`/`bulkChangeC
 
 - **Request:** `{blueprint, field, operation, value?, entities: [{id, updatedAt?}]}`. `field` is `properties.<id>` (a DECLARED,
   non-computed property), `relations.<id>` (a declared relation) or `team` (not on an Inherited-ownership blueprint); `identifier`,
-  `title`, `icon`, `sourceUrl` and computed properties are never changeable. A field must be declared NOW — clearing a key the
-  blueprint no longer declares is not offered. `operation`: `SET` (needs `value`), `CLEAR` (no `value`), `ADD`/`REMOVE` (list fields
+  `title`, `icon`, `sourceUrl` and computed properties are never changeable. A field must be declared NOW, with ONE exception (2.46.0,
+  below): a `CLEAR` of a key the blueprint no longer declares. `operation`: `SET` (needs `value`), `CLEAR` (no `value`), `ADD`/`REMOVE` (list fields
   only — an `array` property, a `many` relation, `team` — with a non-empty array `value`). `ADD` is set-like and order-preserving
   and leaves a field with nothing to add untouched; a `REMOVE` that empties a list, and `CLEAR`, drop the key (`team`: the column
   becomes absent); a bare-string `team` counts as the one-item list it is. Request-level `400`s (after `caller()`/`receive`, so `401`
   wins): no or more than 200 targets, a repeated id, a negative `updatedAt`, an unknown blueprint, a `blueprint` over 100 characters
   or a `field` over 111 characters / outside the `team` | `properties.<id>` | `relations.<id>` grammar (refused BEFORE the workspace
   identity read, with a fixed message that never echoes the offending text, so a malformed request costs nothing), an undeclared /
-  computed / Inherited-`team` field, an operation not fitting the field or its `value`, a `value` over `MAX_ENTITY_DOCUMENT_BYTES`.
+  computed / Inherited-`team` field, an operation not fitting the field or its `value`, a `value` over `MAX_ENTITY_DOCUMENT_BYTES`, an
+  `ADD`/`REMOVE` `value` of more than `MAX_BULK_ITEMS` (1000) items, a `value` nested deeper than 127 levels (`security.md` "Bulk change
+  values on the machine surface"; `ADD`/`REMOVE` membership is hash-set based, so the planner is linear).
   A well-formed request naming an unknown blueprint still pays the one identity read (the same snapshot every valid request needs).
   A `SET` whose value only REORDERS a list of scalars diffs to nothing under the history's rule (a pure reorder records nothing,
   `persistence.md` "Entity mutations and product history"), so that row is `UNCHANGED` and is not stored — to reorder a list, change its
@@ -844,7 +888,8 @@ and `entities/EntityBulkService.kt` (the `EntityService.bulkChange`/`bulkChangeC
   the stamp read with the document -> `STALE`; 4 the operation changes nothing `entityChanges` (the history diff) would record ->
   `UNCHANGED`, **no write** (a PUT always moves `updated_at`, so an unchanged row is never PUT); 5 `validateEntityRequest` on the
   after-document fails -> `INVALID`; 6 `entityFindings` over the WHOLE after-document -> `INVALID` with `findings` (a bulk write is an
-  ordinary strict write, so an entity already stale for an unrelated reason is refused unless the change fixes it); 7 the running
+  ordinary strict write, so an entity already stale for an unrelated reason is refused unless the change fixes it — except for the
+  undeclared-key clear below); 7 the running
   workspace byte budget (the import planner's running-delta idiom) -> `INVALID`; 8 otherwise `UPDATED`. Results are in request order;
   `before`/`after` show the field (each capped at 2,000 encoded characters, beyond that both are withheld and `valuesOmitted` is `true`).
 - **The real run** reads the targets' STORED documents (`readStoredEntities`, never the computed view) under one read-ledger
@@ -859,7 +904,38 @@ and `entities/EntityBulkService.kt` (the `EntityService.bulkChange`/`bulkChangeC
   entity keeps its source reference and sync baseline and therefore reads as locally changed afterwards.
 - **Trail:** the server mints a `bulkId` (UUID) per real run. It rides each written row's history event (`origin: bulk`, `bulkId`;
   `persistence.md` "Entity mutations and product history") and its `entity.updated` audit line (`bulk: true`, `bulkId`, `field` —
-  never the value; `observability.md`). There is no bulk-log table, no undo and no MCP tool.
+  never the value; `observability.md`). There is no bulk-log table and no undo. The same change is reachable from the MCP `bulk_change_entities` tool (2.46.0, write scope, a REQUIRED `dryRun` flag — `integration-api.md` "MCP"): the SAME planner (`bulkChangeCheck` / `bulkChange`), the service account as the actor, `origin=bulk` events and audit lines carrying the client id; the MCP history read is `get_entity_history`.
+- **Clearing a key the blueprint no longer declares (2.46.0, D2).** A blueprint edit leaves entities storing keys it no longer
+  declares (`UNKNOWN_PROPERTY` / `UNKNOWN_RELATION`; a stored key shadowed by a computed property's id is `COMPUTED_PROPERTY`), and a
+  strict write refuses such an entity until the key is gone. So `CLEAR` — and only `CLEAR`; every other operation on such a key keeps
+  the `400` of an undeclared field — resolves a `properties.<id>` / `relations.<id>` the blueprint does not declare (a computed id
+  included) to a field flagged `undeclared`. It must be STORED (key present, any value, an explicit `null` and `[]` included) by at
+  least one selected entity of the blueprint, else it is the same request-level `400` as today (no oracle for a key nobody holds).
+  The row is classified and written under `EntityWriteKind.BULK_CLEAR_UNDECLARED` (history origin still `bulk` + `bulkId`): the
+  ONE documented exception to "every entity write is strict" below.
+  - **Applies when:** a bulk change `CLEAR`s a key the blueprint no longer declares (`ResolvedBulkField.undeclared`); no other write.
+  - **Requirement:** the row is refused (`INVALID`, with `findings`) only for findings the STORED document did not already have —
+    `newFindings(after, stored)`, computed over the same blueprint and reference snapshot, in the planner AND again in
+    `EntityService.applyUpdate` under the write lock (so a concurrent edit cannot widen it); the entity's other pre-existing findings
+    stay exactly as they were, and a clear that would ADD a finding (a `required` id the key stood for) is refused. The exception is
+    confined by the SERVICE, not by its caller: the write names its key (`UndeclaredClear`, passed with the kind — the kind without a
+    key, or a key without the kind, is refused), under the lock the request must be exactly the STORED row minus that key
+    (`requirePureClear`: identifier, title, icon, team and every other key and value — anything else is refused, per row `INVALID`),
+    and the lenient verdict applies only while the key is still undeclared in the CURRENT blueprint definition: a key a blueprint edit
+    re-declared between the plan and the write is judged strictly, like the CLEAR of a declared field. A row of such a clear shows
+    neither `before` nor `after` in the preview or the result (`valuesOmitted: true`) — the stored value of a key nothing validates
+    any more is never echoed.
+  - **Reference:** `entities/EntityBulk.kt` (`resolveBulkField`, `requireStoredSomewhere`), `entities/EntityBulkPlan.kt` (`newFindings`),
+    `entities/EntityService.kt` (`strictFindings`, `applyUpdate`), `entities/EntityEvents.kt` (`EntityWriteKind`).
+  - **Enforcement:** `EntityBulkPlanTest`, `EntityBulkChangeTest` (the gate under the lock through `EntityService.update`: the pure-clear
+    refusals, the re-declared key judged strictly, the HTTP-level `STALE` of an edited row, the values never echoed), `EntityEventsTest`.
+  - **Exception:** none. The history of such a key is by NAME only (an undeclared property fails closed in `withheldProperty`; an
+    undeclared relation rides its identifiers), and an undeclared key that disappears is always a change — by name when the value walk
+    sees none (`null`, `[]`) — so the clear never classifies as `UNCHANGED` while the stored key is there (`keyedChanges`).
+- **Discovery.** `POST /api/v1/entities/bulk-change/stale-fields` `{blueprint, entities: [ids]}` (any authenticated user, a pure read, no
+  audit) answers `{fields: [{field, entities}]}` — the undeclared keys the selected entities of the blueprint store with how many store
+  each, sorted, at most 100 (`truncated: true` when there are more — the list is then the first 100 by name), names and counts only: the same target rules as the change, `importSnapshot()` and ONE ledger reservation
+  around `readStoredEntities` (`EntityService.bulkStaleFields`).
 - **Tests:** `EntityBulkPlanTest` (pure: the request rules, each operation, one case per classification step), `EntityBulkChangeTest`
   (HTTP + the real service), plus the bulk cases in `EntityEventsTest`, `EntityHistoryTest` and `EntityAtomicHistoryTest`.
 

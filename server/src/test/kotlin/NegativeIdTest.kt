@@ -49,6 +49,7 @@ class NegativeIdTest {
         assertNegative400(client.get("/api/v1/entities/-1/events"))
         assertNegative400(client.get("/api/v1/entities/-1/conformance"))
         assertNegative400(client.get("/api/v1/entities/-1/conformance/ADR-0042/attestations"))
+        assertNegative400(client.get("/api/v1/entities/-1/conformance/ADR-0042/results"))
         assertNegative400(client.postJson("/api/v1/entities/-1/conformance/ADR-0042/attestations", AttestationRequest("PASS", "n")))
         assertNegative400(client.post("/api/v1/entities/-1/conformance/ADR-0042/recheck"))
         assertNegative400(

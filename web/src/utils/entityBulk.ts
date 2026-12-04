@@ -5,6 +5,7 @@ import type {
   EntityBulkChangeRequest,
   EntityBulkOperation,
   EntityBulkResult,
+  EntityBulkStaleField,
   EntityBulkStatus,
   EntityGraphNode,
 } from "../api/entities";
@@ -134,6 +135,10 @@ export type BulkField = {
   listLike: boolean;
   /** A required field cannot be cleared (the server would refuse every row anyway). */
   required: boolean;
+  /** 2.46.0: a key the blueprint NO LONGER declares but selected entities still store — only CLEAR is offered. */
+  undeclared?: boolean;
+  /** How many of the selected entities store an [undeclared] key. */
+  storedBy?: number;
 };
 
 /**
@@ -173,11 +178,47 @@ export function bulkFields(blueprint: Blueprint, teamLabel: string): BulkField[]
   return [...properties, ...relations, ...team];
 }
 
+/**
+ * The undeclared keys the server found on the selection (`POST …/bulk-change/stale-fields`) as fields:
+ * the path is already in the findings grammar, the label is the bare id, and nothing but CLEAR applies
+ * ([operationsFor]). An unrecognised path is skipped rather than guessed at.
+ */
+export function undeclaredBulkFields(stale: readonly EntityBulkStaleField[]): BulkField[] {
+  return stale.flatMap((entry): BulkField[] => {
+    const kind: BulkFieldKind | null = entry.field.startsWith("properties.")
+      ? "property"
+      : entry.field.startsWith("relations.")
+        ? "relation"
+        : null;
+    if (kind === null) return [];
+    const id = entry.field.slice(entry.field.indexOf(".") + 1);
+    return [
+      {
+        path: entry.field,
+        kind,
+        id,
+        label: id,
+        index: -1,
+        listLike: false,
+        required: false,
+        undeclared: true,
+        storedBy: entry.entities,
+      },
+    ];
+  });
+}
+
 export type BulkOperationOption = { operation: EntityBulkOperation; enabled: boolean };
 
 /** The operations a field offers, in display order: Clear is disabled for a required field,
- *  Add/Remove exist only on list fields. */
+ *  Add/Remove exist only on list fields; a key no longer declared offers only Clear (Set stays, disabled). */
 export function operationsFor(field: BulkField): BulkOperationOption[] {
+  if (field.undeclared) {
+    return [
+      { operation: "SET", enabled: false },
+      { operation: "CLEAR", enabled: true },
+    ];
+  }
   const options: BulkOperationOption[] = [
     { operation: "SET", enabled: true },
     { operation: "CLEAR", enabled: !field.required },

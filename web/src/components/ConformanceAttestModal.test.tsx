@@ -6,6 +6,7 @@ import { conformanceAttestation, conformanceRule, pageOf } from "../test/fixture
 import { shouldRetryQuery } from "../api/http";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
 import { renderWithProviders, screen, waitFor, within } from "../test/render";
+import i18n from "../i18n";
 
 const toast = vi.hoisted(() => vi.fn());
 vi.mock("../utils/toast", () => ({ showSuccessToast: toast }));
@@ -187,6 +188,36 @@ describe("ConformanceAttestModal", () => {
     expect(items[0]).toHaveTextContent("Grace Hopper");
     expect(items[1]).toHaveTextContent("first look");
     expect(items[2]).toHaveTextContent("…and 5 more reviews");
+  });
+
+  test("a review of a closed membership or of a deleted entity is labelled; the open record's own review is not", async () => {
+    setup({
+      history: pageOf([
+        conformanceAttestation({ id: 4, note: "open record" }),
+        conformanceAttestation({ id: 3, note: "closed record", recordClosedAt: 1_700_000_500_000 }),
+        conformanceAttestation({ id: 2, note: "deleted twin", entityDeleted: true, recordClosedAt: 1_700_000_400_000 }),
+      ]),
+    });
+    const list = await screen.findByRole("list", { name: "Earlier reviews" });
+    const [open, closed, deleted] = within(list).getAllByRole("listitem");
+    expect(open).not.toHaveTextContent("earlier membership");
+    expect(open).not.toHaveTextContent("deleted entity");
+    expect(closed).toHaveTextContent("From an earlier membership, closed");
+    expect(closed).not.toHaveTextContent("deleted entity");
+    expect(deleted).toHaveTextContent("Of a deleted entity with the same identifier");
+    expect(deleted).toHaveTextContent("From an earlier membership, closed");
+  });
+
+  test("the labels read in Polish", async () => {
+    await i18n.changeLanguage("pl");
+    try {
+      setup({ history: pageOf([conformanceAttestation({ id: 2, note: "x", entityDeleted: true, recordClosedAt: 1_700_000_400_000 })]) });
+      const list = await screen.findByRole("list", { name: "Wcześniejsze przeglądy" });
+      expect(list).toHaveTextContent("Z usuniętej encji o tym samym identyfikatorze");
+      expect(list).toHaveTextContent("Z wcześniejszego członkostwa w zakresie, zamkniętego");
+    } finally {
+      await i18n.changeLanguage("en");
+    }
   });
 
   test("no earlier review reads as the empty note", async () => {

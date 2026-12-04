@@ -41,6 +41,9 @@ internal fun objectProp(description: String): JsonObject = buildJsonObject {
     put("description", description)
 }
 
+/** A property of ANY JSON type (a bulk change's `value`): only a description, no `type`. */
+internal fun anyProp(description: String): JsonObject = buildJsonObject { put("description", description) }
+
 internal fun arrayOfObjectsProp(description: String, minItems: Int, maxItems: Int): JsonObject = buildJsonObject {
     put("type", "array")
     put("description", description)

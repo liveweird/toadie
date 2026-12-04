@@ -12,6 +12,7 @@ import type {
   ConformanceRule,
   ConformanceRuleListItem,
   ConformanceRuleSummary,
+  ConformanceRunnerResult,
   EntityConformanceRow,
 } from "../api/conformance";
 import type { ConversionMapping } from "../api/conversionMappings";
@@ -108,6 +109,7 @@ export function entityErrorsReport(overrides: Partial<EntityErrorsReport> = {}):
     checkedSavedQueries: 0,
     checkedMappings: 0,
     checkedRules: 0,
+    checkedChecks: 0,
     ...overrides,
   };
 }
@@ -253,5 +255,34 @@ export function conformanceLatest(overrides: Partial<ConformanceLatest> = {}): C
 
 /** A `ConformanceAttestation` — the history read's row (a `ConformanceLatest` plus its id and note). */
 export function conformanceAttestation(overrides: Partial<ConformanceAttestation> = {}): ConformanceAttestation {
-  return { id: 1, note: "Checked the runbook.", verdict: "PASS", checkedAt: EPOCH, evidenceUrl: null, reporter: "Ada Reviewer", ...overrides };
+  return {
+    id: 1,
+    note: "Checked the runbook.",
+    verdict: "PASS",
+    checkedAt: EPOCH,
+    evidenceUrl: null,
+    reporter: "Ada Reviewer",
+    recordClosedAt: null,
+    entityDeleted: false,
+    ...overrides,
+  };
+}
+
+/** A `ConformanceRunnerResult` — one row of the runner result history. */
+export function conformanceRunnerResult(overrides: Partial<ConformanceRunnerResult> = {}): ConformanceRunnerResult {
+  return {
+    id: 1,
+    verdict: "PASS",
+    checkedAt: EPOCH,
+    receivedAt: EPOCH + 1_000,
+    checkId: "archunit-di",
+    runId: "run-1",
+    message: null,
+    evidenceUrl: null,
+    reporter: "ci-archunit",
+    discounted: false,
+    recordClosedAt: null,
+    entityDeleted: false,
+    ...overrides,
+  };
 }

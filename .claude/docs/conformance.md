@@ -292,10 +292,12 @@ Section 6.10's read half: `/api/v1`, any authenticated user (bare `call.caller()
   (2.41.0) `freshUntil` the same instant as a record row's, (2.42.0) `waiver` the same object as a record row's (non-null exactly when `status` is `EXEMPT`). `message` (Toadie's own member; 6.7's `latest` has none) is the runner's message of `latest`
   and `recheckRequestedAt` the instant of a pending re-check request: both only on an AUTOMATED row, `null` otherwise and when absent. An unknown or soft-deleted entity is a `404`; an entity in no scope is an empty page. It is its
   own `@Resource` in this package so `entities/` does not import it.
+- `GET /api/v1/entities/{id}/conformance/{key}/results` (2.46.0) — the runner's result history, "The result history". Same `@Resource` family as the attestations route, any authenticated user, a pure read, never audited.
 - **Bounds:** unlike the integration routes the `/api/v1` twins take no admission permit and have no 30-second request deadline; they are bounded
   by the connection pool and the 45-second response deadline (`persistence.md` "Response deadline"), and each materializes scalar rows only: at most `maxScope` for a rule's summary and records, at most `maxRules` for an entity's
   rows, one page plus its grouped counts for the rule list. The one rule-document read, `GET /api/v1/conformance/rules/{key}` (the Attest dialog reads it on every open; the stored document can reach 4 MiB), is admitted through the read ledger
   like every whole-content read (`ConformanceService.readRuleBody`, 2.45.0): its size is read as a scalar first, 8x it is reserved, the response is encoded inside the reservation, and a full ledger is the usual `429` (`security.md` "Whole-workspace content reads are admitted through the one read ledger").
+  The two history reads (`…/attestations`, `…/results`, 2.46.0) are bounded by the page-size ceiling, not by the workspace: one count and one page of at most 100 scalar rows per request, the record resolution and the twin lookup riding inside those two statements as subqueries ("The history follows the identity"), so no id list grows with the history; `…/results` adds one constant read of the discounted reporters. They take no ledger reservation.
 - **Errors report:** the Port-world Errors report (`GET /api/v1/entities/errors`) gains `rules` and `checkedRules`: one report-only row per non-deleted rule
   whose `scopeHealth` is set (`ConformanceErrors.kt`, REST only, never narrowed by the filters), passed the flag by the route so a health left behind by a
   later-disabled feature is never reported. Non-compliance is NOT a row (decision D4).
@@ -345,12 +347,33 @@ Section 6.10's write half: a person's review of an entity against a MANUAL rule,
   **The newest result stays O(records)** — `newestAttestationSql` is an index-ordered top-1 PER RECORD (`CROSS JOIN LATERAL … ORDER BY checked_at
   DESC, id DESC LIMIT 1` over V53's index, bound parameters, raw SQL because the DSL has no `LATERAL`), never a `DISTINCT ON` that reads every
   result: however many attestations a record holds, the summary, records and entity reads probe the index once per record.
-  **The history** `GET …/attestations` is the page envelope over the entity's CURRENT record's `ATTESTATION` rows (a closed earlier record's stay with
-  it, a runner row is not listed), SQL-paged in one repeatable-read snapshot with the resolution; sortable `checkedAt` and `id`, default
-  `-checkedAt,-id` (`list-endpoints.md` "Sub-collections"). It answers the same `404`s as the write (disabled, unknown entity, never-pushed rule), `400`
-  for the key grammar, and lists the open record's attestations WHATEVER the rule's mode now is — a rule amended to AUTOMATED keeps them (kept, ignored by
-  the status, counted again if the rule returns to MANUAL); only a rule that is not `ACTIVE` or an entity out of scope has no current record and
-  answers an EMPTY page, never a `409`. It is the one read that returns the `note` (the status reads never select it).
+  **The history** `GET …/attestations` is the page envelope over the `ATTESTATION` rows of EVERY record of the entity and the rule (2.46.0, "The history follows the
+  identity" below), a runner row never listed, SQL-paged in one repeatable-read snapshot with the resolution; sortable `checkedAt` and `id`, default
+  `-checkedAt,-id` (`list-endpoints.md` "Sub-collections"). Each item also carries `recordClosedAt` (the instant the record it belongs to closed, null for the
+  open record's rows and on the write's `201`) and `entityDeleted` (true for a row of a soft-deleted entity of the same identity, false on the `201`). It answers
+  the same `404`s as the write (disabled, unknown entity, never-pushed rule), `400` for the key grammar, and lists the records' attestations WHATEVER the
+  rule's mode now is — a rule amended to AUTOMATED keeps them (kept, ignored by the status, counted again if the rule returns to MANUAL). A rule that is not
+  `ACTIVE`, or an entity out of scope, is NOT a refusal and not an empty page (before 2.46.0 it was): it answers its closed records' rows, an empty page only when
+  there are none. It is the one read that returns the `note` (the status reads never select it).
+
+  **The history follows the identity (2.46.0, decision D1):**
+  - **Applies when:** anything lists an entity's results against a rule: the attestation history, the runner result history ("The result history"), a future twin of either.
+  - **Requirement:** the records a history covers come from ONE statement pair, `HISTORY_COUNT_SQL` and `historyRowsSql` over the shared `HISTORY_FROM_SQL` (`ConformanceHistory.kt`), run after the
+    rungs `resolveEntityRule` shares with `resolveRecord` (an unknown or soft-deleted entity, then a never-pushed rule: both `404`). The statements READ every result of the read's source whose
+    record is of the rule and belongs to the live entity, open or closed, PLUS the records of SOFT-DELETED entities with the same blueprint row and the same `lower(identifier)` (PostgreSQL's own
+    `lower()` on both sides, never Kotlin's `lowercase()`), flagged `entityDeleted`. Both the record resolution and the twin lookup (`HISTORY_TWIN_ENTITIES_SQL`, through V61's partial index
+    `idx_entities_deleted_identity ON entities(blueprint_id, LOWER(identifier)) WHERE marked_as_deleted`) are SUBQUERIES of those two statements: no record-id list or twin list is read into
+    Kotlin and bound back, so the statement text and its bind count never grow with the evidence, and `left_at` and the record's entity are read, through the join, for the page's at most 100 rows only. A record of another
+    rule, another blueprint, another identifier or a live entity is never covered; a record that holds no result of the source contributes no row. Count and rows run in the one `ontologyReadTransaction`; a page is at
+    most 100 rows of scalar columns, so the read needs no ledger reservation.
+  - **Rename adopts too:** the identity is all the twin lookup compares, so RENAMING a live entity (a `PUT` with another `identifier`) onto the identifier of a soft-deleted entity of the same blueprint (case-folded) adopts that
+    entity's history exactly as a re-creation does, labelled `entityDeleted`; an entity renamed AWAY keeps no history of the old name (its own records stay its own). It is the same audience as before the deletion (see Disclosure), and
+    pinned by a test rather than prevented: a rename is a deliberate act of someone who may write the entity.
+  - **Disclosure:** the attestations of a deleted entity become readable again, by anyone who can read the entity, once that identity is re-created (the same audience that read
+    them before the deletion: every signed-in user). Deleting an entity never erased its history; it only made it unreachable until now.
+  - **Reference:** `persistence.md` "V61", `list-endpoints.md` "Sub-collections", `security.md` ("Stored evidence URLs").
+  - **Enforcement:** `ConformanceHistoryTest` (the records of both memberships, the deleted twin across a case-changed re-creation, another blueprint's and another identity's rows never listed, paging and sort over the union, a withdrawn rule and an out-of-scope entity answering their closed rows), `ConformanceAttestationTest`, `ConformanceResultHistoryTest` (the same resolution for the runner), `ConformanceHistoryPlanTest` (the SHIPPED count and rows statements reach the deleted twins through `idx_entities_deleted_identity`, never a read of the blueprint's rows, and the rule's records through V52's open and V56's closed partial indexes over 33,000 other records, never a scan: the tautology `left_at IS NULL OR left_at IS NOT NULL` in `HISTORY_FROM_SQL` is what lets the planner prove each partial index), the rename case of `ConformanceHistoryTest`, `MigrationChecksumTest`.
+  - **Exception:** none.
 - **Reference:** `persistence.md` (the cooperating-writer protocol, never a second transaction), `observability.md` (`conformance.attested`),
   `authorization.md`, `list-endpoints.md`, `security.md` ("Stored evidence URLs"). The runner's side of the same table is "Reporting results".
 - **Enforcement:** `ConformanceAttestationValidationTest` (each bound, the URL matrix), `ConformanceAttestationTest` (the ladder in order with nothing
@@ -359,7 +382,21 @@ Section 6.10's write half: a person's review of an entity against a MANUAL rule,
   `ConformanceAttestationConcurrencyTest` (the held rule lock: the write is observed waiting, a record closed meanwhile is the not-in-scope `409`
   with no row; an invalid body never waits), `ConformanceLatestHeadTest` (5000 results, the plan shape), `ConformanceConfigTest`, `NegativeIdTest`,
   `ConformanceRoutesTest` (disabled list), `AnonymousAccessTest` (the `401` sweep), `AuditCatalogTest`.
-- **Exception:** none. Attestations of a record that is no longer open are not writable and not listed (a BACKLOG item).
+- **Exception:** none. Attestations of a record that is no longer open are not WRITABLE (the write needs the open record, `409` otherwise) but, since 2.46.0, they are listed.
+
+## The result history
+
+`GET /api/v1/entities/{id}/conformance/{key}/results` (2.46.0, `conformance/ConformanceHistory.kt`, operation `listEntityConformanceResults`, tag `conformance`): what the runners
+reported for an entity against a rule, the people's counterpart of the runner's own report.
+
+- **Applies when:** anything reads the `RUNNER` rows of `conformance_results` for people, or changes what a discount shows.
+- **Requirement:** a standard SQL-paged list (`{items, page, pageSize, total}`, `pageSize` 1..100, sortable `checkedAt` and `id`, default `-checkedAt,-id`) over the same `HISTORY_FROM_SQL` statement pair with `SOURCE_RUNNER` — the SAME record resolution as the attestation history ("The history follows the identity"), so closed memberships and a deleted twin's records are covered and labelled with the same two members. Each item: `{id, verdict (PASS|FAIL|ERROR), checkedAt (the runner's clock), receivedAt (`created_at`, the server's), checkId, runId, message (the runner's `note`), evidenceUrl, reporter (the client's name as it was), discounted, recordClosedAt, entityDeleted}` — every verdict, every check id (a result of a check id since amended is kept data and listed with its own `checkId`), attestations never. Answers, in order: the malformed `{id}` `400` (even signed out), `401`, `404 Conformance is not enabled`, `400` for the key grammar and the paging parameters, `404` unknown or soft-deleted entity then never-pushed rule; no rate limit (a pure read), no audit event.
+- **Discounted rows are shown, never hidden:** `discounted` is true when the row's `reporter_id` is a service account of a DISCOUNTED `report` key (V59), read through the ONE spelling of that predicate, `DISCOUNTED_REPORTERS_SQL` (a single constant statement over the integration clients, run once per page that has rows), so it can never drift from what the status reads skip. The history is the audit view of what a runner wrote; the people's views already mark a discounted result ("Discounted result ignored"), and the SPA reuses that vocabulary and the gray badge. Counting the key again clears the flag everywhere at once (no row is ever updated).
+- **Why not folded into the attestations read:** a runner row differs in vocabulary (`ERROR`, `runId`, `checkId`, `receivedAt`, a discount), in volume (a runner reports on every cycle, a person rarely) and in trust (a `report` key is the least trusted credential: its text is shown as plain text only), so one envelope would make every attestation item carry members that are empty for it.
+- **Cost:** two statements besides the resolution: the page's count and rows over `idx_conformance_results_record (record_id, source, checked_at DESC, id DESC)`, and the discounted reporters; the page is at most 100 scalar rows (`note` 500 characters and `evidence_url` 2000 at most each), so no ledger reservation.
+- **Reference:** "The attestation write" (the shared resolution), "Discounted results", "Reporting results", `list-endpoints.md`, `authorization.md`, `security.md` ("Stored evidence URLs").
+- **Enforcement:** `ConformanceResultHistoryTest` (three verdicts newest first with their run ids and messages, attestations excluded both ways, a discounted key's rows listed and flagged and counted again, paging, sort, the `404`/`400`/`401` ladder, closed records and a deleted twin), `ConformanceRoutesTest` (the disabled `404`), `NegativeIdTest`, `AnonymousAccessTest` (the spec sweep's `401`), `web/src/components/ConformanceResultsModal.test.tsx`.
+- **Exception:** none.
 
 ## Due work
 
@@ -557,8 +594,8 @@ flag from `GET /api/v1/conformance/status` (`hooks/useConformanceEnabled.ts`, hi
 enabled, the Port-world **Conformance** nav leaf, the rules list `/ontology/conformance`, the rule drill-down `/ontology/conformance/:key`
 (summary plus the paged, status- and team-filterable records, each with a **Review** column; since 2.45.0 an admin also gets a **Reset revision** button there, "Revision reset"), a **Rules** section in the entity editor and, since 2.44.0, on the read-only entity page (`/entities/<blueprint>/<identifier>`; above History, key
 `["entities","conformance",id]`) whose MANUAL rows carry an **Attest** button opening the Attest dialog (verdict, note, optional https evidence link, the
-earlier reviews of the entity; a refusal shows inline) and whose AUTOMATED rows show the runner's newest result (verdict chip, the freshness line, its message) with a
-**Request re-check** button (or "Re-check requested {time}" while one is pending; the `404`/`409`/`429` refusals show inline), `rules` rows on the Port Errors report and
+earlier reviews of the entity across its records, those of a closed membership or a deleted entity labelled (2.46.0); a refusal shows inline) and whose AUTOMATED rows show the runner's newest result (verdict chip, the freshness line, its message) with a
+**Request re-check** button (or "Re-check requested {time}" while one is pending; the `404`/`409`/`429` refusals show inline) and, since 2.46.0, a **Result history** button opening a read-only dialog of every runner result ("The result history"), `rules` rows on the Port Errors report and
 **Rules** and **Report** options on the Integration clients create form. Values from Hammurabi, a runner or typed by people (`name`, `url`, keys, team names,
 notes, reporters, a runner's `message`) are plain text, never Markdown or `<Trans>`; the ONE exception is a MANUAL rule's `instructions` (Markdown by the contract), which
 the Attest dialog renders through `components/RuleInstructions.tsx` only — the hardened renderer described in `web/CLAUDE.md`'s "Attest dialog" and `security.md`'s XSS posture (2.43.0: no third-party plugin, literal HTML, bounded depth and label, isolated host hints, plain-text fallback);
@@ -654,7 +691,9 @@ frameworks". They are a count only, never a list, and get no record.
 - **Exception:** none. The index is entity content visible to a `report` key only through the due-work and results answers of "Due work" and "Reporting results" (a row naming its entity by `{id}` echoes it only when `ACCEPTED` or `DUPLICATE`, so an id never reveals an entity the key could not report on). A result reported by repository applies the SAME
   `normalizeRepository` to the request value (bounded at 500 characters before the trim) that the index applied to the entity's, so lookup and index agree; a value that does not normalise is `INVALID`.
 
-## Tables (V52, V53, V54, V55, V57)
+## Tables (V52, V53, V54, V55, V57, V61)
+
+V61 (2.46.0, final) adds `idx_entities_deleted_identity ON entities(blueprint_id, LOWER(identifier)) WHERE marked_as_deleted` on the ENTITIES table, for the history reads' deleted-twin lookup ("The attestation write"); no conformance table changes.
 
 V57 (2.45.0, final) adds `conformance_rules.revision_reset_at` (BIGINT NULL: NULL = the revision floor is in force; set = an ADMIN reset waiting for its next push, "Revision reset").
 

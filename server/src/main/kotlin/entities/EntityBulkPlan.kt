@@ -12,7 +12,9 @@ import kotlinx.serialization.json.JsonElement
  * Per row, in this order (the first that applies decides): 1 no longer an active entity -> STALE; 2 of another blueprint
  * -> INVALID; 3 the client's `updatedAt` differs from the stamp read with the document -> STALE; 4 the operation changes
  * nothing the history would record -> UNCHANGED (no write at all: a PUT always moves `updated_at`); 5 the request shape
- * rules fail -> INVALID; 6 [entityFindings] over the WHOLE after-document -> INVALID with the findings; 7 the running
+ * rules fail -> INVALID; 6 [entityFindings] over the WHOLE after-document -> INVALID with the findings (for the CLEAR of a key
+ * the blueprint no longer declares, only the findings the stored document did not already have, [newFindings]; such a row never
+ * shows `before`/`after`, `valuesOmitted` instead); 7 the running
  * workspace byte budget would be exceeded -> INVALID; 8 otherwise UPDATED.
  */
 internal sealed interface BulkRowPlan {
@@ -75,7 +77,8 @@ private fun classifyBulkRow(
     val before = entity.fieldValue(change.field)
     val after = applyBulkOperation(before, change.operation, change.value)
     val afterRequest = entity.withField(change.field, after)
-    val values = valuesOf(before, after)
+    // C3 (2.46.0): the stored value of a key nothing validates any more is never echoed into a preview or a result — the key's NAME only.
+    val values = if (change.field.undeclared) BulkValues(null, null, omitted = true) else valuesOf(before, after)
     if (entityChanges(entity.eventState(), afterRequest.toEventState(null), change.definition).isEmpty) {
         return verdict.skip(EntityBulkStatus.UNCHANGED, null, values)
     }
@@ -84,7 +87,14 @@ private fun classifyBulkRow(
     } catch (e: BadRequestException) {
         return verdict.skip(EntityBulkStatus.INVALID, e.message, values)
     }
-    val findings = entityFindings(afterRequest.toDocument(), change.definition, snapshot.targetExists, afterRequest.team)
+    val afterFindings = entityFindings(afterRequest.toDocument(), change.definition, snapshot.targetExists, afterRequest.team)
+    // D2 (2.46.0): shedding an undeclared key judges only the findings it did NOT already have (the stale entity's own are left alone).
+    val findings = if (change.field.undeclared) {
+        val stored = EntityDocument(entity.properties, entity.relations)
+        newFindings(afterFindings, entityFindings(stored, change.definition, snapshot.targetExists, entity.team))
+    } else {
+        afterFindings
+    }
     if (findings.isNotEmpty()) {
         val message = findings.joinToString("; ") { "${it.field}: ${it.message}" }
         return verdict.skip(EntityBulkStatus.INVALID, message, values, findings)
@@ -94,6 +104,15 @@ private fun classifyBulkRow(
     return BulkRowPlan.Write(
         verdict.result(EntityBulkStatus.UPDATED, null, values), afterRequest, entity.updatedAt, projected,
     )
+}
+
+/**
+ * The findings of an after-state that the stored state did not already have — what an undeclared-key clear
+ * ([EntityWriteKind.BULK_CLEAR_UNDECLARED]) is judged on, in the planner and again under the write lock.
+ */
+internal fun newFindings(after: List<EntityFinding>, stored: List<EntityFinding>): List<EntityFinding> {
+    val had = stored.toSet()
+    return after.filterNot { it in had }
 }
 
 /** The stored fields the history diff reads (the source reference is never touched by a bulk write, so it never differs). */

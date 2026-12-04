@@ -35,7 +35,7 @@ describe("EntityBulkResults", () => {
     expect(within(checkoutRow).getByText("live")).toBeInTheDocument();
     expect(screen.getByText("properties.stage: not allowed")).toBeInTheDocument();
     expect(screen.getByText("#4")).toBeInTheDocument();
-    expect(screen.getByText("Values too long to show")).toBeInTheDocument();
+    expect(screen.getByText("Values not shown (too long, or the key is no longer declared)")).toBeInTheDocument();
     expect(screen.getByText("a")).toBeInTheDocument();
     expect(screen.getByText("a, b")).toBeInTheDocument();
   });

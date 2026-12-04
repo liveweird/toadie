@@ -83,6 +83,24 @@
      badge gone (the result was never deleted, only ignored).
 6. A `finally` withdraws the rule, revokes both clients and deletes the entity and the blueprint.
 
+## Scenario: a runner's result history reads back in the Rules section
+
+- **Owns**: one throwaway blueprint `e2e-hist-…` (a string property "Repository") with one entity, one **Rules** and
+  one **Report** (bound to the rule's check id) integration client and one AUTOMATED rule, all removed in a
+  `finally`. The three results the journey reports stay with their record by design. Skips locally without
+  `CONFORMANCE_ENABLED`; fails under `CI`.
+
+1. Through the API the admin creates the blueprint, the entity (with its repository address) and the two clients;
+   the rules key pushes the rule and the journey polls (bounded) until the due work carries the entity's address.
+2. `report.sh` reports a PASS, then a FAIL with the message "two violations found", then an ERROR, each with its own run id.
+   - *Expected*: exit 0 and `ACCEPTED` for each.
+3. The admin opens the entity editor and presses **Result history {key}** on the AUTOMATED row.
+   - *Expected*: the **Result history {key}** dialog lists three rows, newest first: **Check error** (third run id),
+     **Failed** (second run id and the message), **Passed** (first run id); no "Discounted result ignored" badge.
+4. The admin presses Escape.
+   - *Expected*: the dialog closes and focus returns to the row's own **Result history** button.
+5. A `finally` withdraws the rule, revokes both clients and deletes the entity and the blueprint.
+
 ## Not covered here (and why)
 
 - **The `report.sh` argument and exit-code matrix, key handling and the action's script-injection resistance** —

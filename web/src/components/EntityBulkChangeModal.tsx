@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { Alert, Button, Group, Modal, SegmentedControl, Select, Stack, Text } from "@mantine/core";
 import { useForm, type UseFormReturnType } from "@mantine/form";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ParseKeys } from "i18next";
 import { useTranslation } from "react-i18next";
 import type { Blueprint } from "../api/blueprints";
 import {
   applyEntityBulkChange,
   checkEntityBulkChange,
+  fetchEntityBulkStaleFields,
   type EntityBulkChangeRequest,
   type EntityBulkOperation,
   type EntityBulkResult,
@@ -21,6 +22,7 @@ import {
   isOutcomeUnknown,
   operationsFor,
   toBulkRequest,
+  undeclaredBulkFields,
   valuePaths,
   type BulkField,
 } from "../utils/entityBulk";
@@ -131,7 +133,17 @@ export default function EntityBulkChangeModal({
   // longer trustworthy, so Apply stays off until the user goes back and previews again.
   const applyOutcomeUnknown = apply.isError && isOutcomeUnknown(apply.error);
 
-  const fields = bulkFields(blueprint, blueprint.ownership?.title ?? t("entities.field.team"));
+  // 2.46.0: the keys the selection stores that the blueprint no longer declares (CLEAR only). A failed discovery
+  // never blocks the declared fields: it is one dimmed note.
+  const targetIds = targets.map((target) => target.id).sort((a, b) => a - b);
+  const stale = useQuery({
+    queryKey: ["entities", "bulk", "staleFields", blueprint.identifier, targetIds],
+    queryFn: () => fetchEntityBulkStaleFields(blueprint.identifier, targetIds),
+  });
+  const fields = [
+    ...bulkFields(blueprint, blueprint.ownership?.title ?? t("entities.field.team")),
+    ...undeclaredBulkFields(stale.data?.fields ?? []),
+  ];
   const field = fields.find((candidate) => candidate.path === fieldPath) ?? null;
   const busy = check.isPending || apply.isPending;
 
@@ -142,8 +154,21 @@ export default function EntityBulkChangeModal({
   ]
     .map(({ group, kind }) => ({
       group,
-      items: fields.filter((candidate) => candidate.kind === kind).map((candidate) => ({ value: candidate.path, label: candidate.label })),
+      items: fields
+        .filter((candidate) => candidate.kind === kind && !candidate.undeclared)
+        .map((candidate) => ({ value: candidate.path, label: candidate.label })),
     }))
+    .concat([
+      {
+        group: t("entityBulk.group.undeclared"),
+        items: fields
+          .filter((candidate) => candidate.undeclared)
+          .map((candidate) => ({
+            value: candidate.path,
+            label: t("entityBulk.field.undeclaredCount", { id: candidate.id, count: candidate.storedBy ?? 0 }),
+          })),
+      },
+    ])
     .filter((group) => group.items.length > 0);
 
   const value =
@@ -152,7 +177,8 @@ export default function EntityBulkChangeModal({
 
   function pickField(next: string | null) {
     setFieldPath(next);
-    setOperation("SET");
+    // A key no longer declared can only be cleared: picking one selects CLEAR.
+    setOperation(fields.find((candidate) => candidate.path === next)?.undeclared ? "CLEAR" : "SET");
     setAttempted(false);
     form.reset();
     form.clearErrors();
@@ -259,6 +285,11 @@ export default function EntityBulkChangeModal({
                 <Text size="xs" c="dimmed">
                   {t(OPERATION_HINT[operation])}
                 </Text>
+                {field.undeclared && (
+                  <Text size="xs" c="dimmed">
+                    {t("entityBulk.undeclaredHint")}
+                  </Text>
+                )}
               </Stack>
               {operation !== "CLEAR" && (
                 <Stack gap={4}>
@@ -271,6 +302,16 @@ export default function EntityBulkChangeModal({
                 </Stack>
               )}
             </>
+          )}
+          {stale.data?.truncated && (
+            <Text size="xs" c="dimmed">
+              {t("entityBulk.undeclaredTruncated", { max: stale.data.fields.length })}
+            </Text>
+          )}
+          {stale.isError && (
+            <Text size="xs" c="dimmed">
+              {t("entityBulk.undeclaredLoadFailed")}
+            </Text>
           )}
           {check.isError && (
             <Alert color="red" variant="light">

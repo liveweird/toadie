@@ -6,18 +6,25 @@ import ch.nokillswit.blueprints.BlueprintRequest
 import ch.nokillswit.blueprints.BlueprintSchema
 import ch.nokillswit.blueprints.PropertyDefinition
 import ch.nokillswit.blueprints.RelationDefinition
+import ch.nokillswit.entities.BulkSection
 import ch.nokillswit.entities.EntityBulkChangeRequest
 import ch.nokillswit.entities.EntityBulkChangeResponse
 import ch.nokillswit.entities.EntityBulkOperation
 import ch.nokillswit.entities.EntityBulkStatus
 import ch.nokillswit.entities.EntityBulkTarget
 import ch.nokillswit.entities.EntityEventType
+import ch.nokillswit.entities.EntityInvalidException
+import ch.nokillswit.entities.EntityWriteKind
+import ch.nokillswit.entities.MAX_BULK_ITEMS
+import ch.nokillswit.entities.UndeclaredClear
+import ch.nokillswit.infra.fetch.SourceWrite
 import ch.nokillswit.entities.EntityRequest
 import ch.nokillswit.entities.EntityResponse
 import ch.nokillswit.entities.EntityService
 import ch.nokillswit.entities.MAX_BULK_FIELD_CHARS
 import ch.nokillswit.entities.bulkChange
 import ch.nokillswit.entities.bulkChangeCheck
+import ch.nokillswit.entities.bulkStaleFields
 import ch.nokillswit.infra.concurrency.ReadLedger
 import ch.nokillswit.users.UserRole
 import io.ktor.client.HttpClient
@@ -37,7 +44,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -555,6 +564,417 @@ class EntityBulkChangeTest {
         } finally {
             world.cleanup()
             TestEntities.remove(alpha, beta)
+        }
+    }
+
+    // ---- 2.46.0: clearing a key the blueprint no longer declares ---------------------------------------------------------------
+
+    @Test
+    fun `a CLEAR of an undeclared key is offered row by row and leaves the stale entity's other findings alone`() = testApplication {
+        usePostgresTestcontainer()
+        val user = seededClient("bulk-ghost", UserRole.USER)
+        val world = user.world(seedOwner("bulk-ghost-owner"))
+        try {
+            // a: the ghost plus a valid tier; b: no ghost; c: a null-valued ghost AND a tier the enum no longer allows
+            plantDocument(world.a.id, """{"properties":{"tier":"gold","ghost":"secret-value"},"relations":{}}""")
+            plantDocument(world.c.id, """{"properties":{"tier":"bronze","ghost":null},"relations":{}}""")
+            val request = world.request("properties.ghost", EntityBulkOperation.CLEAR)
+            val expected = listOf(EntityBulkStatus.UPDATED, EntityBulkStatus.UNCHANGED, EntityBulkStatus.UPDATED)
+
+            val predicted = user.checked(request)
+            assertEquals(expected, predicted.results.map { it.status })
+            assertNull(predicted.bulkId)
+            assertNotNull(user.entity(world.a.id).properties["ghost"], "the dry-run stored nothing")
+
+            withAuditCapture { capture ->
+                val applied = user.applied(request)
+                assertEquals(expected, applied.results.map { it.status })
+                val bulkId = assertNotNull(applied.bulkId)
+                // the stored document lost the key and kept everything else, the pre-existing enum violation included
+                assertNull(user.entity(world.a.id).properties["ghost"])
+                val c = user.entity(world.c.id)
+                assertTrue("ghost" !in c.properties)
+                assertEquals(JsonPrimitive("bronze"), c.properties["tier"])
+                assertEquals(listOf("ENUM_MISMATCH"), c.findings.map { it.code }, "the stale entity keeps its own findings")
+                assertTrue(user.entity(world.a.id).findings.isEmpty())
+
+                // history: origin=bulk, the key by NAME only (an undeclared property is fail-closed), never its value
+                val event = TestEntityEvents.of(world.a.id).last()
+                assertEquals(EntityEventType.UPDATED, event.type)
+                assertEquals("bulk", event.params["origin"])
+                assertEquals(bulkId, event.params["bulkId"])
+                assertEquals("properties.ghost", event.params["changed"])
+                assertTrue(event.params.none { (key, value) -> key.startsWith("properties.ghost.") || "secret-value" in value })
+                // the null-valued key still counted as a change, so its row minted an event too
+                assertEquals("properties.ghost", TestEntityEvents.of(world.c.id).last().params["changed"])
+                assertEquals(1, TestEntityEvents.of(world.b.id).size)
+
+                val lines = capture.events.filter { it.message == "entity.updated" && it.hasKeyValue("bulkId", bulkId) }
+                assertEquals(2, lines.size)
+                lines.forEach {
+                    assertTrue(it.hasKeyValue("field", "properties.ghost"))
+                    assertTrue("secret-value" !in it.formattedMessage && it.keyValuePairs.none { pair -> pair.value == "secret-value" })
+                }
+            }
+            // once nobody stores the key any more the same request is the request-level 400 again
+            assertEquals(HttpStatusCode.BadRequest, user.apply(request).status)
+            assertEquals(HttpStatusCode.BadRequest, user.check(request).status)
+        } finally {
+            world.cleanup()
+        }
+    }
+
+    @Test
+    fun `an undeclared key no selected entity stores is a 400, and only CLEAR may name one`() = testApplication {
+        usePostgresTestcontainer()
+        val user = seededClient("bulk-ghost-400", UserRole.USER)
+        val world = user.world(seedOwner("bulk-ghost-400-owner"))
+        try {
+            plantDocument(world.a.id, """{"properties":{"tier":"gold","ghost":"x"},"relations":{"gone":"y"}}""")
+            val onlyB = listOf(EntityBulkTarget(world.b.id))
+            val refused = mapOf(
+                "stored by none (property)" to world.request("properties.ghost", EntityBulkOperation.CLEAR, targets = onlyB),
+                "stored by none (relation)" to world.request("relations.gone", EntityBulkOperation.CLEAR, targets = onlyB),
+                "never stored anywhere" to world.request("properties.never", EntityBulkOperation.CLEAR),
+                "SET" to world.request("properties.ghost", EntityBulkOperation.SET, JsonPrimitive("x")),
+                "ADD" to world.request("properties.ghost", EntityBulkOperation.ADD, list("x")),
+                "REMOVE on a relation" to world.request("relations.gone", EntityBulkOperation.REMOVE, list("y")),
+            )
+            refused.forEach { (name, request) ->
+                assertEquals(HttpStatusCode.BadRequest, user.check(request).status, "check: $name")
+                assertEquals(HttpStatusCode.BadRequest, user.apply(request).status, "apply: $name")
+            }
+            // an entity of ANOTHER blueprint storing the key does not satisfy the rule
+            val other = user.world(seedOwner("bulk-ghost-other"))
+            try {
+                plantDocument(other.a.id, """{"properties":{"tier":"gold","ghost":"x"},"relations":{}}""")
+                val mixed = world.request("properties.ghost", EntityBulkOperation.CLEAR, targets = onlyB + EntityBulkTarget(other.a.id))
+                assertEquals(HttpStatusCode.BadRequest, user.apply(mixed).status)
+            } finally {
+                other.cleanup()
+            }
+            // the relation twin clears, by its identifiers
+            val cleared = user.applied(world.request("relations.gone", EntityBulkOperation.CLEAR))
+            val statuses = listOf(EntityBulkStatus.UPDATED, EntityBulkStatus.UNCHANGED, EntityBulkStatus.UNCHANGED)
+            assertEquals(statuses, cleared.results.map { it.status })
+            val event = TestEntityEvents.of(world.a.id).last()
+            assertEquals("relations.gone", event.params["changed"])
+            assertEquals("y", event.params["relations.gone.from"])
+            assertTrue("gone" !in user.entity(world.a.id).relations)
+        } finally {
+            world.cleanup()
+        }
+    }
+
+    @Test
+    fun `a stored key shadowed by a computed property id is cleared by CLEAR and never set`() = testApplication {
+        usePostgresTestcontainer()
+        val user = seededClient("bulk-shadow", UserRole.USER)
+        val owner = seedOwner("bulk-shadow-owner")
+        val bp = unique("bp-bulk-shadow")
+        val identifier = unique("ent-bulk-shadow")
+        try {
+            TestBlueprints.service.create(
+                BlueprintRequest(
+                    identifier = bp, title = "T",
+                    schema = BlueprintSchema(properties = mapOf("name" to PropertyDefinition(type = "string"))),
+                    calculationProperties = mapOf(
+                        "derived" to ch.nokillswit.blueprints.CalculationPropertyDefinition(
+                            title = "D", calculation = ".identifier", type = "string",
+                        ),
+                    ),
+                ),
+                owner,
+            )
+            val entity = user.postJson("/api/v1/entities", EntityRequest(blueprint = bp, identifier = identifier, title = "T"))
+                .body<EntityResponse>()
+            plantDocument(entity.id, """{"properties":{"name":"n","derived":"stale"},"relations":{}}""")
+            val targets = listOf(EntityBulkTarget(entity.id))
+            val set = EntityBulkChangeRequest(bp, "properties.derived", EntityBulkOperation.SET, JsonPrimitive("x"), targets)
+            assertEquals(HttpStatusCode.BadRequest, user.apply(set).status)
+            val clear = EntityBulkChangeRequest(bp, "properties.derived", EntityBulkOperation.CLEAR, null, targets)
+            val applied = user.applied(clear)
+            assertEquals(EntityBulkStatus.UPDATED, applied.results.single().status)
+            assertEquals("properties.derived", TestEntityEvents.of(entity.id).last().params["changed"])
+            assertEquals(JsonPrimitive("n"), user.entity(entity.id).properties["name"])
+        } finally {
+            TestEntities.remove(identifier)
+            TestBlueprints.remove(bp)
+        }
+    }
+
+    @Test
+    fun `the write lock confines the undeclared clear - the new findings only, the stored row minus the key, a key still undeclared`() =
+        testApplication {
+            usePostgresTestcontainer()
+            val user = seededClient("bulk-gate", UserRole.USER)
+            val actor = seedOwner("bulk-gate-actor")
+            val world = user.world(actor)
+            val ghost = UndeclaredClear(BulkSection.PROPERTIES, "ghost")
+            val keep = SourceWrite.Keep
+            try {
+                plantDocument(world.a.id, """{"properties":{"tier":"bronze","ghost":"x"},"relations":{}}""")
+                val stored = user.entity(world.a.id)
+                fun after(properties: JsonObject, title: String = stored.title) = EntityRequest(
+                    blueprint = world.bp, identifier = stored.identifier, title = title, properties = properties,
+                )
+                val clean = buildJsonObject { put("tier", "bronze") }
+                // the ordinary strict write refuses the stale entity for its pre-existing violation, ...
+                assertFailsWith<EntityInvalidException> { service.update(stored.id, after(clean), actor, keep, stored.updatedAt) }
+                // ... a bulk row of the SAME shape in the ordinary kind too ...
+                assertFailsWith<EntityInvalidException> {
+                    service.update(stored.id, after(clean), actor, keep, stored.updatedAt, EntityWriteKind.BULK, "run-x")
+                }
+                // ... the undeclared kind must name its key, and only it
+                assertFailsWith<IllegalArgumentException> {
+                    service.update(stored.id, after(clean), actor, keep, stored.updatedAt, EntityWriteKind.BULK_CLEAR_UNDECLARED, "run-x")
+                }
+                assertFailsWith<IllegalArgumentException> {
+                    service.update(stored.id, after(clean), actor, keep, stored.updatedAt, EntityWriteKind.BULK, "run-x", ghost)
+                }
+                // ... a body that is NOT the stored row minus the key is refused under the lock, whatever the lenient gate would say:
+                // a changed value, an added key, a changed title, and a body that still holds the key
+                val differing = mapOf(
+                    "a changed value" to after(buildJsonObject { put("tier", "silver") }),
+                    "an added key" to after(buildJsonObject { put("tier", "bronze"); put("tags", 5) }),
+                    "a changed title" to after(clean, title = "Edited"),
+                    "the key kept" to after(buildJsonObject { put("tier", "bronze"); put("ghost", "x") }),
+                )
+                differing.forEach { (name, body) ->
+                    assertFailsWith<BadRequestException>(name) {
+                        service.update(
+                            stored.id, body, actor, keep, stored.updatedAt, EntityWriteKind.BULK_CLEAR_UNDECLARED, "run-y", ghost,
+                        )
+                    }
+                }
+                assertNotNull(user.entity(world.a.id).properties["ghost"], "a refused write stored nothing")
+                assertEquals(1, TestEntityEvents.of(stored.id).size, "and minted no event")
+
+                // the pure clear stores while the enum violation it did not cause stays
+                val written = service.update(
+                    stored.id, after(clean), actor, keep, stored.updatedAt, EntityWriteKind.BULK_CLEAR_UNDECLARED, "run-z", ghost,
+                )
+                assertEquals(1, written.affected)
+                val event = TestEntityEvents.of(stored.id).last()
+                assertEquals("bulk", event.params["origin"])
+                assertEquals("run-z", event.params["bulkId"])
+                assertEquals("properties.ghost", event.params["changed"])
+            } finally {
+                world.cleanup()
+            }
+        }
+
+    @Test
+    fun `a key the blueprint re-declared between the plan and the write is judged strictly`() = testApplication {
+        usePostgresTestcontainer()
+        val user = seededClient("bulk-redeclared", UserRole.USER)
+        val actor = seedOwner("bulk-redeclared-actor")
+        val world = user.world(actor)
+        try {
+            plantDocument(world.a.id, """{"properties":{"tier":"bronze","ghost":"x"},"relations":{}}""")
+            val stored = user.entity(world.a.id)
+            val clean = EntityRequest(
+                blueprint = world.bp, identifier = stored.identifier, title = stored.title,
+                properties = buildJsonObject { put("tier", "bronze") },
+            )
+            val ghost = UndeclaredClear(BulkSection.PROPERTIES, "ghost")
+            // the plan saw `ghost` undeclared (above: the lenient path stores it) - now the blueprint declares it
+            val current = TestBlueprints.service.list().first { it.identifier == world.bp }
+            TestBlueprints.service.update(
+                current.id,
+                BlueprintRequest(
+                    identifier = world.bp, title = "T",
+                    schema = BlueprintSchema(
+                        properties = mapOf(
+                            "tier" to PropertyDefinition(type = "string", enum = listOf(JsonPrimitive("gold"), JsonPrimitive("silver"))),
+                            "tags" to PropertyDefinition(type = "array", items = ArrayItems(type = "string")),
+                            "ghost" to PropertyDefinition(type = "string"),
+                        ),
+                        required = listOf("tier"),
+                    ),
+                    relations = mapOf(
+                        "owner" to RelationDefinition(title = "Owner", target = world.bp, required = false, many = false),
+                        "peers" to RelationDefinition(title = "Peers", target = world.bp, required = false, many = true),
+                    ),
+                ),
+            )
+            val refused = assertFailsWith<EntityInvalidException> {
+                service.update(
+                    stored.id, clean, actor, SourceWrite.Keep, stored.updatedAt, EntityWriteKind.BULK_CLEAR_UNDECLARED, "run-r", ghost,
+                )
+            }
+            assertEquals(listOf("ENUM_MISMATCH"), refused.findings.map { it.code }, "the pre-existing violation now blocks the clear")
+            assertNotNull(user.entity(world.a.id).properties["ghost"], "nothing was stored")
+            // over HTTP the same request is now the ordinary strict CLEAR of a declared field: INVALID for that row
+            val onlyA = listOf(EntityBulkTarget(world.a.id))
+            val applied = user.applied(world.request("properties.ghost", EntityBulkOperation.CLEAR, targets = onlyA))
+            assertEquals(listOf(EntityBulkStatus.INVALID), applied.results.map { it.status })
+            assertNotNull(user.entity(world.a.id).properties["ghost"])
+        } finally {
+            world.cleanup()
+        }
+    }
+
+    @Test
+    fun `an undeclared CLEAR row edited between the plan and its write is STALE and unwritten, over HTTP`() = testApplication {
+        usePostgresTestcontainer()
+        val user = seededClient("bulk-ghost-stale", UserRole.USER)
+        val world = user.world(seedOwner("bulk-ghost-stale-owner"))
+        try {
+            plantDocument(world.a.id, """{"properties":{"tier":"gold","ghost":"secret-value"},"relations":{}}""")
+            plantDocument(world.c.id, """{"properties":{"tier":"gold","ghost":"secret-value"},"relations":{}}""")
+            val request = world.request(
+                "properties.ghost", EntityBulkOperation.CLEAR,
+                targets = listOf(world.a, world.c).map { EntityBulkTarget(it.id) },
+            )
+            // writing `a` moves `c`'s write-version, as a concurrent edit of `c` would between the plan and `c`'s own write
+            val applied = withUpdateTrigger(
+                "IF NEW.identifier = ${sqlLiteral(world.a.identifier)} THEN " +
+                    "UPDATE entities SET updated_at = updated_at + 1 WHERE identifier = ${sqlLiteral(world.c.identifier)}; END IF;",
+            ) { user.apply(request).body<EntityBulkChangeResponse>() }
+            assertEquals(listOf(EntityBulkStatus.UPDATED, EntityBulkStatus.STALE), applied.results.map { it.status })
+            val stale = applied.results.last()
+            assertNull(stale.before, "a stale row of an undeclared key shows no value")
+            assertNull(stale.after)
+            assertNotNull(user.entity(world.c.id).properties["ghost"], "the stale row stayed unwritten")
+            assertEquals(1, TestEntityEvents.of(world.c.id).size, "and minted no event")
+            assertNull(user.entity(world.a.id).properties["ghost"])
+            // an edit landing after the preview, caught by the client's own stamp, is the same STALE (the strict PUT would refuse the
+            // entity for the key it stores, so the edit is made straight in the table, as a write the API no longer produces)
+            val seen = user.entity(world.c.id).updatedAt
+            withContext(Dispatchers.IO) {
+                DriverManager.getConnection(PostgresTestSupport.jdbcUrl, PostgresTestSupport.user, PostgresTestSupport.password).use { c ->
+                    c.prepareStatement("UPDATE entities SET title = 'Edited meanwhile', updated_at = updated_at + 5 WHERE id = ?").use {
+                        it.setLong(1, world.c.id.toLong())
+                        check(it.executeUpdate() == 1)
+                    }
+                }
+            }
+            val stamped = world.request(
+                "properties.ghost", EntityBulkOperation.CLEAR, targets = listOf(EntityBulkTarget(world.c.id, seen)),
+            )
+            val result = user.applied(stamped).results.single()
+            assertEquals(EntityBulkStatus.STALE, result.status)
+            assertEquals("Edited meanwhile", user.entity(world.c.id).title)
+            assertNotNull(user.entity(world.c.id).properties["ghost"])
+        } finally {
+            world.cleanup()
+        }
+    }
+
+    @Test
+    fun `a preview and a result of an undeclared CLEAR never carry the stored value`() = testApplication {
+        usePostgresTestcontainer()
+        val user = seededClient("bulk-ghost-values", UserRole.USER)
+        val world = user.world(seedOwner("bulk-ghost-values-owner"))
+        try {
+            plantDocument(world.a.id, """{"properties":{"tier":"gold","ghost":"secret-value"},"relations":{"gone":"hidden-id"}}""")
+            for (field in listOf("properties.ghost", "relations.gone")) {
+                val request = world.request(field, EntityBulkOperation.CLEAR)
+                val checked = user.check(request)
+                val raw = checked.bodyAsText()
+                assertTrue("secret-value" !in raw && "hidden-id" !in raw, "check: $field")
+                val row = Json.decodeFromString<EntityBulkChangeResponse>(raw).results.first()
+                assertEquals(EntityBulkStatus.UPDATED, row.status)
+                assertNull(row.before)
+                assertNull(row.after)
+                assertEquals(true, row.valuesOmitted)
+            }
+            val applied = user.apply(world.request("properties.ghost", EntityBulkOperation.CLEAR)).bodyAsText()
+            assertTrue("secret-value" !in applied)
+            assertTrue("\"valuesOmitted\":true" in applied)
+        } finally {
+            world.cleanup()
+        }
+    }
+
+    @Test
+    fun `an ADD or REMOVE value over the item cap is a 400 on both endpoints`() = testApplication {
+        usePostgresTestcontainer()
+        val user = seededClient("bulk-items", UserRole.USER)
+        val world = user.world(seedOwner("bulk-items-owner"))
+        try {
+            val over = JsonArray(List(MAX_BULK_ITEMS + 1) { JsonPrimitive("t$it") })
+            for (operation in listOf(EntityBulkOperation.ADD, EntityBulkOperation.REMOVE)) {
+                val request = world.request("properties.tags", operation, over)
+                assertEquals(HttpStatusCode.BadRequest, user.check(request).status, "check $operation")
+                assertEquals(HttpStatusCode.BadRequest, user.apply(request).status, "apply $operation")
+            }
+            val atCap = world.request("properties.tags", EntityBulkOperation.ADD, JsonArray(List(MAX_BULK_ITEMS) { JsonPrimitive("t$it") }))
+            assertEquals(HttpStatusCode.OK, user.check(atCap).status)
+        } finally {
+            world.cleanup()
+        }
+    }
+
+    @Test
+    fun `the stale-fields discovery names the undeclared keys the selection stores, with counts, to any authenticated user`() =
+        testApplication {
+            usePostgresTestcontainer()
+            val user = seededClient("bulk-stale", UserRole.USER)
+            val world = user.world(seedOwner("bulk-stale-owner"))
+            try {
+                plantDocument(world.a.id, """{"properties":{"tier":"gold","zeta":"1","alpha":null},"relations":{"gone":"y"}}""")
+                plantDocument(world.b.id, """{"properties":{"tier":"silver","alpha":"2"},"relations":{}}""")
+                suspend fun discover(body: String) = user.post("/api/v1/entities/bulk-change/stale-fields") {
+                    contentType(ContentType.Application.Json)
+                    setBody(body)
+                }
+                val ids = listOf(world.a, world.b, world.c).joinToString(",") { it.id.toString() }
+                val answer = discover("""{"blueprint":"${world.bp}","entities":[$ids]}""")
+                assertEquals(HttpStatusCode.OK, answer.status)
+                val fields = answer.body<ch.nokillswit.entities.EntityBulkStaleFieldsResponse>().fields
+                assertEquals(
+                    listOf("properties.alpha" to 2, "properties.zeta" to 1, "relations.gone" to 1),
+                    fields.map { it.field to it.entities },
+                )
+                // the selection decides: only c, which stores nothing undeclared
+                val none = discover("""{"blueprint":"${world.bp}","entities":[${world.c.id}]}""")
+                assertTrue(none.body<ch.nokillswit.entities.EntityBulkStaleFieldsResponse>().fields.isEmpty())
+                // the request-level 400s: no targets, a repeated id, over 200, an unknown blueprint, an oversize blueprint, a negative id
+                assertEquals(HttpStatusCode.BadRequest, discover("""{"blueprint":"${world.bp}","entities":[]}""").status)
+                val twice = """{"blueprint":"${world.bp}","entities":[${world.a.id},${world.a.id}]}"""
+                assertEquals(HttpStatusCode.BadRequest, discover(twice).status)
+                val many = (1..201).joinToString(",")
+                assertEquals(HttpStatusCode.BadRequest, discover("""{"blueprint":"${world.bp}","entities":[$many]}""").status)
+                assertEquals(HttpStatusCode.BadRequest, discover("""{"blueprint":"${unique("bp-none")}","entities":[$ids]}""").status)
+                assertEquals(HttpStatusCode.BadRequest, discover("""{"blueprint":"${"b".repeat(101)}","entities":[$ids]}""").status)
+                assertEquals(HttpStatusCode.BadRequest, discover("""{"blueprint":"${world.bp}","entities":[-1]}""").status)
+                // authentication first
+                val anon = jsonClient().post("/api/v1/entities/bulk-change/stale-fields") {
+                    contentType(ContentType.Application.Json)
+                    setBody("{}")
+                }
+                assertEquals(HttpStatusCode.Unauthorized, anon.status)
+            } finally {
+                world.cleanup()
+            }
+        }
+
+    @Test
+    fun `the stale-fields discovery is admitted through the read ledger`() = testApplication {
+        usePostgresTestcontainer()
+        val user = seededClient("bulk-stale-ledger", UserRole.USER)
+        val world = user.world(seedOwner("bulk-stale-ledger-owner"))
+        try {
+            val request = ch.nokillswit.entities.EntityBulkStaleFieldsRequest(world.bp, listOf(world.a.id, world.b.id))
+            val tiny = ReadLedger(capacity = 1)
+            assertFailsWith<BadRequestException> { TestEntities.tunedService(readLedger = tiny).bulkStaleFields(request) }
+            assertEquals(0L, tiny.inFlightBytes)
+            val capacity = 8L * 1024 * 1024
+            val busy = ReadLedger(capacity = capacity)
+            val other = busy.open().apply { reserve(capacity - 1) }
+            try {
+                assertFailsWith<TooManyRequestsException> { TestEntities.tunedService(readLedger = busy).bulkStaleFields(request) }
+            } finally {
+                other.close()
+            }
+            assertEquals(0L, busy.inFlightBytes)
+            val ledger = ReadLedger()
+            TestEntities.tunedService(readLedger = ledger).bulkStaleFields(request)
+            assertEquals(0L, ledger.inFlightBytes, "released once the answer is built")
+        } finally {
+            world.cleanup()
         }
     }
 

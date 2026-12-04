@@ -374,6 +374,11 @@ function SavedQueryRow({
           <Badge variant="outline" color="gray" size="sm">
             {t("entityErrors.subject.savedQuery")}
           </Badge>
+          {row.check && (
+            <Badge variant="light" color="violet" size="sm">
+              {t("entityErrors.subject.check")}
+            </Badge>
+          )}
           {mine && (
             <Badge variant="light" color="teal" size="sm">
               {t("entityErrors.yours")}

@@ -26,7 +26,10 @@ private val log = LoggerFactory.getLogger("ch.nokillswit.entities.EntityBulk")
  * usual `400`/`429` ([throwReadBudgetHttp]). The dry-run stops there; the real run then holds a SECOND, smaller reservation — only the
  * planned [BulkRowPlan.Write] rows' after-documents, which stay alive for the write loop — and writes each one through the ordinary
  * strict [EntityService.update]: its own transaction under the V28 lock, its own history event (`origin=bulk`, `bulkId`) and its own
- * audit callback, reporting and skipping per row.
+ * audit callback, reporting and skipping per row. The ONE relaxation of that strictness is the CLEAR of a key the blueprint no longer
+ * declares ([EntityWriteKind.BULK_CLEAR_UNDECLARED]): the write is handed the [UndeclaredClear] key, so `update` itself — under the
+ * lock — requires the request to be the stored row minus that key and judges only the findings the row did not already have, and
+ * only while the key is still undeclared in the current blueprint (a re-declared key is judged strictly).
  */
 
 /** The dry-run: the identical classification, storing, auditing and recording nothing. */
@@ -53,6 +56,25 @@ internal suspend fun EntityService.bulkChange(
 }
 
 /**
+ * The "no longer declared" discovery (2.46.0): which undeclared keys the selected [ids] still store ([staleFieldsOf]). The same target
+ * rules, identity snapshot, stored-document read and ledger reservation as [planBulk] — one reservation around the read, released when
+ * only the names and counts are left; a refused read is the usual `400`/`429`. Pure read: no audit.
+ */
+suspend fun EntityService.bulkStaleFields(request: EntityBulkStaleFieldsRequest): EntityBulkStaleFieldsResponse {
+    requireBulkTargets(request.blueprint, request.entities)
+    val snapshot = importSnapshot()
+    val blueprint = snapshot.blueprint(request.blueprint) ?: throw BadRequestException("Unknown blueprint")
+    return readLedger.open().use { reservation ->
+        val stored = try {
+            readStoredEntities(request.entities, snapshot, reservation)
+        } catch (cause: ReadBudgetExceeded) {
+            throwReadBudgetHttp(cause, "entity")
+        }
+        staleFieldsOf(stored.values, request.blueprint, blueprint.definition)
+    }
+}
+
+/**
  * The request-level rules, the blueprint, the targets' stored documents and the pure plan — under one reservation that is released
  * when this returns (only the plan's small rows and the after-documents of its writes outlive it).
  */
@@ -67,6 +89,7 @@ private suspend fun EntityService.planBulk(request: EntityBulkChangeRequest): Pa
         } catch (cause: ReadBudgetExceeded) {
             throwReadBudgetHttp(cause, "entity")
         }
+        requireStoredSomewhere(change, stored.values)
         change to planEntityBulkChange(request.entities, stored, change, snapshot, workspaceDocumentBytes)
     }
 }
@@ -100,9 +123,10 @@ private suspend fun EntityService.writeBulkRow(
     val row = plan.row
     var committed = false
     val outcome = try {
-        val result = update(
-            row.id, plan.request, callerId, SourceWrite.Keep, plan.expectedUpdatedAt, EntityWriteKind.BULK, bulkId,
-        )
+        // The cleared key rides into the write: the service itself (under the lock) confines the strictness exception to it.
+        val clear = change.field.takeIf { it.undeclared }?.let { UndeclaredClear(it.section, it.key.orEmpty()) }
+        val kind = if (clear != null) EntityWriteKind.BULK_CLEAR_UNDECLARED else EntityWriteKind.BULK
+        val result = update(row.id, plan.request, callerId, SourceWrite.Keep, plan.expectedUpdatedAt, kind, bulkId, clear)
         if (result.affected == 0) {
             goneRow(row.id)
         } else {

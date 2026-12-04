@@ -14,7 +14,11 @@ import ch.nokillswit.entities.AGGREGATION_PATH_STALE
 import ch.nokillswit.entities.AGGREGATION_PROPERTY_STALE
 import ch.nokillswit.entities.CALCULATION_COMPILE_FAILED
 import ch.nokillswit.entities.CALCULATION_QUARANTINED
+import ch.nokillswit.entities.CHECK_MATCHED
 import ch.nokillswit.entities.CalculationVerdict
+import ch.nokillswit.entities.ErrorCheck
+import ch.nokillswit.entities.ErrorCheckOutcome
+import ch.nokillswit.entities.checkFindingsByEntity
 import ch.nokillswit.entities.EntityErrorBlueprintCandidate
 import ch.nokillswit.entities.EntityErrorEntitySubject
 import ch.nokillswit.entities.EntityErrorSubjects
@@ -34,6 +38,7 @@ import ch.nokillswit.entities.ownershipFinding
 import ch.nokillswit.entities.ownershipPathFindings
 import ch.nokillswit.entities.savedQueryDiagnostics
 import ch.nokillswit.entities.sourceMissingFinding
+import ch.nokillswit.entityquery.QueryDiagnostic
 import ch.nokillswit.entityquery.QueryDiagnosticCodes
 import ch.nokillswit.entityquery.QuerySchema
 import ch.nokillswit.entityquery.SavedEntityQueryVisibility
@@ -578,5 +583,65 @@ class EntityErrorsCheckTest {
         val report = entityErrorsReport(subjects) { _, _ -> CalculationVerdict.Ok }
         val row = report.blueprints.single { it.identifier == "_team" }
         assertEquals(listOf(SOURCE_MISSING), row.findings.map { it.code })
+    }
+
+    @Test
+    fun `entityErrorsReport appends CHECK_MATCHED last to a shown entity only and puts evaluation refusals on the check's own row`() {
+        val bpA = bp()
+        val candidates = listOf(EntityErrorBlueprintCandidate(1u, "bpA", "A", bpA, sourceUrl = "https://example.com/bpA"))
+        val matched = EntityErrorEntitySubject(1u, 1u, "bpA", "A", "e1", "E1", emptyList(), emptyList(), "https://example.com/e1")
+        val unmatched = EntityErrorEntitySubject(2u, 1u, "bpA", "A", "e2", "E2", emptyList(), emptyList(), "https://example.com/e2")
+        val sourceless = EntityErrorEntitySubject(3u, 1u, "bpA", "A", "e3", "E3", emptyList(), emptyList(), sourceUrl = null)
+        val matchedCheck = ErrorCheck(10u, "Prod without owner", "MATCH (a) RETURN a")
+        val refusedCheck = ErrorCheck(11u, "Too wide", "MATCH (a) RETURN a")
+        val refusal = QueryDiagnostic(QueryDiagnosticCodes.CHECK_TOO_BROAD, "too broad")
+        val subjects = EntityErrorSubjects(
+            entities = listOf(matched, unmatched, sourceless),
+            blueprintCandidates = candidates,
+            definitionsByIdentifier = mapOf("bpA" to bpA),
+            // Entity 99 is NOT shown (filtered out of the subjects): the check's match of it must never surface.
+            savedQueries = listOf(
+                SavedQueryCandidate(10u, matchedCheck.name, SavedEntityQueryVisibility.PUBLIC, matchedCheck.query, 1u, check = true),
+                SavedQueryCandidate(11u, refusedCheck.name, SavedEntityQueryVisibility.PUBLIC, refusedCheck.query, 1u, check = true),
+                SavedQueryCandidate(12u, "ordinary", SavedEntityQueryVisibility.PUBLIC, "MATCH (a) RETURN a", 1u),
+            ),
+            querySchema = QuerySchema(emptyMap(), emptySet()),
+            checks = listOf(matchedCheck, refusedCheck),
+            checkOutcomes = mapOf(
+                10u to ErrorCheckOutcome.Matched(setOf(1u, 3u, 99u)),
+                11u to ErrorCheckOutcome.Refused(listOf(refusal)),
+            ),
+        )
+        val report = entityErrorsReport(subjects) { _, _ -> CalculationVerdict.Ok }
+
+        assertEquals(listOf("e1", "e3"), report.entities.map { it.identifier })
+        val withCheck = report.entities.single { it.identifier == "e1" }
+        assertEquals(listOf(CHECK_MATCHED), withCheck.findings.map { it.code })
+        assertEquals("Prod without owner", withCheck.findings.single().field)
+        // The source-less entity keeps SOURCE_MISSING FIRST, the check finding last.
+        assertEquals(listOf(SOURCE_MISSING, CHECK_MATCHED), report.entities.single { it.identifier == "e3" }.findings.map { it.code })
+        assertEquals(listOf("Too wide"), report.savedQueries.map { it.name })
+        assertTrue(report.savedQueries.single().check)
+        assertEquals(listOf(refusal), report.savedQueries.single().diagnostics)
+        assertEquals(2, report.checkedChecks)
+        assertEquals(3, report.checkedEntities)
+    }
+
+    @Test
+    fun `checkFindingsByEntity lists a check's finding once per entity in check order and skips refused and skipped checks`() {
+        val first = ErrorCheck(1u, "first", "q")
+        val second = ErrorCheck(2u, "second", "q")
+        val third = ErrorCheck(3u, "third", "q")
+        val byEntity = checkFindingsByEntity(
+            listOf(first, second, third),
+            mapOf(
+                1u to ErrorCheckOutcome.Matched(setOf(7u)),
+                2u to ErrorCheckOutcome.Matched(setOf(7u, 8u)),
+                3u to ErrorCheckOutcome.Skipped,
+            ),
+        )
+        assertEquals(listOf("first", "second"), byEntity.getValue(7u).map { it.field })
+        assertEquals(listOf("second"), byEntity.getValue(8u).map { it.field })
+        assertEquals(setOf(7u, 8u), byEntity.keys)
     }
 }

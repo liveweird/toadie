@@ -782,19 +782,38 @@ object TestLenses {
  * a row it deliberately could not delete through the API (e.g. a foreign-owned fixture).
  */
 object TestSavedEntityQueries {
-    data class RawRow(val id: UInt, val name: String, val createdBy: UInt, val markedAsDeleted: Boolean)
+    data class RawRow(
+        val id: UInt,
+        val name: String,
+        val createdBy: UInt,
+        val markedAsDeleted: Boolean,
+        val isCheck: Boolean = false,
+    )
 
     suspend fun rawRows(): List<RawRow> = suspendTransaction(sharedTestDatabase) {
         val t = ch.nokillswit.entityquery.SavedEntityQueryService.EntityQueries
-        t.selectAll().map { RawRow(it[t.id].value, it[t.name], it[t.createdBy].value, it[t.markedAsDeleted]) }.toList()
+        t.selectAll().map {
+            RawRow(it[t.id].value, it[t.name], it[t.createdBy].value, it[t.markedAsDeleted], it[t.isCheck])
+        }.toList()
     }
 
-    /** Soft-deletes the given ids directly, regardless of owner (a no-op for an absent id). */
+    /** Flags [id] as a check directly, bypassing the cap and every endpoint rule (a row the API could not have produced). */
+    suspend fun forceCheck(id: UInt) {
+        suspendTransaction(sharedTestDatabase) {
+            val t = ch.nokillswit.entityquery.SavedEntityQueryService.EntityQueries
+            t.update({ t.id eq id }) { it[isCheck] = true }
+        }
+    }
+
+    /** Soft-deletes the given ids directly, regardless of owner (a no-op for an absent id); clears the check flag too. */
     suspend fun remove(vararg ids: UInt) {
         if (ids.isEmpty()) return
         suspendTransaction(sharedTestDatabase) {
             val t = ch.nokillswit.entityquery.SavedEntityQueryService.EntityQueries
-            t.update({ t.id inList ids.toList() }) { it[markedAsDeleted] = true }
+            t.update({ t.id inList ids.toList() }) {
+                it[markedAsDeleted] = true
+                it[isCheck] = false
+            }
         }
     }
 }

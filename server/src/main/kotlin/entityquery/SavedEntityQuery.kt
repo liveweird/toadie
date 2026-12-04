@@ -1,5 +1,6 @@
 package ch.nokillswit.entityquery
 
+import ch.nokillswit.authz.ConflictException
 import ch.nokillswit.infra.validation.sanitizeMultiLine
 import ch.nokillswit.infra.validation.sanitizeSingleLine
 import io.ktor.server.plugins.BadRequestException
@@ -12,6 +13,12 @@ import kotlinx.serialization.Serializable
  * query text. A PRIVATE saved query is visible only to its creator; a PUBLIC one is visible to
  * every authenticated user but stays creator-only mutable (ADMIN gets no special access, the
  * standing rule).
+ *
+ * An ADMIN can additionally mark a PUBLIC saved query as a **check** (2.46.0, V60): the Port
+ * Errors report then evaluates it and lists the entities it returns as report-only findings.
+ * The flag is NOT part of the creator's PUT body — it has its own ADMIN-only endpoint
+ * (`PUT /api/v1/entity-queries/{id}/check`) and the service clears it when its preconditions
+ * stop holding (`.claude/docs/entity-query-language.md` "Check queries").
  *
  * The query text is validated STRUCTURALLY and must PARSE (syntax + the supported Cypher
  * subset) — schema validity (unknown blueprints/relations/properties) is deliberately NOT
@@ -26,6 +33,8 @@ data class SavedEntityQuery(
     val name: String,
     val visibility: SavedEntityQueryVisibility,
     val query: String,
+    /** ADMIN-marked check (V60): always PUBLIC, evaluated by the Port Errors report. */
+    val check: Boolean,
     val createdBy: UInt,
     val creatorName: String,
     val creatorDeleted: Boolean,
@@ -43,7 +52,25 @@ data class SavedEntityQueryRequest(
     val query: String,
 )
 
+/**
+ * The body of `PUT /api/v1/entity-queries/{id}/check` — an idempotent set of the ADMIN check flag. [expectedUpdatedAt] (epoch
+ * millis) is the `updatedAt` of the row the admin REVIEWED and is REQUIRED when [check] is true (SA-M1): a stored row with a
+ * different `updatedAt` is a typed `409` ([EntityQueryChangedException]), so the mark is bound to the text that was read.
+ */
+@Serializable
+data class SavedEntityQueryCheckRequest(val check: Boolean, val expectedUpdatedAt: Long? = null)
+
+/** The row an admin was about to mark as a check changed after they read it → typed `409` `urn:toadie:entity-query-changed`. */
+class EntityQueryChangedException : ConflictException("The saved query changed since you reviewed it")
+
 const val MAX_SAVED_ENTITY_QUERY_NAME_LENGTH = 100
+
+/**
+ * The most saved queries that may carry the check flag at once, and the most the Errors report
+ * ever evaluates: marking an 11th is a `400` under a table lock, and the report also reads
+ * `ORDER BY id LIMIT` this value, so a flag set by other means still cannot widen the pass.
+ */
+const val MAX_ERROR_CHECKS = 10
 
 /**
  * Trims the name (the `sanitizeSingleLine` convention — control characters → 400) and the

@@ -2,26 +2,55 @@ import { useState } from "react";
 import { useEntityQueryStoredState } from "../hooks/useEntityQueryStoredState";
 import { ActionIcon, Alert, Badge, Button, Group, Menu, Modal, Radio, Select, Stack, TextInput } from "@mantine/core";
 import { useForm } from "@mantine/form";
-import { IconDeviceFloppy, IconDots, IconPencil, IconTrash } from "@tabler/icons-react";
+import { IconDeviceFloppy, IconDots, IconPencil, IconShieldCheck, IconShieldOff, IconTrash } from "@tabler/icons-react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import {
   createSavedEntityQuery,
   deleteSavedEntityQuery,
+  setSavedEntityQueryCheck,
   updateSavedEntityQuery,
   type SavedEntityQuery,
   type SavedEntityQueryBody,
 } from "../api/entityQueries";
-import { getUserId } from "../api/session";
+import { getUserId, isAdmin } from "../api/session";
 import { useDeleteConfirm } from "../hooks/useDeleteConfirm";
 import { useSavedEntityQueries } from "../hooks/useSavedEntityQueries";
 import { queryProblemDiagnostics } from "../utils/queryDiagnostics";
-import { saveErrorMessage } from "../utils/saveError";
+import { isEntityQueryChanged, saveErrorMessage } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
 import ConfirmDeleteModal from "./ConfirmDeleteModal";
 
 const MAX_QUERY_NAME_LENGTH = 100;
+
+/**
+ * Whether the server will clear this check's flag with the write (`SavedEntityQueryService.update`'s
+ * rule, mirrored for the toast only): it goes PRIVATE, or the name or the text changes and the caller is not
+ * an ADMIN (the name is what the Errors report prints on every matched row).
+ */
+function clearsCheck(target: SavedEntityQuery, body: SavedEntityQueryBody): boolean {
+  return (
+    target.check &&
+    (body.visibility !== "PUBLIC" || ((body.query !== target.query || body.name !== target.name) && !isAdmin()))
+  );
+}
+
+/**
+ * The check-flag write's fixed error vocabulary (403 = not an admin, 409 = a private query — or, typed, a query that
+ * changed since it was read —, 400 = registry full).
+ */
+function checkErrorMessage(err: unknown, t: TFunction): string {
+  if (isEntityQueryChanged(err)) return t("entityQueries.check.error.changed");
+  return saveErrorMessage(err, t, {
+    forbidden: "entityQueries.check.error.forbidden",
+    conflict: "entityQueries.check.error.notPublic",
+    invalid: "entityQueries.check.error.full",
+    notFound: "entityQueries.saveGone",
+    failedStatus: "common.error.actionFailedStatus",
+    failed: "common.error.actionFailed",
+  });
+}
 
 /** The saved-query save's fixed error vocabulary (409 = the caller already owns the name). */
 function entityQuerySaveErrorMessage(err: unknown, t: TFunction): string {
@@ -66,6 +95,8 @@ export default function EntityQueryPicker({
   const selected = entityQueries.find((query) => String(query.id) === selectedId) ?? null;
   const owned = selected !== null && selected.createdBy === userId;
   const modified = selected !== null && draft.trim() !== selected.query.trim();
+  // The ADMIN check flag is offered on any PUBLIC pick, whoever created it.
+  const markable = selected !== null && selected.visibility === "PUBLIC" && isAdmin();
 
   const mine = entityQueries.filter((query) => query.visibility === "PRIVATE");
   const shared = entityQueries.filter((query) => query.visibility === "PUBLIC");
@@ -83,6 +114,24 @@ export default function EntityQueryPicker({
     await queryClient.invalidateQueries({ queryKey: ["entityQueries"] });
   }
 
+  async function toggleCheck() {
+    if (!selected) return;
+    setSaveError(null);
+    const next = !selected.check;
+    try {
+      // The mark is bound to the version the admin is looking at (`selected.updatedAt`).
+      await setSavedEntityQueryCheck(selected.id, next, selected.updatedAt);
+      showSuccessToast(t(next ? "entityQueries.check.toast.marked" : "entityQueries.check.toast.unmarked"));
+      await invalidate();
+      // The Errors report lists a check's entities: it is stale the moment the flag moves.
+      await queryClient.invalidateQueries({ queryKey: ["entities", "errors"] });
+    } catch (err) {
+      setSaveError(checkErrorMessage(err, t));
+      // The query changed under the admin: reload the list, so the next mark binds to the stored version.
+      if (isEntityQueryChanged(err)) await invalidate();
+    }
+  }
+
   function applyPick(id: string | null) {
     setSelectedId(id);
     setSaveError(null);
@@ -96,12 +145,9 @@ export default function EntityQueryPicker({
     if (!selected) return;
     setSaveError(null);
     try {
-      await updateSavedEntityQuery(selected.id, {
-        name: selected.name,
-        visibility: selected.visibility,
-        query: draft,
-      });
-      showSuccessToast(t("entityQueries.toast.saved"));
+      const body: SavedEntityQueryBody = { name: selected.name, visibility: selected.visibility, query: draft };
+      await updateSavedEntityQuery(selected.id, body);
+      showSuccessToast(t(clearsCheck(selected, body) ? "entityQueries.toast.savedCheckCleared" : "entityQueries.toast.saved"));
       await invalidate();
     } catch (err) {
       const diagnostics = queryProblemDiagnostics(err);
@@ -142,6 +188,11 @@ export default function EntityQueryPicker({
             {t("entityQueries.modified")}
           </Badge>
         )}
+        {selected?.check && (
+          <Badge size="sm" variant="light" color="violet" title={t("entityQueries.check.badgeHint")}>
+            {t("entityQueries.check.badge")}
+          </Badge>
+        )}
         <Menu position="bottom-start" withinPortal>
           <Menu.Target>
             <ActionIcon variant="default" size="input-xs" aria-label={t("entityQueries.actionsAria")}>
@@ -152,6 +203,14 @@ export default function EntityQueryPicker({
             <Menu.Item leftSection={<IconDeviceFloppy size={14} />} onClick={() => setEditorTarget("new")}>
               {t("entityQueries.action.saveAs")}
             </Menu.Item>
+            {markable && (
+              <Menu.Item
+                leftSection={selected.check ? <IconShieldOff size={14} /> : <IconShieldCheck size={14} />}
+                onClick={() => void toggleCheck()}
+              >
+                {t(selected.check ? "entityQueries.check.unmark" : "entityQueries.check.mark")}
+              </Menu.Item>
+            )}
             {owned && (
               <>
                 <Menu.Item
@@ -199,7 +258,7 @@ export default function EntityQueryPicker({
         confirm={remove}
         title={t("entityQueries.deleteTitle")}
         errorTitle={t("entityQueries.deleteFailed")}
-        body={(query) => t("entityQueries.deleteBody", { name: query.name })}
+        body={(query) => t(query.check ? "entityQueries.deleteBodyCheck" : "entityQueries.deleteBody", { name: query.name })}
         errorMessage={(err) => entityQuerySaveErrorMessage(err, t)}
       />
     </Stack>
@@ -249,7 +308,7 @@ function EntityQueryEditorModal({
       if (target) {
         await updateSavedEntityQuery(target.id, body);
         savedId = target.id;
-        showSuccessToast(t("entityQueries.toast.saved"));
+        showSuccessToast(t(clearsCheck(target, body) ? "entityQueries.toast.savedCheckCleared" : "entityQueries.toast.saved"));
       } else {
         savedId = (await createSavedEntityQuery(body)).id;
         showSuccessToast(t("entityQueries.toast.created"));
@@ -295,6 +354,11 @@ function EntityQueryEditorModal({
               />
             </Stack>
           </Radio.Group>
+          {target?.check && (
+            <Alert color="violet" variant="light" p="xs">
+              {t("entityQueries.check.ownerHint")}
+            </Alert>
+          )}
           {error && (
             <Alert color="red" variant="light">
               {error}

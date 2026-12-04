@@ -22,6 +22,8 @@ export type ConformanceWaiver = components["schemas"]["ConformanceWaiver"];
 export type ConformanceLatest = components["schemas"]["ConformanceLatest"];
 export type ConformanceAttestation = components["schemas"]["ConformanceAttestation"];
 export type ConformanceAttestationPage = components["schemas"]["ConformanceAttestationPage"];
+export type ConformanceRunnerResult = components["schemas"]["ConformanceRunnerResult"];
+export type ConformanceRunnerResultPage = components["schemas"]["ConformanceRunnerResultPage"];
 export type ConformanceAttestationRequest = components["schemas"]["ConformanceAttestationRequest"];
 type ConformanceRecheckResponse = components["schemas"]["ConformanceRecheckResponse"];
 export type ConformanceRevisionReset = components["schemas"]["ConformanceRevisionReset"];
@@ -64,7 +66,10 @@ export async function listEntityConformance(entityId: number, page: number, page
 const attestationsPath = (entityId: number, key: string) =>
   `/api/v1/entities/${entityId}/conformance/${encodeURIComponent(key)}/attestations`;
 
-/** The entity's attestations against one rule, newest first — the current record's only. */
+/**
+ * The entity's attestations against one rule, newest first, across ALL of its records (2.46.0): the open record's, the closed
+ * ones' (`recordClosedAt`) and those of a deleted entity with the same identity (`entityDeleted`).
+ */
 export async function listEntityConformanceAttestations(
   entityId: number,
   key: string,
@@ -72,6 +77,21 @@ export async function listEntityConformanceAttestations(
   pageSize: number,
 ): Promise<ConformanceAttestationPage> {
   return jsonRequest<ConformanceAttestationPage>(`${attestationsPath(entityId, key)}?${buildQuery({ page, pageSize })}`);
+}
+
+/**
+ * The runner's results for the entity against one rule, newest first, across the same records as the attestation history
+ * (2.46.0). A discounted key's rows are listed and flagged `discounted`, never hidden.
+ */
+export async function listEntityConformanceResults(
+  entityId: number,
+  key: string,
+  page: number,
+  pageSize: number,
+): Promise<ConformanceRunnerResultPage> {
+  return jsonRequest<ConformanceRunnerResultPage>(
+    `/api/v1/entities/${entityId}/conformance/${encodeURIComponent(key)}/results?${buildQuery({ page, pageSize })}`,
+  );
 }
 
 /**

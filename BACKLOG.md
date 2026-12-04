@@ -54,8 +54,6 @@ promotes it. A finished item is removed, not ticked.
 
 ## Ontology
 
-- [next] **Adoption/relation consistency as Errors-report rows.** 2.36.0 ships the check as four PUBLIC sample saved queries (NOT EXISTS over the consumes_* relation and the adoption pair, both directions). What remains is surfacing a saved query's non-empty result on Port Errors without naming the ontology — which means EVALUATING chosen saved queries inside the report, against its never-evaluates rule and the entity-query budget/permits. Decide the mechanism (a "check" flag on saved queries + a per-report evaluation cap) before promoting.
-
 - [new] **Review entity history growth with real numbers.** 2.37.0 keeps `entity_events` forever
   (immutable, like `catalog_file_events`): every event is bounded (40 paths, 4,000 characters of
   values) and a no-op save mints nothing, but a write loop that really changes values, repeated syncs
@@ -74,27 +72,9 @@ promotes it. A finished item is removed, not ticked.
   long reconciler write each pin one connection; revisit if reconciliation of a large scope gets slow
   (a shorter lock, or a bounded queue for the write).
 
-- [next] **A history read for runner results.** The entity's Rules row shows only the newest result
-  of a record (a person's attestations have a history list; a runner's `RUNNER` rows do not).
-  Add a paged `GET /api/v1/entities/{id}/conformance/{key}/results` (or fold runner rows into the
-  existing attestation history) and a list in the Rules section, so a flapping check, its run
-  ids, messages and evidence links can be read back. Bounded by the retention decision in "Review
-  conformance_results growth and retention" above.
-
-- [next] **An MCP `get_entity_history` tool.** 2.37.0 serves entity history over REST only
-  (`GET /api/v1/entities/{id}/events`); the MCP catalogue is ten tools (thirteen while conformance is enabled). Add a read-scope tool
-  returning the same paged events when an agent needs to ask who changed what.
-
 - [new] **Bulk change over more than 200 entities.** 2.38.0 caps one bulk change at 200
   entities in one request (the import's cap) and disables Confirm above it. Larger selections would
   need client-side chunking into 200-entity requests with progress and partial-failure reporting.
-
-- [next] **An MCP bulk-change tool.** 2.38.0 serves bulk change over REST only. The service
-  function takes a caller id, so a write-scope tool beside `import_entities` would be thin.
-
-- [next] **Bulk-clear a key the blueprint no longer declares.** 2.38.0 offers only currently declared
-  properties and relations; a stale stored key (an entity left behind by a blueprint edit) can only be
-  cleared entity by entity in the editor.
 
 - [new] **Raise the `$rules`/`$violations` cap.** 2.42.0 refuses a query reading either field when
   the workspace holds more than 100,000 current records across ACTIVE rules (a
@@ -102,13 +82,6 @@ promotes it. A finished item is removed, not ticked.
   narrow the read to the rule keys the query names (a pure AST walk already finds the `IN`
   operands) or stream the facts instead of holding them, and measure the ledger charge and the
   statement time at the new ceiling before raising it.
-
-- [next] **Make the attestations of closed records reachable.** An attestation stays with the record
-  it was written against. When an entity leaves a rule's scope and later re-enters, a new record opens
-  and the earlier reviews stay with the closed one; no API reads them and the dialog's "Earlier
-  reviews" list covers the current record only. Decide whether a read keyed by entity and rule across
-  records (with its `/api/v1` and machine-surface twins) is wanted, and what it shows for a record
-  closed by a deletion.
 
 - [new] **A row-count series for `conformance_records` in telemetry.** `telemetry/StorageCollectors.kt`
   counts `conformance_results` only; since 2.42.1 the records table is bounded by rules x entities
@@ -120,6 +93,18 @@ promotes it. A finished item is removed, not ticked.
   can still learn which rules exist and which entities are in their scope (accepted risk in
   `.claude/docs/security.md`). Judge `MODE_MISMATCH` (the check id against the rule's effective one)
   first, or answer every row outside the key's own rules with one status; a contract change request.
+
+- [new] **Cap saved entity queries per user.** Nothing limits how many PUBLIC saved queries one user
+  can create, and since 2.5.0 the Port Errors report loads, parses and validates every saved query its
+  caller can see on every request (it never evaluates them; only the ten ADMIN-marked checks of 2.46.0
+  are evaluated). A per-user cap on active saved queries would bound that work (2.46.0 security audit, L10).
+
+- [new] **Refuse bidirectional marks in a rule's scope query (a contract CR).** T-CR-11 (2.45.0) refuses the
+  bidi controls in a rule's `name`, `url` and `instructions`, but `scope.query` (6.3/6.4) still accepts U+061C,
+  U+200E and U+200F inside comments, string literals and backtick identifiers, where a mark can make a query
+  display differently to a reviewer (`< ` rendered as `>`). Hammurabi 1.9.1 refuses them on its own write, so
+  only another `rules`-key client could still send them. Refusing them in Toadie is a conformance/v1 change
+  and needs the user's approval and Hammurabi's copy of CONTRACT.md.
 
 - [new] **Show a repository address held by more than one entity.** Since 2.45.0 SSH, scp, `http://` and
   differently cased spellings fold to one canonical `https://host/path`, so any signed-in user can jam a

@@ -1684,7 +1684,12 @@ export interface paths {
          *     uniform `404` — a private query's existence is itself private — while a foreign
          *     PUBLIC one (visible in everyone's list anyway) is an honest `403`; admins get the
          *     same treatment. The verdict runs BEFORE validation (403/404 win over 400). Same
-         *     validation and `409` rules as create.
+         *     validation and `409` rules as create. The ADMIN **check** flag is not writable here
+         *     (`PUT …/{id}/check`): it stays on a replace only while the row remains PUBLIC and either
+         *     neither the name nor the query text changes or the creator is an ADMIN; otherwise (going
+         *     PRIVATE, or a non-admin renaming it or changing the text) it is cleared in the same
+         *     transaction — the name is what the Errors report prints on every matched entity's row.
+         *     Every replace advances `updatedAt` strictly, even within one millisecond.
          */
         put: operations["replaceEntityQuery"];
         post?: never;
@@ -1692,9 +1697,50 @@ export interface paths {
          * Delete a saved entity query
          * @description Creator only — soft delete; the name becomes reusable by a NEW saved query of the
          *     same owner. The same disclosure split as replace: foreign PRIVATE/unknown → `404`,
-         *     foreign PUBLIC → `403`.
+         *     foreign PUBLIC → `403`. A check loses its flag with the delete.
          */
         delete: operations["deleteEntityQuery"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/entity-queries/{id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Mark or unmark a saved entity query as a check
+         * @description ADMIN only (2.46.0, V60) — the guard runs before the body or the id is looked at, so a
+         *     non-admin gets `403` even for an unknown id. An ADMIN may set the flag on ANY visible
+         *     PUBLIC saved query, whoever created it. A **check** is evaluated by the Port Errors
+         *     report (`GET /api/v1/entities/errors`): every entity its query returns becomes a
+         *     report-only row named after the query. At most 10 checks exist at once; the report
+         *     evaluates at most those 10.
+         *
+         *     A mark is bound to the text that was reviewed: `expectedUpdatedAt` (the row's `updatedAt`
+         *     as the admin read it) is REQUIRED when `check` is `true`, and a stored row with another
+         *     `updatedAt` answers a typed `409` (`urn:toadie:entity-query-changed`, "the saved query
+         *     changed since you reviewed it") without marking it — the creator can swap the text
+         *     between the admin's reading and the mark otherwise.
+         *
+         *     Idempotent: setting the value the row already has answers `204` without an audit event
+         *     (and is never refused for the cap or the expectation). Order: `401`; `403` (before the
+         *     body or an unknown id is looked at; a non-numeric or negative id is `400` for every
+         *     caller); `400` (malformed body, including a missing `expectedUpdatedAt` on a mark);
+         *     `404` (unknown, deleted, or another user's PRIVATE row); `409` (marking a PRIVATE row —
+         *     clearing one is a no-op); `409` typed (changed since reviewed); `400` (marking an 11th
+         *     check: the registry is full).
+         */
+        put: operations["setEntityQueryCheck"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2331,7 +2377,7 @@ export interface paths {
          * @description Any authenticated user; no admin gate. The `catalog/Errors.kt` Errors report's Port-world
          *     twin (2.5.0): a workspace-wide sweep over the ACTIVE entity/blueprint/saved-query
          *     registries, unpaged, never audited (the same rule as `GET …/files/errors`,
-         *     `POST …/entities/query/check`, and export). Seven finding classes, one report:
+         *     `POST …/entities/query/check`, and export). Eight finding classes, one report:
          *
          *     1. **Stale entities** — the same 19 `EntityFindingCode` values every strict save already
          *        enforces (`Entity.findings`), re-evaluated against each entity's blueprint's CURRENT
@@ -2379,9 +2425,10 @@ export interface paths {
          *        narrowed by `blueprint`/`q`/`team`), re-parsed and re-validated against the CURRENT
          *        active blueprints/hierarchies; a row lists the SAME `QueryDiagnostic` codes
          *        `POST …/entities/query/check` would answer for its text today. Query EVALUATION
-         *        diagnostics (`DEADLINE_EXCEEDED`, `BINDING_LIMIT`, `WORKSPACE_TOO_LARGE`) are
-         *        explicitly OUT of scope here — those are per-request and already inline on the query
-         *        bar; a saved query is checked for PARSE/VALIDATE health only.
+         *        diagnostics (`DEADLINE_EXCEEDED`, `BINDING_LIMIT`, `WORKSPACE_TOO_LARGE`) are OUT of
+         *        scope for an ordinary saved query — those are per-request and already inline on the
+         *        query bar; it is checked for PARSE/VALIDATE health only. The one exception is a
+         *        **check** (class 8): its row also carries the refusals of its evaluation.
          *     5. **Source references** (2.9.1) — report-only, never blocks a save: `SOURCE_MISSING`
          *        (an entity or blueprint row; field `source`) flags an entity or blueprint with no `sourceUrl` reference — the
          *        `catalog/Errors.kt` `SOURCE_MISSING` twin one level over, and the OPPOSITE kind of
@@ -2398,6 +2445,30 @@ export interface paths {
          *        `SCOPE_DROPPED`, `SCOPE_EVALUATION_FAILED`). Report-only, workspace-wide (never narrowed
          *        by the filters) and present only while conformance is enabled (`rules` is `[]` and
          *        `checkedRules` `0` otherwise); non-compliance is never a row.
+         *     8. **Checks** (2.46.0, `PUT /api/v1/entity-queries/{id}/check`) — an ADMIN marks a PUBLIC
+         *        saved entity query as a check (at most 10 at once); the report EVALUATES it, and every
+         *        entity it returns carries a report-only `CHECK_MATCHED` finding whose `field` is the
+         *        check's name, so the entity's row names the query that matched it. The `blueprint`/`q`/
+         *        `team` filters narrow those entity rows like any other entity finding (a check's
+         *        query runs over the WHOLE workspace; only the rows shown are narrowed). The check's
+         *        own saved-query row (`SavedQueryErrorRow`, `check: true`) lists what stopped its
+         *        evaluation instead, as `QueryDiagnostic`s: `UNSUPPORTED` (it reads `$rules` or
+         *        `$violations`, which a check may not), `DEADLINE_EXCEEDED`/`BINDING_LIMIT` (its own
+         *        evaluation budget), `WORKSPACE_TOO_LARGE` (the workspace exceeds the read budget on
+         *        its own), `CHECK_NOT_EVALUATED` (no `entity-query` permit was free, other reads held the
+         *        read budget, or the report's 5-second check budget was spent — the first check always
+         *        runs) and `CHECK_TOO_BROAD` (it returned more than 1000 entities: no entity row is
+         *        added). A check whose text no longer parses or validates adds nothing here; class 4
+         *        reports it. The evaluation NEVER fails the report: a refusal is a row, not a `4xx`. No
+         *        check marked means nothing is read and no permit is taken. Checks are evaluated before
+         *        the report's own read, on their own permit and read-budget reservation (held for the
+         *        workspace load plus at most the 5-second budget plus one query deadline), and the
+         *        outcomes are shared between requests — one evaluation per set of check versions and
+         *        ontology revision, served for at most 30 seconds — so a busy instance degrades the
+         *        CHECK PHASE to `CHECK_NOT_EVALUATED` rows rather than refusing it; the report's OWN
+         *        read is admitted like any other whole-workspace read and can still answer `429`
+         *        (contention) or `400` (too large on its own). A failure inside one check is
+         *        `CHECK_NOT_EVALUATED` on that check alone. `checkedChecks` counts the checks considered.
          *
          *     Filter semantics (REPORTED vs SHOWN, the catalog Errors report's own asymmetry):
          *     `blueprint` (any-of, case-insensitive, unknown identifiers ignored — an all-unknown list
@@ -2461,6 +2532,24 @@ export interface paths {
          *     afterwards. Computed properties, `identifier`, `title`, `icon`, `sourceUrl` and the
          *     `team` of an Inherited-ownership blueprint cannot be changed through this endpoint.
          *
+         *     One exception to "the field must be declared now" (2.46.0): a `CLEAR` of a
+         *     `properties.<id>` / `relations.<id>` key the blueprint NO LONGER declares (a computed
+         *     property's id included — a stored key shadowed by one), which is how an entity left
+         *     stale by a blueprint edit sheds it. Such a clear is the one documented exception to
+         *     "every entity write is strict": a row is refused (`INVALID`) only for findings the
+         *     STORED document did not already have, so the entity's other pre-existing findings are
+         *     left as they are (both sides computed under the write lock). It must be stored by at
+         *     least one selected entity of the blueprint (any value — an explicit `null` counts),
+         *     otherwise it is the same `400` as for an undeclared field; every other operation on an
+         *     undeclared field is that `400` still. Under the write lock the write must be exactly the
+         *     stored row minus that key (anything else is refused, `INVALID`), and the lenient verdict
+         *     holds only while the key is still undeclared in the CURRENT blueprint — a key a blueprint
+         *     edit re-declared since the classification is judged strictly, like the CLEAR of a declared
+         *     field. The history records an undeclared PROPERTY by NAME only (`origin: bulk`), an
+         *     undeclared RELATION with its target identifiers as `from` (identifiers are not document
+         *     text); a row of such a clear never carries `before`/`after` — `valuesOmitted` is `true`.
+         *     `bulkChangeStaleFields` lists the candidates.
+         *
          *     `bulkId` is minted by the server for this run; it rides each written entity's history
          *     event (`origin: bulk`, `bulkId`) and its audit line, and nothing else — there is no bulk
          *     log and no undo. `before`/`after` show the field's value (absent = no value) up to 2000
@@ -2469,9 +2558,11 @@ export interface paths {
          *     The `400` covers only the request itself (an undecodable body, a body over the structural
          *     limits of 128 levels and 200,000 JSON values in total, no entity or more than
          *     200, a repeated id, a negative `updatedAt`, an unknown blueprint, a `field` outside
-         *     the grammar above or over 111 characters, a field that is undeclared, computed or the
-         *     team of an Inherited blueprint, an operation that does not fit the field or its
-         *     `value`, a `value` over 262144 bytes) and a stored workspace too large for the server's
+         *     the grammar above or over 111 characters, a field that is undeclared (other than the
+         *     stored-key `CLEAR` above), computed or the team of an Inherited blueprint, an
+         *     operation that does not fit the field or its
+         *     `value`, a `value` over 262144 bytes, an `ADD`/`REMOVE` `value` of more than 1000 items)
+         *     and a stored workspace too large for the server's
          *     read budget; `429` means other workspace reads are in flight. The request body is also
          *     bounded by the server-wide request-size limit (`413`).
          */
@@ -2501,6 +2592,36 @@ export interface paths {
          *     row `STALE` there. The same `400`/`429` as `bulkChangeEntities`.
          */
         post: operations["checkEntityBulkChange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/entities/bulk-change/stale-fields": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * List the keys the selected entities store that their blueprint no longer declares
+         * @description Any authenticated user (2.46.0; the discovery behind the bulk change's "No longer
+         *     declared" fields). Names the `properties.<id>` / `relations.<id>` keys that at least one
+         *     of the selected entities of the blueprint still stores although the blueprint no longer
+         *     declares them (a computed property's id included), each with the number of selected
+         *     entities storing it (an explicit `null` value counts). Sorted by name, at most 100
+         *     (`truncated` is `true` when there are more, so the list is the first 100 by name, not
+         *     the whole set); names and counts only, never a value. Each of them is a valid `field` of a `CLEAR` in
+         *     `bulkChangeEntities` / `checkEntityBulkChange`. A pure read of the stored documents:
+         *     no audit event, no history event. The same target rules as the bulk change (1..200
+         *     distinct ids, a blueprint of at most 100 characters, an unknown blueprint is a `400`;
+         *     an entity of another blueprint is ignored) and the same read-budget `400`/`429`.
+         */
+        post: operations["bulkChangeStaleFields"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2804,12 +2925,14 @@ export interface paths {
         };
         /**
          * List an entity's attestations against a rule
-         * @description Any authenticated user. The attestations of the entity's CURRENT record of the rule, newest first (`checkedAt` descending,
+         * @description Any authenticated user. The attestations of EVERY record of the entity and the rule, newest first (`checkedAt` descending,
          *     `id` descending as the tiebreaker), each with its required `note`, the optional `evidenceUrl` and the attesting person's
-         *     display name as it was when they attested. An earlier membership's attestations (the entity left the rule's scope and came
-         *     back) belong to a closed record and are not listed. A rule that is not `ACTIVE`, or an entity outside its scope, has no
-         *     current record and answers an empty page. `404` for an unknown or soft-deleted entity, a key that was never pushed, and any
-         *     request while conformance is not enabled. A pure read: no audit event.
+         *     display name as it was when they attested. The history follows the entity's identity (2.46.0): an earlier membership's
+         *     attestations (the entity left the rule's scope and came back) belong to a CLOSED record and are listed with `recordClosedAt` set
+         *     to the instant it closed (null for the open record's), and so are the attestations of a SOFT-DELETED entity that held the same
+         *     blueprint and identifier (compared case-insensitively), flagged `entityDeleted`. A rule that is not `ACTIVE`, or an entity
+         *     outside its scope, answers its closed records' attestations (an empty page when it has none). `404` for an unknown or
+         *     soft-deleted entity, a key that was never pushed, and any request while conformance is not enabled. A pure read: no audit event.
          *
          *     Sortable fields: `checkedAt`, `id`. Defaults to `-checkedAt,-id`.
          */
@@ -2869,6 +2992,41 @@ export interface paths {
          *     `conformance.recheck_requested`, only when the request set the flag.
          */
         post: operations["requestEntityConformanceRecheck"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/entities/{id}/conformance/{key}/results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+                /** @description The rule's key — Hammurabi's ADR key. */
+                key: components["parameters"]["ConformanceRuleKey"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List an entity's runner results against a rule
+         * @description Any authenticated user. The result rows a `report` key's runner reported for the entity against the rule, newest first
+         *     (`checkedAt` descending, `id` descending as the tiebreaker): every verdict (`ERROR` included) and every check id (a result of an
+         *     earlier check id is kept data and listed). Like the attestation history it follows the entity's identity and reads EVERY record:
+         *     `recordClosedAt` is set on the rows of a closed record, `entityDeleted` on those of a soft-deleted entity that held the same
+         *     blueprint and identifier. A row reported by a DISCOUNTED `report` key (an administrator switched the key's results off) is listed
+         *     and flagged `discounted` (it no longer counts toward the status); counting the key again clears the flag. A person's attestations
+         *     are never listed here. `message`, `reporter`, `runId` and `checkId` are the runner's own text: show them as plain text.
+         *     The runner's `evidenceUrl` is shown to every signed-in user. A rule that is not `ACTIVE`, or an entity outside its scope, answers
+         *     its closed records' rows. `404` for an unknown or soft-deleted entity, a key that was never pushed, and any request while
+         *     conformance is not enabled. A pure read: no audit event, no rate limit.
+         *
+         *     Sortable fields: `checkedAt`, `id`. Defaults to `-checkedAt,-id`.
+         */
+        get: operations["listEntityConformanceResults"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4173,6 +4331,8 @@ export interface components {
             visibility: components["schemas"]["Visibility"];
             /** @description The entity query text as saved (trimmed; may span lines). */
             query: string;
+            /** @description True when an ADMIN marked this PUBLIC query as a check — the Port Errors report evaluates it (`PUT /api/v1/entity-queries/{id}/check`). Never true on a PRIVATE row. */
+            check: boolean;
             /**
              * Format: int32
              * @description The creator's user id — the only user who may replace or delete the row.
@@ -4203,6 +4363,17 @@ export interface components {
             visibility: components["schemas"]["Visibility"];
             /** @description Trimmed; must not be blank; newlines/tabs allowed, other control characters rejected; must parse (syntax + supported subset), schema validity not required. */
             query: string;
+        };
+        SavedEntityQueryCheckRequest: {
+            /** @description True marks the saved query as a check (ADMIN only, PUBLIC rows only, at most 10 at once); false clears it. */
+            check: boolean;
+            /**
+             * Format: int64
+             * @description The `updatedAt` (epoch milliseconds) of the saved query the admin reviewed. REQUIRED when `check` is true
+             *     (`400` without it); a stored row with a different `updatedAt` is a typed `409`. Ignored when `check` is false
+             *     and by an idempotent repeat.
+             */
+            expectedUpdatedAt?: number;
         };
         TagCategory: {
             /** Format: int32 */
@@ -4590,21 +4761,21 @@ export interface components {
             sourceUrl?: string;
         };
         /**
-         * @description Properties: UNKNOWN_PROPERTY (key not declared by the blueprint), COMPUTED_PROPERTY (key is a mirror/calculation/aggregation id — never accepted as input), REQUIRED_MISSING, TYPE_MISMATCH, ENUM_MISMATCH, FORMAT_INVALID, LENGTH_OUT_OF_RANGE, PATTERN_MISMATCH, RANGE_OUT_OF_BOUNDS, ARRAY_SIZE, ARRAY_NOT_UNIQUE, OBJECT_SHAPE. Relations: UNKNOWN_RELATION (key not declared), RELATION_SHAPE (single vs many mismatch), RELATION_REQUIRED (missing/empty required relation), RELATION_TARGET_MISSING (target does not resolve to an active entity of the target blueprint). Phase 4 ownership (field `team`, or `properties.<id>` for a `format: team|user` property): TEAM_TARGET_MISSING (a `team` value, or a `format: team` property value, does not resolve to an active `_team` entity), TEAM_NOT_ALLOWED (a `team` value was supplied on an Inherited-ownership blueprint), USER_TARGET_MISSING (a `format: user` property value does not resolve to an active `_user` entity). The remaining eight codes are **report-only — emitted only by `getEntityErrors`** (2.5.0), never by a strict save: OWNERSHIP_UNRESOLVED (an entity row; an Inherited entity's effective team resolved to nothing), OWNERSHIP_PATH_STALE (a blueprint row; its `ownership.path` can never resolve), MIRROR_PATH_STALE / AGGREGATION_PATH_STALE / AGGREGATION_PROPERTY_STALE / CALCULATION_COMPILE_FAILED / CALCULATION_QUARANTINED (all blueprint rows; a mirror/ aggregation/calculation property's STATIC health — see `getEntityErrors`'s own description for the full rule table), and SOURCE_MISSING (2.9.1, an entity or blueprint row; field `source` — the entity or blueprint carries no `sourceUrl` reference; the OPPOSITE kind of report-only code, since the reference is optional on writes and this never blocks a save; never emitted on saved-query rows).
+         * @description Properties: UNKNOWN_PROPERTY (key not declared by the blueprint), COMPUTED_PROPERTY (key is a mirror/calculation/aggregation id — never accepted as input), REQUIRED_MISSING, TYPE_MISMATCH, ENUM_MISMATCH, FORMAT_INVALID, LENGTH_OUT_OF_RANGE, PATTERN_MISMATCH, RANGE_OUT_OF_BOUNDS, ARRAY_SIZE, ARRAY_NOT_UNIQUE, OBJECT_SHAPE. Relations: UNKNOWN_RELATION (key not declared), RELATION_SHAPE (single vs many mismatch), RELATION_REQUIRED (missing/empty required relation), RELATION_TARGET_MISSING (target does not resolve to an active entity of the target blueprint). Phase 4 ownership (field `team`, or `properties.<id>` for a `format: team|user` property): TEAM_TARGET_MISSING (a `team` value, or a `format: team` property value, does not resolve to an active `_team` entity), TEAM_NOT_ALLOWED (a `team` value was supplied on an Inherited-ownership blueprint), USER_TARGET_MISSING (a `format: user` property value does not resolve to an active `_user` entity). The remaining eight codes are **report-only — emitted only by `getEntityErrors`** (2.5.0), never by a strict save: OWNERSHIP_UNRESOLVED (an entity row; an Inherited entity's effective team resolved to nothing), OWNERSHIP_PATH_STALE (a blueprint row; its `ownership.path` can never resolve), MIRROR_PATH_STALE / AGGREGATION_PATH_STALE / AGGREGATION_PROPERTY_STALE / CALCULATION_COMPILE_FAILED / CALCULATION_QUARANTINED (all blueprint rows; a mirror/ aggregation/calculation property's STATIC health — see `getEntityErrors`'s own description for the full rule table), and SOURCE_MISSING (2.9.1, an entity or blueprint row; field `source` — the entity or blueprint carries no `sourceUrl` reference; the OPPOSITE kind of report-only code, since the reference is optional on writes and this never blocks a save; never emitted on saved-query rows), and CHECK_MATCHED (2.46.0, an entity row; `field` is the NAME of the ADMIN-marked check query that returned the entity — see `getEntityErrors` class 8; report-only, never emitted by a save).
          * @enum {string}
          */
-        EntityFindingCode: "UNKNOWN_PROPERTY" | "COMPUTED_PROPERTY" | "REQUIRED_MISSING" | "TYPE_MISMATCH" | "ENUM_MISMATCH" | "FORMAT_INVALID" | "LENGTH_OUT_OF_RANGE" | "PATTERN_MISMATCH" | "RANGE_OUT_OF_BOUNDS" | "ARRAY_SIZE" | "ARRAY_NOT_UNIQUE" | "OBJECT_SHAPE" | "UNKNOWN_RELATION" | "RELATION_SHAPE" | "RELATION_REQUIRED" | "RELATION_TARGET_MISSING" | "TEAM_TARGET_MISSING" | "TEAM_NOT_ALLOWED" | "USER_TARGET_MISSING" | "OWNERSHIP_UNRESOLVED" | "OWNERSHIP_PATH_STALE" | "MIRROR_PATH_STALE" | "AGGREGATION_PATH_STALE" | "AGGREGATION_PROPERTY_STALE" | "CALCULATION_COMPILE_FAILED" | "CALCULATION_QUARANTINED" | "SOURCE_MISSING";
+        EntityFindingCode: "UNKNOWN_PROPERTY" | "COMPUTED_PROPERTY" | "REQUIRED_MISSING" | "TYPE_MISMATCH" | "ENUM_MISMATCH" | "FORMAT_INVALID" | "LENGTH_OUT_OF_RANGE" | "PATTERN_MISMATCH" | "RANGE_OUT_OF_BOUNDS" | "ARRAY_SIZE" | "ARRAY_NOT_UNIQUE" | "OBJECT_SHAPE" | "UNKNOWN_RELATION" | "RELATION_SHAPE" | "RELATION_REQUIRED" | "RELATION_TARGET_MISSING" | "TEAM_TARGET_MISSING" | "TEAM_NOT_ALLOWED" | "USER_TARGET_MISSING" | "OWNERSHIP_UNRESOLVED" | "OWNERSHIP_PATH_STALE" | "MIRROR_PATH_STALE" | "AGGREGATION_PATH_STALE" | "AGGREGATION_PROPERTY_STALE" | "CALCULATION_COMPILE_FAILED" | "CALCULATION_QUARANTINED" | "SOURCE_MISSING" | "CHECK_MATCHED";
         /** @description One violation of the owning blueprint's current schema/relations — the same rule a strict save enforces. A non-empty `findings` list on a GET/list response means the entity is STALE (its blueprint changed since its last save) and its next save is refused until fixed. Since 2.5.0 `getEntityErrors` reuses this SAME shape for its report-only blueprint-health codes, on both entity AND blueprint rows. */
         EntityFinding: {
             code: components["schemas"]["EntityFindingCode"];
-            /** @description `properties.<id>` or `relations.<id>` naming the offending key, `team` (Phase 4 ownership), `source` (2.9.1, `getEntityErrors`'s entity or blueprint rows), or — for `getEntityErrors`'s blueprint rows (2.5.0) — `ownership.path`, `mirrorProperties.<id>`, `aggregationProperties.<id>`, or `calculationProperties.<id>`. */
+            /** @description `properties.<id>` or `relations.<id>` naming the offending key, `team` (Phase 4 ownership), `source` (2.9.1, `getEntityErrors`'s entity or blueprint rows), the matching check query's NAME (2.46.0, `CHECK_MATCHED`), or — for `getEntityErrors`'s blueprint rows (2.5.0) — `ownership.path`, `mirrorProperties.<id>`, `aggregationProperties.<id>`, or `calculationProperties.<id>`. */
             field: string;
             message: string;
         };
         /** @description One problem with an entity query, positioned in the SOURCE text when it has a position (1-based `line`/`column`, `endLine`/`endColumn` exclusive) — the evaluation-time refusals carry none. `suggestion` is the nearest known name for the `UNKNOWN_*` codes ("did you mean …"), absent otherwise. Every code is an error: a query is accepted whole or refused. */
         QueryDiagnostic: {
             /** @enum {string} */
-            code: "SYNTAX" | "UNSUPPORTED" | "UNKNOWN_LABEL" | "UNKNOWN_RELATION" | "UNKNOWN_PROPERTY" | "UNKNOWN_VARIABLE" | "DUPLICATE_VARIABLE" | "RELATIONSHIP_VARIABLE_REFERENCE" | "RANGE_INVALID" | "LIMIT_INVALID" | "DISCONNECTED_PATTERN" | "TOO_MANY_PATTERNS" | "TOO_MANY_VARIABLES" | "QUERY_TOO_LONG" | "DEADLINE_EXCEEDED" | "BINDING_LIMIT" | "WORKSPACE_TOO_LARGE";
+            code: "SYNTAX" | "UNSUPPORTED" | "UNKNOWN_LABEL" | "UNKNOWN_RELATION" | "UNKNOWN_PROPERTY" | "UNKNOWN_VARIABLE" | "DUPLICATE_VARIABLE" | "RELATIONSHIP_VARIABLE_REFERENCE" | "RANGE_INVALID" | "LIMIT_INVALID" | "DISCONNECTED_PATTERN" | "TOO_MANY_PATTERNS" | "TOO_MANY_VARIABLES" | "QUERY_TOO_LONG" | "DEADLINE_EXCEEDED" | "BINDING_LIMIT" | "WORKSPACE_TOO_LARGE" | "CHECK_NOT_EVALUATED" | "CHECK_TOO_BROAD";
             message: string;
             line?: number;
             column?: number;
@@ -4871,14 +5042,14 @@ export interface components {
         EntityBulkChangeRequest: {
             /** @description The blueprint identifier every target must belong to (an unknown one is a `400`). */
             blueprint: string;
-            /** @description The field to change, in the findings path grammar: `properties.<id>` (a declared, non-computed property), `relations.<id>` (a declared relation) or `team` (not on an Inherited-ownership blueprint). `identifier`, `title`, `icon` and `sourceUrl` are not changeable here. At most 111 characters (`properties.` + a 100-character id). */
+            /** @description The field to change, in the findings path grammar: `properties.<id>` (a declared, non-computed property), `relations.<id>` (a declared relation) or `team` (not on an Inherited-ownership blueprint). `identifier`, `title`, `icon` and `sourceUrl` are not changeable here. At most 111 characters (`properties.` + a 100-character id). The one exception to "declared": a `CLEAR` of a key the blueprint no longer declares and a selected entity still stores (`bulkChangeStaleFields` lists them). */
             field: string;
             /**
              * @description `SET` replaces (needs `value`), `CLEAR` removes (no `value`), `ADD`/`REMOVE` add or remove items of a list field (an `array` property, a `many` relation, `team`) and need a non-empty array `value`.
              * @enum {string}
              */
             operation: "SET" | "CLEAR" | "ADD" | "REMOVE";
-            /** @description Any JSON value, typed by the field: the new value for `SET`, the items for `ADD`/`REMOVE`, absent for `CLEAR`. At most 262144 encoded bytes. An explicit JSON `null` counts as absent. */
+            /** @description Any JSON value, typed by the field: the new value for `SET`, the items for `ADD`/`REMOVE` (at most 1000 items), absent for `CLEAR`. At most 262144 encoded bytes, nested at most 127 levels. An explicit JSON `null` counts as absent. */
             value?: unknown;
             /** @description The target entities, distinct ids, all of the named blueprint. */
             entities: components["schemas"]["EntityBulkTarget"][];
@@ -4918,7 +5089,7 @@ export interface components {
             before?: unknown;
             /** @description The field's value after the change (any JSON); absent = no value (CLEAR), or `valuesOmitted`. */
             after?: unknown;
-            /** @description Present and `true` when `before`/`after` exceeded 2000 encoded characters and were withheld. */
+            /** @description Present and `true` when `before`/`after` exceeded 2000 encoded characters and were withheld, and always on a row of a `CLEAR` of a key the blueprint no longer declares (its stored value is never shown). */
             valuesOmitted?: boolean;
         };
         EntityBulkChangeResponse: {
@@ -4926,6 +5097,27 @@ export interface components {
             bulkId?: string;
             /** @description One result per requested entity, in request order. */
             results: components["schemas"]["EntityBulkResult"][];
+        };
+        EntityBulkStaleFieldsRequest: {
+            /** @description The blueprint identifier (an unknown one is a `400`); entities of another blueprint are ignored. */
+            blueprint: string;
+            /** @description The selected entities' ids, distinct. */
+            entities: number[];
+        };
+        EntityBulkStaleField: {
+            /** @description `properties.<id>` or `relations.<id>` — a valid `field` of a `CLEAR`. */
+            field: string;
+            /**
+             * Format: int32
+             * @description How many of the selected entities store the key (any value, an explicit `null` included).
+             */
+            entities: number;
+        };
+        EntityBulkStaleFieldsResponse: {
+            /** @description Sorted by `field`; at most 100. */
+            fields: components["schemas"]["EntityBulkStaleField"][];
+            /** @description `true` when more than 100 undeclared keys exist: `fields` is the first 100 by name, not the whole set. */
+            truncated: boolean;
         };
         EntityGraphNode: {
             /** @description Canonical node id `"<blueprint>|<identifier>"` (the dedupe key; `|` appears in neither charset, so the split is unambiguous). */
@@ -4980,7 +5172,7 @@ export interface components {
             title: string;
             findings: components["schemas"]["EntityFinding"][];
         };
-        /** @description One saved entity query (visible to the caller) flagged by `getEntityErrors` (2.5.0): it no longer parses or validates against the current active blueprints/hierarchies. Evaluation-time diagnostics never appear here — parse/validate health only. */
+        /** @description One saved entity query (visible to the caller) flagged by `getEntityErrors` (2.5.0): it no longer parses or validates against the current active blueprints/hierarchies. Evaluation-time diagnostics appear only on a CHECK (2.46.0, `check: true`): why its evaluation was refused or skipped (`UNSUPPORTED`, `DEADLINE_EXCEEDED`, `BINDING_LIMIT`, `WORKSPACE_TOO_LARGE`, `CHECK_NOT_EVALUATED`, `CHECK_TOO_BROAD`) — an ordinary query shows parse/validate health only. */
         SavedQueryErrorRow: {
             /** Format: int32 */
             id: number;
@@ -4992,6 +5184,8 @@ export interface components {
              */
             createdBy: number;
             query: string;
+            /** @description True when an ADMIN marked this query as a check (2.46.0). */
+            check: boolean;
             diagnostics: components["schemas"]["QueryDiagnostic"][];
         };
         /** @description The mapping document, schemaVersion 1 — an OPEN JSON object here because it is parsed strictly by the server's own reader, which reports every defect as a positioned `SCHEMA` finding (unknown members, wrong types, `null` anywhere, the reserved `jq` codec). Members: `schemaVersion` (1), `apiVersion` (`backstage.io/v1alpha1`), `pairs` — each `{blueprint, kind, select?: {spec, in[]}, rules[], lossy?: {properties[], relations[], backstage[]}}`; a rule is `{port, backstage, codec, direction?, ...codec options}` with codecs `copy` (prefix, exportDefault, importIgnore), `valueMap` (map; a bijection), `tagCategory`, `ref`, `derive` (export-only), `link`, `constant` (export-only, no `port`); `jq` is reserved. Port addresses: `{meta: title|icon|team}`, `{property}`, `{relation}`, `{reverse: {blueprint, relation}}`; Backstage addresses: `{metadata: title|description|namespace}`, `{label}`, `{annotation}`, `{tags: <category>}`, `{links: rest}`, `{link: {title, icon?}}`, `{profile: displayName|email|picture}`, `{spec: <field>}`. `.claude/docs/ontology.md` and the sample at `sample-data/port/commerce-payments/mapping/backstage.json` are the worked reference. */
@@ -5277,6 +5471,13 @@ export interface components {
             evidenceUrl: string | null;
             /** @description The attesting person's display name as it was when they attested. */
             reporter: string;
+            /**
+             * Format: int64
+             * @description Epoch millis the record this attestation belongs to closed (the entity left the rule's scope); null while that record is open, and always null on the write's answer.
+             */
+            recordClosedAt: number | null;
+            /** @description True when the attestation belongs to a SOFT-DELETED entity that held the same blueprint and identifier as this one (the history follows the identity); always false on the write's answer. */
+            entityDeleted: boolean;
         };
         ConformanceAttestationPage: {
             items: components["schemas"]["ConformanceAttestation"][];
@@ -5284,7 +5485,53 @@ export interface components {
             pageSize: number;
             /**
              * Format: int64
-             * @description Row count of the current record's attestations, before pagination.
+             * @description Row count of the entity's attestations across its records, before pagination.
+             */
+            total: number;
+        };
+        /** @description One result row a runner reported (2.46.0), as the entity's history lists it. */
+        ConformanceRunnerResult: {
+            /** Format: int64 */
+            id: number;
+            /** @enum {string} */
+            verdict: "PASS" | "FAIL" | "ERROR";
+            /**
+             * Format: int64
+             * @description Epoch millis the runner says it checked (the runner's clock).
+             */
+            checkedAt: number;
+            /**
+             * Format: int64
+             * @description Epoch millis Toadie stored the row (the server's clock).
+             */
+            receivedAt: number;
+            /** @description The runner's check id (the rule's check id in force when it reported it, or an earlier one). */
+            checkId: string | null;
+            /** @description The runner's run id. */
+            runId: string | null;
+            /** @description The runner's one-line message; plain text. */
+            message: string | null;
+            /** @description The runner's evidence link as written; shown in full to every signed-in user. */
+            evidenceUrl: string | null;
+            /** @description The runner's client name as it was when it reported. */
+            reporter: string;
+            /** @description True when the row's reporter is a `report` key whose results an administrator discounted (the row no longer counts toward the status). */
+            discounted: boolean;
+            /**
+             * Format: int64
+             * @description Epoch millis the record the row belongs to closed; null while that record is open.
+             */
+            recordClosedAt: number | null;
+            /** @description True when the row belongs to a SOFT-DELETED entity that held the same blueprint and identifier as this one. */
+            entityDeleted: boolean;
+        };
+        ConformanceRunnerResultPage: {
+            items: components["schemas"]["ConformanceRunnerResult"][];
+            page: number;
+            pageSize: number;
+            /**
+             * Format: int64
+             * @description Row count of the entity's runner results across its records, before pagination.
              */
             total: number;
         };
@@ -5335,6 +5582,11 @@ export interface components {
              * @description Every non-deleted conformance rule considered, healthy or not; 0 while conformance is not enabled.
              */
             checkedRules: number;
+            /**
+             * Format: int32
+             * @description The ADMIN-marked check queries considered (at most 10), evaluated or not (2.46.0).
+             */
+            checkedChecks: number;
         };
         TelemetryCurrent: {
             /**
@@ -8673,6 +8925,36 @@ export interface operations {
             500: components["responses"]["InternalServerError"];
         };
     };
+    setEntityQueryCheck: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SavedEntityQueryCheckRequest"];
+            };
+        };
+        responses: {
+            /** @description The flag now has the requested value */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
     listConversionMappings: {
         parameters: {
             query?: never;
@@ -9353,6 +9635,35 @@ export interface operations {
             500: components["responses"]["InternalServerError"];
         };
     };
+    bulkChangeStaleFields: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EntityBulkStaleFieldsRequest"];
+            };
+        };
+        responses: {
+            /** @description The undeclared keys, sorted by name */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntityBulkStaleFieldsResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            413: components["responses"]["PayloadTooLarge"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
     importEntities: {
         parameters: {
             query?: never;
@@ -9638,7 +9949,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The record's attestations, newest first */
+            /** @description The entity's attestations of the rule across its records, newest first */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9737,6 +10048,46 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    listEntityConformanceResults: {
+        parameters: {
+            query?: {
+                /** @description 1-based page index. Defaults to 1. */
+                page?: components["parameters"]["Page"];
+                /** @description Rows per page. Defaults to 20, maximum 100. */
+                pageSize?: components["parameters"]["PageSize"];
+                /**
+                 * @description Sort spec. Format: `field` (ascending) or `-field` (descending). Multiple fields are
+                 *     comma-separated, leftmost wins: `sort=-updatedAt,name`. The endpoint declares its
+                 *     sortable-field whitelist; unknown fields are rejected with `400`. `id` ascending is
+                 *     always appended as a deterministic tiebreaker.
+                 */
+                sort?: components["parameters"]["Sort"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+                /** @description The rule's key — Hammurabi's ADR key. */
+                key: components["parameters"]["ConformanceRuleKey"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The entity's runner results of the rule across its records, newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConformanceRunnerResultPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
             500: components["responses"]["InternalServerError"];
         };
     };

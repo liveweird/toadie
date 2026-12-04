@@ -32,7 +32,7 @@ import java.io.IOException
 internal const val MCP_SERVER_NAME = "toadie"
 
 /** The tool-catalogue version — bump when a tool's shape/behavior changes, never on a patch fix. */
-internal const val MCP_SERVER_VERSION = "2"
+internal const val MCP_SERVER_VERSION = "3"
 
 /** One deadline over receive + tool execution (a bulk import can run long; there is no separate parse phase to bound alone). */
 internal const val MCP_REQUEST_TIMEOUT_MILLIS = 30_000L
@@ -56,10 +56,10 @@ internal const val MCP_MAX_BATCH_SIZE = 64
  * [integrationCaller] then [requireRateAllowance] under the [EXECUTION_TIMEOUT_MILLIS] deadline,
  * before any admission permit) and hands the principal in; the whole receive+tool-run then gets
  * its own, longer [MCP_REQUEST_TIMEOUT_MILLIS] budget, since a bulk entity import is a legitimate
- * slow tool call this endpoint must not starve. All ten tools ([registerReadTools],
+ * slow tool call this endpoint must not starve. All twelve tools ([registerReadTools],
  * [registerWriteTools]) are registered for every key regardless of scope, and the three conformance
  * read tools ([registerConformanceTools]) join them only while `CONFORMANCE_ENABLED`, so `tools/list`
- * shows the same catalogue for every key (ten tools, thirteen while conformance is on); a `read`-scope key calling a write tool is
+ * shows the same catalogue for every key (twelve tools, fifteen while conformance is on); a `read`-scope key calling a write tool is
  * refused inside `guarded` (`FORBIDDEN`, audited `integration.scope_denied` — `.claude/docs/authorization.md` "Machine
  * integration clients").
  */

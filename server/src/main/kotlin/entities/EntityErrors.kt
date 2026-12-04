@@ -43,7 +43,7 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
  * template one level over: pure checkers over a snapshot the service already loaded, no audit
  * event (the `/check`/`/errors`/export rule), any authenticated user.
  *
- * Five finding classes, one report:
+ * Eight finding classes, one report:
  *
  * 1. **Stale entities** — the 19 existing [entityFindings] codes (`EntityValidation.kt`),
  *    unchanged and HARD on the entity's next save. Reported here purely so a workspace-wide
@@ -70,8 +70,9 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
  *    across instances.
  * 4. **Saved queries** — every saved entity query the caller may see (own + everyone's PUBLIC,
  *    the `entityquery/SavedEntityQueryService.kt` rule), re-parsed/re-validated against the
- *    CURRENT blueprints/hierarchies. Query EVALUATION diagnostics are explicitly OUT of scope —
- *    those are per-request and already inline on the query bar.
+ *    CURRENT blueprints/hierarchies. Query EVALUATION diagnostics are OUT of scope for an ordinary
+ *    saved query — those are per-request and already inline on the query bar; the one exception is
+ *    an ADMIN-marked CHECK (class 8), whose evaluation refusals ride its own row.
  * 5. **Source references** (2.9.1; blueprint rows since 2.10.0) — [SOURCE_MISSING] (field
  *    `source`) flags an entity OR blueprint with no `sourceUrl` reference — the
  *    `catalog/Errors.kt` `SOURCE_MISSING` twin, one level over: the OPPOSITE kind of report-only
@@ -90,6 +91,14 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
  *    `conformance.enabled` (the route passes the flag), so a stale code left by a later-disabled feature is never reported.
  *    Non-compliance is not a row (decision D4).
  *
+ * 8. **Checks** (2.46.0, `EntityErrorChecks.kt`) — every entity returned by an ADMIN-marked PUBLIC saved query
+ *    (at most `MAX_ERROR_CHECKS`) carries a report-only [CHECK_MATCHED] finding (field = the check's name) on
+ *    its row, subject to the `blueprint`/`q`/`team` filters like any other entity finding. The checks are
+ *    evaluated BEFORE this read ([errors]) on their own permit and reservation and never fail the report: a
+ *    refused or unevaluated check is a diagnostic (`UNSUPPORTED`, `DEADLINE_EXCEEDED`, `BINDING_LIMIT`,
+ *    `WORKSPACE_TOO_LARGE`, `CHECK_NOT_EVALUATED`, `CHECK_TOO_BROAD`) on the check's own saved-query row. The
+ *    ontology-only shape ([ontologyErrors], GraphQL and MCP) carries none of it.
+ *
  * Blueprint rows exist because classes 2 and 3 are properties of the BLUEPRINT's definition, not
  * of any one entity — one broken mirror path affects every entity of that blueprint alike, so
  * reporting it once (on the blueprint) rather than once per entity is both cheaper and more
@@ -104,6 +113,9 @@ const val AGGREGATION_PROPERTY_STALE = "AGGREGATION_PROPERTY_STALE"
 const val CALCULATION_COMPILE_FAILED = "CALCULATION_COMPILE_FAILED"
 const val CALCULATION_QUARANTINED = "CALCULATION_QUARANTINED"
 const val SOURCE_MISSING = "SOURCE_MISSING"
+
+/** An entity returned by an ADMIN-marked check query (2.46.0, `EntityErrorChecks.kt`); field = the check's name; report-only. */
+const val CHECK_MATCHED = "CHECK_MATCHED"
 
 @Serializable
 data class EntityErrorRow(
@@ -133,6 +145,8 @@ data class SavedQueryErrorRow(
     val visibility: SavedEntityQueryVisibility,
     val createdBy: UInt,
     val query: String,
+    /** True when an ADMIN marked this query as a check (2.46.0): `diagnostics` may then carry its evaluation refusals. */
+    val check: Boolean = false,
     val diagnostics: List<QueryDiagnostic>,
 )
 
@@ -155,6 +169,8 @@ data class EntityErrorsReport(
     val checkedSavedQueries: Int,
     val checkedMappings: Int = 0,
     val checkedRules: Int = 0,
+    /** The ADMIN-marked check queries the report considered (at most `MAX_ERROR_CHECKS`), evaluated or not. */
+    val checkedChecks: Int = 0,
 )
 
 // ---------------------------------------------------------------------------------------------
@@ -194,6 +210,7 @@ internal data class SavedQueryCandidate(
     val visibility: SavedEntityQueryVisibility,
     val query: String,
     val createdBy: UInt,
+    val check: Boolean = false,
 )
 
 /** Everything [entityErrorsReport] needs, gathered inside [EntityService.errors]'s one transaction. */
@@ -211,6 +228,9 @@ internal data class EntityErrorSubjects(
     val rules: List<RuleErrorRow> = emptyList(),
     /** Every non-deleted conformance rule considered, healthy or not. */
     val checkedRules: Int = 0,
+    /** The ADMIN-marked check queries (2.46.0) evaluated BEFORE the report's own read, and what each came to. */
+    val checks: List<ErrorCheck> = emptyList(),
+    val checkOutcomes: Map<UInt, ErrorCheckOutcome> = emptyMap(),
 )
 
 /**
@@ -268,6 +288,7 @@ internal suspend fun loadVisibleSavedQueries(callerId: UInt): List<SavedQueryCan
                 visibility = SavedEntityQueryVisibility.valueOf(it[queries.visibility]),
                 query = it[queries.query],
                 createdBy = it[queries.createdBy].value,
+                check = it[queries.isCheck],
             )
         }
         .toList()
@@ -326,8 +347,15 @@ internal suspend fun EntityService.shownScope(
  * phase-5 posture), with [JqEvaluator.calculationVerdict] as `check` — never
  * [JqEvaluator.evaluateBounded], so this endpoint never touches the jq worker pool.
  */
-suspend fun EntityService.errors(filter: EntityGraphFilter, callerId: UInt, conformanceEnabled: Boolean = false): EntityErrorsReport =
-    readErrorReport(filter, callerId, conformanceEnabled = conformanceEnabled).first
+suspend fun EntityService.errors(filter: EntityGraphFilter, callerId: UInt, conformanceEnabled: Boolean = false): EntityErrorsReport {
+    // The ADMIN-marked check queries (2.46.0) are evaluated FIRST and on their own permit/reservation — never inside the report's
+    // read below — and never fail the report (`EntityErrorChecks.kt`). No checks marked: one tiny read, no permit, no ledger.
+    val checkSet = loadErrorChecks()
+    val checks = checkSet.checks
+    // Shared between requests (SA-M2): one evaluation per (the checks' text versions, the ontology revision), single-flight.
+    val checkOutcomes = errorChecksCache.outcomes(checkSet) { evaluateErrorChecks(checks) }
+    return readErrorReport(filter, callerId, conformanceEnabled = conformanceEnabled, checks = checks, checkOutcomes = checkOutcomes).first
+}
 
 /**
  * Ontology-only findings: machine clients never read or validate users' saved queries.
@@ -365,6 +393,8 @@ private suspend fun EntityService.readErrorReport(
     callerId: UInt?,
     budget: OntologyReadBudget? = null,
     conformanceEnabled: Boolean = false,
+    checks: List<ErrorCheck> = emptyList(),
+    checkOutcomes: Map<UInt, ErrorCheckOutcome> = emptyMap(),
 ): Pair<EntityErrorsReport, Long> {
     readLedger.open().use { reservation ->
         try {
@@ -397,7 +427,7 @@ private suspend fun EntityService.readErrorReport(
                 val ruleHealth = if (callerId == null || !conformanceEnabled) null else loadStoredRuleHealth()
                 EntityErrorSubjects(
                     entitySubjects, blueprintCandidates, definitionsByIdentifier, savedQueries, querySchema, mappings, registry,
-                    ruleHealth?.rows.orEmpty(), ruleHealth?.checked ?: 0,
+                    ruleHealth?.rows.orEmpty(), ruleHealth?.checked ?: 0, checks, checkOutcomes,
                 ) to revision
             }
             return entityErrorsReport(subjects, budget, jq::calculationVerdict) to revision
@@ -766,13 +796,14 @@ internal fun entityErrorsReport(
             if (findings.isEmpty()) null else BlueprintErrorRow(candidate.id, candidate.identifier, candidate.title, findings)
         }
 
+    val checkFindings = checkFindingsByEntity(subjects.checks, subjects.checkOutcomes)
     val entityRows = subjects.entities.mapNotNull { subject ->
         val definition = subjects.definitionsByIdentifier[subject.blueprint]
         val ownership = definition?.let { ownershipFinding(it, subject.team, subject.blueprint in staleOwnershipBlueprints) }
         if (ownership != null) budget?.retainFindings(listOf(ownership))
         val sourceMissing = sourceMissingFinding(subject.sourceUrl, "entity")
         if (sourceMissing != null) budget?.retainFindings(listOf(sourceMissing))
-        val findings = subject.findings + listOfNotNull(ownership, sourceMissing)
+        val findings = subject.findings + listOfNotNull(ownership, sourceMissing) + checkFindings[subject.id].orEmpty()
         if (findings.isEmpty()) {
             null
         } else {
@@ -786,11 +817,15 @@ internal fun entityErrorsReport(
     val savedQueryRows = subjects.savedQueries
         .sortedWith(compareBy({ it.name.lowercase() }, { it.id }))
         .mapNotNull { saved ->
-            val diagnostics = savedQueryDiagnostics(saved.query, checkNotNull(subjects.querySchema))
+            // A check's evaluation refusals ride its own row after its parse/validate diagnostics
+            // (`savedQueryDiagnostics` stays parse-only).
+            val outcome = if (saved.check) subjects.checkOutcomes[saved.id] else null
+            val refusal = (outcome as? ErrorCheckOutcome.Refused)?.diagnostics.orEmpty()
+            val diagnostics = savedQueryDiagnostics(saved.query, checkNotNull(subjects.querySchema)) + refusal
             if (diagnostics.isEmpty()) {
                 null
             } else {
-                SavedQueryErrorRow(saved.id, saved.name, saved.visibility, saved.createdBy, saved.query, diagnostics)
+                SavedQueryErrorRow(saved.id, saved.name, saved.visibility, saved.createdBy, saved.query, saved.check, diagnostics)
             }
         }
 
@@ -807,5 +842,6 @@ internal fun entityErrorsReport(
         checkedSavedQueries = subjects.savedQueries.size,
         checkedMappings = subjects.mappings.size,
         checkedRules = subjects.checkedRules,
+        checkedChecks = subjects.checks.size,
     )
 }

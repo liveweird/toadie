@@ -238,7 +238,12 @@ class ConformanceAttestationTest {
                     val location = withEvidence.headers[HttpHeaders.Location].orEmpty()
                     assertTrue(location.endsWith("/api/v1/entities/$id/conformance/$key/attestations"), location)
                     val created = withEvidence.json()
-                    assertEquals(setOf("id", "verdict", "checkedAt", "note", "evidenceUrl", "reporter"), created.keys)
+                    assertEquals(
+                        setOf("id", "verdict", "checkedAt", "note", "evidenceUrl", "reporter", "recordClosedAt", "entityDeleted"),
+                        created.keys,
+                    )
+                    assertEquals(JsonNull, created["recordClosedAt"])
+                    assertEquals(JsonPrimitive(false), created["entityDeleted"])
                     assertEquals(JsonPrimitive("FAIL"), created["verdict"])
                     assertEquals(JsonPrimitive(now.get()), created["checkedAt"])
                     assertEquals(JsonPrimitive(secretNote), created["note"])
@@ -303,7 +308,7 @@ class ConformanceAttestationTest {
         }
 
     @Test
-    fun `the history pages and sorts in SQL, lists only the current record's attestations and refuses like the write`() = testApplication {
+    fun `the history pages and sorts in SQL, lists no runner row and refuses like the write`() = testApplication {
         enabledApp()
         val admin = seededClient("cf-att-hist", UserRole.ADMIN)
         val bp = unique("bp-cf-hist")
@@ -351,7 +356,12 @@ class ConformanceAttestationTest {
             assertEquals(listOf(a4, a3, a2, a1), newestFirst.ids(), "default -checkedAt,-id: the same-millisecond tie breaks on the id")
             assertEquals(4, newestFirst.getValue("total").jsonPrimitive.int)
             val first = newestFirst.getValue("items").jsonArray.first().jsonObject
-            assertEquals(setOf("id", "verdict", "checkedAt", "note", "evidenceUrl", "reporter"), first.keys)
+            assertEquals(
+                setOf("id", "verdict", "checkedAt", "note", "evidenceUrl", "reporter", "recordClosedAt", "entityDeleted"),
+                first.keys,
+            )
+            assertEquals(JsonNull, first["recordClosedAt"])
+            assertEquals(JsonPrimitive(false), first["entityDeleted"])
             assertEquals(JsonPrimitive("note 3"), first["note"])
             assertEquals(listOf(a1, a2, a3, a4), admin.history(id, key, "?sort=checkedAt").json().ids())
             assertEquals(listOf(a1, a2, a3, a4), admin.history(id, key, "?sort=id").json().ids())
@@ -365,7 +375,7 @@ class ConformanceAttestationTest {
                 assertEquals(HttpStatusCode.BadRequest, admin.history(id, key, it).status, it)
             }
 
-            // No current record -> an empty page: an entity out of scope, a rule that is not ACTIVE, an AUTOMATED rule's record.
+            // No record holds an attestation -> an empty page: an entity out of scope, a rule that is not ACTIVE, an AUTOMATED rule.
             assertEquals(0, admin.history(outId, key).json().getValue("total").jsonPrimitive.int)
             assertEquals(0, admin.history(id, withdrawnKey).json().getValue("total").jsonPrimitive.int)
             assertEquals(0, admin.history(id, automatedKey).json().getValue("total").jsonPrimitive.int)
@@ -376,15 +386,21 @@ class ConformanceAttestationTest {
             assertEquals(HttpStatusCode.BadRequest, admin.history(id, "ADR-1").status)
             assertEquals(HttpStatusCode.Unauthorized, jsonClient().history(id, key).status)
 
-            // The entity leaves the scope and re-enters: a NEW record, so the earlier attestations belong to the closed one.
+            // The entity leaves the scope and re-enters: a NEW record, and the history (2.46.0) reads both: the closed record's rows carry
+            // `recordClosedAt`, the new open record's do not.
             TestConformance.closeRecord(key, id, leftAt = now.get())
-            assertEquals(0, admin.history(id, key).json().getValue("total").jsonPrimitive.int)
+            assertEquals(4, admin.history(id, key).json().getValue("total").jsonPrimitive.int)
             TestConformance.openRecord(key, id, enteredAt = now.get())
-            assertEquals(0, admin.history(id, key).json().getValue("total").jsonPrimitive.int)
+            assertEquals(4, admin.history(id, key).json().getValue("total").jsonPrimitive.int)
             assertEquals(5, TestConformance.resultRows(key).size, "closed record's rows are kept")
             val again = admin.attest(id, key)
             assertEquals(HttpStatusCode.Created, again.status)
-            assertEquals(listOf(again.json().getValue("id").jsonPrimitive.long), admin.history(id, key).json().ids())
+            val afterReentry = admin.history(id, key).json()
+            assertEquals(listOf(again.json().getValue("id").jsonPrimitive.long, a4, a3, a2, a1), afterReentry.ids())
+            assertEquals(
+                listOf(JsonNull, JsonPrimitive(now.get()), JsonPrimitive(now.get()), JsonPrimitive(now.get()), JsonPrimitive(now.get())),
+                afterReentry.getValue("items").jsonArray.map { it.jsonObject.getValue("recordClosedAt") },
+            )
         } finally {
             TestConformance.purge(key, automatedKey, withdrawnKey)
             TestEntities.remove(name, outside)

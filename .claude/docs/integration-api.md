@@ -32,7 +32,11 @@ current findings, soft deletion, and existing read budgets have the same meaning
 Backstage catalog data and saved queries are excluded, and so is the entity query-language evaluator FROM GRAPHQL
 (and MCP). The one place a key reaches it is the `rules` scope's conformance scope preview
 (`.claude/docs/conformance.md` "Keys"). One provenance exception: `Blueprint` and `Entity` expose their creator's `createdBy` id,
-`creatorName` and `creatorDeleted` flag (the REST list's display fields), never an email or role.
+`creatorName` and `creatorDeleted` flag (the REST list's display fields), never an email or role. A second, named provenance
+exception (2.46.0, "history actors"): the MCP `get_entity_history` tool shows each event's actor in the same shape — the display
+name `userName` plus the `userDeleted` and `userServiceAccount` flags — and NEVER the login account's `userId`, which the REST event
+carries and the tool strips (`historyActorItemJson`, `integration/McpReadTools.kt`; the tool's item key set is pinned by
+`IntegrationMcpTest`). No other login-account member rides any integration surface.
 Dynamic JSON can contain sensitive workspace content: a key grants read access to the whole
 Port ontology, not ownership-based row permissions. Ownership remains informational. The
 REST-only `sourceUrl`/`lastSyncedAt` source-sync envelope members (2.9.0,
@@ -117,7 +121,7 @@ lose access; the retained creator reference is provenance, not delegated user au
   integration surface a key may use.
 - **Requirement:** every key carries an immutable `scope` — `read` (the GraphQL API and the MCP
   read tools) or `write` (additionally the MCP entity write tools: create, replace, import,
-  delete entities; never blueprints). All MCP tools (ten, thirteen while `CONFORMANCE_ENABLED`) are visible to every key in `tools/list`;
+  bulk-change, delete entities; never blueprints). All MCP tools (twelve, fifteen while `CONFORMANCE_ENABLED`) are visible to every key in `tools/list`;
   a `read` key calling a write tool is refused with the tool result `FORBIDDEN` (audited
   `integration.scope_denied`), never a missing-tool error. Rotate by creating a new client; there
   is no scope change. Every client, regardless of scope, owns a service account (`.claude/docs/
@@ -259,9 +263,9 @@ send `Accept: application/json, text/event-stream`, the transport's rule). It is
 `/integration/graphql` — same `integration.enabled` flag, same `integration/Integration.kt` guard
 chain (2.16.0 order): the per-IP bucket, then `integrationCaller` (the bearer key) and the 120/min
 per-client bucket under the 5-second authentication deadline (408), then admission (4 concurrent). A `Server` is built PER REQUEST after
-authentication (`integration/Mcp.kt`), so its tool handlers close over the principal; ALL TEN
+authentication (`integration/Mcp.kt`), so its tool handlers close over the principal; ALL TWELVE
 tools are registered for every key regardless of scope (and, since 2.42.0, three more conformance
-read tools beside them while `CONFORMANCE_ENABLED`: thirteen; with the flag off they are not
+read tools beside them while `CONFORMANCE_ENABLED`: fifteen; with the flag off they are not
 registered at all, like the machine conformance routes), so `tools/list` always shows the same
 catalogue for every key — the scope gate lives inside `guarded` (`McpTools.kt`): a `read` key calling a write
 tool (`write = true`) is refused with the tool result `FORBIDDEN`, audited
@@ -328,6 +332,7 @@ a `read` key calling a `write`-scoped tool gets `FORBIDDEN` from `guarded`, neve
 | `get_blueprint` | read | readOnly | `identifier` | the REST `BlueprintResponse` or `NOT_FOUND` |
 | `list_entities` | read | readOnly | `blueprint?, q?, team?, page?, pageSize?, includeProperties?` | `{items, page, pageSize, total, revision}` — `id, blueprint, identifier, title, team, relations, updatedAt, sourceUrl, findingsCount` (+ `properties` on request) |
 | `get_entity` | read | readOnly | `blueprint, identifier` | the REST `EntityResponse` (computed properties, findings, source columns) or `NOT_FOUND` |
+| `get_entity_history` (2.46.0) | read | readOnly, idempotent | `blueprint, identifier, page?, pageSize?` | `{entity: {id, blueprint, identifier}, items, page, pageSize, total}` — each item the REST `EntityEventResponse` of `GET /api/v1/entities/{id}/events` WITHOUT `userId` (newest first, `EVENT_LOG_DEFAULT_SORT`; `id, entityId, type, params` with the field-level diff, `timestamp`, and the actor as `userName`/`userDeleted`/`userServiceAccount` — the "history actors" provenance exception above); the identifier matches case-insensitively and answers in its stored spelling; `NOT_FOUND` for an unknown or deleted entity |
 | `ontology_errors` | read | readOnly | `blueprint?, page?, pageSize?` | the Port Errors report, paged in memory like the GraphQL `errors` root |
 | `check_entities` | read | readOnly | `documents (1..200), replaceExisting?` | the import dry-run rows + a status summary; stores nothing |
 | `get_ontology_revision` | read | readOnly | — | `{revision}` |
@@ -336,6 +341,7 @@ a `read` key calling a `write`-scoped tool gets `FORBIDDEN` from `guarded`, neve
 | `rule_summary` (2.42.0, only while `CONFORMANCE_ENABLED`) | read | readOnly, idempotent | `key` (`^ADR-\d{4,}$`) | the 6.6 summary (`key, revision, scopeHealth?, lastReconciledAt?, total, byStatus, byTeam, undetermined`) plus `rule: {name, url, status, mode, complyBy?, supersededBy?, deleted?}` (`deleted` only when true); `NOT_FOUND` for a key never pushed, `BAD_REQUEST` for a malformed one |
 | `upsert_entity` | write | idempotent | `document, sourceUrl?` | `{id, blueprint, identifier, status: CREATED\|UPDATED, findings?}` — a one-row `EntityService.import(replaceExisting = true)`: the planner's classification, the same findings, and with `sourceUrl` the import's synced stamping (an existing row's reference is KEPT when omitted, the D3 rule); any other row status is a tool error carrying that status |
 | `import_entities` | write | idempotent | `documents (1..200), replaceExisting?, sourceUrl?` | `{results, summary}` — report-and-skip, never an error as a whole |
+| `bulk_change_entities` (2.46.0) | write | destructive, NOT idempotent | `blueprint, field, operation (SET\|CLEAR\|ADD\|REMOVE), value?, entities (1..200 of {id, updatedAt?}), dryRun` (REQUIRED) | `{bulkId?, results, summary}` — the REST bulk change (`POST …/bulk-change`, `port-data-model.md` "Bulk change") over the SAME planner and per-row strict, stamp-guarded `EntityService.update`; `dryRun: true` is `bulkChangeCheck` (nothing stored, no `bulkId`), `false` is `bulkChange` (rows report-and-skip, never an error as a whole). Request-level refusals are `BAD_REQUEST` (200-row cap, a repeated id, an undeclared/computed field, a number that is not finite, an ADD/REMOVE `value` over 1000 items, a `value` nested deeper than the REST routes accept (127 levels), a `dryRun` that is not a JSON boolean — the string `"false"` is refused …). A `CLEAR` of a key the blueprint no longer declares never shows the stored value (`valuesOmitted`). A real run whose full `results` exceed the response budget still SUCCEEDS with `{bulkId, summary, truncated: true}` (no rows). Refused with `FORBIDDEN` for a `read` key in BOTH modes |
 | `delete_entity` | write | destructive | `blueprint, identifier` | `{id, blueprint, identifier, deleted: true}`, `NOT_FOUND`, or `CONFLICT` naming `referrers` (the V28 referrer rule, never bypassed); mints a DELETED history event attributed to the service account |
 
 The three conformance tools answer the REST read paths' own rows (`ConformanceService.listRules` / `entityRecords` / `summary`, never a second status derivation), encoded with `blueprintJson` so an absent member is omitted, never an explicit `null`; they run inside `guarded` with `write = false` under `readBounded`, audited `integration.mcp_call`. A `rules` or `report` key keeps its `403` on the whole route, so Hammurabi keeps using the machine surface's 6.6. **This is the one home of the rule**: the three tools are read tools for `read` and `write` keys only, registered only while `CONFORMANCE_ENABLED`, and `rule_summary` reads the counts and the rule head in ONE snapshot. In `rule_summary`'s `byTeam`, an absent `team` means the records have no team. `MCP_SERVER_VERSION` is `"2"` and is reported even while the flag is off (it versions the catalogue's shape, not the flag).
@@ -345,7 +351,12 @@ Every write is attributed to the client's service account (`created_by = service
 the V28 lock protocol, `entityFindings`, and the V39 revision bump are the REST surface's. Since 2.37.0
 every MCP write also mints an entity history event (V51, `persistence.md` "Entity mutations and
 product history") in the same transaction, attributed to the service account (the event's actor is
-flagged as an integration client) and, for `upsert_entity`/`import_entities`, marked `origin=import`.
+flagged as an integration client) and, for `upsert_entity`/`import_entities`, marked `origin=import`; for `bulk_change_entities`,
+`origin=bulk` with the run's `bulkId`, and one `entity.updated` audit line per written row (`bulk: true`, `bulkId`, `field`, never the value) carrying `clientId`.
+The bulk tool's response is charged to the request's retained ledger AFTER its rows are written (like `import_entities`): a real run whose rows
+do not fit the response size cap or the retained-memory budget therefore answers the minimal success `{bulkId, summary, truncated: true}` (`McpCallNotes.fallback`,
+`integration/McpTools.kt`; uncharged, a few hundred bytes) instead of `BUDGET_EXCEEDED` — a committed write never reads as a refusal; read the entities or
+`get_entity_history` for the rows. A DRY run has written nothing and keeps `BUDGET_EXCEEDED`. The `integration.mcp_call` line of this tool carries `dryRun`.
 Failures inside a tool are TOOL RESULTS (`isError: true`, `structuredContent = {code, message,
 …}`), never JSON-RPC protocol errors, so the model can self-correct: `INVALID` (+ `findings`),
 `NOT_FOUND`, `CONFLICT` (+ `target`, `referrers`), `BAD_REQUEST` (a read whose OWN row set exceeds
@@ -403,7 +414,7 @@ and the Claude Code `.mcp.json` shape live in `sample-data/mcp/`.
 - **Requirement:** preserve key/JWT separation, ADMIN-before-validation, revocation races,
   private-query exclusion, Port/REST parity, exact JSON numerics, bounded work and cancellation,
   and one-time reveal. No table access from GraphQL resolvers or MCP tools. The MCP endpoint's
-  scope gate (all ten tools — thirteen while conformance is enabled — are registered for every key; a `read` key calling a write tool gets a `FORBIDDEN` tool result), service-account attribution of every write,
+  scope gate (all twelve tools — fifteen while conformance is enabled — are registered for every key; a `read` key calling a write tool gets a `FORBIDDEN` tool result), service-account attribution of every write,
   tool-result error codes, and the shared budgets are pinned by `IntegrationMcpTest`.
 - **Reference:** `IntegrationClientTest`, `IntegrationClientSecurityTest`,
   `IntegrationGraphQlTest`, `IntegrationMcpTest`, `IntegrationSchemaContractTest`, `IntegrationLimitsTest`,

@@ -79,6 +79,8 @@ class MigrationChecksumTest {
         "V57__conformance_rule_revision_reset.sql" to 78846115,
         "V58__integration_client_check_ids.sql" to 1494776117,
         "V59__integration_client_results_discount.sql" to -2098025026,
+        "V60__entity_query_checks.sql" to 1091872580,
+        "V61__entities_deleted_identity_index.sql" to -1572727380,
     )
 
     @Test

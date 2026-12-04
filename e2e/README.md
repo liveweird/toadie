@@ -189,7 +189,9 @@ from Lettuce, that any new or edited spec must satisfy:
   `entity-queries` owns its two throwaway `e2e-eqs-*` blueprints and three entities, its one
   throwaway `e2e-eqs-*`-named saved entity query (deleted mid-journey), and one throwaway
   regular user (run as the seed admin, with a second browser context signed in as that
-  throwaway user for the foreign-public-query half);
+  throwaway user for the foreign-public-query half), plus (2.46.0) the check-flag test's own
+  throwaway user, that user's one public saved query and one empty `e2e-eqc-*` blueprint (the
+  check registry is workspace-wide and capped at ten, so each writer holds at most one mark);
   `entity-bulk-change` owns, per journey, one throwaway `e2e-ebulk-*` parent blueprint with one
   entity and one child blueprint (an enum property and a `parent` relation mapped in
   `hierarchyRelations` to the dictionary's first hierarchy, which it only READS) with three
@@ -198,7 +200,10 @@ from Lettuce, that any new or edited spec must satisfy:
   chain; its other screen checks are read-only;
   `entity-errors` owns one throwaway `e2e-ee-*` blueprint, its one `e2e-ee-*` entity, and its
   one throwaway `e2e-ee-*`-named saved entity query (run as the seed admin — entities and
-  saved queries carry no admin gate);
+  saved queries carry no admin gate), plus (2.46.0) the check-query test's own `e2e-ec-*` blueprint,
+  two entities and one public saved query it marks as a check and unmarks — the check registry is
+  workspace-wide and capped at ten, so this spec and `entity-queries` (one mark each, the latter on
+  an empty blueprint) are its only e2e writers and never hold more than one mark apiece;
   `conversion-mappings` owns its one throwaway `e2e-cm-*` conversion mapping (the mapping registry
   is shared run-state — unique names, at most 20 active mappings — and no spec edits or deletes a
   foreign mapping); `backstage-export` owns its two throwaway `e2e-be-*` blueprints, their two
@@ -536,7 +541,10 @@ the same commit** — this list is the coverage map, the scenario file is the de
   as a throwaway regular user picks the now-public query (labelled with the creator's name),
   confirms it applies, and confirms the actions menu offers no Save changes/Rename/Delete for a
   foreign public query (the `LensPicker` disclosure split, restated for saved queries) → the
-  admin deletes it → cleanup.
+  admin deletes it → cleanup. A second test (2.46.0, the ADMIN check flag): the admin picks a
+  throwaway user's public saved query (naming one empty throwaway blueprint) and marks it as a
+  check (the Check badge) → the owner's text change through the API removes the mark → the badge
+  is gone after a reload → cleanup.
 - [`entity-errors.spec.ts`](scenarios/entity-errors.md) — the Ontology Errors report (Port
   migration phase 8, v2.5.0): one throwaway blueprint (a `name` property plus a
   `calculationProperties` entry whose jq expression never compiles) and one entity of it,
@@ -547,7 +555,11 @@ the same commit** — this list is the coverage map, the scenario file is the de
   class chip hides and restores the entity's row without touching the other two → hiding every
   blueprint pill removes entity/blueprint rows but retains the broken saved query → Open in graph
   on the saved-query row hands its text to the Entity graph's shared query bar, which reports
-  the identical missing-blueprint diagnostic → cleanup.
+  the identical missing-blueprint diagnostic → cleanup. A second test (2.46.0, check queries):
+  a throwaway blueprint with two entities and a public saved query matching it → no rows before
+  the mark → marked as a check through the API, both entities are rows labelled "Matched by a
+  check" with the query's name, the Checks class chip hides and restores them → unmarked, the rows
+  are gone → cleanup.
 - [`entity-sync.spec.ts`](scenarios/entity-sync.md) — entity source references & re-sync
   (2.9.0, the Port twin of `source-sync.spec.ts`): a throwaway blueprint and entity created
   source-less show "No source" on the Last sync column and a disabled Sync-from-source kebab
@@ -591,7 +603,10 @@ the same commit** — this list is the coverage map, the scenario file is the de
   Apply reports 2 updated and the finished rows leave the selection, and an updated child's editor
   History names the bulk change with a "Stage: alpha → beta" line; a second journey edits one of
   the to-be-updated children through the API between the preview and the apply: that row comes back
-  Stale and stays selected, its API edit is kept, the other updates → cleanup. Owns only its own
+  Stale and stays selected, its API edit is kept, the other updates; a third journey (2.46.0) drops a
+  property from a blueprint whose two entities still store it → the field picker lists it under "No
+  longer declared" with its count, picking it selects Clear (the only operation), the preview and the
+  apply update both entities and the stored key is gone → cleanup. Owns only its own
   `e2e-ebulk-*` rows.
 - [`i18n.spec.ts`](scenarios/i18n.md) — the synced per-user language: a throwaway user
   switches to Polish, the choice survives a reload AND a wiped-device re-login (served from
@@ -672,6 +687,8 @@ the same commit** — this list is the coverage map, the scenario file is the de
   A third test (2.45.0): a rule pushed at revision 100 ignores a push at revision 5 (`applied: false`); the admin opens its page, **Reset revision**
   confirms (`POST …/revision-reset` `200`, the waiting badge, the stored rule still at 100), the next push at revision 5 applies and a push at 4
   does not (the floor is back), a reload drops the badge; the rule is withdrawn, the client revoked and the blueprint deleted in a `finally`.
+  A fourth test (2.46.0): an attestation made, the entity edited out of the rule's scope and back (observed by bounded polls of its conformance
+  rows), the Attest dialog still lists the first review labelled "From an earlier membership, closed" and, after a second review, both newest first.
 - [`conformance-runner.spec.ts`](scenarios/conformance-runner.md) — ADR conformance, automated rules (2.41.0): a throwaway
   blueprint with an in-scope entity, two in-scope twins sharing a repository and an out-of-scope one, a `rules` and a
   `report` integration client and one AUTOMATED rule; the runner's due work lists the three in-scope entities as UNKNOWN,
@@ -684,6 +701,8 @@ the same commit** — this list is the coverage map, the scenario file is the de
   Integration clients page: its earlier PASS no longer counts, the entity is due again as UNKNOWN and its Rules row reads
   Unknown with "Discounted result ignored"; counting the results again restores Compliant. Rule withdrawn, clients
   revoked in a `finally`. Skips locally without `CONFORMANCE_ENABLED`; fails in CI.
+  A third test (2.46.0): `report.sh` reports a PASS, a FAIL with a message and an ERROR; the entity's Rules row **Result history** button
+  opens a dialog listing the three results newest first with their run ids and the message, and Escape returns focus to the button.
 - [`conformance-waivers.spec.ts`](scenarios/conformance-waivers.md) — ADR conformance, waivers and overrides (2.42.0): a
   throwaway blueprint with two in-scope entities, a `rules` integration client and one AUTOMATED rule whose override makes one
   entity a manual review; its Rules row reads Manual review with Attest and the dialog shows the override's own instructions

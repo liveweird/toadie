@@ -12,7 +12,13 @@
   so it never goes stale, but no `sourceUrl` so its only finding is the report-only
   SOURCE_MISSING, 2.9.1), and one throwaway PRIVATE saved entity query (`e2e-ee-*-q`) whose
   `MATCH` names a blueprint identifier (`e2e-ee-*-nope`) that never exists. All deleted at the
-  end (saved query, then both entities, then blueprint).
+  end (saved query, then both entities, then blueprint). The second scenario (2.46.0, check queries)
+  owns its own throwaway blueprint (`e2e-ec-*-bp`, no properties), two source-carrying entities of it
+  (`e2e-ec-*-e1`, `-e2`) and one PUBLIC saved query (`e2e-ec-*-check`) matching exactly that blueprint,
+  marked and unmarked as a check through the API. The check registry is workspace-wide and capped at ten;
+  this scenario holds at most ONE mark, only between its mark and its unmark (the check-flag test of
+  `entity-queries.spec.ts` holds one more, on an empty blueprint), and deleting the query clears a mark a
+  failed run left behind.
 
 ## Scenario: stale entities, a broken calculation and a broken saved query land on the Ontology Errors report
 
@@ -56,6 +62,23 @@
      holds the saved query's exact text, the graph request answers `400` (the blueprint still
      doesn't exist), and the query bar's diagnostics name the same missing blueprint identifier.
 11. Cleanup (API): the saved query, then both entities, then the blueprint.
+
+## Scenario: a check query's entities are Errors rows named after the query
+
+1. The admin signs in and seeds (API): a property-less throwaway blueprint, two entities of it (each
+   with a `sourceUrl`, so SOURCE_MISSING never adds a second finding) and a PUBLIC saved query
+   `MATCH (n:`<blueprint>`) RETURN n`.
+   - *Expected*: every creation succeeds (`201`).
+2. They open the **Errors** page at `/ontology/errors` before marking anything.
+   - *Expected*: neither entity is listed — an unmarked query is an ordinary saved query.
+3. They mark the query as a check (`PUT /api/v1/entity-queries/{id}/check`, `204`) and reload.
+   - *Expected*: both entities are rows; each shows the orange "Matched by a check" label and the
+     query's NAME in the finding's field column.
+4. They switch the **Checks** class chip off and on.
+   - *Expected*: both rows disappear while it is off and reappear when it is on (client-side).
+5. They unmark the query (`204`) and reload.
+   - *Expected*: neither entity is listed any more.
+6. Cleanup (API): the saved query, the entities, then the blueprint.
 
 ## Not covered here (and why)
 

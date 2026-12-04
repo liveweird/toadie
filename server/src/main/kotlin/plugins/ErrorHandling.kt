@@ -13,6 +13,7 @@ import ch.nokillswit.auth.sso.SSO_ERROR_FAILED
 import ch.nokillswit.auth.sso.ssoErrorLocation
 import ch.nokillswit.catalog.CatalogRevisionConflictException
 import ch.nokillswit.conformance.ConformanceRegistryFullException
+import ch.nokillswit.entityquery.EntityQueryChangedException
 import ch.nokillswit.infra.fetch.SourceReferenceConflictException
 import ch.nokillswit.infra.validation.InvalidPayloadException
 import io.ktor.server.auth.jwt.JWTPrincipal
@@ -361,6 +362,13 @@ fun Application.configureErrorHandling() {
                 HttpStatusCode.Conflict,
                 cause.message,
                 type = "urn:toadie:password-not-set",
+            )
+        }
+        exception<EntityQueryChangedException> { call, cause ->
+            call.respondProblem(
+                HttpStatusCode.Conflict,
+                cause.message ?: "The saved query changed since you reviewed it",
+                type = "urn:toadie:entity-query-changed",
             )
         }
         exception<CatalogRevisionConflictException> { call, cause ->

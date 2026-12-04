@@ -127,6 +127,9 @@ class EntityService(
     internal val querySlots = Semaphore(queryPermits)
     private val queryPermitCount = queryPermits
 
+    /** The Errors report's shared check results (`EntityErrorChecks.kt`, SA-M2): one evaluation per revision and check set. */
+    internal val errorChecksCache = ErrorChecksCache(queryClock)
+
     /** Queries refused for want of a permit since this instance was built (`EntityGraphRead.kt`'s `withParsedQuery`): telemetry only. */
     internal val queryRefusals = AtomicLong(0)
 
@@ -583,6 +586,20 @@ class EntityService(
         }
     }
 
+    /**
+     * The findings a write is refused for: all of [after], except for a [EntityWriteKind.BULK_CLEAR_UNDECLARED] write whose [clear]
+     * key is STILL undeclared in the CURRENT [definition] — the one documented exception to "every entity write is strict" (2.46.0) —
+     * which is refused only for those the STORED state, [stored] (computed lazily, under the same lock and snapshot), did not already
+     * have. A key a blueprint edit re-declared since the plan is judged strictly, like the ordinary CLEAR of a declared field.
+     */
+    private fun strictFindings(
+        clear: UndeclaredClear?,
+        definition: BlueprintDefinition,
+        after: List<EntityFinding>,
+        stored: () -> List<EntityFinding>,
+    ): List<EntityFinding> =
+        if (clear != null && clear.isUndeclaredIn(definition)) newFindings(after, stored()) else after
+
     private fun requireNoFindings(findings: List<EntityFinding>) {
         if (findings.isNotEmpty()) {
             throw EntityInvalidException(findings)
@@ -637,10 +654,11 @@ class EntityService(
         expectedUpdatedAt: Long? = null,
         kind: EntityWriteKind = EntityWriteKind.EDIT,
         bulkId: String? = null,
+        clear: UndeclaredClear? = null,
     ): EntityUpdateResult = writeTransaction {
         val row = Entities.selectAll().where { (Entities.id eq id) and active() }.singleOrNull()
             ?: return@writeTransaction EntityUpdateResult(0, emptyList(), null)
-        applyUpdate(id, row, request, actingUserId, source, expectedUpdatedAt, kind, bulkId)
+        applyUpdate(id, row, request, actingUserId, source, expectedUpdatedAt, kind, bulkId, clear)
     }
 
     /**
@@ -652,7 +670,9 @@ class EntityService(
      * BEFORE any validation or mutation (the "cheap row checks first" posture of `entities/EntitySync.kt`),
      * and refused with [EntityStaleException]. Null = unguarded. [actingUserId] and [kind] decide the
      * history event the write mints in this same transaction (`entities/EntityEvents.kt` [replaceEvent]); [bulkId]
-     * rides that event when the write is one row of a bulk change.
+     * rides that event when the write is one row of a bulk change. [clear] names the key of a
+     * [EntityWriteKind.BULK_CLEAR_UNDECLARED] write (required for exactly that kind): under the lock the request must be the stored
+     * row minus that key ([UndeclaredClear.requirePureClear]) and the lenient findings gate applies only while the key is still undeclared.
      */
     internal suspend fun applyUpdate(
         id: UInt,
@@ -663,7 +683,9 @@ class EntityService(
         expectedUpdatedAt: Long? = null,
         kind: EntityWriteKind = EntityWriteKind.EDIT,
         bulkId: String? = null,
+        clear: UndeclaredClear? = null,
     ): EntityUpdateResult {
+        require((kind == EntityWriteKind.BULK_CLEAR_UNDECLARED) == (clear != null)) { "an undeclared clear names its key, and only it" }
         if (expectedUpdatedAt != null && row[Entities.updatedAt] != expectedUpdatedAt) {
             throw EntityStaleException(STALE_CHANGED)
         }
@@ -676,6 +698,7 @@ class EntityService(
         if (request.blueprint != currentBlueprint.identifier) {
             throw BadRequestException("blueprint must be '${currentBlueprint.identifier}' and cannot be changed")
         }
+        clear?.requirePureClear(row.toEventState(), request)
         val replacingBytes = row[Entities.document].toByteArray(Charsets.UTF_8).size.toLong() +
             (row[Entities.team]?.toByteArray(Charsets.UTF_8)?.size?.toLong() ?: 0L)
         var document = request.toDocument()
@@ -712,7 +735,13 @@ class EntityService(
             (targetBlueprint == currentBlueprint.identifier && entityId == request.identifier) ||
                 baseSnapshot.targetExists(targetBlueprint, entityId)
         }
-        requireNoFindings(entityFindings(document, currentBlueprint.definition, targetExists, team))
+        val definition = currentBlueprint.definition
+        requireNoFindings(
+            strictFindings(clear, definition, entityFindings(document, definition, targetExists, team)) {
+                val stored = row.toEventState()
+                entityFindings(stored.document, definition, targetExists, stored.team)
+            },
+        )
 
         val finalRequest = request.copy(team = team, properties = document.properties, relations = document.relations)
         val resolved = replaceRow(id, row, finalRequest, source, now) ?: return EntityUpdateResult(0, emptyList(), null)

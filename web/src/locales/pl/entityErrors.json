@@ -15,14 +15,16 @@
     "computed": "Właściwości obliczane",
     "source": "Źródło",
     "mappings": "Mapowania konwersji",
-    "rules": "Reguły ADR"
+    "rules": "Reguły ADR",
+    "checks": "Kontrole"
   },
   "subject": {
     "entity": "Encja",
     "blueprint": "Blueprint",
     "savedQuery": "Zapisane zapytanie",
     "mapping": "Mapowanie",
-    "rule": "Reguła"
+    "rule": "Reguła",
+    "check": "Kontrola"
   },
   "yours": "Twoje",
   "field": {
@@ -74,7 +76,10 @@
     "QUERY_TOO_LONG": "Zapytanie zbyt długie",
     "DEADLINE_EXCEEDED": "Przekroczono limit czasu wykonania",
     "BINDING_LIMIT": "Osiągnięto limit dopasowań",
-    "WORKSPACE_TOO_LARGE": "Przestrzeń robocza zbyt duża"
+    "WORKSPACE_TOO_LARGE": "Przestrzeń robocza zbyt duża",
+    "CHECK_MATCHED": "Wskazana przez kontrolę",
+    "CHECK_NOT_EVALUATED": "Kontrola nieobliczona",
+    "CHECK_TOO_BROAD": "Kontrola zbyt szeroka"
   },
   "explain": {
     "UNKNOWN_PROPERTY": "Ta właściwość nie jest zadeklarowana tam, gdzie jest użyta — sprawdź jej nazwę albo dodaj ją do schematu blueprintu.",
@@ -118,7 +123,10 @@
     "QUERY_TOO_LONG": "Tekst zapytania przekracza limit 2000 znaków — skróć go.",
     "DEADLINE_EXCEEDED": "Zapytaniu skończył się budżet czasu na wykonanie — zawęź wzorzec albo dodaj bardziej selektywne filtry.",
     "BINDING_LIMIT": "Zapytanie wytworzyło więcej kandydujących dopasowań, niż pozwala limit — zawęź wzorzec albo dodaj LIMIT.",
-    "WORKSPACE_TOO_LARGE": "Aktywna przestrzeń robocza jest zbyt duża, aby to zapytanie mogło się wykonać w ramach budżetu pamięci odczytu — zawęź filtry."
+    "WORKSPACE_TOO_LARGE": "Aktywna przestrzeń robocza jest zbyt duża, aby to zapytanie mogło się wykonać w ramach budżetu pamięci odczytu — zawęź filtry.",
+    "CHECK_MATCHED": "Administrator oznaczył zapisane zapytanie jako kontrolę, a ta encja jest jedną z encji, które zwraca. Pole ustalenia podaje nazwę zapytania.",
+    "CHECK_NOT_EVALUATED": "Ta kontrola nie została tym razem obliczona — serwer był zajęty albo wyczerpano czas przeznaczony na kontrole w raporcie. Odśwież, aby spróbować ponownie.",
+    "CHECK_TOO_BROAD": "Ta kontrola zwróciła ponad 1000 encji, więc żadna z nich nie jest wyświetlana. Zawęź jej zapytanie."
   },
   "mapping": {
     "code": {
