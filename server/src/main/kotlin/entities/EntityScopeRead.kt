@@ -58,7 +58,7 @@ internal suspend fun <T> EntityService.withScopeWorkspace(background: Boolean = 
         throw TooManyRequestsException("Too many entity queries are being evaluated — retry shortly")
     }
     try {
-        return readLedger.open(countRefusals = !background).use { reservation ->
+        return readLedger.open(countRefusals = !background, background = background).use { reservation ->
             block(ontologyReadTransaction(database) { loadScopeWorkspace(reservation) })
         }
     } finally {
