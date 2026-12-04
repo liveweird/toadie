@@ -54,7 +54,7 @@ promotes it. A finished item is removed, not ticked.
 
 ## Ontology
 
-- [new] **Adoption/relation consistency as Errors-report rows.** 2.36.0 ships the check as four PUBLIC sample saved queries (NOT EXISTS over the consumes_* relation and the adoption pair, both directions). What remains is surfacing a saved query's non-empty result on Port Errors without naming the ontology — which means EVALUATING chosen saved queries inside the report, against its never-evaluates rule and the entity-query budget/permits. Decide the mechanism (a "check" flag on saved queries + a per-report evaluation cap) before promoting.
+- [next] **Adoption/relation consistency as Errors-report rows.** 2.36.0 ships the check as four PUBLIC sample saved queries (NOT EXISTS over the consumes_* relation and the adoption pair, both directions). What remains is surfacing a saved query's non-empty result on Port Errors without naming the ontology — which means EVALUATING chosen saved queries inside the report, against its never-evaluates rule and the entity-query budget/permits. Decide the mechanism (a "check" flag on saved queries + a per-report evaluation cap) before promoting.
 
 - [new] **Review entity history growth with real numbers.** 2.37.0 keeps `entity_events` forever
   (immutable, like `catalog_file_events`): every event is bounded (40 paths, 4,000 characters of
@@ -74,42 +74,14 @@ promotes it. A finished item is removed, not ticked.
   long reconciler write each pin one connection; revisit if reconciliation of a large scope gets slow
   (a shorter lock, or a bounded queue for the write).
 
-- [new] **Bind a `report` key to its check ids.** 2.41.0's `GET …/conformance/v1/due` lists, for ANY
-  check id, the due entities' ids, identities and indexed repository addresses with their rule keys,
-  and `POST …/results` answers whether an identity or repository exists, is ambiguous or is in a
-  rule's scope. A runner's key is the least trusted credential (a CI secret), so tie each `report`
-  key to the check ids it may poll and report (a column or a table beside `integration_clients`),
-  and refuse the rest with `403`. See also "An ADMIN switch that discounts a revoked (or chosen)
-  `report` key's results from status" below, which handles a key's results once they are written.
-
-- [new] **An ADMIN switch that discounts a revoked (or chosen) `report` key's results from status.**
-  A revoked `report` key writes nothing more, but the rows it already stored keep deciding statuses
-  until a fresher result arrives or the freshness window passes, and an administrator has no way to
-  distrust one runner's results short of waiting (2.41.0's accepted risk, `.claude/docs/security.md`).
-  Add an ADMIN action that excludes a chosen client's (or every revoked client's) `RUNNER` rows from
-  the status head reads (`reporter_id` is already on every row), with a visible flag on the affected
-  records. Distinct from "Bind a `report` key to its check ids" above, which limits what a key may
-  write in the first place; together they close the leaked-runner-key case.
-
-- [new] **Unify the SSH and HTTPS forms of one repository address.** `normalizeRepository` compares
-  `git@github.com:acme/app` and `https://github.com/acme/app` as different repositories, so a
-  runner that names the SSH form never matches an entity that holds the HTTPS form (and the reverse).
-  Decide the canonical form (host plus path, scheme dropped?) and re-index; the index is rebuilt by
-  every reconcile cycle, so no migration is needed.
-
-- [new] **A history read for runner results.** The entity's Rules row shows only the newest result
+- [next] **A history read for runner results.** The entity's Rules row shows only the newest result
   of a record (a person's attestations have a history list; a runner's `RUNNER` rows do not).
   Add a paged `GET /api/v1/entities/{id}/conformance/{key}/results` (or fold runner rows into the
   existing attestation history) and a list in the Rules section, so a flapping check, its run
   ids, messages and evidence links can be read back. Bounded by the retention decision in "Review
   conformance_results growth and retention" above.
 
-- [new] **`ConformanceIntegrationTest`'s "full mirror" test needs a migrated database.** It calls
-  `TestConformance.ruleCount()` BEFORE `startApplication()` (the migrations), so the class run alone
-  on a fresh container fails with `relation "conformance_rules" does not exist`; it only passes
-  because another class migrated the shared container first. Start the application first, then count.
-
-- [new] **An MCP `get_entity_history` tool.** 2.37.0 serves entity history over REST only
+- [next] **An MCP `get_entity_history` tool.** 2.37.0 serves entity history over REST only
   (`GET /api/v1/entities/{id}/events`); the MCP catalogue is ten tools (thirteen while conformance is enabled). Add a read-scope tool
   returning the same paged events when an agent needs to ask who changed what.
 
@@ -117,23 +89,12 @@ promotes it. A finished item is removed, not ticked.
   entities in one request (the import's cap) and disables Confirm above it. Larger selections would
   need client-side chunking into 200-entity requests with progress and partial-failure reporting.
 
-- [new] **An MCP bulk-change tool.** 2.38.0 serves bulk change over REST only. The service
+- [next] **An MCP bulk-change tool.** 2.38.0 serves bulk change over REST only. The service
   function takes a caller id, so a write-scope tool beside `import_entities` would be thin.
 
-- [new] **Bulk-clear a key the blueprint no longer declares.** 2.38.0 offers only currently declared
+- [next] **Bulk-clear a key the blueprint no longer declares.** 2.38.0 offers only currently declared
   properties and relations; a stale stored key (an entity left behind by a blueprint edit) can only be
   cleared entity by entity in the editor.
-
-- [new] **An ADMIN reset for a conformance rule stuck on a high revision.** The rule mirror
-  (2.39.0) is last-writer-wins on Hammurabi's `revision`, with no ceiling and no reset. One push at a
-  huge revision, or a Hammurabi restored from backup reusing lower revisions, makes every later push
-  answer `applied: false`, which Hammurabi reads as delivered, while Toadie keeps the old rule. Today
-  only SQL repairs it; revoking the key does not. Since 2.42.0 the same holds for the waiver set:
-  `conformance_rules.waivers_revision` is last-writer-wins on its own Hammurabi revision, so one
-  waiver push at a huge revision (or a restored Hammurabi reusing lower ones) leaves every later
-  set `applied: false` and the waivers stale. Decide an audited ADMIN reset (or drop) of one rule
-  key AND of its waiver-set revision, with its `/api/v1` twin, and whether Hammurabi needs a
-  matching re-push. Found by the slice-1 security audit.
 
 - [new] **Raise the `$rules`/`$violations` cap.** 2.42.0 refuses a query reading either field when
   the workspace holds more than 100,000 current records across ACTIVE rules (a
@@ -142,43 +103,35 @@ promotes it. A finished item is removed, not ticked.
   operands) or stream the facts instead of holding them, and measure the ledger charge and the
   statement time at the new ceiling before raising it.
 
-- [new] **Make the attestations of closed records reachable.** An attestation stays with the record
+- [next] **Make the attestations of closed records reachable.** An attestation stays with the record
   it was written against. When an entity leaves a rule's scope and later re-enters, a new record opens
   and the earlier reviews stay with the closed one; no API reads them and the dialog's "Earlier
   reviews" list covers the current record only. Decide whether a read keyed by entity and rule across
   records (with its `/api/v1` and machine-surface twins) is wanted, and what it shows for a record
   closed by a deletion.
 
-- [new] **Stop `GET /api/v1/conformance/rules/{key}` decoding the whole stored rule document unbudgeted.**
-  The route reads and decodes the stored document (up to about 2.4 MiB: 201 x 4000-character
-  instructions) with no permit or ledger reservation, and the SPA fetches it on every Attest dialog
-  open. Cap the stored document (for example 256 KiB, a contract change request to Hammurabi) or
-  serve the SPA a slim projection. `ConformanceService.kt` `readRule` (~332-354),
-  `ConformanceRoutes.kt` (~155-159), `ConformanceAttestModal.tsx` (~65).
-
-- [new] **Let runners report by `entity.id`.** `/due` already returns each entity's `id`, but
-  `POST …/results` accepts only `blueprint` + `identifier` or a repository address, and the kit's
-  action reports by repository by default, so a repository address set on ANOTHER entity can jam a
-  runner (`AMBIGUOUS_ENTITY`) or, by swapping addresses, redirect its result to the wrong entity
-  (`.claude/docs/conformance.md` accepted risk). Accept the id (contract 6.9 change request) and
-  make the action use it. `ConformanceReportWrite.kt` (~120-131, 204-227),
-  `tools/conformance-report/action.yml` (~27).
-
-- [new] **Refuse Unicode bidirectional controls in a rule's `name`, `instructions` and `url`.**
-  Notes and waiver texts already refuse them (`ConformanceAttestation.kt` ~24-25); the rule texts
-  Hammurabi pushes do not (`ConformanceRuleValidation.kt` ~41, 68, 89, 157), and the SPA shows them
-  to every user. Contract 6.4 change request, then the same check in the validator.
-
 - [new] **A row-count series for `conformance_records` in telemetry.** `telemetry/StorageCollectors.kt`
   counts `conformance_results` only; since 2.42.1 the records table is bounded by rules x entities
   plus the evidence-bearing rows, and a series would show whether that holds in practice.
 
-- [new] **Fold identities in PostgreSQL in the remaining Kotlin-lowercased entity paths.** The
-  conformance paths and `findByIdentity` fold both sides with `lower()` since 2.42.1, but these still
-  fold the request side with Kotlin's `lowercase()` against the `LOWER(identifier)` unique index (V28),
-  so a Greek final sigma or a dotted capital I mismatches: `entities/EntityFilter.kt` (~47-68, the
-  team filter), `entities/EntityImport.kt` (~108-133, 226: dedupe and resolution),
-  `entityquery/QueryGraph.kt` (~125).
+- [new] **Answer a bound `report` key's out-of-reach rows uniformly.** Since 2.45.0 a key bound to its
+  check ids is refused for any other check id, but a row naming its OWN check id against any rule key
+  is still judged `UNKNOWN_RULE`, `UNKNOWN_ENTITY` or `NOT_IN_SCOPE` before `MODE_MISMATCH`, so the key
+  can still learn which rules exist and which entities are in their scope (accepted risk in
+  `.claude/docs/security.md`). Judge `MODE_MISMATCH` (the check id against the rule's effective one)
+  first, or answer every row outside the key's own rules with one status; a contract change request.
+
+- [new] **Show a repository address held by more than one entity.** Since 2.45.0 SSH, scp, `http://` and
+  differently cased spellings fold to one canonical `https://host/path`, so any signed-in user can jam a
+  runner that reports by repository (`AMBIGUOUS_ENTITY`) with a spelling that no longer looks like the
+  victim's, and nothing in the product lists such a collision (accepted risk in `.claude/docs/conformance.md`
+  "The repository index"). A report-only Port Errors row for a canonical address shared by two live entities
+  would make it visible.
+
+- [new] **Let the revision reset name the floor it lifts.** 2.45.0's ADMIN reset always lifts BOTH the
+  rule's revision floor and its waiver-set floor, and a pending reset never expires or can be cancelled.
+  With only the rule floor stuck, a stale waiver push still in Hammurabi's retry queue can re-apply a
+  revoked waiver once. Let the POST name `rule`, `waivers` or both, and consider cancelling a pending reset.
 
 ## Housekeeping
 
