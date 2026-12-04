@@ -182,6 +182,16 @@ have no declared adoption, and two `retiring` declarations (`checkout-service` â
 blueprints and entities first. Rows are owned by the loading user and a name is unique per
 owner: a rerun reports `exists, skipped` for every query and never overwrites an edited row.
 
+**Checks (2.46.0, opt-in).** `queries/load.sh --checks` loads the files as above and then marks the
+caller's own rows of files 10-13 as **checks** (`PUT /api/v1/entity-queries/{id}/check`, ADMIN only â€”
+the default admin account can; any other user sees "needs an administrator" and the load still
+succeeds). The Port **Errors** report then evaluates the four queries and lists every entity each one
+returns, named after the query, as a report-only `CHECK_MATCHED` finding: 10, 3, 6 and 3 entities
+(`SampleQueriesTest` pins them), so a marked sample workspace shows 22 `CHECK_MATCHED` findings (one per entity per
+check) beside its otherwise clean report. That is why marking is not the default: the default load keeps a freshly loaded
+workspace's Errors report clean. A check loses its mark when a non-admin edits its text, when it goes
+private, or when it is deleted; `--delete` needs nothing extra.
+
 ## Backstage conversion mapping
 
 [`mapping/backstage.json`](mapping/backstage.json) is a conversion mapping document

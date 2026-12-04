@@ -53,6 +53,25 @@ internal suspend fun EntityService.bulkChange(
 }
 
 /**
+ * The "no longer declared" discovery (2.46.0): which undeclared keys the selected [ids] still store ([staleFieldsOf]). The same target
+ * rules, identity snapshot, stored-document read and ledger reservation as [planBulk] — one reservation around the read, released when
+ * only the names and counts are left; a refused read is the usual `400`/`429`. Pure read: no audit.
+ */
+suspend fun EntityService.bulkStaleFields(request: EntityBulkStaleFieldsRequest): EntityBulkStaleFieldsResponse {
+    requireBulkTargets(request.blueprint, request.entities)
+    val snapshot = importSnapshot()
+    val blueprint = snapshot.blueprint(request.blueprint) ?: throw BadRequestException("Unknown blueprint")
+    return readLedger.open().use { reservation ->
+        val stored = try {
+            readStoredEntities(request.entities, snapshot, reservation)
+        } catch (cause: ReadBudgetExceeded) {
+            throwReadBudgetHttp(cause, "entity")
+        }
+        EntityBulkStaleFieldsResponse(staleFieldsOf(stored.values, request.blueprint, blueprint.definition))
+    }
+}
+
+/**
  * The request-level rules, the blueprint, the targets' stored documents and the pure plan — under one reservation that is released
  * when this returns (only the plan's small rows and the after-documents of its writes outlive it).
  */
@@ -67,6 +86,7 @@ private suspend fun EntityService.planBulk(request: EntityBulkChangeRequest): Pa
         } catch (cause: ReadBudgetExceeded) {
             throwReadBudgetHttp(cause, "entity")
         }
+        requireStoredSomewhere(change, stored.values)
         change to planEntityBulkChange(request.entities, stored, change, snapshot, workspaceDocumentBytes)
     }
 }
@@ -100,9 +120,8 @@ private suspend fun EntityService.writeBulkRow(
     val row = plan.row
     var committed = false
     val outcome = try {
-        val result = update(
-            row.id, plan.request, callerId, SourceWrite.Keep, plan.expectedUpdatedAt, EntityWriteKind.BULK, bulkId,
-        )
+        val kind = if (change.field.undeclared) EntityWriteKind.BULK_CLEAR_UNDECLARED else EntityWriteKind.BULK
+        val result = update(row.id, plan.request, callerId, SourceWrite.Keep, plan.expectedUpdatedAt, kind, bulkId)
         if (result.affected == 0) {
             goneRow(row.id)
         } else {

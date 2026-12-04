@@ -13,6 +13,7 @@ import { ApiError } from "../api/http";
 import { isEvidenceUrl, NOTE_MAX, overrideInstructions } from "../utils/conformance";
 import { loadErrorMessage, saveErrorMessage } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
+import ConformanceRecordOrigin from "./ConformanceRecordOrigin";
 import ConformanceReviewCell from "./ConformanceReviewCell";
 import LoadingBlock from "./LoadingBlock";
 import RuleInstructions from "./RuleInstructions";
@@ -29,7 +30,9 @@ type Verdict = ConformanceAttestationRequest["verdict"];
  * A person's review of one entity against one MANUAL rule (2.40.0): the rule's instructions as
  * hardened Markdown (`RuleInstructions`, 2.43.0 — the text comes from another application), a verdict
  * with no default, a required note (counted against the server's 2000), an optional `https`
- * evidence link and, below, the earlier reviews of this entity. Mounted only while open by its
+ * evidence link and, below, the earlier reviews of this entity: ALL of them (2.46.0), across the
+ * records of the rule — a review from a membership that has since closed, or from a deleted entity
+ * with the same identity, is labelled so (`ConformanceRecordOrigin`). Mounted only while open by its
  * caller, so every open starts from a blank form.
  *
  * The write is the server's judgement: the form only pre-checks the bounds it can see, and a
@@ -237,6 +240,7 @@ export default function ConformanceAttestModal({
               {earlier.items.map((item) => (
                 <li key={item.id}>
                   <ConformanceReviewCell latest={item} note={item.note} />
+                  <ConformanceRecordOrigin recordClosedAt={item.recordClosedAt} entityDeleted={item.entityDeleted} />
                 </li>
               ))}
               {earlier.total > earlier.items.length && (

@@ -1,9 +1,12 @@
 package ch.nokillswit.entityquery
 
 import ch.nokillswit.audit.audit
+import ch.nokillswit.authz.ConflictException
 import ch.nokillswit.authz.ForbiddenException
 import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.authz.caller
+import ch.nokillswit.authz.isAdmin
+import ch.nokillswit.authz.requireAdmin
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.resources.Resource
@@ -25,7 +28,12 @@ import kotlinx.serialization.Serializable
 class EntityQueriesRoute {
     @Serializable
     @Resource("{id}")
-    class Id(val parent: EntityQueriesRoute = EntityQueriesRoute(), val id: UInt)
+    class Id(val parent: EntityQueriesRoute = EntityQueriesRoute(), val id: UInt) {
+        /** `PUT …/{id}/check`: the ADMIN-only check flag (V60) — a separate endpoint, never part of the creator's PUT. */
+        @Serializable
+        @Resource("check")
+        class Check(val parent: Id)
+    }
 }
 
 /**
@@ -33,6 +41,11 @@ class EntityQueriesRoute {
  * `.claude/docs/authorization.md`): foreign-PRIVATE and unknown ids are uniformly 404,
  * foreign-PUBLIC is the honest 403 (audited `authz.denied` centrally by throwing).
  */
+private fun SavedEntityQueryMutationOutcome.orThrow(): Boolean {
+    result.orThrow()
+    return checkCleared
+}
+
 private fun SavedEntityQueryMutationResult.orThrow() {
     when (this) {
         SavedEntityQueryMutationResult.OK -> Unit
@@ -83,7 +96,7 @@ fun Application.configureSavedEntityQueryRoutes() {
                 // inside the same transaction — sanitizing route-side could itself 400 (e.g. a
                 // control character in `name`) before the verdict ever ran.
                 val request = call.receive<SavedEntityQueryRequest>()
-                entityQueryService.update(route.id, request, caller.userId).orThrow()
+                val checkCleared = entityQueryService.update(route.id, request, caller.userId, caller.isAdmin()).orThrow()
                 // Sanitize AFTER the verdict succeeded, purely to audit the value actually
                 // stored (trimmed) rather than the raw request — safe here since the service
                 // already sanitized+validated the identical request without throwing.
@@ -94,17 +107,41 @@ fun Application.configureSavedEntityQueryRoutes() {
                     "entityQueryId" to route.id.toLong(),
                     "name" to sanitized.name,
                     "visibility" to sanitized.visibility.name,
+                    "checkCleared" to checkCleared,
                 )
                 call.respond(HttpStatusCode.NoContent)
             }
             delete<EntityQueriesRoute.Id> { route ->
                 val caller = call.caller()
-                entityQueryService.delete(route.id, caller.userId).orThrow()
+                val checkCleared = entityQueryService.delete(route.id, caller.userId).orThrow()
                 audit(
                     "entity_query.deleted",
                     "byUserId" to caller.userId.toLong(),
                     "entityQueryId" to route.id.toLong(),
+                    "checkCleared" to checkCleared,
                 )
+                call.respond(HttpStatusCode.NoContent)
+            }
+            put<EntityQueriesRoute.Id.Check> { route ->
+                val caller = call.caller()
+                // The one ADMIN gate in this file. Guard before receive/id lookup: a non-admin
+                // gets 403 even for an unknown id or a malformed body. Then 400 (body), 404
+                // (unknown, deleted, or another user's PRIVATE row), 409 (marking a PRIVATE row),
+                // 400 (the check registry is full). Idempotent: a repeat answers 204 without an audit.
+                requireAdmin(caller)
+                val request = call.receive<SavedEntityQueryCheckRequest>()
+                when (entityQueryService.setCheck(route.parent.id, request.check, caller.userId)) {
+                    SavedEntityQueryCheckResult.NOT_FOUND -> throw NotFoundException("Saved entity query not found")
+                    SavedEntityQueryCheckResult.NOT_PUBLIC ->
+                        throw ConflictException("Only a public saved entity query can be marked as a check")
+                    SavedEntityQueryCheckResult.UNCHANGED -> Unit
+                    SavedEntityQueryCheckResult.CHANGED -> audit(
+                        "entity_query.check_changed",
+                        "byUserId" to caller.userId.toLong(),
+                        "entityQueryId" to route.parent.id.toLong(),
+                        "check" to request.check,
+                    )
+                }
                 call.respond(HttpStatusCode.NoContent)
             }
         }

@@ -335,7 +335,11 @@ ch.nokillswit
 │                       GET …/entities/errors, reporting all five classes — stale entities,
 │                       unresolved ownership, broken saved queries, computed-property health, source-less
 │                       entities (`SOURCE_MISSING`, 2.9.1) — as
-│                       report-only findings/diagnostics, no audit), EntityPropertyProjection.kt (2.41.0 —
+│                       report-only findings/diagnostics, no audit), EntityErrorChecks.kt (2.46.0 —
+│                       the Errors report's check evaluation: `loadErrorChecks`/`evaluateErrorChecks`
+│                       over `withScopeWorkspace`, the `CHECK_MATCHED` findings and the check
+│                       outcomes `EntityErrors.kt` merges; `port-data-model.md` "Check queries on the
+│                       Errors report"), EntityPropertyProjection.kt (2.41.0 —
 │                       `EntityService.stringPropertyValues`: one string property of every active entity as
 │                       a SQL-side bounded projection, the conformance repository index's read),
 │                       EntityGraphRead.kt (the Entity
@@ -383,7 +387,9 @@ ch.nokillswit
 │                       SavedEntityQuery.kt (DTOs, `sanitizeMultiLine` + the parse-at-save rule),
 │                       SavedEntityQueryService.kt (the lenses/ clone over V35's `entity_queries`:
 │                       own + PUBLIC list, creator-only mutations via the hybrid 404/403 verdict),
-│                       SavedEntityQueryRoutes.kt (`/api/v1/entity-queries`, any authenticated)
+│                       SavedEntityQueryRoutes.kt (`/api/v1/entity-queries`, any authenticated; since
+│                       2.46.0 `PUT …/{id}/check`, the one ADMIN gate — V60's check flag, `entity-query-language.md`
+│                       "Check queries")
 ├── conversion/         Backstage <-> Port conversion, phases 1, 2 and 4 (Toadie-first): the stored MAPPING
 │                       DOCUMENT that says how a Port blueprint corresponds to a Backstage kind, and
 │                       its registry (the mapping-is-data rule: `.claude/docs/conversion-mapping.md`).
@@ -428,7 +434,7 @@ ch.nokillswit
 │                       service-backed resolvers, bounded execution, separate machine authentication)
 │                       and, since 2.15.0, the MCP endpoint `POST /integration/mcp` (Mcp.kt — a
 │                       per-request stateless Streamable HTTP `Server` behind the SAME guard chain;
-│                       McpReadTools.kt/McpWriteTools.kt — ten tools for every key, the three
+│                       McpReadTools.kt/McpWriteTools.kt — twelve tools for every key (2.46.0: `get_entity_history`, `bulk_change_entities`), the four
 │                       entity write tools refused with FORBIDDEN for read-scope keys, plus
 │                       McpConformanceTools.kt (2.42.0: `rules_for_entity`, `rule_summary`; 2.43.0: `list_rules`, registered
 │                       only while CONFORMANCE_ENABLED); McpTools.kt —
@@ -453,7 +459,11 @@ ch.nokillswit
 │                       (V55, 2.42.0: the waiver wire DTOs, `sanitizeWaiverSet`, `replaceWaivers` with its
 │                       64 MiB cap, the identity-matched joins the status reads use),
 │                       ConformanceResults.kt (V53/V54: the `latest` DTO and the two reads of a record's
-│                       newest result — an attestation, or the runner's), ConformanceRepository.kt
+│                       newest result — an attestation, or the runner's; the record resolution
+│                       `resolveEntityRule`/`resolveRecord`), ConformanceHistory.kt (2.46.0, V61: the
+│                       two history reads — the attestations and the runner results — over the one
+│                       shared `historyRecords` resolution, closed records and a deleted twin included),
+│                       ConformanceRepository.kt
 │                       (V54, 2.41.0: the pure `normalizeRepository` and the reconciler's refresh of the
 │                       repository index), ConformanceDue.kt (2.41.0: `GET …/due`, the runner's work list),
 │                       ConformanceReport.kt + ConformanceReportWrite.kt (`POST …/results`: the wire DTOs,

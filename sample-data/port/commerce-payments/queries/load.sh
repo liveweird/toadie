@@ -19,6 +19,15 @@
 #   TOADIE_PASSWORD  default changeme
 # There is no TOADIE_SOURCE_BASE: a saved query has no source reference.
 #
+# `--checks` (2.46.0) loads as above and then marks the CALLER's own rows of files 10-13 (the four
+# "missing link" queries) as CHECKS: the Port Errors report evaluates a check and lists every entity it
+# returns as a report-only finding named after the query. Marking is ADMIN-only (`PUT
+# /api/v1/entity-queries/{id}/check`) and at most ten checks exist at once, so a non-admin caller sees
+# "needs an administrator" and the load itself still succeeds. Opt-in on purpose: the default load keeps
+# the freshly loaded workspace's Errors report clean (the four queries are deliberately non-empty). A
+# check's mark is cleared when its text is changed by a non-admin, when it goes PRIVATE, or when it is
+# deleted (`--delete` therefore needs nothing extra).
+#
 # Secrets never touch argv: the password comes from the environment only (no shell history),
 # the login body is built by jq and piped to curl on stdin, and the bearer token rides a
 # 0600 header file read with `-H @file` — so neither shows up in `ps`. Nothing is printed
@@ -60,6 +69,29 @@ load() {
   [ "$failed" -eq 0 ] || exit 1
 }
 
+# Marks the CALLER's own rows of files 10-13 as checks (an idempotent PUT). `ME` is the login's userId, read before any other request.
+mark_checks() {
+  local status list file name id failed=0
+  status=$(request "$TOADIE_URL/api/v1/entity-queries" -H @"$HEADERS")
+  [ "$status" = "200" ] || { echo "Cannot list saved queries ($status): $(problem)" >&2; exit 1; }
+  list=$(cat "$BODY")
+  while IFS= read -r file; do
+    name=$(jq -r '.name' "$file")
+    id=$(jq -r --arg name "$name" --argjson me "$ME" \
+      '[.items[] | select(.createdBy == $me and ((.name | ascii_downcase) == ($name | ascii_downcase)))][0].id // empty' <<<"$list")
+    if [ -z "$id" ]; then echo "not found, check not set: $name"; continue; fi
+    status=$(request -X PUT "$TOADIE_URL/api/v1/entity-queries/$id/check" -H @"$HEADERS" \
+      -H 'Content-Type: application/json' --data '{"check":true}')
+    case "$status" in
+      204) echo "check set: $name" ;;
+      403) echo "needs an administrator, check not set: $name" ;;
+      400) echo "check registry is full, check not set: $name" ;;
+      *) echo "FAILED check $name ($status): $(problem)" >&2; failed=1 ;;
+    esac
+  done < <(sample_files | grep -E '/1[0-3]-[^/]*\.json$')
+  [ "$failed" -eq 0 ] || exit 1
+}
+
 delete_set() {
   local status list failed=0 file name id removed kept
   status=$(request "$TOADIE_URL/api/v1/entity-queries" -H @"$HEADERS")
@@ -91,7 +123,12 @@ delete_set() {
 
 main() {
   login
-  if [ "${1:-}" = "--delete" ]; then delete_set; else load; fi
+  ME=$(jq -r '.userId' "$BODY")
+  case "${1:-}" in
+    --delete) delete_set ;;
+    --checks) load; mark_checks ;;
+    *) load ;;
+  esac
 }
 
 main "$@"

@@ -560,3 +560,152 @@ test("an administrator resets a rule stuck on a high revision and the next push 
     }
   }
 });
+
+test("earlier reviews survive leaving and re-entering a rule's scope", async ({ page, request }) => {
+  test.slow();
+  await login(page);
+  const adminToken = await page.evaluate(() => localStorage.getItem("toadie.auth.token"));
+  expect(adminToken !== null, "the admin login must provide setup/cleanup authorization").toBe(true);
+  const adminHeaders = { Authorization: `Bearer ${adminToken}` };
+
+  const status = await request.get("/api/v1/conformance/status", { headers: adminHeaders });
+  const enabled = status.ok() && ((await status.json()) as { enabled: boolean }).enabled;
+  if (process.env.CI) expect(enabled, "CI must run the stack with CONFORMANCE_ENABLED=true").toBe(true);
+  test.skip(!enabled, "ADR conformance is not enabled on this stack (CONFORMANCE_ENABLED) — nothing is observable");
+
+  const blueprintIdentifier = uniqueText("e2e-conf-hist");
+  const entityIdentifier = `${blueprintIdentifier}-in`;
+  const key = uniqueAdrKey();
+  const rule: RuleDocument = {
+    key,
+    adrId: 900_008,
+    revision: 1,
+    name: `History rule ${blueprintIdentifier}`,
+    status: "ACTIVE",
+    url: "https://hammurabi.example.com/adrs/900008",
+    supersededBy: null,
+    scope: { query: `MATCH (s:\`${blueprintIdentifier}\`) WHERE s.zone = 'in' RETURN s` },
+    enforcement: { mode: "MANUAL", automated: null, manual: { cadenceDays: 90, instructions: "Look at it." }, complyBy: null },
+    overrides: [],
+  };
+  const firstNote = `First membership ${blueprintIdentifier}`;
+  const secondNote = `Second membership ${blueprintIdentifier}`;
+
+  let blueprintId: number | undefined;
+  let entityId: number | undefined;
+  let clientId: number | undefined;
+  let apiKey: string | undefined;
+  let pushed = false;
+
+  /** The entity's rule rows (the editor's own read): bounded polls on it observe the reconciler's wake after an entity write. */
+  const rowsInScope = async () => {
+    const read = await request.get(`/api/v1/entities/${entityId}/conformance`, { headers: adminHeaders });
+    expect(read.status()).toBe(200);
+    return ((await read.json()) as { total: number }).total;
+  };
+  const putZone = async (zone: string) => {
+    const edit = await request.put(`/api/v1/entities/${entityId}`, {
+      headers: adminHeaders,
+      data: { blueprint: blueprintIdentifier, identifier: entityIdentifier, title: `Entity ${entityIdentifier}`, properties: { zone }, relations: {} },
+    });
+    expect(edit.status()).toBe(204);
+  };
+
+  try {
+    const blueprint = await request.post("/api/v1/blueprints", {
+      headers: adminHeaders,
+      data: {
+        identifier: blueprintIdentifier,
+        title: "E2E Conformance history",
+        schema: { properties: { zone: { type: "string", title: "Zone" } }, required: [] },
+      },
+    });
+    expect(blueprint.status()).toBe(201);
+    blueprintId = ((await blueprint.json()) as { id: number }).id;
+    const created = await request.post("/api/v1/entities", {
+      headers: adminHeaders,
+      data: { blueprint: blueprintIdentifier, identifier: entityIdentifier, title: `Entity ${entityIdentifier}`, properties: { zone: "in" }, relations: {} },
+    });
+    expect(created.status()).toBe(201);
+    entityId = ((await created.json()) as { id: number }).id;
+    const client = await request.post("/api/v1/integration-clients", {
+      headers: adminHeaders,
+      data: { name: uniqueText("e2e-conf-hist"), scope: "rules" },
+    });
+    expect(client.status()).toBe(201);
+    const minted = (await client.json()) as { client: { id: number }; apiKey: string };
+    clientId = minted.client.id;
+    apiKey = minted.apiKey;
+
+    await pushRule(request, apiKey, rule);
+    pushed = true;
+    await expect
+      .poll(rowsInScope, { message: `${key} must put the entity in scope`, timeout: RECONCILE_TIMEOUT_MS, intervals: [POLL_INTERVAL_MS] })
+      .toBe(1);
+
+    // 1. The first review, through the API (the dialog's own flow is the first test's subject).
+    const first = await request.post(`/api/v1/entities/${entityId}/conformance/${key}/attestations`, {
+      headers: adminHeaders,
+      data: { verdict: "PASS", note: firstNote },
+    });
+    expect(first.status()).toBe(201);
+
+    // 2. The entity leaves the rule's scope and comes back: an entity write wakes the reconciler, so both moves are observable by a bounded poll.
+    await putZone("out");
+    await expect
+      .poll(rowsInScope, { message: "the entity must leave the scope", timeout: RECONCILE_TIMEOUT_MS, intervals: [POLL_INTERVAL_MS] })
+      .toBe(0);
+    await putZone("in");
+    await expect
+      .poll(rowsInScope, { message: "the entity must re-enter the scope", timeout: RECONCILE_TIMEOUT_MS, intervals: [POLL_INTERVAL_MS] })
+      .toBe(1);
+
+    // 3. The Attest dialog still lists the first review, labelled as an earlier membership's.
+    await page.goto(`/entities/${entityId}/edit`);
+    const row = page.getByRole("row").filter({ hasText: key });
+    await row.getByRole("button", { name: `Attest ${key}` }).click();
+    const dialog = await readyFormDialog(page, `Attest ${key}`);
+    const earlier = dialog.getByRole("list", { name: "Earlier reviews" });
+    await expect(earlier.getByRole("listitem")).toHaveCount(1);
+    await expect(earlier).toContainText(firstNote);
+    await expect(earlier).toContainText("From an earlier membership, closed");
+
+    // 4. A new review through the dialog; reopened, the list holds both, newest first, only the old one labelled.
+    await dialog.getByRole("radio", { name: "Passes — the entity meets the rule" }).check();
+    await dialog.getByRole("textbox", { name: /^Note/ }).fill(secondNote);
+    const [attested] = await Promise.all([
+      waitForApi(page, { method: "POST", path: `/api/v1/entities/${entityId}/conformance/${key}/attestations` }),
+      dialog.getByRole("button", { name: "Submit review", exact: true }).click(),
+    ]);
+    expect(attested.status()).toBe(201);
+    await expect(dialog).toBeHidden();
+    await row.getByRole("button", { name: `Attest ${key}` }).click();
+    const reopened = await readyFormDialog(page, `Attest ${key}`);
+    const both = reopened.getByRole("list", { name: "Earlier reviews" }).getByRole("listitem");
+    await expect(both).toHaveCount(2);
+    await expect(both.nth(0)).toContainText(secondNote);
+    await expect(both.nth(0)).not.toContainText("earlier membership");
+    await expect(both.nth(1)).toContainText(firstNote);
+    await expect(both.nth(1)).toContainText("From an earlier membership, closed");
+  } finally {
+    if (pushed && apiKey) {
+      const withdrawn = await request.put(`${RULES_BASE}/${key}`, {
+        headers: { Authorization: `Bearer ${apiKey}` },
+        data: { ...rule, revision: rule.revision + 1, status: "WITHDRAWN", deleted: true },
+      });
+      expect(withdrawn.status(), `withdrawing ${key}`).toBe(200);
+    }
+    if (clientId !== undefined) {
+      const revoked = await request.post(`/api/v1/integration-clients/${clientId}/revoke`, { headers: adminHeaders });
+      expect([204, 409]).toContain(revoked.status());
+    }
+    if (entityId !== undefined) {
+      const removed = await request.delete(`/api/v1/entities/${entityId}`, { headers: adminHeaders });
+      expect([204, 404]).toContain(removed.status());
+    }
+    if (blueprintId !== undefined) {
+      const removed = await request.delete(`/api/v1/blueprints/${blueprintId}`, { headers: adminHeaders });
+      expect([204, 404]).toContain(removed.status());
+    }
+  }
+});

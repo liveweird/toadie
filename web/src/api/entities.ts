@@ -262,6 +262,21 @@ export async function applyEntityBulkChange(body: EntityBulkChangeRequest): Prom
   });
 }
 
+export type EntityBulkStaleFieldsResponse = components["schemas"]["EntityBulkStaleFieldsResponse"];
+export type EntityBulkStaleField = components["schemas"]["EntityBulkStaleField"];
+
+/** The keys the selected entities of [blueprint] still store that it no longer declares (2.46.0) — each
+ *  a valid `field` of a CLEAR; names and counts only. A pure read, any authenticated user. */
+export async function fetchEntityBulkStaleFields(
+  blueprint: string,
+  entities: readonly number[],
+): Promise<EntityBulkStaleFieldsResponse> {
+  return jsonRequest<EntityBulkStaleFieldsResponse>("/api/v1/entities/bulk-change/stale-fields", {
+    method: "POST",
+    body: JSON.stringify({ blueprint, entities }),
+  });
+}
+
 // -- Source references & HTTP re-sync (2.9.0) — the `api/catalogFiles.ts` twin, one level
 // down: `POST /api/v1/entities/fetch` (SSRF-guarded, the shared `infra/fetch/UrlFetcher`) and
 // `GET`/`POST /api/v1/entities/{id}/sync`. Unlike the catalog's repo sync, the entity sync

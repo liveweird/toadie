@@ -8,11 +8,14 @@ import ch.nokillswit.entities.EntityErrorRow
 import ch.nokillswit.entities.EntityFilter
 import ch.nokillswit.entities.EntityGraphFilter
 import ch.nokillswit.entities.EntityImportRow
+import ch.nokillswit.entities.EntityEventResponse
 import ch.nokillswit.entities.EntityResponse
 import ch.nokillswit.entities.findByIdentity
+import ch.nokillswit.entities.findStoredIdentity
 import ch.nokillswit.entities.importCheck
 import ch.nokillswit.entities.ontologyErrors
 import ch.nokillswit.entities.ontologyRevision
+import ch.nokillswit.infra.db.EVENT_LOG_DEFAULT_SORT
 import ch.nokillswit.infra.importing.MAX_IMPORT_DOCUMENTS
 import ch.nokillswit.infra.importing.OntologyImportStatus
 import ch.nokillswit.infra.paging.DEFAULT_PAGE_SIZE
@@ -29,7 +32,7 @@ import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
 
 /**
- * The seven READ tools every integration key (read OR write scope) sees, registered on the
+ * The eight READ tools every integration key (read OR write scope) sees, registered on the
  * per-request [Server] by `integration/Mcp.kt`. Every tool body runs under its own
  * [MCP_READ_TOOL_TIMEOUT_MILLIS] deadline (`ch.nokillswit.integration.guarded` maps a timed-out
  * body to the `TIMEOUT` tool error), and returns through [McpToolContext.guarded] — the ONE
@@ -40,6 +43,7 @@ internal fun Server.registerReadTools(context: McpToolContext) {
     addGetBlueprint(context)
     addListEntities(context)
     addGetEntity(context)
+    addGetEntityHistory(context)
     addOntologyErrors(context)
     addCheckEntities(context)
     addGetOntologyRevision(context)
@@ -155,6 +159,53 @@ private fun Server.addGetEntity(context: McpToolContext) {
                 context.services.entities.read(id, budget)
             } ?: throw NotFoundException("Entity not found")
             toolResult(blueprintJson.encodeToJsonElement(EntityResponse.serializer(), entity) as JsonObject)
+        }
+    }
+}
+
+private fun Server.addGetEntityHistory(context: McpToolContext) {
+    addTool(
+        name = "get_entity_history",
+        description = "Get one Port entity's change history by blueprint + identifier (paged, newest first): the same events the " +
+            "entity editor's History section shows — created / updated / synced / deleted, each with its field-level diff " +
+            "in params (`changed` plus `<path>.from/.to/.added/.removed`, `origin` import/bulk/cascade, `bulkId`). Document text " +
+            "is recorded by name only.",
+        inputSchema = objectSchema(
+            mapOf(
+                "blueprint" to stringProp("The owning blueprint's identifier"),
+                "identifier" to stringProp("The entity's identifier"),
+                "page" to intProp("1-based page number (default 1)", 1, Int.MAX_VALUE),
+                "pageSize" to intProp("Page size 1-100 (default 20)", 1, MAX_PAGE_SIZE),
+            ),
+            required = listOf("blueprint", "identifier"),
+        ),
+        toolAnnotations = ToolAnnotations(readOnlyHint = true, idempotentHint = true),
+    ) { request ->
+        context.guarded("get_entity_history") {
+            val blueprint = request.requireString("blueprint")
+            val identifier = request.requireString("identifier")
+            val paging = request.mcpPageRequest(EVENT_LOG_DEFAULT_SORT)
+            val (entity, events) = context.readBounded {
+                val entity = context.services.entities.findStoredIdentity(blueprint, identifier)
+                    ?: throw NotFoundException("Entity not found")
+                entity to context.services.entities.eventService.listForEntity(entity.id, paging)
+            }
+            toolResult(
+                buildJsonObject {
+                    put(
+                        "entity",
+                        buildJsonObject {
+                            put("id", entity.id.toLong())
+                            put("blueprint", entity.blueprint)
+                            put("identifier", entity.identifier)
+                        },
+                    )
+                    put("items", JsonArray(events.items.map { blueprintJson.encodeToJsonElement(EntityEventResponse.serializer(), it) }))
+                    put("page", paging.page)
+                    put("pageSize", paging.pageSize)
+                    put("total", events.total)
+                },
+            )
         }
     }
 }

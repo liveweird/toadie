@@ -3,18 +3,12 @@ package ch.nokillswit.conformance
 import ch.nokillswit.blueprints.BlueprintService
 import ch.nokillswit.entities.EntityService
 import ch.nokillswit.infra.db.lockingTransaction
-import ch.nokillswit.infra.db.ontologyReadTransaction
-import ch.nokillswit.infra.paging.PageRequest
-import ch.nokillswit.infra.paging.PageResponse
-import ch.nokillswit.infra.paging.applyPaging
-import ch.nokillswit.infra.paging.toPage
 import ch.nokillswit.users.UserService
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.single
 import kotlinx.coroutines.flow.singleOrNull
 import kotlinx.coroutines.flow.toList
 import kotlinx.serialization.Serializable
-import org.jetbrains.exposed.v1.core.Column
 import org.jetbrains.exposed.v1.core.IColumnType
 import org.jetbrains.exposed.v1.core.IntegerColumnType
 import org.jetbrains.exposed.v1.core.LongColumnType
@@ -27,7 +21,6 @@ import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.r2dbc.insert
 import org.jetbrains.exposed.v1.r2dbc.select
-import org.jetbrains.exposed.v1.r2dbc.selectAll
 
 /**
  * The reads over a record's results (`.claude/docs/conformance.md` "Summary and records", V53, V54). Two sources: the attestation of a
@@ -400,24 +393,50 @@ internal sealed interface RecordOutcome<out T> {
 }
 
 /**
- * Resolves `(entity, rule key)` to the entity's OPEN record, in the order the answers are given: an unknown or soft-deleted entity
- * (its blueprint included), a never-pushed rule, a rule that is not `ACTIVE`, an entity that is not in the rule's scope (no open record).
- * Scalar reads only, inside the caller's transaction: the entity liveness is the direct join of [entityRecords], never
- * `EntityService.exists` (a second transaction).
+ * The entity and the rule a request names, after the first two rungs of the resolution ([resolveEntityRule]): the live entity's identity
+ * (what the history reads follow) and the rule's id and status.
  */
-internal suspend fun resolveRecord(entityId: UInt, key: String): RecordResolution {
+internal class EntityRuleHead(
+    val entityId: UInt,
+    val blueprintId: UInt,
+    val identifier: String,
+    val ruleId: UInt,
+    val ruleStatus: String,
+)
+
+/**
+ * The first two rungs of every record resolution, in the order the answers are given: an unknown or soft-deleted entity (its blueprint
+ * included), then a never-pushed rule (whatever its status). Scalar reads only, inside the caller's transaction: the entity liveness is
+ * the direct join of [entityRecords], never `EntityService.exists` (a second transaction).
+ */
+internal suspend fun resolveEntityRule(entityId: UInt, key: String): RecordOutcome<EntityRuleHead> {
     val entities = EntityService.Entities
     val blueprints = BlueprintService.Blueprints
     val rules = ConformanceService.Rules
-    val stored = ConformanceService.Records
-    (entities innerJoin blueprints).select(entities.id)
+    val entity = (entities innerJoin blueprints).select(entities.blueprintId, entities.identifier)
         .where { (entities.id eq entityId) and (entities.markedAsDeleted eq false) and (blueprints.markedAsDeleted eq false) }
-        .singleOrNull() ?: return RecordResolution.Refused(RecordRefusal.UNKNOWN_ENTITY)
+        .singleOrNull() ?: return RecordOutcome.Refused(RecordRefusal.UNKNOWN_ENTITY)
     val rule = rules.select(rules.id, rules.status).where { rules.key eq key }.singleOrNull()
-        ?: return RecordResolution.Refused(RecordRefusal.UNKNOWN_RULE)
-    if (rule[rules.status] != ACTIVE_STATUS) return RecordResolution.Refused(RecordRefusal.RULE_NOT_ACTIVE)
+        ?: return RecordOutcome.Refused(RecordRefusal.UNKNOWN_RULE)
+    return RecordOutcome.Done(
+        EntityRuleHead(entityId, entity[entities.blueprintId].value, entity[entities.identifier], rule[rules.id].value, rule[rules.status]),
+    )
+}
+
+/**
+ * Resolves `(entity, rule key)` to the entity's OPEN record, in the order the answers are given: [resolveEntityRule]'s two rungs, then a
+ * rule that is not `ACTIVE`, then an entity that is not in the rule's scope (no open record). Scalar reads only, inside the caller's
+ * transaction.
+ */
+internal suspend fun resolveRecord(entityId: UInt, key: String): RecordResolution {
+    val stored = ConformanceService.Records
+    val head = when (val resolved = resolveEntityRule(entityId, key)) {
+        is RecordOutcome.Refused -> return RecordResolution.Refused(resolved.reason)
+        is RecordOutcome.Done -> resolved.value
+    }
+    if (head.ruleStatus != ACTIVE_STATUS) return RecordResolution.Refused(RecordRefusal.RULE_NOT_ACTIVE)
     val record = stored.select(stored.id, stored.mode)
-        .where { (stored.ruleId eq rule[rules.id].value) and (stored.entityId eq entityId) and stored.leftAt.isNull() }
+        .where { (stored.ruleId eq head.ruleId) and (stored.entityId eq entityId) and stored.leftAt.isNull() }
         .singleOrNull() ?: return RecordResolution.Refused(RecordRefusal.NOT_IN_SCOPE)
     // An open record always has its mode (V55's CHECK).
     return RecordResolution.Found(record[stored.id].value, ConformanceMode.valueOf(checkNotNull(record[stored.mode])))
@@ -459,57 +478,18 @@ internal suspend fun ConformanceService.attest(
                     it[reporterName] = name
                     it[createdAt] = now
                 }[results.id].value
-                RecordOutcome.Done(ConformanceAttestation(id.toLong(), body.verdict, now, body.note, body.evidenceUrl, name))
-            }
-        }
-    }
-}
-
-private val ATTESTATION_SORTABLE_COLUMNS: Map<String, Column<*>> = mapOf(
-    "id" to ConformanceService.Results.id,
-    "checkedAt" to ConformanceService.Results.checkedAt,
-)
-
-/** The attestation history's sortable whitelist, the one `parsePaging` validates against. */
-val CONFORMANCE_ATTESTATION_SORT_FIELDS: Set<String> = ATTESTATION_SORTABLE_COLUMNS.keys
-
-/**
- * `GET …/attestations`: the attestations of the entity's CURRENT record of the rule (an earlier, closed record's are history of
- * another membership and stay unreachable), SQL-paged, in one repeatable-read snapshot with the resolution. An unknown entity or a
- * never-pushed rule is the refusal (a `404`); a rule that is not ACTIVE, or an entity out of scope, simply has no current record and
- * answers an empty page. Selects the note (this is the one read that returns it).
- */
-internal suspend fun ConformanceService.attestations(
-    entityId: UInt,
-    key: String,
-    paging: PageRequest,
-): RecordOutcome<PageResponse<ConformanceAttestation>> {
-    requireRuleKey(key, "path key")
-    return ontologyReadTransaction(database) {
-        when (val resolved = resolveRecord(entityId, key)) {
-            is RecordResolution.Refused ->
-                if (resolved.reason == RecordRefusal.UNKNOWN_ENTITY || resolved.reason == RecordRefusal.UNKNOWN_RULE) {
-                    RecordOutcome.Refused(resolved.reason)
-                } else {
-                    RecordOutcome.Done(paging.toPage(emptyList(), 0))
-                }
-            is RecordResolution.Found -> {
-                val results = ConformanceService.Results
-                val mine = (results.recordId eq resolved.recordId) and (results.resultSource eq SOURCE_ATTESTATION)
-                val total = results.selectAll().where { mine }.count()
-                val rows = results.selectAll().where { mine }.applyPaging(paging, ATTESTATION_SORTABLE_COLUMNS)
-                    .map {
-                        ConformanceAttestation(
-                            id = it[results.id].value.toLong(),
-                            verdict = it[results.verdict],
-                            checkedAt = it[results.checkedAt],
-                            note = it[results.note].orEmpty(),
-                            evidenceUrl = it[results.evidenceUrl],
-                            reporter = it[results.reporterName],
-                        )
-                    }
-                    .toList()
-                RecordOutcome.Done(paging.toPage(rows, total))
+                RecordOutcome.Done(
+                    ConformanceAttestation(
+                        id = id.toLong(),
+                        verdict = body.verdict,
+                        checkedAt = now,
+                        note = body.note,
+                        evidenceUrl = body.evidenceUrl,
+                        reporter = name,
+                        recordClosedAt = null,
+                        entityDeleted = false,
+                    ),
+                )
             }
         }
     }

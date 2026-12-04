@@ -23,6 +23,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -212,6 +213,15 @@ internal fun CallToolRequest.argInt(name: String, default: Int, min: Int, max: I
     if (parsed !in min..max) throw BadRequestException("$name must be between $min and $max")
     return parsed
 }
+
+/** A boolean argument that MUST be given (no default) — for a flag whose silent default would be the dangerous reading. */
+internal fun CallToolRequest.requireBool(name: String): Boolean {
+    if (rawArg(name) == null) throw BadRequestException("$name is required")
+    return argBool(name)
+}
+
+/** An argument of any JSON type as sent (`null` = absent or an explicit JSON `null`, the REST bulk body's rule for `value`). */
+internal fun CallToolRequest.argJson(name: String): JsonElement? = rawArg(name)?.takeUnless { it is JsonNull }
 
 internal fun CallToolRequest.argBool(name: String, default: Boolean = false): Boolean {
     val value = rawArg(name) ?: return default

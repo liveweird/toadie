@@ -13,6 +13,11 @@
   shape, under its own run marker (`uniqueText("e2e-eqs")`) so both specs' concurrent creates
   never collide; one throwaway saved entity query named `e2e-eqs-…` (renamed to `e2e-eqs-…-renamed`,
   deleted at the end); and one throwaway regular user (deleted at the end). All removed in `finally`.
+  The second scenario (2.46.0, the ADMIN check flag) owns its own throwaway regular user, that user's
+  one PUBLIC saved query (`e2e-eqc-*-check`) and one empty `e2e-eqc-*-bp` blueprint it names (so the
+  Errors report evaluating the check yields no entity row for any other spec). The check registry is
+  workspace-wide and capped at ten, so the scenario holds at most one mark, only between its mark and
+  its owner's edit.
 
 ## Scenario: a saved entity query applies on both canvases and stays creator-only
 
@@ -57,6 +62,24 @@
 9. Cleanup (API): the saved query if somehow still present (tolerating a `404`), the entities
    (children before their target), the blueprints (child before parent), and the throwaway user.
 
+## Scenario: an admin marks a public saved query as a check and its owner's edit removes the mark
+
+1. The admin signs in and seeds (API): an empty throwaway blueprint, a throwaway regular user (the
+   owner), and the owner's PUBLIC saved query `MATCH (a:`<blueprint>`) RETURN a`.
+   - *Expected*: every creation succeeds (`201`) and the owner's login answers `200`.
+2. On **Entity graph** the admin opens the Query section and picks that query from the "Saved query"
+   combobox, rendered `<name> — E2E EQC Owner` (a foreign public entry names its creator).
+   - *Expected*: no "Check" badge yet.
+3. From **Saved query actions** they choose **Mark as check**.
+   - *Expected*: `PUT /api/v1/entity-queries/{id}/check` answers `204`, the "Check" badge appears
+     beside the combobox, and the admin's list read shows the row with `check: true`.
+4. The owner, a non-admin, replaces the query's text through the API (same name, still PUBLIC).
+   - *Expected*: `204`; the next list read shows `check: false` (a non-admin's text change removes the
+     mark in the same transaction).
+5. The admin reloads the page and opens the Query section again.
+   - *Expected*: the pick persists (the combobox still shows the query) and the "Check" badge is gone.
+6. Cleanup (API): the saved query (by its owner, tolerating a `404`), the throwaway user, the blueprint.
+
 ## Not covered here (and why)
 
 - **The full 404/403 existence-disclosure matrix for saved queries** (a foreign PRIVATE or
@@ -65,6 +88,10 @@
   (the `entity-queries` counterpart of `LensTest`) and the picker's own unit tests; this journey
   sticks to the single most important cross-user behavior a UI regression could actually hide:
   the actions menu never OFFERING a mutation the API would refuse.
+- **The Errors report listing a check's entities** — owned by `entity-errors.spec.ts` ("a check
+  query's entities are Errors rows named after the query"); this journey stops at the flag itself.
+  The ADMIN-only `403`, the `409` on a private row, the cap and the idempotent repeat are pinned by
+  the server suite (`EntityQueryCheckFlagTest`) and the picker's unit tests.
 - **The query language's grammar and diagnostic catalog** — already covered by
   `entity-query.spec.ts` and the pure engine tests; this journey reuses one already-proven MATCH
   pattern purely as the payload a saved query carries.

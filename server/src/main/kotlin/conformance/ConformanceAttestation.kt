@@ -43,7 +43,12 @@ internal fun hasBidiControl(text: String): Boolean = text.any { it in BIDI_CONTR
 @Serializable
 data class AttestationRequest(val verdict: String, val note: String, val evidenceUrl: String? = null)
 
-/** One attestation as stored and as listed (newest first): the reporter is the attesting user's display name AT attest time. */
+/**
+ * One attestation as stored and as listed (newest first): the reporter is the attesting user's display name AT attest time.
+ * `recordClosedAt` is the instant the record the attestation belongs to closed (the entity left the rule's scope), null while that
+ * record is open and on the write's answer; `entityDeleted` is true when the record belongs to a SOFT-DELETED entity of the same
+ * identity (the history follows the identity), false on the write's answer.
+ */
 @Serializable
 data class ConformanceAttestation(
     val id: Long,
@@ -52,6 +57,8 @@ data class ConformanceAttestation(
     val note: String,
     val evidenceUrl: String?,
     val reporter: String,
+    val recordClosedAt: Long?,
+    val entityDeleted: Boolean,
 )
 
 /**

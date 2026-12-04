@@ -66,6 +66,7 @@ const REPORT = entityErrorsReport({
       name: "broken-query",
       visibility: "PRIVATE",
       createdBy: 1,
+      check: false,
       query: "MATCH (n:nope) RETURN n",
       diagnostics: [
         {
@@ -280,6 +281,50 @@ describe("EntityErrors page", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "Stale" }));
     expect(await screen.findByText("Required property missing")).toBeInTheDocument();
     expect(tileValue("Errors")).toBe("4");
+  });
+
+  test("a check's matched entity is named after the query, its saved-query row is badged Check, and the Checks chip hides the entity row", async () => {
+    const checkReport = entityErrorsReport({
+      entities: [
+        {
+          id: 30,
+          blueprintId: 1,
+          blueprint: "service",
+          blueprintTitle: "Service",
+          identifier: "matched-service",
+          title: "Matched",
+          team: [],
+          findings: [{ code: "CHECK_MATCHED", field: "Services without an owner", message: "Matched by the check" }],
+        },
+      ],
+      savedQueries: [
+        {
+          id: 31,
+          name: "Too wide check",
+          visibility: "PUBLIC",
+          createdBy: 9,
+          query: "MATCH (n) RETURN n",
+          check: true,
+          diagnostics: [{ code: "CHECK_TOO_BROAD", message: "returned 1500" }],
+        },
+      ],
+      checkedEntities: 1,
+      checkedSavedQueries: 1,
+      checkedChecks: 2,
+    });
+    mockReport(mockFetch, checkReport);
+    renderPage();
+
+    const badge = (await screen.findByText("Matched by a check")).closest("[class*='Badge-root']")!;
+    expect(badge.getAttribute("style")).toContain("orange");
+    expect(screen.getByText("Services without an owner")).toBeInTheDocument();
+    expect(screen.getByText("Check too broad")).toBeInTheDocument();
+    expect(screen.getByText("Check", { selector: "[class*='Badge-label']" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Checks" }));
+    expect(screen.queryByText("Matched by a check")).not.toBeInTheDocument();
+    // The check's own refusal is a saved-query diagnostic: it stays with the Saved queries chip.
+    expect(screen.getByText("Check too broad")).toBeInTheDocument();
   });
 
   test("a SOURCE_MISSING finding renders the gray No source badge and its explanation, and the Source chip hides a row whose only finding it is", async () => {
@@ -559,6 +604,7 @@ describe("EntityErrors page", () => {
         name: `query-${pad(i)}`,
         visibility: "PRIVATE" as const,
         createdBy: 1,
+        check: false,
         query: "MATCH (n:nope) RETURN n",
         diagnostics: [{ code: "UNKNOWN_LABEL", message: "Unknown blueprint", line: 1, column: 8, endLine: 1, endColumn: 12 }],
       })),

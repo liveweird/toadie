@@ -188,6 +188,27 @@
       "failed": "The review could not be recorded. Check your connection and try again."
     }
   },
+  "history": {
+    "closed": "From an earlier membership, closed {{when}}",
+    "entityDeleted": "Of a deleted entity with the same identifier"
+  },
+  "results": {
+    "button": "Result history",
+    "aria": "Result history {{key}}",
+    "title": "Result history {{key}}",
+    "empty": "No runner has reported a result for this entity and rule yet.",
+    "loadFailed": "The result history could not be loaded",
+    "column": {
+      "verdict": "Verdict",
+      "checked": "Checked",
+      "run": "Run and check",
+      "reporter": "Reporter",
+      "detail": "Message and evidence"
+    },
+    "received": "received {{when}}",
+    "discounted": "Discounted result ignored",
+    "discountedHint": "This result came from a runner key an administrator discounted, so it does not count towards the status. It is listed here for the record."
+  },
   "reset": {
     "action": "Reset revision",
     "title": "Reset the revision of {{key}}",

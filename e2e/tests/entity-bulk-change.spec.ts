@@ -302,3 +302,110 @@ test("an entity edited between the preview and the apply comes back stale while 
     await cleanupWorld(page.request, authHeaders, world);
   }
 });
+
+test("a key the blueprint no longer declares is offered and cleared", async ({ page }) => {
+  const authHeaders = await adminAuth(page);
+  const run = uniqueText("e2e-ebulk-u");
+  const blueprint = run;
+  const entities = [
+    { identifier: `${run}-e1`, title: "E2E Bulk Legacy One", legacy: true, id: undefined as number | undefined },
+    { identifier: `${run}-e2`, title: "E2E Bulk Legacy Two", legacy: true, id: undefined as number | undefined },
+    { identifier: `${run}-e3`, title: "E2E Bulk Legacy Three", legacy: false, id: undefined as number | undefined },
+  ];
+  let blueprintId: number | undefined;
+
+  try {
+    // 1. Seed through the API: a blueprint declaring `legacy` and `stage`, two entities storing a
+    // `legacy` value and one that does not, then the blueprint stops declaring `legacy` — the two
+    // entities are now stale (an UNKNOWN_PROPERTY finding), as any blueprint edit leaves them.
+    blueprintId = await created(
+      await page.request.post("/api/v1/blueprints", {
+        headers: authHeaders,
+        data: {
+          identifier: blueprint,
+          title: "E2E Bulk Legacy Blueprint",
+          schema: {
+            properties: { stage: { type: "string", title: "Stage" }, legacy: { type: "string", title: "Legacy" } },
+            required: [],
+          },
+        },
+      }),
+    );
+    for (const entity of entities) {
+      entity.id = await created(
+        await page.request.post("/api/v1/entities", {
+          headers: authHeaders,
+          data: {
+            blueprint,
+            identifier: entity.identifier,
+            title: entity.title,
+            properties: { stage: "alpha", ...(entity.legacy ? { legacy: "old-value" } : {}) },
+          },
+        }),
+      );
+    }
+    const dropped = await page.request.put(`/api/v1/blueprints/${blueprintId}`, {
+      headers: authHeaders,
+      data: {
+        identifier: blueprint,
+        title: "E2E Bulk Legacy Blueprint",
+        schema: { properties: { stage: { type: "string", title: "Stage" } }, required: [] },
+      },
+    });
+    expect(dropped.status()).toBe(204);
+
+    // 2. Open the view on the blueprint and tick all three entities.
+    await page.goto(`/entities/bulk-change?blueprint=${blueprint}`);
+    await expect(page.getByRole("heading", { name: "Bulk change", exact: true })).toBeVisible();
+    await expect(page.getByText("Entities shown: 3", { exact: true })).toBeVisible();
+    for (const entity of entities) {
+      await page.getByRole("checkbox", { name: `Select ${entity.title}`, exact: true }).check();
+    }
+    await expect(page.getByText("Selected: 3", { exact: true })).toBeVisible();
+
+    // 3. The field picker lists the key under "No longer declared", counted over the selection;
+    // picking it selects Clear, the only operation it offers.
+    await page.getByRole("button", { name: "Confirm", exact: true }).click();
+    const dialog = await readyDialog(page, "Bulk change");
+    await dialog.getByRole("combobox", { name: "Field to change" }).click();
+    await expect(page.getByText("No longer declared", { exact: true })).toBeVisible();
+    await page.getByRole("option", { name: "legacy (stored by 2 selected entities)", exact: true }).click();
+    await expect(dialog.getByRole("radio", { name: "Clear", exact: true })).toBeChecked();
+    await expect(dialog.getByRole("radio", { name: "Set", exact: true })).toBeDisabled();
+
+    // 4. Preview: the two entities storing it will be updated, the third is unchanged — the stale
+    // entities are NOT refused for the finding the key itself causes.
+    const [checked] = await Promise.all([
+      waitForApi(page, { method: "POST", path: "/api/v1/entities/bulk-change/check" }),
+      dialog.getByRole("button", { name: "Preview", exact: true }).click(),
+    ]);
+    expect(checked.status()).toBe(200);
+    await expect(dialog.getByText("Will be updated: 2, unchanged: 1, cannot be changed: 0.")).toBeVisible();
+
+    // 5. Apply: the key is gone from both stored documents, the rest of them is kept.
+    const [applied] = await Promise.all([
+      waitForApi(page, { method: "POST", path: "/api/v1/entities/bulk-change" }),
+      dialog.getByRole("button", { name: "Apply to 2 entities", exact: true }).click(),
+    ]);
+    expect(applied.status()).toBe(200);
+    await expect(dialog.getByText("Updated: 2, unchanged: 1, not changed: 0.")).toBeVisible();
+    for (const entity of entities) {
+      const stored = await page.request.get(`/api/v1/entities/${entity.id}`, { headers: authHeaders });
+      expect(stored.status()).toBe(200);
+      const body = await stored.json();
+      expect(body.properties.legacy).toBeUndefined();
+      expect(body.properties.stage).toBe("alpha");
+      expect(body.findings).toEqual([]);
+    }
+  } finally {
+    for (const entity of entities) {
+      if (entity.id === undefined) continue;
+      const response = await page.request.delete(`/api/v1/entities/${entity.id}`, { headers: authHeaders });
+      expect(response.status(), `cleanup of entities/${entity.id}`).toBe(204);
+    }
+    if (blueprintId !== undefined) {
+      const response = await page.request.delete(`/api/v1/blueprints/${blueprintId}`, { headers: authHeaders });
+      expect(response.status(), `cleanup of blueprints/${blueprintId}`).toBe(204);
+    }
+  }
+});

@@ -11,6 +11,7 @@ import { loadErrorMessage, saveErrorMessage, type SaveErrorKeys } from "../utils
 import { showSuccessToast } from "../utils/toast";
 import AdrLink from "./AdrLink";
 import ConformanceAttestModal from "./ConformanceAttestModal";
+import ConformanceResultsModal from "./ConformanceResultsModal";
 import ConformanceReviewCell from "./ConformanceReviewCell";
 import ConformanceStatusBadge from "./ConformanceStatusBadge";
 import ConformanceWaiverNote from "./ConformanceWaiverNote";
@@ -45,7 +46,9 @@ const RECHECK_ERROR_KEYS: SaveErrorKeys = {
  * An AUTOMATED row (2.41.0) never offers Attest: it offers **Request re-check** — or, while a request is
  * pending (`recheckRequestedAt`), the text "Re-check requested {time}". The mutation and its refusal Alert (404,
  * 409, 429) are held here too, outside the list's branches; its own `onSettled` refreshes exactly the entity's
- * conformance rows and focus moves to the section when the button has been replaced.
+ * conformance rows and focus moves to the section when the button has been replaced. It also offers **Result
+ * history** (2.46.0): a read-only dialog (`ConformanceResultsModal`) of every result the runners reported for this entity
+ * and rule, held here beside the Attest dialog and mounted only while open.
  */
 export default function EntityRules({
   entityId,
@@ -61,6 +64,8 @@ export default function EntityRules({
   const queryClient = useQueryClient();
   const [attesting, setAttesting] = useState<{ key: string; overridden: boolean } | null>(null);
   const attestingKey = attesting?.key ?? null;
+  // The runner's result history of one AUTOMATED row (2.46.0): a read-only dialog, held here beside `attesting` for the same reason.
+  const [viewingResults, setViewingResults] = useState<string | null>(null);
   const sectionRef = useRef<HTMLDivElement>(null);
   const attestedKey = useRef<string | null>(null);
 
@@ -73,6 +78,18 @@ export default function EntityRules({
     }
     attestedKey.current = attestingKey;
   }, [attestingKey]);
+
+  const viewingKey = viewingResults;
+  const viewedKey = useRef<string | null>(null);
+  useEffect(() => {
+    // The history dialog is read-only and its button is never replaced, so focus goes back to the row's own button.
+    if (viewingKey === null && viewedKey.current !== null) {
+      const key = viewedKey.current;
+      const buttons = Array.from(sectionRef.current?.querySelectorAll<HTMLElement>("[data-results-key]") ?? []);
+      (buttons.find((button) => button.dataset.resultsKey === key) ?? sectionRef.current)?.focus();
+    }
+    viewedKey.current = viewingKey;
+  }, [viewingKey]);
 
   // The re-check lives HERE, outside the list's loading/failed/empty branches: the refresh it triggers can never
   // unmount its own refusal, and the section (not the body) is where focus lands when the button is replaced.
@@ -111,6 +128,7 @@ export default function EntityRules({
           <EntityRulesList
             entityId={entityId}
             onAttest={setAttesting}
+            onViewResults={setViewingResults}
             onRecheck={(key) => recheck.mutate(key)}
             rechecking={recheck.isPending ? (recheck.variables ?? null) : null}
           />
@@ -124,6 +142,9 @@ export default function EntityRules({
           onClose={() => setAttesting(null)}
         />
       )}
+      {viewingResults !== null && (
+        <ConformanceResultsModal entityId={entityId} ruleKey={viewingResults} onClose={() => setViewingResults(null)} />
+      )}
     </>
   );
 }
@@ -131,11 +152,13 @@ export default function EntityRules({
 function EntityRulesList({
   entityId,
   onAttest,
+  onViewResults,
   onRecheck,
   rechecking,
 }: {
   entityId: number;
   onAttest: (target: { key: string; overridden: boolean }) => void;
+  onViewResults: (key: string) => void;
   onRecheck: (key: string) => void;
   /** The key of the re-check in flight, if any. */
   rechecking: string | null;
@@ -221,6 +244,17 @@ function EntityRulesList({
                           {t("conformance.recheck.button")}
                         </Button>
                       ))}
+                    {row.mode === "AUTOMATED" && (
+                      <Button
+                        size="compact-xs"
+                        variant="subtle"
+                        data-results-key={row.key}
+                        aria-label={t("conformance.results.aria", { key: row.key })}
+                        onClick={() => onViewResults(row.key)}
+                      >
+                        {t("conformance.results.button")}
+                      </Button>
+                    )}
                     {row.mode === "MANUAL" && (
                       <Button
                         size="compact-xs"

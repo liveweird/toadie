@@ -30,3 +30,8 @@ export async function updateSavedEntityQuery(id: number, body: SavedEntityQueryB
 export async function deleteSavedEntityQuery(id: number): Promise<void> {
   await voidRequest(`/api/v1/entity-queries/${id}`, { method: "DELETE" });
 }
+
+/** ADMIN only (V60): marks or clears the saved query's check flag — the Port Errors report evaluates the marked ones. */
+export async function setSavedEntityQueryCheck(id: number, check: boolean): Promise<void> {
+  await voidRequest(`/api/v1/entity-queries/${id}/check`, { method: "PUT", body: JSON.stringify({ check }) });
+}

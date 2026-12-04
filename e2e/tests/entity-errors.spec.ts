@@ -206,3 +206,111 @@ test("stale entities, a broken calculation and a broken saved query land on the 
     }
   }
 });
+
+// ADMIN-marked check queries on the Ontology Errors report (2.46.0, `.claude/docs/port-data-model.md`
+// "Check queries"): an entity a check returns is a report-only row named after the query. One throwaway
+// blueprint (no properties) with two source-carrying entities, and ONE PUBLIC saved query matching exactly
+// that blueprint, marked as a check through the API by the admin who created it — every locator is anchored
+// on the run's own identifiers, so another spec's rows never make an assertion here ambiguous. The check
+// registry is workspace-wide and capped at ten: this test holds at most ONE mark, only until its own unmark
+// below (`entity-queries.spec.ts` holds one too, on an empty blueprint, so the two never approach the cap).
+test("a check query's entities are Errors rows named after the query", async ({ page }) => {
+  await login(page);
+  const adminToken = await page.evaluate(() => localStorage.getItem("toadie.auth.token"));
+  expect(adminToken !== null, "the admin login must provide setup/cleanup authorization").toBe(true);
+  const authHeaders = { Authorization: `Bearer ${adminToken}` };
+
+  const run = uniqueText("e2e-ec");
+  const bpIdentifier = `${run}-bp`;
+  const identifiers = [`${run}-e1`, `${run}-e2`];
+  const checkName = `${run}-check`;
+
+  let blueprintId: number | undefined;
+  const entityIds: number[] = [];
+  let queryId: number | undefined;
+
+  try {
+    // 0. Seed the blueprint, its two entities (each WITH a sourceUrl, so SOURCE_MISSING never adds a second
+    // finding), and the PUBLIC saved query naming exactly that blueprint.
+    const blueprintResp = await page.request.post("/api/v1/blueprints", {
+      headers: authHeaders,
+      data: { identifier: bpIdentifier, title: "E2E EC Blueprint", schema: { properties: {}, required: [] } },
+    });
+    expect(blueprintResp.status()).toBe(201);
+    blueprintId = (await blueprintResp.json()).id;
+
+    for (const identifier of identifiers) {
+      const entityResp = await page.request.post("/api/v1/entities", {
+        headers: authHeaders,
+        data: {
+          blueprint: bpIdentifier,
+          identifier,
+          title: `Title ${identifier}`,
+          sourceUrl: `https://example.com/entities/${identifier}.json`,
+        },
+      });
+      expect(entityResp.status()).toBe(201);
+      entityIds.push((await entityResp.json()).id);
+    }
+
+    const queryResp = await page.request.post("/api/v1/entity-queries", {
+      headers: authHeaders,
+      data: { name: checkName, visibility: "PUBLIC", query: `MATCH (n:\`${bpIdentifier}\`) RETURN n` },
+    });
+    expect(queryResp.status()).toBe(201);
+    queryId = (await queryResp.json()).id;
+
+    // 1. Before the mark the query is an ordinary saved query: the Errors report lists none of the entities.
+    await page.goto("/ontology/errors");
+    await expect(page.getByRole("heading", { name: "Errors", exact: true })).toBeVisible();
+    await expect(page.getByRole("table", { name: "Errors" })).toBeVisible();
+    await expect(page.getByRole("link", { name: `Edit ${identifiers[0]}` })).toHaveCount(0);
+
+    // 2. The admin marks it as a check (the endpoint the picker's "Mark as check" calls); a reload now lists both
+    // entities, each with the "Matched by a check" label and the query's NAME in the finding's field.
+    const marked = await page.request.put(`/api/v1/entity-queries/${queryId}/check`, {
+      headers: authHeaders,
+      data: { check: true },
+    });
+    expect(marked.status()).toBe(204);
+    await page.reload();
+    for (const identifier of identifiers) {
+      const link = page.getByRole("link", { name: `Edit ${identifier}` });
+      await expect(link).toBeVisible();
+      const row = page.locator("tr", { has: link });
+      await expect(row.getByText("Matched by a check", { exact: true })).toBeVisible();
+      await expect(row.getByText(checkName, { exact: true })).toBeVisible();
+    }
+
+    // 3. The "Checks" class chip filters them client-side: off hides both rows, on restores them.
+    await page.getByText("Checks", { exact: true }).click();
+    await expect(page.getByRole("link", { name: `Edit ${identifiers[0]}` })).toHaveCount(0);
+    await page.getByText("Checks", { exact: true }).click();
+    await expect(page.getByRole("link", { name: `Edit ${identifiers[0]}` })).toBeVisible();
+
+    // 4. Unmarking withdraws the rows at once.
+    const unmarked = await page.request.put(`/api/v1/entity-queries/${queryId}/check`, {
+      headers: authHeaders,
+      data: { check: false },
+    });
+    expect(unmarked.status()).toBe(204);
+    await page.reload();
+    await expect(page.getByRole("table", { name: "Errors" })).toBeVisible();
+    await expect(page.getByRole("link", { name: `Edit ${identifiers[0]}` })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: `Edit ${identifiers[1]}` })).toHaveCount(0);
+  } finally {
+    // Cleanup: the saved query (its delete also clears any mark left by a failed step), the entities, the blueprint.
+    if (queryId) {
+      const deleted = await page.request.delete(`/api/v1/entity-queries/${queryId}`, { headers: authHeaders });
+      expect(deleted.status()).toBe(204);
+    }
+    for (const id of entityIds) {
+      const deleted = await page.request.delete(`/api/v1/entities/${id}`, { headers: authHeaders });
+      expect(deleted.status()).toBe(204);
+    }
+    if (blueprintId) {
+      const deleted = await page.request.delete(`/api/v1/blueprints/${blueprintId}`, { headers: authHeaders });
+      expect(deleted.status(), "cleanup: delete the entities before their blueprint").toBe(204);
+    }
+  }
+});

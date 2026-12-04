@@ -10,7 +10,8 @@
   read through the API, never written; if the dictionary were empty the relation stays unmapped
   and the children are ticked one by one) with three entities: two at `alpha`, one already at
   `beta`. All of it is created through the API and deleted by `finally` (children, parent, child
-  blueprint, parent blueprint), plus the history events and audit lines the bulk write mints.
+  blueprint, parent blueprint), plus the history events and audit lines the bulk write mints;
+  for the undeclared-key scenario one throwaway blueprint `e2e-ebulk-u-…` with three entities.
 
 ## Scenario: bulk-changing a field across a branch updates the differing entities and records the change in their history
 
@@ -60,8 +61,31 @@
    - *Expected*: "Selected: 1" — only the stale entity stays selected for a retry.
 7. The spec cleans up (in a `finally`).
 
+## Scenario: a key the blueprint no longer declares is offered and cleared
+
+1. The admin signs in and, via the API, seeds a throwaway blueprint `e2e-ebulk-u-…` declaring
+   `stage` and `legacy`, two entities storing a `legacy` value and one that does not, then updates
+   the blueprint so it no longer declares `legacy`.
+   - *Expected*: the blueprint update answers `204`; the two entities are now stale in the
+     blueprint's own terms (they still store the key).
+2. They open `/entities/bulk-change?blueprint=<blueprint>` and tick all three entities.
+   - *Expected*: "Entities shown: 3", "Selected: 3".
+3. They press **Confirm** and open the **Field to change** picker.
+   - *Expected*: a "No longer declared" group lists "legacy (stored by 2 selected entities)";
+     picking it selects the **Clear** operation and the **Set** operation cannot be chosen.
+4. They press **Preview**.
+   - *Expected*: `200`; "Will be updated: 2, unchanged: 1, cannot be changed: 0." — the stale
+     entities are not refused for the finding the key itself causes.
+5. They press **Apply to 2 entities**.
+   - *Expected*: `200`; "Updated: 2, unchanged: 1, not changed: 0."; reading the three entities
+     through the API shows no `legacy` key, `stage` untouched and no findings left.
+6. The spec deletes the entities and the blueprint (in a `finally`).
+
 ## Not covered here (and why)
 
+- **The undeclared-key clear's server rules** (the new-findings-only strictness, null-valued and
+  computed-shadowed keys, the stored-by-none `400`, the discovery's counts and caps) — pinned by
+  `EntityBulkChangeTest`, `EntityBulkPlanTest` and `EntityEventsTest`.
 - **The operations other than Set, the other field kinds (relations, team), the per-row
   INVALID/ERROR verdicts, the 200-entity cap, request-level 400s, the ledger 400/429, the audit
   lines and the history origin vocabulary** — pinned by the server suite (`EntityBulkChangeTest`,

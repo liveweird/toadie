@@ -301,6 +301,7 @@ SET, never rows: two bindings of the same entity count once.
 | `entityQuery.deadlineMillis` | `$ENTITY_QUERY_DEADLINE_MILLIS:2000`, boot-validated `1..60000` (`MAX_ENTITY_QUERY_DEADLINE_MILLIS`) | `DEADLINE_EXCEEDED` |
 | `MAX_STRING_OPERAND_CHARS` / `MAX_STRING_NEEDLE_CHARS` | 16 384 / 256 characters for the string operators | the comparison is UNKNOWN (never an error) |
 | `MAX_CONCURRENT_ENTITY_QUERIES` | 4 in-flight evaluations per instance | `429 Too Many Requests` (plain problem, no diagnostics) |
+| `MAX_ERROR_CHECKS` / `MAX_CHECK_ENTITIES` / 5 s phase (2.46.0) | 10 checks marked and evaluated per Errors report / 1000 entities one check may return / the wall-clock after which no further check is started | `400` on an 11th mark / `CHECK_TOO_BROAD` / `CHECK_NOT_EVALUATED` (rows on the check, never a refusal of the report) |
 | `MAX_SUGGESTION_INPUT_CHARS` | 128 — an unknown name longer than any identifier gets no suggestion | (no refusal) |
 | `MAX_QUERY_CONFORMANCE_RECORDS` (2.42.0) | 100 000 current conformance records across the ACTIVE rules, read only when a query reads `$rules` or `$violations` (128 / 512 ledger bytes a record) | `WORKSPACE_TOO_LARGE` with its own message |
 | `READ_BUDGET_BYTES` (2.4.0, `infra/concurrency/ReadLedger.kt`) | 64 MiB process-wide, shared with every `list`/`read`/`create`/`update`/`graph` read (`.claude/docs/security.md` "Entity read memory budget") | `WORKSPACE_TOO_LARGE` (own request) or `429 Too Many Requests` (contention) — with or without a `query` |
@@ -458,13 +459,39 @@ account's two canvases. Ownerless legacy global state is discarded. Account swit
 never render or automatically evaluate another user's query; see `web/CLAUDE.md` for the
 synchronous storage-partition boundary.
 
+**Check queries (2.46.0, V60).** An ADMIN may mark a PUBLIC saved query as a **check**: the Port Errors
+report (step "The Errors report evaluates checks" in `.claude/docs/port-data-model.md` "Computed-property
+health") then evaluates it and lists every entity it returns. This section is the canonical home of the
+FLAG rules; the evaluation rules live in `port-data-model.md`.
+
+- **Applies when:** a saved entity query is marked, edited, made PRIVATE, or deleted.
+- **Requirement:** the flag is set and cleared ONLY by `PUT /api/v1/entity-queries/{id}/check`
+  (ADMIN, guard before the body is read; any visible PUBLIC row whoever created it; idempotent, `204`
+  without an audit event on a repeat) — never by the create/replace body. At most `MAX_ERROR_CHECKS`
+  (10) active rows carry it: marking an 11th is a `400` "registry is full" under a table lock, and the
+  report also reads `ORDER BY id LIMIT 10`. A row marked PRIVATE answers `409` (clearing one is a no-op).
+  The creator's replace keeps the flag only while the row stays PUBLIC and either the text is unchanged
+  or the creator is an ADMIN; going PRIVATE, a non-admin text change and the delete clear it in the same
+  transaction, and the `entity_query.updated`/`entity_query.deleted` audit line carries
+  `checkCleared`. A rename keeps it. The answer order is `401`, `403` (even for an unknown id), `400`
+  (id or body), `404` (unknown, deleted, or another user's PRIVATE row), `409`, `400` (full).
+- **Reference:** `entityquery/SavedEntityQueryService.setCheck`/`update`/`delete`, `persistence.md` V60
+  (the lock), `authorization.md` (the ADMIN gate), `observability.md` (`entity_query.check_changed`).
+- **Enforcement:** `EntityQueryCheckFlagTest` (guard order, idempotence, cap, concurrent marks),
+  `SavedEntityQueryTest` (clear/keep on replace and delete), the table CHECK of V60, and
+  `MigrationChecksumTest`.
+- **Exception:** none — ADMIN gets no special access to a saved query's content or ownership, only
+  this flag.
+
 **Errors report visibility (phase 8, v2.5.0).** `GET /api/v1/entities/errors`
 (`.claude/docs/port-data-model.md` "Computed-property health") parses and validates every saved
 query VISIBLE TO THE CALLER — their own PRIVATE and PUBLIC rows plus everyone else's PUBLIC rows,
 the same visibility rule as `GET /api/v1/entity-queries` — against the CURRENT blueprints and
 `hierarchies` dictionary, and reports the resulting diagnostics. Only the 14 parse/validate
-codes above can appear this way; the report never evaluates a query, so `DEADLINE_EXCEEDED`,
-`BINDING_LIMIT`, and `WORKSPACE_TOO_LARGE` never do.
+codes above can appear this way; the report evaluates ONLY ADMIN-marked checks ("Check queries" above), and an
+evaluation refusal rides the check's own row (`DEADLINE_EXCEEDED`, `BINDING_LIMIT`, `WORKSPACE_TOO_LARGE`, plus `UNSUPPORTED`,
+`CHECK_NOT_EVALUATED` and `CHECK_TOO_BROAD`); the evaluation never fails the report, so those codes never reach an ordinary
+saved-query row. The evaluation rules, with their table, are in `port-data-model.md` "Check queries on the Errors report".
 
 ## Conformance scope queries (2.39.0)
 

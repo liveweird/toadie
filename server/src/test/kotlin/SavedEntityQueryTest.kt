@@ -3,6 +3,7 @@ package ch.nokillswit
 import ch.nokillswit.entityquery.EntityQueryProblem
 import ch.nokillswit.entityquery.QueryDiagnosticCodes
 import ch.nokillswit.entityquery.SavedEntityQuery
+import ch.nokillswit.entityquery.SavedEntityQueryCheckRequest
 import ch.nokillswit.entityquery.SavedEntityQueryList
 import ch.nokillswit.entityquery.SavedEntityQueryRequest
 import ch.nokillswit.entityquery.SavedEntityQueryVisibility
@@ -19,6 +20,7 @@ import io.ktor.server.testing.testApplication
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -375,6 +377,94 @@ class SavedEntityQueryTest {
                     capture.events.count { it.message == "entity_query.created" },
                     "failed create must not audit",
                 )
+            }
+        } finally {
+            cleanup(ids)
+        }
+    }
+
+    /** Marks [id] as a check through the ADMIN endpoint (the only writer of the flag). */
+    private suspend fun HttpClient.markCheck(id: UInt) {
+        assertEquals(
+            HttpStatusCode.NoContent,
+            putJson("/api/v1/entity-queries/$id/check", SavedEntityQueryCheckRequest(true)).status,
+        )
+    }
+
+    private suspend fun HttpClient.replace(id: UInt, name: String, visibility: SavedEntityQueryVisibility, query: String) =
+        putJson("/api/v1/entity-queries/$id", request(name, visibility, query)).also {
+            assertEquals(HttpStatusCode.NoContent, it.status)
+        }
+
+    private suspend fun HttpClient.isCheck(id: UInt) = readQueries().items.single { it.id == id }.check
+
+    private fun ch.qos.logback.classic.spi.ILoggingEvent.isUpdateOf(id: UInt) =
+        message == "entity_query.updated" && hasKeyValue("entityQueryId", id.toLong())
+
+    @Test
+    fun `a check survives a rename and an admin creator's text change, never a non-admin's text change or going private`() =
+        testApplication {
+            usePostgresTestcontainer()
+            val admin = seededClient("eqchkadm", UserRole.ADMIN)
+            val user = seededClient("eqchkusr")
+            val ids = mutableListOf<UInt>()
+            try {
+                withAuditCapture { capture ->
+                    val text = "MATCH (a) RETURN a"
+                    val newText = "MATCH (b) RETURN b"
+                    val public = SavedEntityQueryVisibility.PUBLIC
+                    val mine = user.postJson("/api/v1/entity-queries", request(eqName(), public, text)).body<SavedEntityQuery>()
+                    ids += mine.id
+                    val adminOwn = admin.postJson("/api/v1/entity-queries", request(eqName(), public, text)).body<SavedEntityQuery>()
+                    ids += adminOwn.id
+                    admin.markCheck(mine.id)
+                    admin.markCheck(adminOwn.id)
+
+                    // A rename (same text, still PUBLIC) keeps the flag; the audit line says nothing was cleared.
+                    user.replace(mine.id, eqName(), public, text)
+                    assertTrue(user.isCheck(mine.id))
+                    val renamed = capture.awaitEvent { it.isUpdateOf(mine.id) }
+                    assertNotNull(renamed)
+                    assertTrue(renamed.hasKeyValue("checkCleared", false))
+
+                    // An ADMIN creator may change the text of their own check.
+                    admin.replace(adminOwn.id, eqName(), public, newText)
+                    assertTrue(admin.isCheck(adminOwn.id))
+
+                    // A non-admin creator changing the text clears it, in the same transaction.
+                    user.replace(mine.id, eqName(), public, newText)
+                    assertFalse(user.isCheck(mine.id))
+                    assertTrue(capture.events.last { it.isUpdateOf(mine.id) }.hasKeyValue("checkCleared", true))
+
+                    // Going PRIVATE clears it for an admin creator too (and the table CHECK never fires).
+                    admin.replace(adminOwn.id, eqName(), SavedEntityQueryVisibility.PRIVATE, newText)
+                    assertFalse(admin.isCheck(adminOwn.id))
+                }
+            } finally {
+                cleanup(ids)
+            }
+        }
+
+    @Test
+    fun `deleting a check clears its flag and says so in the audit line`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = seededClient("eqchkdel", UserRole.ADMIN)
+        val ids = mutableListOf<UInt>()
+        try {
+            withAuditCapture { capture ->
+                val row = admin.postJson("/api/v1/entity-queries", request(eqName(), SavedEntityQueryVisibility.PUBLIC))
+                    .body<SavedEntityQuery>()
+                ids += row.id
+                admin.markCheck(row.id)
+                assertEquals(HttpStatusCode.NoContent, admin.delete("/api/v1/entity-queries/${row.id}").status)
+                val raw = TestSavedEntityQueries.rawRows().single { it.id == row.id }
+                assertTrue(raw.markedAsDeleted)
+                assertFalse(raw.isCheck)
+                val event = capture.awaitEvent {
+                    it.message == "entity_query.deleted" && it.hasKeyValue("entityQueryId", row.id.toLong())
+                }
+                assertNotNull(event)
+                assertTrue(event.hasKeyValue("checkCleared", true))
             }
         } finally {
             cleanup(ids)

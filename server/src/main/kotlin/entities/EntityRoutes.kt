@@ -88,6 +88,11 @@ class EntitiesRoute {
         @Serializable
         @Resource("check")
         class Check(val parent: BulkChange = BulkChange())
+
+        // 2.46.0: which keys the targets store that the blueprint no longer declares (the bulk CLEAR's discovery).
+        @Serializable
+        @Resource("stale-fields")
+        class StaleFields(val parent: BulkChange = BulkChange())
     }
 
     // Phase 7 (2.0.0, entity query bar): a second literal segment, the same Import.Check shape.
@@ -295,6 +300,11 @@ fun Application.configureEntityRoutes() {
                 call.caller()
                 val request = call.receive<EntityBulkChangeRequest>()
                 call.respondEntity(HttpStatusCode.OK, entityService.bulkChangeCheck(request))
+            }
+            post<EntitiesRoute.BulkChange.StaleFields> {
+                call.caller()
+                val request = call.receive<EntityBulkStaleFieldsRequest>()
+                call.respondEntity(HttpStatusCode.OK, entityService.bulkStaleFields(request))
             }
             post<EntitiesRoute.BulkChange> {
                 val caller = call.caller()

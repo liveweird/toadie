@@ -7,12 +7,19 @@ import { renderWithProviders } from "../test/render";
 
 type FetchMock = ReturnType<typeof vi.fn>;
 
+const toast = vi.hoisted(() => vi.fn());
+vi.mock("../utils/toast", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../utils/toast")>()),
+  showSuccessToast: toast,
+}));
+
 const SAVED_QUERIES = [
   {
     id: 1,
     name: "My private",
     visibility: "PRIVATE",
     query: "MATCH (a)",
+    check: false,
     createdBy: 5,
     creatorName: "Me",
     creatorDeleted: false,
@@ -24,6 +31,7 @@ const SAVED_QUERIES = [
     name: "My public",
     visibility: "PUBLIC",
     query: "MATCH (b)",
+    check: false,
     createdBy: 5,
     creatorName: "Me",
     creatorDeleted: false,
@@ -35,6 +43,7 @@ const SAVED_QUERIES = [
     name: "Theirs",
     visibility: "PUBLIC",
     query: "MATCH (c)",
+    check: false,
     createdBy: 8,
     creatorName: "Alice",
     creatorDeleted: false,
@@ -67,6 +76,7 @@ describe("EntityQueryPicker", () => {
   let mockFetch: FetchMock;
 
   beforeEach(() => {
+    toast.mockClear();
     mockFetch = vi.fn();
     vi.stubGlobal("fetch", mockFetch);
     localStorage.setItem("toadie.auth.token", "fake-token");
@@ -281,5 +291,106 @@ describe("EntityQueryPicker", () => {
     fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Fresh" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("unknown label 'srv'")).toBeInTheDocument();
+  });
+
+  describe("the ADMIN check flag", () => {
+    const withCheck = (check: boolean) =>
+      SAVED_QUERIES.map((query) => (query.id === 3 ? { ...query, check } : query));
+
+    function mockRegistry(items: unknown[], onWrite?: (url: string, init: RequestInit) => Response) {
+      mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+        if (url.startsWith("/api/v1/entity-queries")) {
+          if (!init?.method || init.method === "GET") return Promise.resolve(jsonResponse(200, { items }));
+          return Promise.resolve(onWrite?.(url, init) ?? new Response(null, { status: 204 }));
+        }
+        return Promise.resolve(jsonResponse(404, {}));
+      });
+    }
+
+    test("an admin marks a foreign PUBLIC pick", async () => {
+      localStorage.setItem("toadie.auth.roles", JSON.stringify(["ADMIN"]));
+      mockRegistry(SAVED_QUERIES);
+      renderWithProviders(<Harness />);
+      await openPicker();
+      fireEvent.click(screen.getByRole("option", { name: "Theirs — Alice" }));
+      fireEvent.click(screen.getByLabelText("Saved query actions"));
+      fireEvent.click(await screen.findByText("Mark as check"));
+      await waitFor(() => {
+        const put = mockFetch.mock.calls.find(([, init]) => (init as RequestInit)?.method === "PUT");
+        expect(put?.[0]).toBe("/api/v1/entity-queries/3/check");
+        expect(JSON.parse((put?.[1] as RequestInit).body as string)).toEqual({ check: true });
+      });
+      await waitFor(() => expect(toast).toHaveBeenCalledWith("Marked as a check"));
+    });
+
+    test("a marked pick shows the badge and offers Remove check mark; a private pick offers nothing", async () => {
+      localStorage.setItem("toadie.auth.roles", JSON.stringify(["ADMIN"]));
+      mockRegistry(withCheck(true));
+      renderWithProviders(<Harness />);
+      await openPicker();
+      fireEvent.click(screen.getByRole("option", { name: "Theirs — Alice" }));
+      expect(await screen.findByText("Check")).toBeInTheDocument();
+      fireEvent.click(screen.getByLabelText("Saved query actions"));
+      expect(await screen.findByText("Remove check mark")).toBeInTheDocument();
+      fireEvent.click(screen.getByLabelText("Saved query actions"));
+
+      await openPicker();
+      fireEvent.click(screen.getByRole("option", { name: "My private" }));
+      fireEvent.click(screen.getByLabelText("Saved query actions"));
+      await screen.findByText("Save changes");
+      expect(screen.queryByText("Mark as check")).not.toBeInTheDocument();
+      expect(screen.queryByText("Remove check mark")).not.toBeInTheDocument();
+    });
+
+    test("a non-admin never sees the mark action, yet sees the badge", async () => {
+      mockRegistry(withCheck(true));
+      renderWithProviders(<Harness />);
+      await openPicker();
+      fireEvent.click(screen.getByRole("option", { name: "Theirs — Alice" }));
+      expect(await screen.findByText("Check")).toBeInTheDocument();
+      fireEvent.click(screen.getByLabelText("Saved query actions"));
+      await screen.findByText("Save as new query…");
+      expect(screen.queryByText("Remove check mark")).not.toBeInTheDocument();
+    });
+
+    test("a full registry (400) renders the fixed message", async () => {
+      localStorage.setItem("toadie.auth.roles", JSON.stringify(["ADMIN"]));
+      mockRegistry(SAVED_QUERIES, () => jsonResponse(400, { title: "Bad Request", status: 400, detail: "registry is full" }));
+      renderWithProviders(<Harness />);
+      await openPicker();
+      fireEvent.click(screen.getByRole("option", { name: "Theirs — Alice" }));
+      fireEvent.click(screen.getByLabelText("Saved query actions"));
+      fireEvent.click(await screen.findByText("Mark as check"));
+      expect(await screen.findByText("The check list is full (10 checks); remove a mark first")).toBeInTheDocument();
+    });
+
+    test("the owner's editor and delete dialog warn when the query is a check", async () => {
+      const owned = SAVED_QUERIES.map((query) => (query.id === 2 ? { ...query, check: true } : query));
+      mockRegistry(owned);
+      renderWithProviders(<Harness />);
+      await openPicker();
+      fireEvent.click(screen.getByRole("option", { name: "My public" }));
+      fireEvent.click(screen.getByLabelText("Saved query actions"));
+      fireEvent.click(await screen.findByText("Rename / visibility…"));
+      expect(await screen.findByText(/marked this query as a check/)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByText(/marked this query as a check/)).not.toBeInTheDocument());
+
+      fireEvent.click(screen.getByLabelText("Saved query actions"));
+      fireEvent.click(await screen.findByText("Delete"));
+      expect(await screen.findByText(/is a check on the Errors report/)).toBeInTheDocument();
+    });
+
+    test("a non-admin owner's save of changed text says the check mark was removed", async () => {
+      const owned = SAVED_QUERIES.map((query) => (query.id === 2 ? { ...query, check: true } : query));
+      mockRegistry(owned);
+      renderWithProviders(<Harness />);
+      await openPicker();
+      fireEvent.click(screen.getByRole("option", { name: "My public" }));
+      fireEvent.click(screen.getByText("mutate-draft"));
+      fireEvent.click(screen.getByLabelText("Saved query actions"));
+      fireEvent.click(await screen.findByText("Save changes"));
+      await waitFor(() => expect(toast).toHaveBeenCalledWith("Query updated; its check mark was removed"));
+    });
   });
 });

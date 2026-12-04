@@ -2,12 +2,15 @@ package ch.nokillswit
 
 import ch.nokillswit.blueprints.BlueprintRequest
 import ch.nokillswit.blueprints.blueprintJson
+import ch.nokillswit.entities.CHECK_MATCHED
+import ch.nokillswit.entities.EntityErrorsReport
 import ch.nokillswit.entities.EntityGraph
 import ch.nokillswit.entities.EntityImportRequest
 import ch.nokillswit.entities.EntityImportResponse
 import ch.nokillswit.entityquery.EntityQueryCheckRequest
 import ch.nokillswit.entityquery.EntityQueryCheckResponse
 import ch.nokillswit.entityquery.SavedEntityQuery
+import ch.nokillswit.entityquery.SavedEntityQueryCheckRequest
 import ch.nokillswit.entityquery.SavedEntityQueryList
 import ch.nokillswit.entityquery.SavedEntityQueryRequest
 import ch.nokillswit.entityquery.SavedEntityQueryVisibility
@@ -128,6 +131,27 @@ class SampleQueriesTest {
             // The picker lists every sample query to every user — they are PUBLIC.
             val listed = admin.get("/api/v1/entity-queries").body<SavedEntityQueryList>().items.map { it.name }
             assertTrue(listed.containsAll(requests.map { it.name }), "the sample queries must all be listed")
+
+            // `queries/load.sh --checks` marks files 10-13 as checks (2.46.0): the Errors report then names each returned entity after
+            // its query. The counts are the graph's node counts above (the same evaluation), one finding per entity per check.
+            val checkFiles = queryFiles.indices.filter { queryFiles[it].name.matches(Regex("1[0-3]-.*")) }
+            assertEquals(4, checkFiles.size)
+            checkFiles.forEach { index ->
+                val marked = admin.putJson("/api/v1/entity-queries/${queryIds[index]}/check", SavedEntityQueryCheckRequest(true))
+                assertEquals(HttpStatusCode.NoContent, marked.status, "marking ${queryFiles[index].name}")
+            }
+            val report = admin.get("/api/v1/entities/errors").body<EntityErrorsReport>()
+            assertEquals(4, report.checkedChecks)
+            val matchedByCheck = report.entities.flatMap { row -> row.findings.filter { it.code == CHECK_MATCHED } }
+                .groupingBy { it.field }.eachCount()
+            checkFiles.forEach { index ->
+                val expected = EXPECTED_COUNTS.getValue(queryFiles[index].name).values.sum()
+                assertEquals(expected, matchedByCheck[requests[index].name], "${queryFiles[index].name} entities listed as CHECK_MATCHED")
+            }
+            assertTrue(
+                report.savedQueries.none { saved -> saved.diagnostics.any { it.code.startsWith("CHECK_") } },
+                "no sample check is refused",
+            )
         } finally {
             try {
                 queryIds.forEach { TestSavedEntityQueries.remove(it) }

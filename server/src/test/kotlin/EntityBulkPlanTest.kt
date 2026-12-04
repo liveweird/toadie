@@ -10,6 +10,12 @@ import ch.nokillswit.blueprints.SYSTEM_TEAM_BLUEPRINT
 import ch.nokillswit.entities.BulkRowPlan
 import ch.nokillswit.entities.EntityBulkChangeRequest
 import ch.nokillswit.entities.EntityBulkOperation
+import ch.nokillswit.entities.EntityBulkStaleField
+import ch.nokillswit.entities.EntityFinding
+import ch.nokillswit.entities.MAX_BULK_STALE_FIELDS
+import ch.nokillswit.entities.newFindings
+import ch.nokillswit.entities.requireStoredSomewhere
+import ch.nokillswit.entities.staleFieldsOf
 import ch.nokillswit.entities.EntityBulkStatus
 import ch.nokillswit.entities.EntityBulkTarget
 import ch.nokillswit.entities.EntityImportBlueprint
@@ -145,7 +151,8 @@ class EntityBulkPlanTest {
         refused("relations.unknown", EntityBulkOperation.SET, JsonPrimitive("x"))
         val calculated = ch.nokillswit.blueprints.CalculationPropertyDefinition(title = "D", calculation = ".x", type = "string")
         val withCalculation = definition.copy(calculationProperties = mapOf("derived" to calculated))
-        refused("properties.derived", EntityBulkOperation.CLEAR, def = withCalculation)
+        refused("properties.derived", EntityBulkOperation.SET, JsonPrimitive("x"), def = withCalculation)
+        refused("properties.derived", EntityBulkOperation.ADD, list("x"), def = withCalculation)
         refused("team", EntityBulkOperation.CLEAR, def = inheritedDefinition)
         refused("properties.tier", EntityBulkOperation.ADD, list("gold"))
         refused("properties.n", EntityBulkOperation.REMOVE, list("1"))
@@ -335,5 +342,155 @@ class EntityBulkPlanTest {
             listOf(EntityBulkStatus.INVALID, EntityBulkStatus.UNCHANGED, EntityBulkStatus.UPDATED, EntityBulkStatus.STALE),
             rows.map { it.status },
         )
+    }
+
+    // ---- 2.46.0: clearing a key the blueprint no longer declares ---------------------------------------------------------------
+
+    private val calculated = ch.nokillswit.blueprints.CalculationPropertyDefinition(title = "D", calculation = ".x", type = "string")
+    private val withCalculation = definition.copy(calculationProperties = mapOf("derived" to calculated))
+
+    @Test
+    fun `only a CLEAR may name a key the blueprint no longer declares - every other operation keeps its 400`() {
+        val property = change("properties.ghost", EntityBulkOperation.CLEAR).field
+        assertTrue(property.undeclared)
+        assertEquals("ghost", property.key)
+        assertTrue(change("relations.gone", EntityBulkOperation.CLEAR).field.undeclared)
+        // a computed id is not in schema.properties either: a stored key shadowed by it can be cleared, never set
+        assertTrue(change("properties.derived", EntityBulkOperation.CLEAR, def = withCalculation).field.undeclared)
+        // a declared field is never flagged, and team never is
+        assertTrue(!change("properties.note", EntityBulkOperation.CLEAR).field.undeclared)
+        assertTrue(!change("relations.owner", EntityBulkOperation.CLEAR).field.undeclared)
+        assertTrue(!change("team", EntityBulkOperation.CLEAR).field.undeclared)
+        val setMessage = assertFailsWith<BadRequestException> { change("properties.ghost", EntityBulkOperation.SET, JsonPrimitive("x")) }
+        assertEquals("'ghost' is not a declared property", setMessage.message)
+        assertEquals(
+            "'derived' is a computed property and cannot be changed",
+            assertFailsWith<BadRequestException> {
+                change("properties.derived", EntityBulkOperation.SET, JsonPrimitive("x"), def = withCalculation)
+            }.message,
+        )
+        assertEquals(
+            "'gone' is not a declared relation",
+            assertFailsWith<BadRequestException> { change("relations.gone", EntityBulkOperation.ADD, list("a")) }.message,
+        )
+        assertFailsWith<BadRequestException> { change("properties.ghost", EntityBulkOperation.REMOVE, list("a")) }
+        assertFailsWith<BadRequestException> { change("team", EntityBulkOperation.CLEAR, def = inheritedDefinition) }
+    }
+
+    @Test
+    fun `an undeclared CLEAR no selected entity of the blueprint stores is the request-level 400 of today`() {
+        val ghost = change("properties.ghost", EntityBulkOperation.CLEAR)
+        val holds = entity(1u, properties = json { put("tier", "gold"); put("ghost", "x") })
+        requireStoredSomewhere(ghost, listOf(entity(2u), holds))
+        val none = assertFailsWith<BadRequestException> { requireStoredSomewhere(ghost, listOf(entity(1u), entity(2u))) }
+        assertEquals("'ghost' is not a declared property", none.message)
+        // an entity of ANOTHER blueprint holding the key does not count
+        assertFailsWith<BadRequestException> {
+            requireStoredSomewhere(ghost, listOf(entity(1u), holds.copy(blueprint = "other")))
+        }
+        // any value counts as stored, an explicit null and an empty list included
+        requireStoredSomewhere(ghost, listOf(entity(3u, properties = json { put("tier", "gold"); put("ghost", JsonNull) })))
+        requireStoredSomewhere(ghost, listOf(entity(3u, properties = json { put("tier", "gold"); put("ghost", JsonArray(emptyList())) })))
+        // the relation twin, and the computed message for a shadowed key nobody stores
+        val holdsRelation = entity(1u, relations = json { put("gone", "a") })
+        requireStoredSomewhere(change("relations.gone", EntityBulkOperation.CLEAR), listOf(holdsRelation))
+        assertEquals(
+            "'derived' is a computed property and cannot be changed",
+            assertFailsWith<BadRequestException> {
+                requireStoredSomewhere(change("properties.derived", EntityBulkOperation.CLEAR, def = withCalculation), listOf(entity(1u)))
+            }.message,
+        )
+        // a declared field is never subject to the stored-somewhere rule
+        requireStoredSomewhere(change("properties.n", EntityBulkOperation.CLEAR), listOf(entity(1u)))
+    }
+
+    @Test
+    fun `clearing an undeclared key is UPDATED, even for a null or empty value, and UNCHANGED where it is not stored`() {
+        val ghost = change("properties.ghost", EntityBulkOperation.CLEAR)
+        fun stored(id: UInt, value: JsonElement?) =
+            entity(id, properties = json { put("tier", "gold"); value?.let { put("ghost", it) } })
+        val rows = plan(
+            ghost,
+            listOf(stored(1u, JsonPrimitive("x")), stored(2u, JsonNull), stored(3u, JsonArray(emptyList())), stored(4u, null)),
+        )
+        assertEquals(
+            listOf(EntityBulkStatus.UPDATED, EntityBulkStatus.UPDATED, EntityBulkStatus.UPDATED, EntityBulkStatus.UNCHANGED),
+            rows.map { it.row.status },
+        )
+        val written = rows[1] as BulkRowPlan.Write
+        assertTrue("ghost" !in written.request.properties, "the null-valued key is dropped from the document")
+        assertEquals(JsonPrimitive("gold"), written.request.properties["tier"])
+        // the relation twin
+        val gone = change("relations.gone", EntityBulkOperation.CLEAR)
+        val relation = single(gone, entity(1u, relations = json { put("gone", "a"); put("owner", "b") })) as BulkRowPlan.Write
+        assertTrue("gone" !in relation.request.relations)
+        assertEquals(JsonPrimitive("b"), relation.request.relations["owner"])
+        assertEquals(EntityBulkStatus.UNCHANGED, single(gone, entity(1u)).row.status)
+    }
+
+    @Test
+    fun `an undeclared CLEAR leaves the findings the stored entity already had and refuses only the ones it would add`() {
+        val ghost = change("properties.ghost", EntityBulkOperation.CLEAR)
+        // the stored entity ALSO breaks a length rule, a relation target and (via the ghost) the declared-property rule
+        val stale = entity(
+            1u,
+            properties = json { put("tier", "gold"); put("note", "x".repeat(40)); put("ghost", "x") },
+            relations = json { put("owner", "nobody") },
+        )
+        val written = single(ghost, stale) as BulkRowPlan.Write
+        assertEquals(EntityBulkStatus.UPDATED, written.row.status)
+        assertEquals(JsonPrimitive("x".repeat(40)), written.request.properties["note"], "the pre-existing violation is left alone")
+        // the ordinary strict CLEAR of a declared key on the very same entity is still refused for those findings
+        val strict = single(change("properties.n", EntityBulkOperation.SET, JsonPrimitive(3)), stale).row
+        assertEquals(EntityBulkStatus.INVALID, strict.status)
+
+        // a clear that ADDS a finding is refused: the schema's `required` names the key the clear drops
+        val requiredGhost = definition.copy(schema = definition.schema.copy(required = definition.schema.required + "ghost"))
+        val refused = single(change("properties.ghost", EntityBulkOperation.CLEAR, def = requiredGhost), entity(1u, properties = json {
+            put("tier", "gold"); put("ghost", "x")
+        })).row
+        assertEquals(EntityBulkStatus.INVALID, refused.status)
+        assertEquals(listOf("REQUIRED_MISSING"), refused.findings!!.map { it.code })
+        assertEquals("properties.ghost", refused.findings!!.single().field)
+    }
+
+    @Test
+    fun `newFindings keeps what the stored state did not have`() {
+        val a = EntityFinding("X", "properties.a", "m")
+        val b = EntityFinding("Y", "properties.b", "m")
+        assertEquals(listOf(b), newFindings(listOf(a, b), listOf(a)))
+        assertTrue(newFindings(listOf(a), listOf(a, b)).isEmpty())
+        assertEquals(listOf(a), newFindings(listOf(a), emptyList()))
+        // the same code and field with another message is a different finding
+        val a2 = a.copy(message = "other")
+        assertEquals(listOf(a2), newFindings(listOf(a2), listOf(a)))
+    }
+
+    @Test
+    fun `the stale-fields discovery lists undeclared keys with counts, sorted, capped, ignoring other blueprints`() {
+        val one = entity(
+            1u,
+            properties = json { put("tier", "gold"); put("zeta", "1"); put("alpha", JsonNull) },
+            relations = json { put("gone", "a"); put("owner", "b") },
+        )
+        val two = entity(2u, properties = json { put("tier", "gold"); put("alpha", "2") })
+        val foreign = entity(3u, properties = json { put("tier", "gold"); put("foreign", "3") }, blueprint = "other")
+        val computedShadow = entity(4u, properties = json { put("tier", "gold"); put("derived", "d") })
+        assertEquals(
+            listOf(
+                EntityBulkStaleField("properties.alpha", 2),
+                EntityBulkStaleField("properties.zeta", 1),
+                EntityBulkStaleField("relations.gone", 1),
+            ),
+            staleFieldsOf(listOf(one, two, foreign), bp, definition),
+        )
+        assertEquals(listOf(EntityBulkStaleField("properties.derived", 1)), staleFieldsOf(listOf(computedShadow), bp, withCalculation))
+        assertTrue(staleFieldsOf(listOf(entity(5u)), bp, definition).isEmpty())
+        val keys = (0 until 150).associate { "k%03d".format(it) to JsonPrimitive("v") } + ("tier" to JsonPrimitive("gold"))
+        val wide = entity(6u, properties = JsonObject(keys))
+        val capped = staleFieldsOf(listOf(wide), bp, definition)
+        assertEquals(MAX_BULK_STALE_FIELDS, capped.size)
+        assertEquals("properties.k000", capped.first().field)
+        assertEquals("properties.k099", capped.last().field)
     }
 }

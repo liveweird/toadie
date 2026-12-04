@@ -3,7 +3,14 @@ import userEvent from "@testing-library/user-event";
 import { screen, waitFor, within } from "@testing-library/react";
 import { QueryClient } from "@tanstack/react-query";
 import EntityRules from "./EntityRules";
-import { conformanceAttestation, conformanceLatest, conformanceRule, entityConformanceRow, pageOf } from "../test/fixtures";
+import {
+  conformanceAttestation,
+  conformanceLatest,
+  conformanceRule,
+  conformanceRunnerResult,
+  entityConformanceRow,
+  pageOf,
+} from "../test/fixtures";
 import { jsonResponse, mockFetch } from "../test/http";
 import { renderWithProviders } from "../test/render";
 import i18n from "../i18n";
@@ -203,6 +210,44 @@ describe("EntityRules", () => {
       renderWithProviders(<EntityRules entityId={5} blueprint="service" identifier="Checkout" />);
       await user.click(await screen.findByRole("button", { name: "Attest ADR-0007" }));
       expect(await screen.findByText("The rule's own text.")).toBeInTheDocument();
+    });
+  });
+
+  describe("result history (2.46.0)", () => {
+    const RESULTS = "/api/v1/entities/5/conformance/ADR-0042/results";
+
+    test("only AUTOMATED rows offer Result history; it opens the runner results dialog and returns focus to its button", async () => {
+      const user = userEvent.setup();
+      const fetchStub = mockFetch([
+        {
+          match: ROUTE,
+          respond: () =>
+            jsonResponse(
+              200,
+              pageOf([
+                entityConformanceRow({ key: "ADR-0042", mode: "AUTOMATED" }),
+                entityConformanceRow({ key: "ADR-0007", mode: "MANUAL" }),
+              ]),
+            ),
+        },
+        {
+          match: RESULTS,
+          respond: () => jsonResponse(200, pageOf([conformanceRunnerResult({ id: 1, runId: "run-seen", reporter: "ci-archunit" })])),
+        },
+      ]);
+      vi.stubGlobal("fetch", fetchStub);
+      renderWithProviders(<EntityRules entityId={5} blueprint="service" identifier="checkout" />);
+
+      const table = await screen.findByRole("table", { name: "Rules" });
+      const manual = within(table).getByRole("link", { name: "ADR-0007" }).closest("tr")!;
+      expect(within(manual).queryByRole("button", { name: /^Result history/ })).not.toBeInTheDocument();
+      await user.click(within(table).getByRole("button", { name: "Result history ADR-0042" }));
+
+      const dialog = await screen.findByRole("dialog", { name: "Result history ADR-0042" });
+      expect(await within(dialog).findByText("run-seen")).toBeInTheDocument();
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      await waitFor(() => expect(screen.getByRole("button", { name: "Result history ADR-0042" })).toHaveFocus());
     });
   });
 

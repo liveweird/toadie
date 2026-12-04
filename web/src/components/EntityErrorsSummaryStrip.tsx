@@ -15,6 +15,7 @@ const EMPTY_REPORT: EntityErrorsReport = {
   checkedSavedQueries: 0,
   checkedMappings: 0,
   checkedRules: 0,
+  checkedChecks: 0,
 };
 
 /**

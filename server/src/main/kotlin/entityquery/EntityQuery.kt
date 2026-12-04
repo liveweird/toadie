@@ -159,6 +159,15 @@ object QueryDiagnosticCodes {
      * without a `query`. No position — this is a workspace-scale refusal, not a text one.
      */
     const val WORKSPACE_TOO_LARGE = "WORKSPACE_TOO_LARGE"
+
+    /**
+     * A check query (2.46.0) the Errors report did not evaluate this time: no `entity-query` permit was free, other
+     * reads held the ledger, or the report's check budget was spent. Reported on the check's own saved-query row.
+     */
+    const val CHECK_NOT_EVALUATED = "CHECK_NOT_EVALUATED"
+
+    /** A check query (2.46.0) returned more entities than the report lists (`MAX_CHECK_ENTITIES`); no entity row is added. */
+    const val CHECK_TOO_BROAD = "CHECK_TOO_BROAD"
 }
 
 /**

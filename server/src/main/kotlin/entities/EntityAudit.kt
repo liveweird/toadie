@@ -52,9 +52,10 @@ internal fun auditEntityDeleted(callerId: UInt, entityId: UInt, result: EntityDe
 /**
  * `entity.updated`, `bulk: true` — one per row the entity bulk change committed (`entities/EntityBulkService.kt`), emitted from the
  * per-row `onCommitted` callback. Carries the run's `bulkId` and the `field` path, NEVER the value (the audit rule: no document
- * contents). The dry-run (`/check`) and the rows that were not written audit nothing.
+ * contents). The dry-run (`/check`) and the rows that were not written audit nothing. The MCP `bulk_change_entities` tool (2.46.0)
+ * passes `"clientId" to <id>` as [extra], like the other MCP writes.
  */
-internal fun auditBulkChangedEntity(callerId: UInt, commit: EntityBulkCommit) {
+internal fun auditBulkChangedEntity(callerId: UInt, commit: EntityBulkCommit, vararg extra: Pair<String, Any?>) {
     audit(
         "entity.updated",
         "byUserId" to callerId.toLong(),
@@ -64,5 +65,6 @@ internal fun auditBulkChangedEntity(callerId: UInt, commit: EntityBulkCommit) {
         "bulk" to true,
         "bulkId" to commit.bulkId,
         "field" to commit.field,
+        *extra,
     )
 }

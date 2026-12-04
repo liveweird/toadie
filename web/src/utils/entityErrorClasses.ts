@@ -15,10 +15,21 @@ type EntityFindingCode = components["schemas"]["EntityFindingCode"];
  * findings and report-only drift (`MappingFinding`/`MappingDrift`, a vocabulary disjoint from
  * `EntityFindingCode`) all count toward it; `rules` (2.39.0) is one class for every ADR rule
  * whose scope carries a health code — one row, one finding, report-only (the server sends none
- * while ADR conformance is off). See `.claude/docs/port-data-model.md` "Computed-property health" and
+ * while ADR conformance is off); `checks` (2.46.0) is every `CHECK_MATCHED` finding — an entity returned by an ADMIN-marked
+ * check query, named after the query in the finding's `field`, report-only (a check's own evaluation refusals ride its saved-query
+ * row and count toward `queries`, like every saved-query diagnostic). See `.claude/docs/port-data-model.md` "Computed-property health" and
  * `getEntityErrors`'s own OpenAPI description for the full rule table.
  */
-export const ENTITY_ERROR_CLASSES = ["stale", "ownership", "queries", "computed", "source", "mappings", "rules"] as const;
+export const ENTITY_ERROR_CLASSES = [
+  "stale",
+  "ownership",
+  "queries",
+  "computed",
+  "source",
+  "mappings",
+  "rules",
+  "checks",
+] as const;
 
 export type EntityErrorClass = (typeof ENTITY_ERROR_CLASSES)[number];
 
@@ -36,12 +47,14 @@ export function classOfEntityCode(code: EntityFindingCode): EntityErrorClass {
   if (OWNERSHIP_CODES.has(code)) return "ownership";
   if (COMPUTED_CODES.has(code)) return "computed";
   if (code === "SOURCE_MISSING") return "source";
+  // A default of `stale` would paint a report-only finding red (the HARD colour), so the code is named.
+  if (code === "CHECK_MATCHED") return "checks";
   return "stale";
 }
 
 /**
  * The report's badge colour, the app-wide vocabulary restated: red = HARD on the entity's next
- * save (`stale`), orange = every other report-only class (`ownership`, `queries`, `computed`) —
+ * save (`stale`), orange = every other report-only class (`ownership`, `queries`, `computed`, `checks`) —
  * a soft finding that never blocks a save, gray = `source` — an optional reference's absence,
  * not a defect (the catalog Errors report's own `colorOfStatus` vocabulary for `SOURCE_MISSING`).
  */

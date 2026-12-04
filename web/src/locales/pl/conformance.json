@@ -196,6 +196,27 @@
       "failed": "Nie udało się zapisać przeglądu. Sprawdź połączenie i spróbuj ponownie."
     }
   },
+  "history": {
+    "closed": "Z wcześniejszego członkostwa w zakresie, zamkniętego {{when}}",
+    "entityDeleted": "Z usuniętej encji o tym samym identyfikatorze"
+  },
+  "results": {
+    "button": "Historia wyników",
+    "aria": "Historia wyników {{key}}",
+    "title": "Historia wyników {{key}}",
+    "empty": "Żadne narzędzie nie zgłosiło jeszcze wyniku dla tej encji i reguły.",
+    "loadFailed": "Nie udało się wczytać historii wyników",
+    "column": {
+      "verdict": "Werdykt",
+      "checked": "Sprawdzono",
+      "run": "Przebieg i sprawdzenie",
+      "reporter": "Zgłaszający",
+      "detail": "Komunikat i dowód"
+    },
+    "received": "odebrano {{when}}",
+    "discounted": "Wynik wyłączony z oceny",
+    "discountedHint": "Ten wynik pochodzi z klucza narzędzia sprawdzającego, który administrator wyłączył z oceny, więc nie wpływa na status. Jest tu wymieniony dla porządku."
+  },
   "reset": {
     "action": "Zresetuj rewizję",
     "title": "Zresetuj rewizję {{key}}",

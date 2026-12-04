@@ -70,6 +70,13 @@ enum class EntityWriteKind(internal val origin: String?) {
     IMPORT("import"),
     IMPORT_DEFERRED("import-deferred"),
     BULK("bulk"),
+
+    /**
+     * One row of a bulk CLEAR of a key the blueprint no longer declares (2.46.0): the same `bulk` origin, but the strict findings gate
+     * refuses the row only for findings the STORED document did not already have (`EntityService.applyUpdate`) — the documented
+     * exception to "every entity write is strict", so a stale entity can shed the key without first being repaired elsewhere.
+     */
+    BULK_CLEAR_UNDECLARED("bulk"),
 }
 
 /** The `origin` of an event minted by the rename cascade's rewrite of a referrer. */
@@ -139,8 +146,20 @@ internal fun entityChanges(before: EntityEventState, after: EntityEventState, de
         changeFor("title", Leaf.Scalar(before.title), Leaf.Scalar(after.title))?.let(::add)
         changeFor("icon", before.icon?.let(Leaf::Scalar), after.icon?.let(Leaf::Scalar))?.let(::add)
         elementChange("team", before.team, after.team)?.let(::add)
-        addAll(keyedChanges("properties", before.document.properties, after.document.properties) { id -> withheldProperty(definition, id) })
-        addAll(keyedChanges("relations", before.document.relations, after.document.relations) { false })
+        addAll(
+            keyedChanges(
+                "properties", before.document.properties, after.document.properties,
+                undeclared = { id -> id !in definition.schema.properties },
+                freeText = { id -> withheldProperty(definition, id) },
+            ),
+        )
+        addAll(
+            keyedChanges(
+                "relations", before.document.relations, after.document.relations,
+                undeclared = { id -> id !in definition.relations },
+                freeText = { false },
+            ),
+        )
         sourceUrlChange(before.sourceUrl, after.sourceUrl)?.let(::add)
     }
     return boundChanges(all)
@@ -148,16 +167,24 @@ internal fun entityChanges(before: EntityEventState, after: EntityEventState, de
 
 /**
  * Per-key diff of one JSON object (`properties` / `relations`): keys in document order — the
- * old side's, then any the new side added. [freeText] marks a key whose value must never ride.
+ * old side's, then any the new side added. [freeText] marks a key whose value must never ride; [undeclared] one the blueprint
+ * no longer declares.
  */
 private fun keyedChanges(
     section: String,
     before: JsonObject,
     after: JsonObject,
+    undeclared: (String) -> Boolean,
     freeText: (String) -> Boolean,
 ): List<FieldChange> {
     val keys = LinkedHashSet<String>().apply { addAll(before.keys); addAll(after.keys) }
-    return keys.mapNotNull { key -> elementChange("$section.$key", before[key], after[key], freeText(key)) }
+    return keys.mapNotNull { key ->
+        val path = "$section.$key"
+        // An undeclared key that DISAPPEARS is always a change, by name when the value walk sees none (an explicit `null`, an empty
+        // list): the stored document did change, and the bulk clear of such a key must never classify as UNCHANGED (2.46.0).
+        elementChange(path, before[key], after[key], freeText(key))
+            ?: if (key in before && key !in after && undeclared(key)) FieldChange(path) else null
+    }
 }
 
 /**

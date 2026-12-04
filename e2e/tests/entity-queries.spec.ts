@@ -274,3 +274,112 @@ test("a saved entity query applies on both canvases and stays creator-only", asy
     }
   }
 });
+
+// The ADMIN check flag (2.46.0, V60): the Port Errors report evaluates the saved queries an admin marked as
+// checks. This test owns ONE throwaway regular user, that user's one PUBLIC saved query (`e2e-eqc-*`), and
+// one empty throwaway blueprint the query names, so the report evaluation yields no entity rows for any other
+// spec. It is the only e2e writer of the check flag besides `entity-errors.spec.ts`'s own run marker, and each
+// holds at most one mark (the registry is workspace-wide and capped at ten).
+test("an admin marks a public saved query as a check and its owner's edit removes the mark", async ({ page }) => {
+  await login(page);
+  const adminToken = await page.evaluate(() => localStorage.getItem("toadie.auth.token"));
+  expect(adminToken !== null, "the admin login must provide setup/cleanup authorization").toBe(true);
+  const authHeaders = { Authorization: `Bearer ${adminToken}` };
+
+  const run = uniqueText("e2e-eqc");
+  const blueprint = `${run}-bp`;
+  const queryName = `${run}-check`;
+  const ownerName = "E2E EQC Owner";
+  const ownerEmail = `${run}-owner@toadie.local`.toLowerCase();
+  const ownerPassword = "Throwaway-Pass-1";
+
+  let blueprintId: number | undefined;
+  let ownerId: number | undefined;
+  let queryId: number | undefined;
+  let ownerHeaders: { Authorization: string } | undefined;
+
+  try {
+    // 1. Seed (API): an empty blueprint, a throwaway regular user, and that user's PUBLIC saved query
+    // naming the blueprint, so the check validates against the schema and returns no entity.
+    const blueprintResp = await page.request.post("/api/v1/blueprints", {
+      headers: authHeaders,
+      data: { identifier: blueprint, title: "E2E EQC Blueprint", schema: { properties: {}, required: [] } },
+    });
+    expect(blueprintResp.status()).toBe(201);
+    blueprintId = (await blueprintResp.json()).id;
+
+    const ownerResp = await page.request.post("/api/v1/users", {
+      headers: authHeaders,
+      data: { name: ownerName, email: ownerEmail, password: ownerPassword },
+    });
+    expect(ownerResp.status()).toBe(201);
+    ownerId = (await ownerResp.json()).id;
+    const ownerLogin = await page.request.post("/api/v1/login", { data: { email: ownerEmail, password: ownerPassword } });
+    expect(ownerLogin.status()).toBe(200);
+    ownerHeaders = { Authorization: `Bearer ${(await ownerLogin.json()).token}` };
+
+    const queryText = `MATCH (a:\`${blueprint}\`) RETURN a`;
+    const createdResp = await page.request.post("/api/v1/entity-queries", {
+      headers: ownerHeaders,
+      data: { name: queryName, visibility: "PUBLIC", query: queryText },
+    });
+    expect(createdResp.status()).toBe(201);
+    queryId = (await createdResp.json()).id;
+    const queryPath = `/api/v1/entity-queries/${queryId}`;
+
+    // 2. The admin picks the foreign public query on the Entity graph and marks it as a check.
+    await page.goto("/entity-graph");
+    await expect(page.getByRole("heading", { name: "Entity graph" })).toBeVisible();
+    await openQuery(page);
+    const combobox = page.getByRole("combobox", { name: "Saved query", exact: true });
+    await combobox.click();
+    await page.getByRole("option", { name: `${queryName} — ${ownerName}`, exact: true }).click();
+    await expect(combobox).toHaveValue(`${queryName} — ${ownerName}`);
+    // No mark yet: the badge is absent (the editor also has a "Check" BUTTON, so match the badge by class).
+    const badge = page.locator(".mantine-Badge-root", { hasText: /^Check$/ });
+    await expect(badge).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Saved query actions" }).click();
+    const [marked] = await Promise.all([
+      page.waitForResponse((r) => new URL(r.url()).pathname === `${queryPath}/check` && r.request().method() === "PUT"),
+      page.getByRole("menuitem", { name: "Mark as check" }).click(),
+    ]);
+    expect(marked.status()).toBe(204);
+    await expect(badge).toBeVisible();
+    const afterMark = await page.request.get("/api/v1/entity-queries", { headers: authHeaders });
+    const markedRow = (await afterMark.json()).items.find((item: { id: number }) => item.id === queryId);
+    expect(markedRow.check).toBe(true);
+
+    // 3. The owner (a non-admin) changes the query text through the API: the mark goes with it.
+    const edited = await page.request.put(queryPath, {
+      headers: ownerHeaders,
+      data: { name: queryName, visibility: "PUBLIC", query: `${queryText} LIMIT 5` },
+    });
+    expect(edited.status()).toBe(204);
+    const afterEdit = await page.request.get("/api/v1/entity-queries", { headers: authHeaders });
+    const editedRow = (await afterEdit.json()).items.find((item: { id: number }) => item.id === queryId);
+    expect(editedRow.check).toBe(false);
+
+    // 4. The admin's picker follows after a reload: the pick persists, the badge is gone.
+    await page.reload();
+    await openQuery(page);
+    await expect(page.getByRole("combobox", { name: "Saved query", exact: true })).toHaveValue(
+      `${queryName} — ${ownerName}`,
+    );
+    await expect(badge).toHaveCount(0);
+  } finally {
+    // Cleanup: the saved query (the owner deletes it; tolerate a 404), the user, then the blueprint.
+    if (queryId && ownerHeaders) {
+      const deleted = await page.request.delete(`/api/v1/entity-queries/${queryId}`, { headers: ownerHeaders });
+      expect([204, 404], "cleanup: the saved query may already be gone").toContain(deleted.status());
+    }
+    if (ownerId) {
+      const deleted = await page.request.delete(`/api/v1/users/${ownerId}`, { headers: authHeaders });
+      expect(deleted.status()).toBe(204);
+    }
+    if (blueprintId) {
+      const deleted = await page.request.delete(`/api/v1/blueprints/${blueprintId}`, { headers: authHeaders });
+      expect(deleted.status()).toBe(204);
+    }
+  }
+});

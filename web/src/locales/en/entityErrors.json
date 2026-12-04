@@ -15,14 +15,16 @@
     "computed": "Computed properties",
     "source": "Source",
     "mappings": "Conversion mappings",
-    "rules": "ADR rules"
+    "rules": "ADR rules",
+    "checks": "Checks"
   },
   "subject": {
     "entity": "Entity",
     "blueprint": "Blueprint",
     "savedQuery": "Saved query",
     "mapping": "Mapping",
-    "rule": "Rule"
+    "rule": "Rule",
+    "check": "Check"
   },
   "yours": "Yours",
   "field": {
@@ -74,7 +76,10 @@
     "QUERY_TOO_LONG": "Query too long",
     "DEADLINE_EXCEEDED": "Evaluation deadline exceeded",
     "BINDING_LIMIT": "Binding limit reached",
-    "WORKSPACE_TOO_LARGE": "Workspace too large"
+    "WORKSPACE_TOO_LARGE": "Workspace too large",
+    "CHECK_MATCHED": "Matched by a check",
+    "CHECK_NOT_EVALUATED": "Check not evaluated",
+    "CHECK_TOO_BROAD": "Check too broad"
   },
   "explain": {
     "UNKNOWN_PROPERTY": "This property isn't declared where it's used — check the property name, or add it to the blueprint's schema.",
@@ -118,7 +123,10 @@
     "QUERY_TOO_LONG": "The query text is longer than the 2000-character limit — shorten it.",
     "DEADLINE_EXCEEDED": "The query ran out of its evaluation time budget — narrow the pattern or add more selective filters.",
     "BINDING_LIMIT": "The query produced more candidate bindings than the cap allows — narrow the pattern or add a LIMIT.",
-    "WORKSPACE_TOO_LARGE": "The active workspace is too large for this query to evaluate within the read-memory budget — narrow the filters."
+    "WORKSPACE_TOO_LARGE": "The active workspace is too large for this query to evaluate within the read-memory budget — narrow the filters.",
+    "CHECK_MATCHED": "An administrator marked a saved query as a check, and this entity is one of the entities it returns. The finding's field names the query.",
+    "CHECK_NOT_EVALUATED": "This check was not evaluated this time — the server was busy or the report's check time budget was spent. Reload to try again.",
+    "CHECK_TOO_BROAD": "This check returned more than 1000 entities, so none of them are listed. Narrow its query."
   },
   "mapping": {
     "code": {

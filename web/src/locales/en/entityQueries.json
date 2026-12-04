@@ -41,6 +41,24 @@
   "toast": {
     "created": "Query saved",
     "saved": "Query updated",
-    "deleted": "Query deleted"
-  }
+    "deleted": "Query deleted",
+    "savedCheckCleared": "Query updated; its check mark was removed"
+  },
+  "check": {
+    "badge": "Check",
+    "badgeHint": "An administrator marked this query as a check: the Errors report lists the entities it returns.",
+    "mark": "Mark as check",
+    "unmark": "Remove check mark",
+    "toast": {
+      "marked": "Marked as a check",
+      "unmarked": "Check mark removed"
+    },
+    "error": {
+      "forbidden": "Only an administrator can mark a query as a check",
+      "notPublic": "Only a public query can be a check",
+      "full": "The check list is full (10 checks); remove a mark first"
+    },
+    "ownerHint": "An administrator marked this query as a check. Making it private, or changing its text (unless you are an administrator), removes the mark."
+  },
+  "deleteBodyCheck": "Saved query \"{{name}}\" is a check on the Errors report; it will be gone for everyone who can see it, and its findings will disappear."
 }

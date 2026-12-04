@@ -41,6 +41,24 @@
   "toast": {
     "created": "Zapytanie zapisane",
     "saved": "Zapytanie zaktualizowane",
-    "deleted": "Zapytanie usunięte"
-  }
+    "deleted": "Zapytanie usunięte",
+    "savedCheckCleared": "Zapytanie zaktualizowane; jego oznaczenie kontroli zostało usunięte"
+  },
+  "check": {
+    "badge": "Kontrola",
+    "badgeHint": "Administrator oznaczył to zapytanie jako kontrolę: raport błędów wylicza zwracane przez nie encje.",
+    "mark": "Oznacz jako kontrolę",
+    "unmark": "Usuń oznaczenie kontroli",
+    "toast": {
+      "marked": "Oznaczono jako kontrolę",
+      "unmarked": "Usunięto oznaczenie kontroli"
+    },
+    "error": {
+      "forbidden": "Tylko administrator może oznaczyć zapytanie jako kontrolę",
+      "notPublic": "Kontrolą może być tylko zapytanie publiczne",
+      "full": "Lista kontroli jest pełna (10 kontroli); najpierw usuń jakieś oznaczenie"
+    },
+    "ownerHint": "Administrator oznaczył to zapytanie jako kontrolę. Ustawienie go jako prywatne lub zmiana jego treści (chyba że jesteś administratorem) usuwa oznaczenie."
+  },
+  "deleteBodyCheck": "Zapisane zapytanie „{{name}}” jest kontrolą w raporcie błędów; zniknie dla wszystkich osób, które je widzą, a razem z nim jego ustalenia."
 }

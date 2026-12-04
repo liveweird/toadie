@@ -36,10 +36,17 @@ A typical first session:
 3. `upsert_entity` (one at a time) or `import_entities` (up to 200 per call) — write them, keyed
    by blueprint + identifier, passing the repository file URL as `sourceUrl` so each entity keeps
    its provenance and the Errors page never reports it as source-less.
-4. `list_entities` / `get_entity` — verify; `delete_entity` retires an entity the repository no
-   longer has (refused while other entities still point at it).
+4. `list_entities` / `get_entity` — verify; `get_entity_history` shows what changed and who changed it;
+   `delete_entity` retires an entity the repository no longer has (refused while other entities still
+   point at it).
+5. `bulk_change_entities` — one field of up to 200 entities of ONE blueprint at once (`SET`, `CLEAR`,
+   `ADD`, `REMOVE`; `entities` is `[{id, updatedAt?}]`, the ids and stamps from `list_entities` /
+   `get_entity`). `dryRun` is REQUIRED: call it with `true` first, read the per-row verdicts
+   (`UPDATED` would be written, `UNCHANGED`, `INVALID` with `findings`, `STALE`), then repeat with
+   `false`. A write-scope key is needed for BOTH modes. `CLEAR` also removes a key the blueprint no
+   longer declares.
 
-While `CONFORMANCE_ENABLED` is on, three more read tools join them (thirteen in all): `list_rules` (`page`,
+While `CONFORMANCE_ENABLED` is on, three more read tools join them (fifteen in all): `list_rules` (`page`,
 `pageSize` — the ADR rules Toadie mirrors, with status, scope health and record count, never a rule's
 document), `rules_for_entity`
 (`blueprint`, `identifier` — the ADR conformance rules an entity is in scope of, with each status,

@@ -77,14 +77,60 @@ data class EntityBulkChangeResponse(
     val results: List<EntityBulkResult>,
 )
 
+/**
+ * 2.46.0 discovery for the SPA: the request of `POST /api/v1/entities/bulk-change/stale-fields` — which keys the [entities] (ids, 1..200,
+ * distinct, of [blueprint]) still store that the blueprint no longer declares. Names and counts only, never a value.
+ */
+@Serializable
+data class EntityBulkStaleFieldsRequest(val blueprint: String, val entities: List<UInt>)
+
+/** One undeclared key: the findings-grammar [field] and how many of the selected entities store it. */
+@Serializable
+data class EntityBulkStaleField(val field: String, val entities: Int)
+
+@Serializable
+data class EntityBulkStaleFieldsResponse(val fields: List<EntityBulkStaleField>)
+
+/** At most this many undeclared fields are listed (sorted by name) — a blueprint rewritten wholesale must not bloat the answer. */
+internal const val MAX_BULK_STALE_FIELDS = 100
+
+/**
+ * The undeclared `properties.<id>` / `relations.<id>` keys [stored] (the entities of [blueprint] among them) still hold, each with the
+ * number of entities holding it (an explicit `null` value counts: the key is stored), sorted by field name and capped at
+ * [MAX_BULK_STALE_FIELDS]. A computed property's id is undeclared here too — a stored key shadowed by one is exactly what a clear sheds.
+ */
+internal fun staleFieldsOf(
+    stored: Collection<StoredEntity>,
+    blueprint: String,
+    definition: BlueprintDefinition,
+): List<EntityBulkStaleField> {
+    val counts = sortedMapOf<String, Int>()
+    stored.filter { it.blueprint == blueprint }.forEach { entity ->
+        val keys = entity.properties.keys.filter { it !in definition.schema.properties }.map { "properties.$it" } +
+            entity.relations.keys.filter { it !in definition.relations }.map { "relations.$it" }
+        keys.forEach { counts.merge(it, 1, Int::plus) }
+    }
+    return counts.entries.take(MAX_BULK_STALE_FIELDS).map { EntityBulkStaleField(it.key, it.value) }
+}
+
 /** One committed row, handed to the route's audit callback right after its transaction committed. */
 internal data class EntityBulkCommit(val id: UInt, val blueprint: String, val identifier: String, val field: String, val bulkId: String)
 
 /** Which part of the entity a [ResolvedBulkField] addresses. */
 internal enum class BulkSection { PROPERTIES, RELATIONS, TEAM }
 
-/** The field a bulk change addresses, resolved against the blueprint: [listLike] fields accept ADD/REMOVE. */
-internal data class ResolvedBulkField(val path: String, val section: BulkSection, val key: String?, val listLike: Boolean)
+/**
+ * The field a bulk change addresses, resolved against the blueprint: [listLike] fields accept ADD/REMOVE. [undeclared] marks the ONE
+ * exception to "the field must be declared now" (2.46.0): a CLEAR of a `properties.<id>` / `relations.<id>` key the blueprint no
+ * longer declares (a computed property's id included — a stored key shadowed by one), which is how a stale entity sheds it.
+ */
+internal data class ResolvedBulkField(
+    val path: String,
+    val section: BulkSection,
+    val key: String?,
+    val listLike: Boolean,
+    val undeclared: Boolean = false,
+)
 
 /** A request that passed every request-level rule, with its field resolved against the blueprint's CURRENT definition. */
 internal data class ResolvedBulkChange(
@@ -96,23 +142,29 @@ internal data class ResolvedBulkChange(
 )
 
 /**
+ * The target rules both bulk endpoints share (the change and the "no longer declared" discovery): a bounded `blueprint`, 1..200
+ * distinct entity ids. Checked first, so a bad request costs nothing.
+ */
+internal fun requireBulkTargets(blueprint: String, ids: List<UInt>) {
+    if (blueprint.length !in 1..MAX_BLUEPRINT_IDENTIFIER_LENGTH) {
+        throw BadRequestException("blueprint must be 1-$MAX_BLUEPRINT_IDENTIFIER_LENGTH characters")
+    }
+    if (ids.isEmpty()) throw BadRequestException("$BULK_FIELD_ENTITIES must have at least 1 entry")
+    requireBatchSize(ids.size, BULK_FIELD_ENTITIES)
+    if (ids.toSet().size != ids.size) throw BadRequestException("$BULK_FIELD_ENTITIES must not name the same entity twice")
+}
+
+/**
  * The request-SHAPE rules that need no database: bounded `blueprint` and grammar-valid `field` (so a bad request costs nothing and
  * never echoes more than a fixed message), 1..200 targets, distinct ids, no negative stamp, the operation/value pairing of SET and
  * CLEAR and a bounded value. Run by the service for both endpoints, AFTER the route's guard and `receive` (401 wins).
  */
 internal fun requireBulkShape(request: EntityBulkChangeRequest) {
-    if (request.blueprint.length !in 1..MAX_BLUEPRINT_IDENTIFIER_LENGTH) {
-        throw BadRequestException("blueprint must be 1-$MAX_BLUEPRINT_IDENTIFIER_LENGTH characters")
-    }
+    requireBulkTargets(request.blueprint, request.entities.map { it.id })
     if (request.field.length > MAX_BULK_FIELD_CHARS) {
         throw BadRequestException("field must be at most $MAX_BULK_FIELD_CHARS characters")
     }
     if (request.field != "team" && !BULK_FIELD_REGEX.matches(request.field)) throw BadRequestException(FIELD_FORM_MESSAGE)
-    if (request.entities.isEmpty()) throw BadRequestException("$BULK_FIELD_ENTITIES must have at least 1 entry")
-    requireBatchSize(request.entities.size, BULK_FIELD_ENTITIES)
-    if (request.entities.map { it.id }.toSet().size != request.entities.size) {
-        throw BadRequestException("$BULK_FIELD_ENTITIES must not name the same entity twice")
-    }
     if (request.entities.any { (it.updatedAt ?: 0L) < 0 }) throw BadRequestException("updatedAt must not be negative")
     val value = request.value
     when (request.operation) {
@@ -134,7 +186,7 @@ internal fun requireBulkShape(request: EntityBulkChangeRequest) {
  * `400`: the same verdict for every row, so it is never a per-row status.
  */
 internal fun resolveBulkChange(request: EntityBulkChangeRequest, definition: BlueprintDefinition): ResolvedBulkChange {
-    val field = resolveBulkField(request.field, definition)
+    val field = resolveBulkField(request.field, definition, request.operation)
     val listOnly = request.operation == EntityBulkOperation.ADD || request.operation == EntityBulkOperation.REMOVE
     if (listOnly && !field.listLike) {
         throw BadRequestException("${request.operation} only applies to a list field; '${field.path}' is not one")
@@ -142,7 +194,7 @@ internal fun resolveBulkChange(request: EntityBulkChangeRequest, definition: Blu
     return ResolvedBulkChange(request.blueprint, definition, field, request.operation, request.value)
 }
 
-private fun resolveBulkField(path: String, definition: BlueprintDefinition): ResolvedBulkField = when {
+private fun resolveBulkField(path: String, definition: BlueprintDefinition, operation: EntityBulkOperation): ResolvedBulkField = when {
     path == "team" -> {
         if (isInherited(definition)) {
             throw BadRequestException("team is computed on this blueprint (Inherited ownership) and cannot be changed")
@@ -152,20 +204,47 @@ private fun resolveBulkField(path: String, definition: BlueprintDefinition): Res
     path.startsWith("properties.") -> {
         val id = path.removePrefix("properties.")
         val declared = definition.schema.properties[id]
-        if (declared == null) {
-            val computed = id in computedPropertyIds(definition)
-            throw BadRequestException(
-                if (computed) "'$id' is a computed property and cannot be changed" else "'$id' is not a declared property",
-            )
+        when {
+            declared != null -> ResolvedBulkField(path, BulkSection.PROPERTIES, id, listLike = declared.type == "array")
+            operation == EntityBulkOperation.CLEAR ->
+                ResolvedBulkField(path, BulkSection.PROPERTIES, id, listLike = false, undeclared = true)
+            else -> throw BadRequestException(undeclaredMessage(BulkSection.PROPERTIES, id, definition))
         }
-        ResolvedBulkField(path, BulkSection.PROPERTIES, id, listLike = declared.type == "array")
     }
     path.startsWith("relations.") -> {
         val id = path.removePrefix("relations.")
-        val declared = definition.relations[id] ?: throw BadRequestException("'$id' is not a declared relation")
-        ResolvedBulkField(path, BulkSection.RELATIONS, id, listLike = declared.many)
+        val declared = definition.relations[id]
+        when {
+            declared != null -> ResolvedBulkField(path, BulkSection.RELATIONS, id, listLike = declared.many)
+            operation == EntityBulkOperation.CLEAR ->
+                ResolvedBulkField(path, BulkSection.RELATIONS, id, listLike = false, undeclared = true)
+            else -> throw BadRequestException(undeclaredMessage(BulkSection.RELATIONS, id, definition))
+        }
     }
     else -> throw BadRequestException(FIELD_FORM_MESSAGE)
+}
+
+/** The `400` text for an undeclared key — the one text for a non-CLEAR operation and for a CLEAR no selected entity stores. */
+internal fun undeclaredMessage(section: BulkSection, id: String, definition: BlueprintDefinition): String = when {
+    section == BulkSection.RELATIONS -> "'$id' is not a declared relation"
+    id in computedPropertyIds(definition) -> "'$id' is a computed property and cannot be changed"
+    else -> "'$id' is not a declared property"
+}
+
+/** The request-level `400` of an undeclared CLEAR no selected entity of the blueprint stores: nothing to clear, no oracle for the key. */
+internal fun requireStoredSomewhere(change: ResolvedBulkChange, stored: Collection<StoredEntity>) {
+    val field = change.field
+    if (!field.undeclared) return
+    if (stored.none { it.blueprint == change.blueprint && it.storesKey(field) }) {
+        throw BadRequestException(undeclaredMessage(field.section, field.key.orEmpty(), change.definition))
+    }
+}
+
+/** Whether the STORED document holds [field]'s key at all (any value, an explicit `null` included). */
+internal fun StoredEntity.storesKey(field: ResolvedBulkField): Boolean = when (field.section) {
+    BulkSection.PROPERTIES -> field.key in properties
+    BulkSection.RELATIONS -> field.key in relations
+    BulkSection.TEAM -> team != null
 }
 
 private const val FIELD_FORM_MESSAGE = "field must be 'team', 'properties.<id>' or 'relations.<id>'"

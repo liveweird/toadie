@@ -79,6 +79,11 @@ class EntityConformanceRoute(val id: UInt) {
     @Resource("{key}/attestations")
     class Attestations(val parent: EntityConformanceRoute, val key: String)
 
+    /** The runner's results of the entity against a rule (2.46.0): a read only, the people's twin of the runner's own report. */
+    @Serializable
+    @Resource("{key}/results")
+    class Results(val parent: EntityConformanceRoute, val key: String)
+
     /** A person's re-check request against an AUTOMATED rule (2.41.0): flags the record for the runner's next `/due` poll. */
     @Serializable
     @Resource("{key}/recheck")
@@ -108,8 +113,8 @@ private suspend fun ApplicationCall.receiveAttestation(): AttestationRequest {
     }
 }
 
-/** The history's order (the sub-collection rule of `list-endpoints.md`): newest first, the id breaking a tie. */
-private val ATTESTATION_DEFAULT_SORT = listOf(SortField("checkedAt", descending = true), SortField("id", descending = true))
+/** The histories' order (the sub-collection rule of `list-endpoints.md`): newest first, the id breaking a tie. */
+private val HISTORY_DEFAULT_SORT = listOf(SortField("checkedAt", descending = true), SortField("id", descending = true))
 
 private const val MANUAL_ONLY_MISMATCH = "The rule is not manual: only the runner reports its results"
 private const val AUTOMATED_ONLY_MISMATCH = "The rule is not automated: only a runner's result can be re-checked"
@@ -212,8 +217,16 @@ fun Application.configureConformanceRoutes() {
                 call.caller()
                 call.requireEnabled()
                 requireRuleKey(route.key, "path key")
-                val paging = call.parsePaging(sortable = CONFORMANCE_ATTESTATION_SORT_FIELDS, defaultSort = ATTESTATION_DEFAULT_SORT)
+                val paging = call.parsePaging(sortable = CONFORMANCE_ATTESTATION_SORT_FIELDS, defaultSort = HISTORY_DEFAULT_SORT)
                 call.respond(HttpStatusCode.OK, service.attestations(route.parent.id, route.key, paging).orRefused())
+            }
+            // The runner's result history (2.46.0): the attestation history's twin (same order of answers), no bucket, no audit.
+            get<EntityConformanceRoute.Results> { route ->
+                call.caller()
+                call.requireEnabled()
+                requireRuleKey(route.key, "path key")
+                val paging = call.parsePaging(sortable = CONFORMANCE_RESULT_SORT_FIELDS, defaultSort = HISTORY_DEFAULT_SORT)
+                call.respond(HttpStatusCode.OK, service.runnerResults(route.parent.id, route.key, paging).orRefused())
             }
             // The two writes, behind the per-user attestation bucket (auth/AuthRoutes.kt, `conformance.attestationsPerMinute`): the bucket
             // is a route interceptor, so it runs AFTER `authenticate` (a 401 still comes first) and BEFORE this handler — a throttled

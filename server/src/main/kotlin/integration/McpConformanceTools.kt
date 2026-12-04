@@ -23,7 +23,7 @@ import kotlinx.serialization.json.put
 
 /**
  * The three ADR-conformance READ tools (`rules_for_entity`, `rule_summary` 2.42.0; `list_rules` 2.43.0), registered ONLY while
- * `CONFORMANCE_ENABLED` (`McpToolContext.services.conformance` is null otherwise, so `tools/list` shows ten tools, thirteen while it is
+ * `CONFORMANCE_ENABLED` (`McpToolContext.services.conformance` is null otherwise, so `tools/list` shows twelve tools, fifteen while it is
  * on). All are read tools for `read` and `write` keys; they answer the REST read paths' own rows ([entityRecords], [summary],
  * [listRules]) so a status is never derived a second way, encoded with [blueprintJson] (an absent member is omitted, never an explicit
  * `null`, which the TypeScript MCP client rejects).

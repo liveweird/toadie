@@ -15,12 +15,14 @@ import ch.nokillswit.integration.IntegrationScope
 import ch.nokillswit.integration.IntegrationServices
 import ch.nokillswit.integration.McpToolContext
 import ch.nokillswit.integration.argBool
+import ch.nokillswit.integration.argJson
 import ch.nokillswit.integration.argInt
 import ch.nokillswit.integration.argObject
 import ch.nokillswit.integration.argObjects
 import ch.nokillswit.integration.argString
 import ch.nokillswit.integration.guarded
 import ch.nokillswit.integration.mcpPageRequest
+import ch.nokillswit.integration.requireBool
 import ch.nokillswit.integration.requireObject
 import ch.nokillswit.integration.requireString
 import ch.nokillswit.integration.stringProp
@@ -104,6 +106,23 @@ class McpToolsTest {
         assertEquals("n must be an integer", badRequest { request("n" to buildJsonObject {}).argInt("n", 7, 1, 10) })
         assertEquals("n must be between 1 and 10", badRequest { request("n" to 0).argInt("n", 7, 1, 10) })
         assertEquals("n must be between 1 and 10", badRequest { request("n" to 11).argInt("n", 7, 1, 10) })
+    }
+
+    @Test
+    fun `requireBool has no default and an argJson null is absent`() {
+        assertEquals(true, request("d" to true).requireBool("d"))
+        assertEquals(false, request("d" to false).requireBool("d"))
+        assertEquals("d is required", badRequest { request().requireBool("d") })
+        assertEquals("d is required", badRequest { noArgs().requireBool("d") })
+        assertEquals("d must be a boolean", badRequest { request("d" to "maybe").requireBool("d") })
+        // a bulk change's `value`: any JSON as sent, an explicit null counts as absent
+        assertEquals(JsonPrimitive(1), request("v" to 1).argJson("v"))
+        assertEquals(JsonPrimitive("x"), request("v" to "x").argJson("v"))
+        assertEquals(buildJsonObject { put("a", 1) }, request("v" to buildJsonObject { put("a", 1) }).argJson("v"))
+        assertNull(request().argJson("v"))
+        assertNull(noArgs().argJson("v"))
+        val explicitNull = buildJsonObject { put("v", kotlinx.serialization.json.JsonNull) }
+        assertNull(CallToolRequest(CallToolRequestParams(name = "t", arguments = explicitNull)).argJson("v"))
     }
 
     @Test

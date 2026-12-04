@@ -103,7 +103,7 @@ class IntegrationMcpConformanceTest {
             .getValue("tools").jsonArray.map { it.jsonObject.getValue("name").jsonPrimitive.content }.toSet()
 
     @Test
-    fun `tools list is thirteen tools while conformance is on, for read and write keys, and rules and report keys stay forbidden`() =
+    fun `tools list is fifteen tools while conformance is on, for read and write keys, and rules and report keys stay forbidden`() =
         testApplication {
             runner.start(this)
             val (readId, readKey, _) = mintScopedKey(IntegrationScope.READ)
@@ -113,7 +113,7 @@ class IntegrationMcpConformanceTest {
             val client = jsonClient()
             try {
                 val readTools = client.toolNames(readKey)
-                assertEquals(13, readTools.size)
+                assertEquals(15, readTools.size)
                 assertTrue(setOf("list_rules", "rules_for_entity", "rule_summary").all { it in readTools })
                 assertEquals(readTools, client.toolNames(writeKey))
                 assertEquals(HttpStatusCode.Forbidden, client.mcp(rulesKey, "tools/list").status)

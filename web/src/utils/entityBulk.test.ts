@@ -15,6 +15,7 @@ import {
   singleVisibleBlueprint,
   targetsUnder,
   toBulkRequest,
+  undeclaredBulkFields,
   valuePaths,
   withSelection,
 } from "./entityBulk";
@@ -115,6 +116,29 @@ describe("fields and operations", () => {
     expect(operationsFor(stage)).toEqual([{ operation: "SET", enabled: true }, { operation: "CLEAR", enabled: true }]);
     expect(operationsFor(tags).map((o) => o.operation)).toEqual(["SET", "CLEAR", "ADD", "REMOVE"]);
     expect(operationsFor(name).find((o) => o.operation === "CLEAR")?.enabled).toBe(false);
+  });
+
+  test("undeclaredBulkFields turns the discovery into Clear-only fields and skips a path it does not know", () => {
+    const fields = undeclaredBulkFields([
+      { field: "properties.legacy", entities: 3 },
+      { field: "relations.gone", entities: 1 },
+      { field: "team", entities: 1 },
+    ]);
+    expect(fields.map((f) => [f.path, f.kind, f.id, f.label, f.storedBy, f.undeclared])).toEqual([
+      ["properties.legacy", "property", "legacy", "legacy", 3, true],
+      ["relations.gone", "relation", "gone", "gone", 1, true],
+    ]);
+    expect(operationsFor(fields[0])).toEqual([
+      { operation: "SET", enabled: false },
+      { operation: "CLEAR", enabled: true },
+    ]);
+    expect(toBulkRequest({ blueprint: "service", field: fields[1], operation: "CLEAR", value: undefined, entities: [{ id: 1 }] })).toEqual({
+      blueprint: "service",
+      field: "relations.gone",
+      operation: "CLEAR",
+      value: undefined,
+      entities: [{ id: 1 }],
+    });
   });
 
   test("valuePaths names every draft slot of the picked field", () => {

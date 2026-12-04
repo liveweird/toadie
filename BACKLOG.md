@@ -121,6 +121,13 @@ promotes it. A finished item is removed, not ticked.
   `.claude/docs/security.md`). Judge `MODE_MISMATCH` (the check id against the rule's effective one)
   first, or answer every row outside the key's own rules with one status; a contract change request.
 
+- [new] **Refuse bidirectional marks in a rule's scope query (a contract CR).** T-CR-11 (2.45.0) refuses the
+  bidi controls in a rule's `name`, `url` and `instructions`, but `scope.query` (6.3/6.4) still accepts U+061C,
+  U+200E and U+200F inside comments, string literals and backtick identifiers, where a mark can make a query
+  display differently to a reviewer (`< ` rendered as `>`). Hammurabi 1.9.1 refuses them on its own write, so
+  only another `rules`-key client could still send them. Refusing them in Toadie is a conformance/v1 change
+  and needs the user's approval and Hammurabi's copy of CONTRACT.md.
+
 - [new] **Show a repository address held by more than one entity.** Since 2.45.0 SSH, scp, `http://` and
   differently cased spellings fold to one canonical `https://host/path`, so any signed-in user can jam a
   runner that reports by repository (`AMBIGUOUS_ENTITY`) with a spelling that no longer looks like the

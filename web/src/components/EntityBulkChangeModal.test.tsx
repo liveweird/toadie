@@ -34,11 +34,20 @@ const PREVIEW: EntityBulkChangeResponse = {
   ],
 };
 
-type Calls = { check: unknown[]; apply: unknown[] };
+type Calls = { check: unknown[]; apply: unknown[]; stale: unknown[] };
 
-function setup(overrides: { check?: MockRoute["respond"]; apply?: MockRoute["respond"] } = {}) {
-  const calls: Calls = { check: [], apply: [] };
+function setup(overrides: { check?: MockRoute["respond"]; apply?: MockRoute["respond"]; stale?: MockRoute["respond"] } = {}) {
+  const calls: Calls = { check: [], apply: [], stale: [] };
   const fetchMock = mockFetch([
+    {
+      method: "POST",
+      match: "/api/v1/entities/bulk-change/stale-fields",
+      respond: (_url, init) => {
+        calls.stale.push(JSON.parse(init?.body as string));
+        if (typeof overrides.stale === "function") return overrides.stale(_url, init);
+        return jsonResponse(200, { fields: [] });
+      },
+    },
     {
       method: "POST",
       match: "/api/v1/entities/bulk-change/check",
@@ -372,5 +381,44 @@ describe("EntityBulkChangeModal", () => {
     const { onClose } = setup();
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+  test("a key the blueprint no longer declares is offered under its own group and selects Clear, the only operation", async () => {
+    const user = userEvent.setup();
+    const { calls } = setup({
+      stale: () =>
+        jsonResponse(200, {
+          fields: [
+            { field: "properties.legacy", entities: 2 },
+            { field: "relations.gone", entities: 1 },
+          ],
+        }),
+    });
+    // the discovery names the selection and the blueprint, ids sorted
+    await waitFor(() => expect(calls.stale).toEqual([{ blueprint: "service", entities: [1, 2] }]));
+    await user.click(screen.getByRole("combobox", { name: "Field to change" }));
+    expect(await screen.findByText("No longer declared")).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "gone (stored by 1 selected entity)" })).toBeInTheDocument();
+    await user.click(screen.getByRole("option", { name: "legacy (stored by 2 selected entities)" }));
+
+    // Clear is picked for the user and Set cannot be chosen; there is no value widget
+    expect(screen.getByRole("radio", { name: "Clear" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "Set" })).toBeDisabled();
+    expect(screen.queryByRole("radio", { name: "Add items" })).not.toBeInTheDocument();
+    expect(screen.getByText(/no longer declares this key/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Preview" }));
+    await screen.findByText("Will be updated: 1, unchanged: 1, cannot be changed: 0.");
+    expect(calls.check).toEqual([
+      { blueprint: "service", field: "properties.legacy", operation: "CLEAR", entities: [{ id: 1 }, { id: 2 }] },
+    ]);
+  });
+
+  test("a failed discovery is one dimmed note and the declared fields still work", async () => {
+    const user = userEvent.setup();
+    setup({ stale: () => jsonResponse(500, { title: "boom" }) });
+    expect(await screen.findByText(/Could not check for keys the blueprint no longer declares/)).toBeInTheDocument();
+    await pickField(user, "Stage");
+    expect(screen.getByRole("radio", { name: "Set" })).toBeEnabled();
+    expect(screen.queryByText("No longer declared")).not.toBeInTheDocument();
   });
 });

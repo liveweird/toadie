@@ -267,8 +267,11 @@ class EntityEventsTest {
             state(properties = mapOf("l" to strings("b", "a", "a"))),
         )
         assertTrue(reordered.isEmpty)
-        // An empty list stays the same absence as no key.
-        assertTrue(diff(state(relations = mapOf("r" to JsonArray(emptyList()))), state()).isEmpty)
+        // An empty list stays the same absence as no key for a DECLARED relation (an undeclared key that disappears is always a change).
+        val declaresR = BlueprintDefinition(
+            relations = mapOf("r" to ch.nokillswit.blueprints.RelationDefinition(title = "R", target = "x", required = false, many = true)),
+        )
+        assertTrue(diff(state(relations = mapOf("r" to JsonArray(emptyList()))), state(), declaresR).isEmpty)
     }
 
     @Test
@@ -470,5 +473,49 @@ class EntityEventsTest {
         assertEquals("e" to "e2", cascade.params["causeFrom"] to cascade.params["causeTo"])
         assertEquals("relations.owner", cascade.params["changed"])
         assertEquals("e2", cascade.params["relations.owner.to"])
+    }
+
+    @Test
+    fun `an undeclared key that disappears is always a change - by name for a value-less one, never its value`() {
+        val declared = definition("kept" to PropertyDefinition(type = "string"))
+        val withDefinition = BlueprintDefinition(
+            schema = declared.schema,
+            relations = mapOf(
+                "owner" to ch.nokillswit.blueprints.RelationDefinition(title = "O", target = "x", required = false, many = false),
+            ),
+        )
+        fun gone(properties: Map<String, JsonElement> = emptyMap(), relations: Map<String, JsonElement> = emptyMap()) =
+            diff(state(properties = properties, relations = relations), state(), withDefinition)
+
+        // a plain value is reported by name only (an undeclared property is fail-closed)
+        val plain = gone(mapOf("ghost" to JsonPrimitive("secret")))
+        assertEquals(listOf("properties.ghost"), fields(plain))
+        assertNull(plain.params()["properties.ghost.from"])
+        // an explicit null and an empty list carry no value for the walk to see, yet the stored key did go
+        assertEquals(listOf("properties.ghost"), fields(gone(mapOf("ghost" to JsonNull))))
+        assertEquals(listOf("properties.ghost"), fields(gone(mapOf("ghost" to JsonArray(emptyList())))))
+        // an undeclared relation rides its identifiers; a null one is still named
+        val relation = gone(relations = mapOf("gone" to JsonPrimitive("a")))
+        assertEquals(listOf("relations.gone"), fields(relation))
+        assertEquals("a", relation.params()["relations.gone.from"])
+        assertEquals(listOf("relations.gone"), fields(gone(relations = mapOf("gone" to JsonNull))))
+        // a DECLARED key holding null or [] keeps today's meaning: the same absence, nothing to record
+        assertTrue(gone(mapOf("kept" to JsonNull)).isEmpty)
+        assertTrue(gone(mapOf("kept" to JsonArray(emptyList()))).isEmpty)
+        assertTrue(gone(relations = mapOf("owner" to JsonNull)).isEmpty)
+        // a key present on both sides, or absent on both, is never a disappearance
+        val nullGhost = state(properties = mapOf("ghost" to JsonNull))
+        assertTrue(diff(nullGhost, nullGhost.copy(), withDefinition).isEmpty)
+        assertTrue(diff(state(), state(), withDefinition).isEmpty)
+    }
+
+    @Test
+    fun `the undeclared bulk clear writes the bulk origin like any bulk row`() {
+        val some = diff(state(), state(title = "T2"))
+        val event = replaceEvent(EntityWriteKind.BULK_CLEAR_UNDECLARED, synced = false, some, cascaded = 0, bulkId = "run-2")!!
+        assertEquals("bulk", event.params["origin"])
+        assertEquals("run-2", event.params["bulkId"])
+        val nothing = EntityChangeSet(emptyList())
+        assertNull(replaceEvent(EntityWriteKind.BULK_CLEAR_UNDECLARED, synced = false, nothing, cascaded = 0, bulkId = "run-2"))
     }
 }

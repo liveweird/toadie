@@ -45,6 +45,7 @@ class AuditCatalogTest {
         "annotation_key.",
         "tag_category.",
         "lens.",
+        "entity_query.",
         "blueprint.",
         "conversion_mapping.",
         "entity.",

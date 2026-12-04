@@ -8,6 +8,7 @@ import {
   listConformanceRules,
   listEntityConformance,
   listEntityConformanceAttestations,
+  listEntityConformanceResults,
   requestEntityConformanceRecheck,
   getConformanceRevisionReset,
   resetConformanceRevision,
@@ -66,6 +67,15 @@ describe("conformance API", () => {
     await listEntityConformanceAttestations(5, "ADR-0042/../x", 1, 5);
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/v1/entities/5/conformance/ADR-0042%2F..%2Fx/attestations?page=1&pageSize=5",
+      expect.any(Object),
+    );
+  });
+
+  test("an entity's runner result history is read from the rule's results path, the key encoded", async () => {
+    const fetchMock = stub();
+    await listEntityConformanceResults(5, "ADR-0042/../x", 2, 10);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/entities/5/conformance/ADR-0042%2F..%2Fx/results?page=2&pageSize=10",
       expect.any(Object),
     );
   });

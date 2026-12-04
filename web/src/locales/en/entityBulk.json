@@ -53,13 +53,18 @@
   },
   "field": {
     "label": "Field to change",
-    "placeholder": "Pick a field"
+    "placeholder": "Pick a field",
+    "undeclaredCount_one": "{{id}} (stored by {{count}} selected entity)",
+    "undeclaredCount_other": "{{id}} (stored by {{count}} selected entities)"
   },
   "group": {
     "properties": "Properties",
     "relations": "Relations",
-    "ownership": "Ownership"
+    "ownership": "Ownership",
+    "undeclared": "No longer declared"
   },
+  "undeclaredHint": "The blueprint no longer declares this key, but the selected entities still store it. Clearing it removes the key; other problems these entities already had are left as they are.",
+  "undeclaredLoadFailed": "Could not check for keys the blueprint no longer declares; the declared fields are unaffected.",
   "operation": {
     "label": "Operation",
     "SET": "Set",

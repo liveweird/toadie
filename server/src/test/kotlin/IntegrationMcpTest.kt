@@ -34,6 +34,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeout
@@ -42,6 +43,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
@@ -240,20 +242,20 @@ class IntegrationMcpTest {
     }
 
     @Test
-    fun `tools list is the same ten tools for every key regardless of scope`() = testApplication {
+    fun `tools list is the same twelve tools for every key regardless of scope`() = testApplication {
         enabledApp()
         val owner = TestUsers.seed(uniqueEmail("mcp-toolslist"), "pw")
         val (readId, readKey) = TestIntegrationClients.service.create("mcp-read-${UUID.randomUUID()}", owner, IntegrationScope.READ)
         val (writeId, writeKey) = TestIntegrationClients.service.create("mcp-write-${UUID.randomUUID()}", owner, IntegrationScope.WRITE)
         val expected = setOf(
-            "check_entities", "get_blueprint", "get_entity", "get_ontology_revision",
+            "check_entities", "get_blueprint", "get_entity", "get_entity_history", "get_ontology_revision",
             "list_blueprints", "list_entities", "ontology_errors",
-            "upsert_entity", "import_entities", "delete_entity",
+            "upsert_entity", "import_entities", "bulk_change_entities", "delete_entity",
         )
         try {
             val readTools = jsonClient().mcp(readKey, "tools/list").rpc()["result"]!!
                 .jsonObject["tools"]!!.jsonArray.map { it.jsonObject["name"]!!.jsonPrimitive.content }.toSet()
-            assertEquals(expected, readTools, "a read-scope key must still see all ten tools listed")
+            assertEquals(expected, readTools, "a read-scope key must still see all twelve tools listed")
 
             val writeTools = jsonClient().mcp(writeKey, "tools/list").rpc()["result"]!!
                 .jsonObject["tools"]!!.jsonArray.map { it.jsonObject["name"]!!.jsonPrimitive.content }.toSet()
@@ -963,6 +965,365 @@ class IntegrationMcpTest {
             }
         } finally {
             TestIntegrationClients.service.revoke(clientId)
+        }
+    }
+
+    // ---- 2.46.0: get_entity_history and bulk_change_entities ---------------------------------------------------------------
+
+    private fun JsonObject.toolContent(): JsonObject = this["result"]!!.jsonObject["structuredContent"]!!.jsonObject
+
+    private fun JsonObject.toolFailed(): Boolean = this["result"]!!.jsonObject["isError"]?.jsonPrimitive?.booleanOrNull == true
+
+    private fun JsonObject.statuses(): List<String> =
+        this["results"]!!.jsonArray.map { it.jsonObject["status"]!!.jsonPrimitive.content }
+
+    private fun JsonObject.toolCode(): String = toolContent()["code"]!!.jsonPrimitive.content
+
+    @Test
+    fun `get_entity_history answers the REST events, newest first and paged, to a read key`() = testApplication {
+        enabledApp()
+        val ownerEmail = uniqueEmail("mcp-hist")
+        val owner = TestUsers.seed(ownerEmail, "pw")
+        val (clientId, key) = TestIntegrationClients.service.create("mcp-hist-${UUID.randomUUID()}", owner, IntegrationScope.READ)
+        val bpId = unique("bp-mcp-hist")
+        val entId = unique("ent-mcp-hist")
+        try {
+            TestBlueprints.service.create(simpleBlueprint(bpId), owner)
+            val created = TestEntities.service.create(EntityRequest(blueprint = bpId, identifier = entId, title = "T"), owner)
+            fun withNote(note: String) = EntityRequest(
+                blueprint = bpId, identifier = entId, title = "T", properties = buildJsonObject { put("note", note) },
+            )
+            TestEntities.service.update(created.id, withNote("v1"), owner)
+            TestEntities.service.update(created.id, withNote("v2"), owner)
+            val rest = authedClient(ownerEmail, "pw").get("/api/v1/entities/${created.id}/events")
+                .body<ch.nokillswit.entities.EntityEventPageResponse>()
+            assertEquals(3L, rest.total)
+
+            val client = jsonClient()
+            val answer = client.mcp(
+                key, "tools/call",
+                // the identifier is matched case-insensitively and answered in its stored spelling
+                toolCallParams("get_entity_history", buildJsonObject { put("blueprint", bpId); put("identifier", entId.uppercase()) }),
+            ).rpc().toolContent()
+            val entity = answer["entity"]!!.jsonObject
+            assertEquals(created.id.toLong(), entity["id"]!!.jsonPrimitive.content.toLong())
+            assertEquals(bpId, entity["blueprint"]!!.jsonPrimitive.content)
+            assertEquals(entId, entity["identifier"]!!.jsonPrimitive.content)
+            assertEquals(3L, answer["total"]!!.jsonPrimitive.content.toLong())
+            val items = answer["items"]!!.jsonArray.map { it.jsonObject }
+            assertEquals(rest.items.map { it.id.toString() }, items.map { it["id"]!!.jsonPrimitive.content })
+            assertEquals(listOf("UPDATED", "UPDATED", "CREATED"), items.map { it["type"]!!.jsonPrimitive.content })
+            assertEquals("properties.note", items.first()["params"]!!.jsonObject["changed"]!!.jsonPrimitive.content)
+            assertTrue(items.all { item -> item.values.none { it is JsonNull } }, "no explicit null member")
+
+            // paging: the second page of size one is the middle event
+            val second = client.mcp(
+                key, "tools/call",
+                toolCallParams(
+                    "get_entity_history",
+                    buildJsonObject { put("blueprint", bpId); put("identifier", entId); put("page", 2); put("pageSize", 1) },
+                ),
+            ).rpc().toolContent()
+            val secondIds = second["items"]!!.jsonArray.map { it.jsonObject["id"]!!.jsonPrimitive.content }
+            assertEquals(listOf(rest.items[1].id.toString()), secondIds)
+            assertEquals(3L, second["total"]!!.jsonPrimitive.content.toLong())
+
+            // unknown entity: NOT_FOUND; an out-of-range page size: BAD_REQUEST
+            val unknown = client.mcp(
+                key, "tools/call",
+                toolCallParams("get_entity_history", buildJsonObject { put("blueprint", bpId); put("identifier", unique("nope")) }),
+            ).rpc()
+            assertTrue(unknown.toolFailed())
+            assertEquals("NOT_FOUND", unknown.toolCode())
+            val bad = client.mcp(
+                key, "tools/call",
+                toolCallParams(
+                    "get_entity_history",
+                    buildJsonObject { put("blueprint", bpId); put("identifier", entId); put("pageSize", 0) },
+                ),
+            ).rpc()
+            assertEquals("BAD_REQUEST", bad.toolCode())
+        } finally {
+            TestIntegrationClients.service.revoke(clientId)
+            TestEntities.remove(entId)
+            TestBlueprints.remove(bpId)
+        }
+    }
+
+    private fun bulkArguments(
+        blueprint: String,
+        field: String,
+        operation: String,
+        entities: List<Pair<UInt, Long?>>,
+        dryRun: Boolean?,
+        value: JsonElement? = null,
+    ) = buildJsonObject {
+        put("blueprint", blueprint)
+        put("field", field)
+        put("operation", operation)
+        value?.let { put("value", it) }
+        put(
+            "entities",
+            JsonArray(
+                entities.map { (id, updatedAt) ->
+                    buildJsonObject { put("id", id.toLong()); updatedAt?.let { put("updatedAt", it) } }
+                },
+            ),
+        )
+        dryRun?.let { put("dryRun", it) }
+    }
+
+    @Test
+    fun `bulk_change_entities needs write scope in both modes, a dryRun flag, and stores nothing on a refusal`() = testApplication {
+        enabledApp()
+        val owner = TestUsers.seed(uniqueEmail("mcp-bulk-scope"), "pw")
+        val (readId, readKey) = TestIntegrationClients.service.create("mcp-bulk-read-${UUID.randomUUID()}", owner, IntegrationScope.READ)
+        val (writeId, writeKey) =
+            TestIntegrationClients.service.create("mcp-bulk-write-${UUID.randomUUID()}", owner, IntegrationScope.WRITE)
+        val bpId = unique("bp-mcp-bulk-scope")
+        val entId = unique("ent-mcp-bulk-scope")
+        try {
+            TestBlueprints.service.create(simpleBlueprint(bpId), owner)
+            val stored = TestEntities.service.create(
+                EntityRequest(blueprint = bpId, identifier = entId, title = "T", properties = buildJsonObject { put("note", "a") }),
+                owner,
+            )
+            val client = jsonClient()
+            fun call(key: String, dryRun: Boolean?) = toolCallParams(
+                "bulk_change_entities",
+                bulkArguments(bpId, "properties.note", "SET", listOf(stored.id to null), dryRun, JsonPrimitive("b")),
+            ).let { params -> suspend { client.mcp(key, "tools/call", params).rpc() } }
+
+            withAuditCapture { capture ->
+                for (dryRun in listOf(true, false)) {
+                    val refused = call(readKey, dryRun)()
+                    assertTrue(refused.toolFailed())
+                    assertEquals("FORBIDDEN", refused.toolCode(), "dryRun=$dryRun")
+                }
+                assertTrue(capture.events.count { it.message == "integration.scope_denied" } >= 2)
+            }
+            // the flag is REQUIRED, never defaulted
+            val missing = call(writeKey, null)()
+            assertTrue(missing.toolFailed())
+            assertEquals("BAD_REQUEST", missing.toolCode())
+            assertEquals(JsonPrimitive("a"), TestEntities.service.read(stored.id)!!.properties["note"], "nothing was stored")
+            assertEquals(1, TestEntityEvents.of(stored.id).size)
+        } finally {
+            TestIntegrationClients.service.revoke(readId)
+            TestIntegrationClients.service.revoke(writeId)
+            TestEntities.remove(entId)
+            TestBlueprints.remove(bpId)
+        }
+    }
+
+    @Test
+    fun `bulk_change_entities predicts with dryRun and writes strictly without, attributed to the service account`() = testApplication {
+        enabledApp()
+        val owner = TestUsers.seed(uniqueEmail("mcp-bulk"), "pw")
+        val (clientId, key) = TestIntegrationClients.service.create("mcp-bulk-${UUID.randomUUID()}", owner, IntegrationScope.WRITE)
+        val bpId = unique("bp-mcp-bulk")
+        val idents = listOf(unique("ent-mcp-bulk-a"), unique("ent-mcp-bulk-b"), unique("ent-mcp-bulk-c"))
+        try {
+            TestBlueprints.service.create(simpleBlueprint(bpId), owner)
+            val rows = idents.mapIndexed { index, identifier ->
+                TestEntities.service.create(
+                    EntityRequest(
+                        blueprint = bpId, identifier = identifier, title = "T",
+                        // the third entity already holds the target value
+                        properties = buildJsonObject { put("note", if (index == 2) "new" else "old") },
+                    ),
+                    owner,
+                )
+            }
+            val client = jsonClient()
+            val targets = rows.map { it.id to null as Long? }
+            val arguments = { dryRun: Boolean ->
+                toolCallParams(
+                    "bulk_change_entities",
+                    bulkArguments(bpId, "properties.note", "SET", targets, dryRun, JsonPrimitive("new")),
+                )
+            }
+            withAuditCapture { capture ->
+                val predicted = client.mcp(key, "tools/call", arguments(true)).rpc().toolContent()
+                assertEquals(listOf("UPDATED", "UPDATED", "UNCHANGED"), predicted.statuses())
+                assertNull(predicted["bulkId"], "a dry run has no run id")
+                assertEquals(2, predicted["summary"]!!.jsonObject["UPDATED"]!!.jsonPrimitive.content.toInt())
+                assertEquals(JsonPrimitive("old"), TestEntities.service.read(rows[0].id)!!.properties["note"], "the dry run stored nothing")
+                assertTrue(capture.events.none { it.message == "entity.updated" && it.hasKeyValue("bulk", true) })
+
+                val applied = client.mcp(key, "tools/call", arguments(false)).rpc().toolContent()
+                val bulkId = applied["bulkId"]!!.jsonPrimitive.content
+                assertEquals(listOf("UPDATED", "UPDATED", "UNCHANGED"), applied.statuses())
+                rows.forEach { assertEquals(JsonPrimitive("new"), TestEntities.service.read(it.id)!!.properties["note"]) }
+
+                // history: origin=bulk + bulkId, attributed to the service account (never the owner), none for the unchanged row
+                val event = TestEntityEvents.of(rows[0].id).last()
+                assertEquals(EntityEventType.UPDATED, event.type)
+                assertEquals("bulk", event.params["origin"])
+                assertEquals(bulkId, event.params["bulkId"])
+                assertTrue(event.userServiceAccount)
+                assertNotEquals(owner, event.userId)
+                assertEquals(1, TestEntityEvents.of(rows[2].id).size)
+
+                // audit: one entity.updated per written row, with the field and the client, never the value
+                val lines = capture.events.filter { it.message == "entity.updated" && it.hasKeyValue("bulkId", bulkId) }
+                assertEquals(2, lines.size)
+                lines.forEach {
+                    assertTrue(it.hasKeyValue("bulk", true))
+                    assertTrue(it.hasKeyValue("field", "properties.note"))
+                    assertTrue(it.hasKeyValue("clientId", clientId.toLong()))
+                    assertTrue(it.keyValuePairs.none { pair -> pair.value == "new" })
+                }
+                assertNotNull(capture.awaitEvent { it.message == "integration.mcp_call" && it.hasKeyValue("tool", "bulk_change_entities") })
+            }
+
+            // the entity's `updatedAt` is the staleness guard: an old stamp is STALE and nothing is stored for the row
+            val stale = client.mcp(
+                key, "tools/call",
+                toolCallParams(
+                    "bulk_change_entities",
+                    bulkArguments(bpId, "properties.note", "SET", listOf(rows[0].id to rows[0].updatedAt), false, JsonPrimitive("newer")),
+                ),
+            ).rpc().toolContent()
+            assertEquals("STALE", stale["results"]!!.jsonArray.single().jsonObject["status"]!!.jsonPrimitive.content)
+            assertEquals(JsonPrimitive("new"), TestEntities.service.read(rows[0].id)!!.properties["note"])
+
+            // request-level refusals are BAD_REQUEST tool errors, never a partial run
+            val tooMany = client.mcp(
+                key, "tools/call",
+                toolCallParams(
+                    "bulk_change_entities",
+                    bulkArguments(bpId, "properties.note", "SET", List(201) { (it + 1).toUInt() to null }, true, JsonPrimitive("x")),
+                ),
+            ).rpc()
+            assertEquals("BAD_REQUEST", tooMany.toolCode())
+            val badOperation = client.mcp(
+                key, "tools/call",
+                toolCallParams("bulk_change_entities", bulkArguments(bpId, "properties.note", "WIPE", targets, true)),
+            ).rpc()
+            assertEquals("BAD_REQUEST", badOperation.toolCode())
+            val undeclared = client.mcp(
+                key, "tools/call",
+                toolCallParams("bulk_change_entities", bulkArguments(bpId, "properties.ghost", "SET", targets, true, JsonPrimitive("x"))),
+            ).rpc()
+            assertEquals("BAD_REQUEST", undeclared.toolCode())
+        } finally {
+            TestIntegrationClients.service.revoke(clientId)
+            TestEntities.remove(*idents.toTypedArray())
+            TestBlueprints.remove(bpId)
+        }
+    }
+
+    @Test
+    fun `bulk_change_entities clears a key the blueprint no longer declares and keeps the entity's other findings`() = testApplication {
+        enabledApp()
+        val owner = TestUsers.seed(uniqueEmail("mcp-bulk-stale"), "pw")
+        val (clientId, key) = TestIntegrationClients.service.create("mcp-bulk-stale-${UUID.randomUUID()}", owner, IntegrationScope.WRITE)
+        val bpId = unique("bp-mcp-bulk-stale")
+        val entId = unique("ent-mcp-bulk-stale")
+        try {
+            val blueprint = TestBlueprints.service.create(
+                BlueprintRequest(
+                    identifier = bpId, title = "T",
+                    schema = BlueprintSchema(
+                        properties = mapOf(
+                            "note" to PropertyDefinition(type = "string", title = "Note", maxLength = 5),
+                            "legacy" to PropertyDefinition(type = "string", title = "Legacy"),
+                        ),
+                    ),
+                ),
+                owner,
+            )
+            val stored = TestEntities.service.create(
+                EntityRequest(
+                    blueprint = bpId, identifier = entId, title = "T",
+                    properties = buildJsonObject { put("note", "short"); put("legacy", "old-value") },
+                ),
+                owner,
+            )
+            // the blueprint stops declaring `legacy` AND tightens `note`: the entity is now stale twice over
+            TestBlueprints.service.update(
+                blueprint.id,
+                BlueprintRequest(
+                    identifier = bpId, title = "T",
+                    schema = BlueprintSchema(
+                        properties = mapOf("note" to PropertyDefinition(type = "string", title = "Note", maxLength = 3)),
+                    ),
+                ),
+            )
+            val client = jsonClient()
+            val cleared = client.mcp(
+                key, "tools/call",
+                toolCallParams("bulk_change_entities", bulkArguments(bpId, "properties.legacy", "CLEAR", listOf(stored.id to null), false)),
+            ).rpc().toolContent()
+            assertEquals(listOf("UPDATED"), cleared.statuses(), cleared.toString())
+            val after = TestEntities.service.read(stored.id)!!
+            assertNull(after.properties["legacy"])
+            assertEquals(JsonPrimitive("short"), after.properties["note"])
+            assertEquals(listOf("LENGTH_OUT_OF_RANGE"), after.findings.map { it.code }, "the unrelated finding is left as it was")
+            val event = TestEntityEvents.of(stored.id).last()
+            assertEquals("properties.legacy", event.params["changed"])
+            assertEquals("bulk", event.params["origin"])
+            assertTrue(event.userServiceAccount)
+            // an ordinary SET on the same stale entity is still refused for its pre-existing finding
+            val strict = client.mcp(
+                key, "tools/call",
+                toolCallParams(
+                    "bulk_change_entities",
+                    bulkArguments(bpId, "properties.note", "SET", listOf(stored.id to null), false, JsonPrimitive("abcd")),
+                ),
+            ).rpc().toolContent()
+            assertEquals("INVALID", strict["results"]!!.jsonArray.single().jsonObject["status"]!!.jsonPrimitive.content)
+        } finally {
+            TestIntegrationClients.service.revoke(clientId)
+            TestEntities.remove(entId)
+            TestBlueprints.remove(bpId)
+        }
+    }
+
+    @Test
+    fun `bulk_change_entities never runs on a number that is not finite, in both modes`() = testApplication {
+        enabledApp()
+        val owner = TestUsers.seed(uniqueEmail("mcp-bulk-nf"), "pw")
+        val (clientId, key) = TestIntegrationClients.service.create("mcp-bulk-nf-${UUID.randomUUID()}", owner, IntegrationScope.WRITE)
+        val bpId = unique("bp-mcp-bulk-nf")
+        val entId = unique("ent-mcp-bulk-nf")
+        try {
+            TestBlueprints.service.create(
+                BlueprintRequest(
+                    identifier = bpId, title = "T",
+                    schema = BlueprintSchema(properties = mapOf("n" to PropertyDefinition(type = "number"))),
+                ),
+                owner,
+            )
+            val stored = TestEntities.service.create(
+                EntityRequest(blueprint = bpId, identifier = entId, title = "T", properties = buildJsonObject { put("n", 1) }),
+                owner,
+            )
+            for (dryRun in listOf(true, false)) {
+                val body = """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"bulk_change_entities","arguments":""" +
+                    """{"blueprint":"$bpId","field":"properties.n","operation":"SET","value":1e999,""" +
+                    """"entities":[{"id":${stored.id}}],"dryRun":$dryRun}}}"""
+                val response = jsonClient().post("/integration/mcp") {
+                    contentType(ContentType.Application.Json)
+                    header(HttpHeaders.Accept, "application/json, text/event-stream")
+                    header(HttpHeaders.Authorization, "Bearer $key")
+                    setBody(body)
+                }
+                assertEquals(HttpStatusCode.OK, response.status, "dryRun=$dryRun: ${response.bodyAsText()}")
+                val rpc = response.rpc()
+                // The SDK's own params decoding may refuse the literal first (a JSON-RPC `Invalid params`); if it reaches the tool,
+                // the service's request-level rule answers BAD_REQUEST. Either way nothing runs and nothing is stored.
+                if (rpc["error"] == null) {
+                    assertTrue(rpc.toolFailed(), "dryRun=$dryRun: $rpc")
+                    assertEquals("BAD_REQUEST", rpc.toolCode())
+                }
+            }
+            assertEquals("1", TestEntities.service.read(stored.id)!!.properties["n"].toString())
+        } finally {
+            TestIntegrationClients.service.revoke(clientId)
+            TestEntities.remove(entId)
+            TestBlueprints.remove(bpId)
         }
     }
 

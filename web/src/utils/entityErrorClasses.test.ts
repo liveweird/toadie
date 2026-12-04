@@ -24,6 +24,11 @@ describe("classOfEntityCode", () => {
     expect(classOfEntityCode("SOURCE_MISSING")).toBe("source");
   });
 
+  test("CHECK_MATCHED maps to checks, never to the red hard stale default", () => {
+    expect(classOfEntityCode("CHECK_MATCHED")).toBe("checks");
+    expect(colorOfEntityClass(classOfEntityCode("CHECK_MATCHED"))).toBe("orange");
+  });
+
   test("every other EntityFindingCode (the 19 strict-save codes) maps to stale", () => {
     for (const code of [
       "UNKNOWN_PROPERTY",
@@ -80,6 +85,7 @@ describe("countByEntityClass", () => {
             { code: "REQUIRED_MISSING", field: "properties.name", message: "m" },
             { code: "OWNERSHIP_UNRESOLVED", field: "team", message: "m" },
             { code: "SOURCE_MISSING", field: "source", message: "m" },
+            { code: "CHECK_MATCHED", field: "A check", message: "m" },
           ],
         },
       ],
@@ -97,6 +103,7 @@ describe("countByEntityClass", () => {
           name: "q1",
           visibility: "PRIVATE",
           createdBy: 1,
+          check: false,
           query: "MATCH (n) RETURN n",
           diagnostics: [
             { code: "UNKNOWN_LABEL", message: "m" },
@@ -129,6 +136,7 @@ describe("countByEntityClass", () => {
       source: 1,
       mappings: 3,
       rules: 2,
+      checks: 1,
     });
   });
 
@@ -141,6 +149,7 @@ describe("countByEntityClass", () => {
       source: 0,
       mappings: 0,
       rules: 0,
+      checks: 0,
     });
   });
 });

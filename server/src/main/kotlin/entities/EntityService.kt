@@ -583,6 +583,14 @@ class EntityService(
         }
     }
 
+    /**
+     * The findings a write is refused for: all of [after], except for [EntityWriteKind.BULK_CLEAR_UNDECLARED] — the one documented
+     * exception to "every entity write is strict" (2.46.0) — which is refused only for those the STORED state, [stored] (computed
+     * lazily, under the same lock and snapshot), did not already have.
+     */
+    private fun strictFindings(kind: EntityWriteKind, after: List<EntityFinding>, stored: () -> List<EntityFinding>): List<EntityFinding> =
+        if (kind == EntityWriteKind.BULK_CLEAR_UNDECLARED) newFindings(after, stored()) else after
+
     private fun requireNoFindings(findings: List<EntityFinding>) {
         if (findings.isNotEmpty()) {
             throw EntityInvalidException(findings)
@@ -712,7 +720,12 @@ class EntityService(
             (targetBlueprint == currentBlueprint.identifier && entityId == request.identifier) ||
                 baseSnapshot.targetExists(targetBlueprint, entityId)
         }
-        requireNoFindings(entityFindings(document, currentBlueprint.definition, targetExists, team))
+        requireNoFindings(
+            strictFindings(kind, entityFindings(document, currentBlueprint.definition, targetExists, team)) {
+                val stored = row.toEventState()
+                entityFindings(stored.document, currentBlueprint.definition, targetExists, stored.team)
+            },
+        )
 
         val finalRequest = request.copy(team = team, properties = document.properties, relations = document.relations)
         val resolved = replaceRow(id, row, finalRequest, source, now) ?: return EntityUpdateResult(0, emptyList(), null)

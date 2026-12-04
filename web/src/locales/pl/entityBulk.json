@@ -59,13 +59,20 @@
   },
   "field": {
     "label": "Pole do zmiany",
-    "placeholder": "Wybierz pole"
+    "placeholder": "Wybierz pole",
+    "undeclaredCount_one": "{{id}} (zapisane w {{count}} zaznaczonej encji)",
+    "undeclaredCount_few": "{{id}} (zapisane w {{count}} zaznaczonych encjach)",
+    "undeclaredCount_many": "{{id}} (zapisane w {{count}} zaznaczonych encjach)",
+    "undeclaredCount_other": "{{id}} (zapisane w {{count}} zaznaczonych encjach)"
   },
   "group": {
     "properties": "Właściwości",
     "relations": "Relacje",
-    "ownership": "Własność"
+    "ownership": "Własność",
+    "undeclared": "Już niezadeklarowane"
   },
+  "undeclaredHint": "Blueprint już nie deklaruje tego klucza, ale zaznaczone encje wciąż go przechowują. Wyczyszczenie usuwa klucz; inne problemy, które te encje już miały, pozostają bez zmian.",
+  "undeclaredLoadFailed": "Nie udało się sprawdzić kluczy, których blueprint już nie deklaruje; zadeklarowane pola działają bez zmian.",
   "operation": {
     "label": "Operacja",
     "SET": "Ustaw",
