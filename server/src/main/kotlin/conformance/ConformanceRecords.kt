@@ -2,6 +2,7 @@ package ch.nokillswit.conformance
 
 import ch.nokillswit.blueprints.BlueprintService
 import ch.nokillswit.entities.EntityService
+import ch.nokillswit.infra.db.lowerByDatabase
 import ch.nokillswit.infra.db.ontologyReadTransaction
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.PageResponse
@@ -95,6 +96,8 @@ private class RuleView(
     /** The rule's head, read in the same snapshot as [records] (the MCP `rule_summary`'s `rule`). */
     val brief: ConformanceRuleBrief,
     val records: List<CurrentRecord>,
+    /** [records] narrowed to the `teamFilter` [currentView] was given (all of them without one), folded by PostgreSQL `lower()`. */
+    val teamRecords: List<CurrentRecord>,
     /** The wire `latest` of the records the caller's `detailsFor` selector picked, by record id (empty without a selector). */
     val details: Map<UInt, ConformanceLatest>,
     /** The wire waiver of the picked records that are EXEMPT, by waiver row id (empty without a selector). */
@@ -156,6 +159,7 @@ fun parseStatusFilter(raw: String?): ConformanceStatus? {
 private suspend fun ConformanceService.currentView(
     key: String,
     withDiscountMarker: Boolean = false,
+    teamFilter: String? = null,
     detailsFor: ((List<CurrentRecord>) -> List<CurrentRecord>)? = null,
 ): RuleView? {
     requireRuleKey(key, "path key")
@@ -222,9 +226,8 @@ private suspend fun ConformanceService.currentView(
         } else {
             emptyList()
         }
-        val picked = detailsFor?.invoke(records).orEmpty()
-        val details = latestDetails(picked.mapNotNull { it.latest })
-        val waiverDetails = waiverDetails(picked.filter { it.status == ConformanceStatus.EXEMPT }.mapNotNull { it.waiverRowId })
+        val teamRecords = narrowToTeam(records, teamFilter)
+        val picked = detailsFor?.invoke(teamRecords).orEmpty()
         RuleView(
             key = rule[rules.key],
             revision = rule[rules.revision],
@@ -233,8 +236,9 @@ private suspend fun ConformanceService.currentView(
             undetermined = rule[rules.undeterminedCount],
             brief = briefOf(rule),
             records = records,
-            details = details,
-            waivers = waiverDetails,
+            teamRecords = teamRecords,
+            details = latestDetails(picked.mapNotNull { it.latest }),
+            waivers = waiverDetails(picked.filter { it.status == ConformanceStatus.EXEMPT }.mapNotNull { it.waiverRowId }),
         )
     }
 }
@@ -293,11 +297,11 @@ suspend fun ConformanceService.records(
     paging: PageRequest,
 ): PageResponse<ConformanceRecordRow>? {
     fun matching(records: List<CurrentRecord>) = records
-        .filter { (status == null || it.status == status) && (team == null || it.primaryTeam.equals(team, ignoreCase = true)) }
+        .filter { status == null || it.status == status }
         .sortedWith(SEVERITY_THEN_IDENTIFIER)
     fun pageOf(records: List<CurrentRecord>) = inMemoryPage(matching(records), paging.page, paging.pageSize)
-    val view = currentView(key, detailsFor = { pageOf(it).first }) ?: return null
-    val (items, total) = pageOf(view.records)
+    val view = currentView(key, teamFilter = team, detailsFor = { pageOf(it).first }) ?: return null
+    val (items, total) = pageOf(view.teamRecords)
     return PageResponse(
         items = items.map {
             ConformanceRecordRow(
@@ -329,11 +333,11 @@ suspend fun ConformanceService.recordsForPeople(
     paging: PageRequest,
 ): PageResponse<ConformanceRuleRecordRow>? {
     fun matching(records: List<CurrentRecord>) = records
-        .filter { (status == null || it.status == status) && (team == null || it.primaryTeam.equals(team, ignoreCase = true)) }
+        .filter { status == null || it.status == status }
         .sortedWith(SEVERITY_THEN_IDENTIFIER)
     fun pageOf(records: List<CurrentRecord>) = inMemoryPage(matching(records), paging.page, paging.pageSize)
-    val view = currentView(key, withDiscountMarker = true) { pageOf(it).first } ?: return null
-    val (items, total) = pageOf(view.records)
+    val view = currentView(key, withDiscountMarker = true, teamFilter = team) { pageOf(it).first } ?: return null
+    val (items, total) = pageOf(view.teamRecords)
     return PageResponse(
         items = items.map {
             ConformanceRuleRecordRow(
@@ -352,4 +356,24 @@ suspend fun ConformanceService.recordsForPeople(
         pageSize = paging.pageSize,
         total = total,
     )
+}
+
+/**
+ * The primary teams of [records] that equal [filter] under PostgreSQL `lower()` — the entity list's `team` filter fold
+ * (persistence.md "Identity folding"): one constant statement over the filter and the distinct team values, in the caller's
+ * transaction. A value or filter holding U+0000 matches nothing and is never sent.
+ */
+private suspend fun narrowToTeam(records: List<CurrentRecord>, filter: String?): List<CurrentRecord> {
+    if (filter == null) return records
+    val teams = teamsFolding(filter, records)
+    return records.filter { it.primaryTeam in teams }
+}
+
+private suspend fun teamsFolding(filter: String, records: List<CurrentRecord>): Set<String> {
+    if ('\u0000' in filter) return emptySet()
+    val teams = records.mapNotNullTo(LinkedHashSet()) { it.primaryTeam }.filterNot { '\u0000' in it }
+    if (teams.isEmpty()) return emptySet()
+    val folded = lowerByDatabase(listOf(filter) + teams)
+    val wanted = folded.first()
+    return teams.filterIndexedTo(HashSet()) { index, _ -> folded[index + 1] == wanted }
 }

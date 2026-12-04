@@ -144,7 +144,11 @@ private val teamSerializer = ListSerializer(String.serializer())
 private fun teamJson(team: List<String>): String = Json.encodeToString(teamSerializer, team)
 
 /** One ACTIVE rule's head as a cycle read it — never the `document`, which can be megabytes. */
-private class RuleHead(val id: UInt, val key: String, val revision: Long, val scopeQuery: String)
+/**
+ * A rule as a cycle read it. [revision] and [updatedAt] together say "unchanged since": since the 2.45.0 revision reset a push may
+ * re-use a revision number, so the revision alone no longer proves the stored rule is the one that was evaluated.
+ */
+private class RuleHead(val id: UInt, val key: String, val revision: Long, val updatedAt: Long, val scopeQuery: String)
 
 /** The rule's own enforcement as the reconciler's write read it under the lock: what a joiner's record opens with. */
 private class RuleEnforcement(val mode: String, val checkId: String?, val freshnessDays: Int?, val cadenceDays: Int?)
@@ -528,13 +532,13 @@ class ConformanceReconciler(
 
     private suspend fun readActiveHeads(only: Set<String>?): List<RuleHead> = suspendTransaction(database) {
         val rules = ConformanceService.Rules
-        rules.select(rules.id, rules.key, rules.revision, rules.scopeQuery)
+        rules.select(rules.id, rules.key, rules.revision, rules.updatedAt, rules.scopeQuery)
             .where {
                 val active = (rules.status eq ACTIVE_STATUS) and (rules.deleted eq false)
                 if (only == null) active else active and (rules.key inList only)
             }
             .orderBy(rules.lastReconciledAt to SortOrder.ASC_NULLS_FIRST, rules.key to SortOrder.ASC)
-            .map { RuleHead(it[rules.id].value, it[rules.key], it[rules.revision], it[rules.scopeQuery]) }
+            .map { RuleHead(it[rules.id].value, it[rules.key], it[rules.revision], it[rules.updatedAt], it[rules.scopeQuery]) }
             .toList()
     }
 
@@ -570,9 +574,13 @@ class ConformanceReconciler(
     /** One rule's write: skipped (false) when a newer push changed the rule since [head] was read. */
     private suspend fun write(head: RuleHead, outcome: ScopeOutcome): Boolean = lockingTransaction(database, LOCK_CONFORMANCE_RULES) {
         val rules = ConformanceService.Rules
-        val current = rules.select(rules.revision, rules.status, rules.mode, rules.checkId, rules.freshnessDays, rules.cadenceDays)
-            .where { rules.id eq head.id }.singleOrNull()
-        if (current == null || current[rules.revision] != head.revision || current[rules.status] != ACTIVE_STATUS) {
+        val current = rules.select(
+            rules.revision, rules.updatedAt, rules.status, rules.mode, rules.checkId, rules.freshnessDays, rules.cadenceDays,
+        ).where { rules.id eq head.id }.singleOrNull()
+        if (
+            current == null || current[rules.revision] != head.revision || current[rules.updatedAt] != head.updatedAt ||
+            current[rules.status] != ACTIVE_STATUS
+        ) {
             return@lockingTransaction false
         }
         when (outcome) {

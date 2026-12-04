@@ -24,6 +24,7 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
+import io.ktor.http.encodeURLParameter
 import io.ktor.server.application.Application
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
@@ -43,6 +44,7 @@ import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /**
@@ -116,6 +118,42 @@ class ConformanceRecordsRoutesTest {
         },
         properties = buildJsonObject { if (tier != null) put("tier", tier) },
     )
+
+    @Test
+    fun `the records team filter folds like PostgreSQL, so a medial and a final sigma stay two teams`() = testApplication {
+        enabledApp()
+        val admin = seededClient("cf-rec-sigma", UserRole.ADMIN)
+        val (clientId, apiKey) = mintKey(IntegrationScope.RULES)
+        val client = jsonClient()
+        val bp = unique("bp-cf-sig")
+        val stem = unique("team-cf-sig")
+        val medial = "$stem-οσ"
+        val final = "$stem-ος"
+        val names = List(2) { unique("ent-cf-sig$it") }
+        val key = uniqueRuleKey()
+        try {
+            // Kotlin's ignore-case equality folds σ and ς together; PostgreSQL's lower() (the V28 index) keeps them apart.
+            assertTrue(medial.equals(final, ignoreCase = true), "the Kotlin fold this test guards against")
+            assertNotEquals(TestConformance.dbLower(medial), TestConformance.dbLower(final), "the database keeps the two apart")
+            admin.postJson("/api/v1/blueprints", blueprint(bp))
+            admin.postJson("/api/v1/entities", EntityRequest(SYSTEM_TEAM_BLUEPRINT, medial, medial))
+            admin.postJson("/api/v1/entities", EntityRequest(SYSTEM_TEAM_BLUEPRINT, final, final))
+            admin.postJson("/api/v1/entities", entity(bp, names[0], "x", team = medial))
+            admin.postJson("/api/v1/entities", entity(bp, names[1], "x", team = final))
+            assertEquals(HttpStatusCode.OK, client.putRule(key, apiKey, "MATCH (s:`$bp`) RETURN s", 1, complyBy = "2999-12-31").status)
+            cycle(key)
+            suspend fun identifiers(team: String) = client.read("$key/records?team=${team.encodeURLParameter()}", apiKey).json()
+                .getValue("items").jsonArray
+                .map { it.jsonObject.getValue("entity").jsonObject.getValue("identifier").jsonPrimitive.content }
+            assertEquals(listOf(names[1]), identifiers(final))
+            assertEquals(listOf(names[0]), identifiers(medial))
+        } finally {
+            TestConformance.purge(key)
+            TestEntities.remove(*names.toTypedArray(), medial, final)
+            TestBlueprints.remove(bp)
+            TestIntegrationClients.service.revoke(clientId)
+        }
+    }
 
     @Test
     fun `the summary and the records answer in the fixtures' shape over reconciled data`() = testApplication {

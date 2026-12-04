@@ -42,7 +42,7 @@ Name the entity by exactly one of: its Toadie id (`--entity-id`), its repository
 (`--blueprint` with `--identifier`). **Prefer the id when you know it**: the due-work answer (`GET /integration/conformance/v1/due`)
 lists every due entity's `id`, and the id survives a rename of the entity and a change of its repository address, which the
 other two forms do not (a repository address is matched as of the last reconciliation, and any signed-in user can set it on
-another entity). Two forms together are refused.
+another entity). The script refuses two forms together.
 
 | Option | Meaning |
 |---|---|
@@ -160,7 +160,8 @@ jobs:
 
 The action defaults `repository` to this repository's URL and `evidence` to the workflow run's URL. Give `entity-id` (preferred
 when you know it), or `blueprint` and `identifier`, instead of the repository to name the entity another way; any of them
-replaces the repository default. Every input goes to the script through the
+replaces the repository default, including a `repository` you set explicitly (the action cannot tell it from the default, so it
+never refuses the pair the way the script does). Every input goes to the script through the
 environment, never into the shell text. Pin `<ref>` to a tag or a commit.
 
 The action runs the script with `sh`, so it needs a Linux or macOS runner: Windows runners are not supported. The repository

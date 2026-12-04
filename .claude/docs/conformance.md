@@ -408,7 +408,7 @@ Section 6.10's write half: a person's review of an entity against a MANUAL rule,
   index): the same key already stored a result with this run id on the entity's CURRENT record of the rule, so a whole-batch retry is safe; another key may reuse a run id; after
   the entity re-enters scope the retry lands on the new record; of two rows of one batch naming one record the first that can be accepted is, the later is a DUPLICATE (a row
   refused for another reason never claims the record). `entity` is `{id, blueprint, identifier}` in STORED spelling whenever the row's reference resolves to exactly one live entity,
-  whatever the status of a row that passed its own bounds, else an explicit `null`; **an `INVALID` row ALWAYS has `entity: null`** (it is never resolved). **`detail`** (T-CR-4) is present on every row that is not `ACCEPTED` and absent on an `ACCEPTED` one
+  whatever the status of a row that passed its own bounds, else an explicit `null` — **except a row naming its entity by `{id}`, which echoes it only when `ACCEPTED` or `DUPLICATE`** (2.45.0, CONTRACT.md 6.2): ids are sequential, so echoing a refused id row would let any `report` key page the entity directory; **an `INVALID` row ALWAYS has `entity: null`** (it is never resolved). **`detail`** (T-CR-4) is present on every row that is not `ACCEPTED` and absent on an `ACCEPTED` one
   (`@EncodeDefault(NEVER)`: the server's JSON encodes defaults): ONE fixed sentence naming the broken bound or the reason, never a submitted value. The sentences are the constants of
   `ResultDetail` (INVALID: one per member — the shape, `rule`, `checkId`, the entity form, `entity.blueprint`, `entity.identifier`, `entity.repository`, `entity.id`, `verdict`, `checkedAt`,
   `evidenceUrl`, `message`; the others: no rule pushed, the rule is not active, no active entity matches, more than one entity matches this repository address, the entity is
@@ -652,7 +652,7 @@ frameworks". They are a count only, never a list, and get no record.
   read ledger rule's exception list).
 - **Enforcement:** `ConformanceRepositoryTest` (the normaliser table, the refresh's insert/replace/delete, only declaring blueprints are indexed, a failing refresh
   still reconciles the rules and ends FAILED), `ConformanceConfigTest` (the property's grammar), `StorageCollectorsTest` (the table is in a storage group).
-- **Exception:** none. The index is entity content visible to a `report` key only through the due-work and results answers of "Due work" and "Reporting results". A result reported by repository applies the SAME
+- **Exception:** none. The index is entity content visible to a `report` key only through the due-work and results answers of "Due work" and "Reporting results" (a row naming its entity by `{id}` echoes it only when `ACCEPTED` or `DUPLICATE`, so an id never reveals an entity the key could not report on). A result reported by repository applies the SAME
   `normalizeRepository` to the request value (bounded at 500 characters before the trim) that the index applied to the entity's, so lookup and index agree; a value that does not normalise is `INVALID`.
 
 ## Tables (V52, V53, V54, V55, V57)

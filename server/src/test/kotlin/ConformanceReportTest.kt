@@ -262,7 +262,17 @@ class ConformanceReportTest {
             assertEquals(resolved, answers[0]["entity"])
             assertEquals(JsonNull, answers[1]["entity"], "a soft-deleted entity is no match")
             assertEquals(JsonNull, answers[2]["entity"])
-            assertEquals(JsonPrimitive(ids.getValue("out").toLong()), answers[3].getValue("entity").jsonObject["id"])
+            // A refused id row echoes no entity (NOT_IN_SCOPE, MODE_MISMATCH, an unknown or inactive rule): ids are
+            // sequential, so an echo would page the directory for any report key (CONTRACT.md 6.2).
+            assertEquals(JsonNull, answers[3]["entity"], "an id outside the rule's scope is not echoed")
+            assertEquals(JsonNull, answers[4]["entity"], "an id under another mode is not echoed")
+            assertEquals(resolved, answers[7]["entity"], "a DUPLICATE by id keeps its echo")
+            val unknownRule = client.postResults(
+                reportKey,
+                resultsBody("run-id-0", rowById(uniqueRuleKey(), check, at, id("out"))),
+            ).answers()
+            assertEquals(listOf("UNKNOWN_RULE"), unknownRule.statuses())
+            assertEquals(JsonNull, unknownRule[0]["entity"], "an id under an unknown rule is not echoed")
             assertEquals(JsonNull, answers[5]["entity"], "a soft-deleted blueprint hides its entities")
             assertEquals(JsonNull, answers[6]["entity"])
             assertEquals(ResultDetail.ENTITY_ID, answers[6].text("detail"))

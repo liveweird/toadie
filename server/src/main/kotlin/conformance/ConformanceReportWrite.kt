@@ -153,7 +153,11 @@ private fun judge(row: ValidRow, facts: BatchFacts, claimed: MutableSet<UInt>): 
     return if (refusal == null) {
         Judgement(ResultRowStatus.ACCEPTED, entity, null, record?.id)
     } else {
-        Judgement(refusal.first, entity, refusal.second, null)
+        // An id names nothing the key already knows, and ids are sequential: a refused id row echoes no
+        // entity, so the key cannot page the directory (CONTRACT.md 6.2, T-CR-10). DUPLICATE is a row it
+        // could report on, so it keeps the echo like ACCEPTED.
+        val echoed = entity.takeUnless { row.target is EntityTarget.Id && refusal.first != ResultRowStatus.DUPLICATE }
+        Judgement(refusal.first, echoed, refusal.second, null)
     }
 }
 
