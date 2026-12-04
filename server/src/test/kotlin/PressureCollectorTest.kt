@@ -38,7 +38,7 @@ class PressureCollectorTest {
 
     @Test
     fun `every seam figure lands as a row of its metric`() {
-        ledgerSnapshots += LedgerSnapshot(inFlightBytes = 1_000, intervalPeak = 5_000, refusals = 2, capacity = 64L shl 20)
+        ledgerSnapshots += LedgerSnapshot(inFlightBytes = 1_000, intervalPeak = 5_000, refusals = 2, capacity = 64L shl 20, waited = 9)
         entities = EntityPressure(2, 3, 4L, JqPoolStats(quarantined = 1, active = 3, queued = 5, workers = 4, queueCapacity = 64))
         integration = IntegrationPressure(inUse = 2, permits = 4, refusals = 6L, retainedBytes = 777L, retainedCapacity = 32L shl 20)
         val collector = PressureCollector(
@@ -51,6 +51,7 @@ class PressureCollectorTest {
         val readings = collector.collect()
         val expected = mapOf(
             TelemetryMetrics.LEDGER_IN_FLIGHT to 1_000.0, TelemetryMetrics.LEDGER_PEAK to 5_000.0, TelemetryMetrics.LEDGER_REFUSALS to 2.0,
+            TelemetryMetrics.LEDGER_WAITED to 9.0,
             TelemetryMetrics.QUERY_IN_USE to 2.0, TelemetryMetrics.QUERY_REFUSALS to 4.0,
             TelemetryMetrics.JQ_QUARANTINED to 1.0, TelemetryMetrics.JQ_ACTIVE to 3.0, TelemetryMetrics.JQ_QUEUED to 5.0,
             TelemetryMetrics.FETCH_ACTIVE to 1.0, TelemetryMetrics.FETCH_QUEUED to 7.0,
@@ -84,6 +85,19 @@ class PressureCollectorTest {
         assertEquals(0.0, next.value(TelemetryMetrics.QUERY_REFUSALS))
         refusals = 1 // a counter that went backwards (a rebuilt ledger): clamped
         assertEquals(0.0, take().value(TelemetryMetrics.LEDGER_REFUSALS))
+    }
+
+    @Test
+    fun `reads that waited for room are a delta of the previous committed read and never negative`() {
+        var waited = 4L
+        val collector = PressureCollector(ledger = { LedgerSnapshot(0, 0, 0, 1, waited) })
+        fun take() = collector.collect().also { collector.commit() }
+        assertEquals(4.0, take().value(TelemetryMetrics.LEDGER_WAITED), "the first read counts from the process start")
+        waited = 7
+        assertEquals(3.0, take().value(TelemetryMetrics.LEDGER_WAITED))
+        assertEquals(0.0, take().value(TelemetryMetrics.LEDGER_WAITED), "an idle interval writes a zero, not the running total")
+        waited = 1 // a counter that went backwards (a rebuilt ledger): clamped
+        assertEquals(0.0, take().value(TelemetryMetrics.LEDGER_WAITED))
     }
 
     @Test
@@ -142,7 +156,7 @@ class PressureCollectorTest {
     @Test
     fun `a sampled application writes the seams the composition root publishes, the integration rows only when the API is on`() {
         val without = tickedMetrics("integration.enabled" to "false")
-        for (metric in listOf("ledger.in_flight", "ledger.peak", "ledger.refusals", "query.in_use", "query.refusals")) {
+        for (metric in listOf("ledger.in_flight", "ledger.peak", "ledger.refusals", "ledger.waited", "query.in_use", "query.refusals")) {
             assertTrue(metric in without, "$metric in $without")
         }
         for (metric in listOf("jq.quarantined", "jq.active", "jq.queued", "fetch.active", "fetch.queued")) {

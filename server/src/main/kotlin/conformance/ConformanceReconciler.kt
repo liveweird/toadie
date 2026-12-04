@@ -473,8 +473,9 @@ class ConformanceReconciler(
 
     /**
      * Reconciles [due] in order, stopping once [cycleBudgetMillis] of wall-clock time has passed since the first rule started (the rule
-     * in hand always finishes; the first rule always runs, so a cycle makes progress whatever the budget). The rules not reached are
-     * [carriedOver]: the next cycle evaluates them first. False when a rule could not be written.
+     * in hand always finishes; the first rule always runs, so a cycle makes progress whatever the budget), or once a user's read waits
+     * for ledger room (2.48.0, [ch.nokillswit.infra.concurrency.ReadLedger.hasWaiters]). The rules not reached are [carriedOver]: the
+     * next cycle evaluates them first. False when a rule could not be written.
      */
     private suspend fun reconcileWithinBudget(workspace: ScopeWorkspace, due: List<RuleHead>): Boolean {
         val startedAt = clock()
@@ -483,6 +484,13 @@ class ConformanceReconciler(
             if (index > 0 && clock() - startedAt >= cycleBudgetMillis) {
                 due.drop(index).forEach { carriedOver += it.key }
                 log.debug("conformance reconcile cycle budget spent; {} rules carried over", due.size - index)
+                break
+            }
+            // A user's read is queued for room this cycle's workspace holds, or for the permit it holds (2.48.0): stop here, release
+            // both, carry the rest over.
+            if (index > 0 && (entities.readLedger.hasWaiters || entities.queryWaiters.get() > 0)) {
+                due.drop(index).forEach { carriedOver += it.key }
+                log.debug("conformance reconcile yields to a waiting read; {} rules carried over", due.size - index)
                 break
             }
             beforeRule?.invoke(head.key)

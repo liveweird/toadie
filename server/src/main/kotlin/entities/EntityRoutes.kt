@@ -141,12 +141,12 @@ fun Application.configureEntityRoutes() {
                     team = call.request.queryParameters.optionalString("team"),
                     identifier = identifier,
                 )
-                val result = entityService.list(filter, paging)
+                val result = entityService.list(filter, paging, wait = entityService.userReadWait())
                 call.respondEntity(HttpStatusCode.OK, paging.toPage(result.items, result.total))
             }
             get<EntitiesRoute.Id> { route ->
                 call.caller()
-                val entity = entityService.read(route.id).orNotFound("Entity")
+                val entity = entityService.read(route.id, wait = entityService.userReadWait()).orNotFound("Entity")
                 call.respondEntity(HttpStatusCode.OK, entity)
             }
             get<EntitiesRoute.Graph> {
@@ -154,7 +154,8 @@ fun Application.configureEntityRoutes() {
                 val query = call.request.queryParameters.optionalString("query")
                 requireQueryLength(query)
                 // The body is built and encoded inside the read reservation (`graphBody`), the same bytes `respondEntity` would send.
-                call.respond(entityService.graphBody(call.entityGraphFilter(query)).toContent(HttpStatusCode.OK))
+                val body = entityService.graphBody(call.entityGraphFilter(query), entityService.userReadWait())
+                call.respond(body.toContent(HttpStatusCode.OK))
             }
             // 2.5.0: the Port-world Errors report — a pure read, never audited (the
             // `/check`/`/errors`/export rule, `.claude/docs/authorization.md`). The `query`
@@ -163,7 +164,8 @@ fun Application.configureEntityRoutes() {
             get<EntitiesRoute.Errors> {
                 val caller = call.caller()
                 // The conformance rule-health rows ride the report only while the feature is on (2.39.0).
-                val body = entityService.errorsBody(call.entityGraphFilter(), caller.userId, conformanceEnabled)
+                val wait = entityService.userReadWait()
+                val body = entityService.errorsBody(call.entityGraphFilter(), caller.userId, conformanceEnabled, wait)
                 call.respond(body.toContent(HttpStatusCode.OK))
             }
             // 2.9.0: source references & HTTP re-sync — the SSRF-guarded fetch, verbatim from

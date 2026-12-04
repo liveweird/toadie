@@ -122,7 +122,7 @@ internal class TelemetryCurrentReport(
             ),
             pressure = TelemetryPressure(
                 ledgerInFlightBytes = bytes(TelemetryMetrics.LEDGER_IN_FLIGHT), ledgerPeakBytes = bytes(TelemetryMetrics.LEDGER_PEAK),
-                ledgerRefusals = whole(TelemetryMetrics.LEDGER_REFUSALS),
+                ledgerRefusals = whole(TelemetryMetrics.LEDGER_REFUSALS), ledgerWaited = whole(TelemetryMetrics.LEDGER_WAITED),
                 queryInUse = count(TelemetryMetrics.QUERY_IN_USE), queryRefusals = whole(TelemetryMetrics.QUERY_REFUSALS),
                 jqQuarantined = count(TelemetryMetrics.JQ_QUARANTINED), jqActive = count(TelemetryMetrics.JQ_ACTIVE),
                 jqQueued = count(TelemetryMetrics.JQ_QUEUED),

@@ -45,6 +45,7 @@ export function processFixture(overrides: Partial<TelemetryProcess> = {}): Telem
       ledgerInFlightBytes: 8 * MB,
       ledgerPeakBytes: 16 * MB,
       ledgerRefusals: 0,
+      ledgerWaited: 0,
       queryInUse: 1,
       queryRefusals: 2,
       jqQuarantined: 1,

@@ -366,8 +366,9 @@ would otherwise be minutes of uninterruptible work per candidate). Evaluation
 runs on the dedicated `entity-query` daemon pool (4 threads),
 NEVER on `Dispatchers.Default`, which bcrypt (`auth/Passwords.kt`) and the request pipeline
 share — a slow query can cost query capacity, never a login. In-flight evaluations are bounded by
-4 permits (`tryAcquire` after validation and before the workspace read — a
-`429` problem when none is free, a refused query costing none), because each holds the decoded
+4 permits (taken after validation and before the workspace read — a
+`429` problem when none is free in time, a refused query costing none; since 2.48.0 a user's or
+machine client's read first waits for one, "Heavy reads wait briefly before a 429"), because each holds the decoded
 workspace on the 256 MiB heap for the length of its evaluation; the decode itself and the
 parse/validate step run OUTSIDE the read transactions (the schema is read in one short
 transaction, the workspace rows in a second, both closed before any QUERY CPU work — the shown
@@ -489,7 +490,7 @@ read set (`entities/EntityWorkspaceRead.kt`'s `loadReadSet`, `.claude/docs/persi
   total does not move. A scan reader (graph, Errors, scope) decodes properties in passing through
   `WorkspaceRow.peekFull()`: charged to nothing and retained nowhere, since nothing keeps them. Only the excess beyond the pool is reserved on top (and can still be
   refused). N concurrent whole-workspace reads therefore admit exactly floor(capacity /
-  estimate) and the rest answer `429` at once, instead of every read discovering the overflow row
+  estimate) and the rest are refused (since 2.48.0 they may first wait for room), instead of every read discovering the overflow row
   by row and all of them failing. Everything releases at once via
   `ReadLedger.Reservation.close()`.
 - **Refusal semantics.** `ReadBudgetExceeded.ownRequest` distinguishes "this read's own combined
@@ -499,10 +500,11 @@ read set (`entities/EntityWorkspaceRead.kt`'s `loadReadSet`, `.claude/docs/persi
   `read` throw a plain `BadRequestException`/`TooManyRequestsException` (`throwReadBudgetHttp`);
   `graph` throws the query-shaped `EntityQueryInvalidException`/`TooManyRequestsException` pair —
   WITH or WITHOUT a `query` present, since the plain graph is itself an unpaged, workspace-scale
-  read. There is deliberately NO server-side wait queue: the admission read runs inside the read
-  transaction, so a queue would hold pooled connections (the repo already chose `tryAcquire` for
-  the entity-query permits); waiting belongs on the client, which retries a `429`
-  (`web/CLAUDE.md`). Each refusal logs one operational INFO line (`.claude/docs/observability.md`
+  read. Since 2.48.0 a refused read may WAIT for room before that `429`, but never inside its read
+  transaction (a waiting reader would hold a pooled connection): the attempt's transaction ends with
+  the refusal, the reader queues for the bytes it asked for with no connection held, and the read
+  runs again on the granted room — see "Heavy reads wait briefly before a 429" below; the client
+  still retries a `429` (`web/CLAUDE.md`). Each refusal logs one operational INFO line (`.claude/docs/observability.md`
   "Not audit events"); nothing is audited.
 - **Writers are exempt.** `create`/`update` pass `reservation = null` through `loadReadSet` —
   already serialized one-at-a-time by the V28 two-table lock (`.claude/docs/persistence.md`), so
@@ -559,6 +561,13 @@ more than the heap can actually hold.
 - **Enforcement:** `ChargedJsonBodyTest` (byte equality with `encodeToString` for ASCII, Polish/CJK/surrogate-pair text and bodies spanning many chunks, chunk-exact charging, a refusal surfacing unchanged with nothing held), `ReadLedgerTest` (`recycle`), `EntityResponseBodyTest` (the routes' bytes, headers, `Content-Length` and gzip; the Errors findings charged while the subjects are built — a findings-heavy workspace refused with the named `400` at a small ledger and a `429` beside a sibling; `400` alone and `429` beside a sibling when the response outweighs the estimate, graph and Errors; the same `429` over HTTP and the same request answered with one chunk more room).
 - **Exception:** the finished chunks outlive the reservation until Ktor has written them: a slow client keeps them (one byte copy of the response, never a String and never the decoded rows or the DTO) on the heap beyond what the ledger counts, the response-encoding slack residual 5 above leaves headroom for. The machine surfaces (`graph()`/`errors()` through GraphQL and MCP) are not built this way and keep their per-request document budgets.
 - **Exception:** the other whole-workspace readers keep their own shape: the conversion export, `readRuleBody` and the bulk change already encode inside their reservation; the paged list/read responses are bounded by `pageSize`; the machine surfaces (GraphQL, MCP) build their own bounded responses outside this path.
+
+**Heavy reads wait briefly before a 429** (2.48.0).
+- **Applies when:** a whole-workspace read is refused for CONTENTION — every `entity-query` permit is taken, or other reads hold the read ledger's room — on a path a person or a machine client waits on: the Entity graph, the Errors report, the entity list and read on `/api/v1` (`entities/EntityRoutes.kt`); the GraphQL `entities`/`entity`/`errors` fields and the MCP `list_entities`/`get_entity`/`ontology_errors` tools; the conformance scope preview (`CONTRACT.md` 6.3, T-CR-12).
+- **Requirement:** the read waits, queued, for at most ONE deadline per request (`infra/concurrency/ReadWait.kt`'s `ReadWait`): `entityRead.waitMillis` (`ENTITY_READ_WAIT_MILLIS`, default 3000, 0..10000, boot-checked; 0 restores the immediate answer) for a user's `/api/v1` read and `entityRead.integrationWaitMillis` (`INTEGRATION_READ_WAIT_MILLIS`, default 2000, 0..2000 — T-CR-12's bound) for a machine read. The permit wait (`acquireQuerySlot`) and the room wait share that deadline. The room wait never holds a database connection: `withWaitingReservation` runs the read, and on a contention refusal closes the attempt's reservation (its transaction has already ended with the exception), queues a FRESH empty reservation for the total the refused attempt asked for (`ReadLedger.Reservation.awaitRoom`), and runs the read again on the granted room, which its `reserve`s draw as credit; a read too large on its own (`ownRequest`) never waits. The queue is bounded: at most `MAX_READ_WAITERS` (16) readers wait for room and at most 16 for a permit, two of the room places at most from the integration lane (`ReadWaitLane`); the next is refused at once. A closing reservation grants the queue first-fit in arrival order; a newcomer that fits is still admitted at once (a large waiter can be passed over until its deadline); a granted wait that races its cancellation keeps the room on its reservation, which `close()` releases. A background reader (the conformance reconciler, `open(background = true)`) is refused AT ADMISSION while anyone waits for room (a decode overflow during an evaluation it has started is never refused for that reason, so a rule is never marked failed by an unrelated waiter), and a reconcile cycle stops between rules (carrying the rest over) when a user read waits for room or for a permit. Room granted to a waiter is credit that both `reserve` and an overflowing `charge` draw before booking anything new, and `recycle()` folds it into the prepaid pool; a waiter is woken only after the grant leaves the queue's lock. Each attempt of a bounded machine read starts from a fresh `OntologyReadBudget` (`forAttempt`). When the wait ends without room the answer is the one the path gave before 2.48.0 — `429` (with `Retry-After: 1`, `READ_RETRY_AFTER_SECONDS`, on every read-contention `429`: `throwReadBudgetHttp` and the permit refusal), GraphQL's "Temporarily unavailable" field error, MCP's `BUDGET_EXCEEDED` — and the refusal is counted ONCE (`ReadLedger.countRefusal`; a read that waited and then answered is not a refusal). Telemetry counts the readers that waited (`ledger.waited`).
+- **Reference:** `infra/concurrency/ReadLedger.kt`, `infra/concurrency/ReadWait.kt`, `entities/EntityGraphRead.kt` (`withParsedQuery`, `acquireQuerySlot`), `entities/EntityService.kt` (`userReadWait`, `integrationReadWait`), `conformance/ConformanceReconciler.kt` (`reconcileWithinBudget`); `CONTRACT.md` T-CR-12.
+- **Enforcement:** `ReadLedgerWaitTest` (grant on close, first-fit order, timeout and cancellation leave nothing held, a grant racing a cancellation released by `close()`, the 16/2 caps, only an empty reservation waits, the background reader refused while a reader waits, `withWaitingReservation` retrying on the granted room / refusing once at the deadline / never waiting on an own-request miss), `EntityReadWaitTest` (graph and Errors answer once a sibling's room frees, a query answers once a permit frees, the route answers `200` after waiting and `429` + `Retry-After: 1` when the wait runs out).
+- **Exception:** these never wait and keep their immediate answer: the conversion export and import, the bulk change, the catalog reads, the conformance rule document read, the Errors report's check evaluation, the reconciler (it yields instead), `check_entities` and the conformance `rules/{key}` read. The suite runs with both waits at 0 (`TestEnvironment.configureApp`) so its contention tests stay immediate.
 
 ### Telemetry
 

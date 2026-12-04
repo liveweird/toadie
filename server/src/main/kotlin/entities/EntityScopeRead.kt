@@ -7,8 +7,11 @@ import ch.nokillswit.entityquery.QueryConformance
 import ch.nokillswit.entityquery.QueryDiagnostic
 import ch.nokillswit.entityquery.conformanceReads
 import ch.nokillswit.entityquery.subjectReads
+import ch.nokillswit.infra.concurrency.READ_RETRY_AFTER_SECONDS
 import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
+import ch.nokillswit.infra.concurrency.ReadWait
 import ch.nokillswit.infra.concurrency.throwReadBudgetHttp
+import ch.nokillswit.infra.concurrency.withWaitingReservation
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 import ch.nokillswit.entityquery.Query
 import ch.nokillswit.entityquery.QueryBudget
@@ -50,16 +53,28 @@ internal class ScopeEvaluation(val members: List<ScopeMember>, val undetermined:
  * [ch.nokillswit.infra.concurrency.ReadBudgetExceeded] from the read or from the decode charges inside
  * [block] propagates to the caller, which maps an own-request miss and contention differently.
  */
-internal suspend fun <T> EntityService.withScopeWorkspace(background: Boolean = false, block: suspend (ScopeWorkspace) -> T): T {
-    if (!querySlots.tryAcquire()) {
+internal suspend fun <T> EntityService.withScopeWorkspace(
+    background: Boolean = false,
+    wait: ReadWait = ReadWait.NONE,
+    block: suspend (ScopeWorkspace) -> T,
+): T {
+    // Only a caller with a [wait] budget waits (2.48.0: the scope preview, T-CR-12); the background reconciler never does.
+    if (!(if (background) querySlots.tryAcquire() else acquireQuerySlot(wait))) {
         // A background caller (the conformance reconciler) retries on its own schedule: its refusals are not user traffic, so they
         // stay out of the pressure figures the telemetry panel shows (`queryRefusals` here, the ledger's `refusals` below).
         if (!background) queryRefusals.incrementAndGet()
-        throw TooManyRequestsException("Too many entity queries are being evaluated — retry shortly")
+        throw TooManyRequestsException("Too many entity queries are being evaluated — retry shortly", READ_RETRY_AFTER_SECONDS)
     }
     try {
-        return readLedger.open(countRefusals = !background).use { reservation ->
-            block(ontologyReadTransaction(database) { loadScopeWorkspace(reservation) })
+        if (background) {
+            return readLedger.open(countRefusals = false, background = true).use { reservation ->
+                block(ontologyReadTransaction(database) { loadScopeWorkspace(reservation) })
+            }
+        }
+        // The workspace is loaded inside the waiting reservation; [block] runs after it, on the room the load was granted.
+        return readLedger.withWaitingReservation(wait) { reservation ->
+            val workspace = ontologyReadTransaction(database) { loadScopeWorkspace(reservation) }
+            block(workspace)
         }
     } finally {
         querySlots.release()
@@ -151,7 +166,7 @@ internal sealed interface ScopeAttempt {
  * [ScopeAttempt.Refused] with ONE diagnostic each; contention (no free permit, or other reads holding the
  * ledger) is the `429` of every query-shaped read, and cancellation propagates unchanged.
  */
-internal suspend fun EntityService.evaluateScopeText(text: String): ScopeAttempt {
+internal suspend fun EntityService.evaluateScopeText(text: String, wait: ReadWait = ReadWait.NONE): ScopeAttempt {
     val schema = suspendTransaction(database) { loadQuerySchema() }
     val (query, slots) = try {
         requireValidEntityQuery(text, schema, QueryUse.SCOPE)
@@ -159,7 +174,7 @@ internal suspend fun EntityService.evaluateScopeText(text: String): ScopeAttempt
         return ScopeAttempt.Refused(invalid.diagnostics)
     }
     return try {
-        ScopeAttempt.Evaluated(withScopeWorkspace { evaluateScope(it, query, slots, query.subjectReads()) })
+        ScopeAttempt.Evaluated(withScopeWorkspace(wait = wait) { evaluateScope(it, query, slots, query.subjectReads()) })
     } catch (cause: QueryBudgetExceeded) {
         ScopeAttempt.Refused(listOf(budgetDiagnostic(cause.code)))
     } catch (cause: ReadBudgetExceeded) {

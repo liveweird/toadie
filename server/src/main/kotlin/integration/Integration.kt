@@ -11,6 +11,7 @@ import ch.nokillswit.conformance.ConformanceConfigKey
 import ch.nokillswit.conformance.ConformanceReconcilerKey
 import ch.nokillswit.conformance.ConformanceServiceKey
 import ch.nokillswit.entities.EntityServiceKey
+import ch.nokillswit.infra.concurrency.ReadWait
 import ch.nokillswit.plugins.BODY_UNREADABLE
 import ch.nokillswit.plugins.respondProblem
 import graphql.ExecutionInput
@@ -100,7 +101,7 @@ fun Application.configureIntegration() {
                 val principal = call.authenticateIntegration(clients, limits) ?: return@post
                 call.requireIntegrationScope(principal, GRAPHQL_SURFACE, *READ_SCOPES)
                 withAdmission(limits) {
-                    call.respondIntegrationGraphQL(principal, retainedLedger, executor, graphQL)
+                    call.respondIntegrationGraphQL(principal, retainedLedger, executor, graphQL, services.entities::integrationReadWait)
                 }
             }
             route("/integration/mcp") {
@@ -216,6 +217,8 @@ private suspend fun ApplicationCall.respondIntegrationGraphQL(
     retainedLedger: IntegrationRetainedLedger,
     executor: IntegrationExecutor,
     graphQL: GraphQL,
+    // ONE wait deadline for the whole request (2.48.0), started once the body is in: every entity read its fields resolve shares it.
+    readWait: () -> ReadWait,
 ) {
     val body = receiveGraphQLRequest() ?: run {
         respondProblem(HttpStatusCode.RequestTimeout, "Integration request timed out")
@@ -226,7 +229,7 @@ private suspend fun ApplicationCall.respondIntegrationGraphQL(
         return
     }
     retainedLedger.open().use { retained ->
-        val specification = executeBounded(graphQL, body, retained, executor)
+        val specification = executeBounded(graphQL, body, retained, executor, readWait())
         auditIntegrationRequest(principal, body, specification)
         val encoded = boundedGraphQLJson(specification)
         if (encoded == null) {
@@ -254,9 +257,10 @@ private suspend fun executeBounded(
     body: GraphQLHttpRequest,
     retained: IntegrationRetainedLedger.Reservation,
     executor: IntegrationExecutor,
+    readWait: ReadWait,
 ): Map<String, Any?> = withTimeoutOrNull(EXECUTION_TIMEOUT_MILLIS) {
     withContext(executor.dispatcher) {
-        executeInRequestScope(graphQL, body, retained)
+        executeInRequestScope(graphQL, body, retained, readWait)
     }
 } ?: timeoutSpecification()
 
@@ -264,13 +268,14 @@ private suspend fun executeInRequestScope(
     graphQL: GraphQL,
     body: GraphQLHttpRequest,
     retained: IntegrationRetainedLedger.Reservation,
+    readWait: ReadWait,
 ): Map<String, Any?> {
     if (!hasValidBoundedSyntax(body.query)) return invalidDocumentSpecification()
     return supervisorScope {
         val scope = this
         val context = Consumer<GraphQLContext.Builder> {
             it.put(SCOPE_CONTEXT_KEY, scope)
-            it.put(MEMO_CONTEXT_KEY, RequestMemo(scope, retained))
+            it.put(MEMO_CONTEXT_KEY, RequestMemo(scope, retained, readWait))
         }
         graphQL.executeAsync(
             ExecutionInput.newExecutionInput()

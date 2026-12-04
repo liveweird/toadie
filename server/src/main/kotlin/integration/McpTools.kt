@@ -7,6 +7,7 @@ import ch.nokillswit.entities.EntityFinding
 import ch.nokillswit.entities.EntityInvalidException
 import ch.nokillswit.entities.EntityReferencedException
 import ch.nokillswit.entities.OntologyReadBudget
+import ch.nokillswit.infra.concurrency.ReadWait
 import ch.nokillswit.infra.paging.DEFAULT_PAGE_SIZE
 import ch.nokillswit.infra.paging.MAX_PAGE_SIZE
 import ch.nokillswit.infra.paging.PageRequest
@@ -47,6 +48,8 @@ internal class McpToolContext(
     val services: IntegrationServices,
     val retained: IntegrationRetainedLedger.Reservation,
     val limits: IntegrationLimits = IntegrationLimits(),
+    /** The request's one wait deadline for entity reads (2.48.0): every read tool of this request shares it. */
+    val readWait: ReadWait = ReadWait.NONE,
 ) {
     private val requestLock = Mutex()
     private val callCount = AtomicInteger(0)

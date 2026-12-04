@@ -12,6 +12,8 @@ S6's security reviews of both sides included (Toadie's fixes shipped in 2.42.1, 
   6.1), T-CR-10 (a result row may name its entity by `id`, 6.2 and 6.9) and T-CR-11 (no bidirectional control characters in a rule's
   `name`, `url` and `instructions`, 6.4). Toadie implements them in 2.45.0. T-CR-8 to T-CR-10 change nothing Hammurabi sends or
   reads; T-CR-11 narrows what a rule push may carry.
+- T-CR-12 (a bounded wait before the contention `429` of 6.3, which then carries `Retry-After`). Toadie implements it in 2.48.0. It changes
+  nothing Hammurabi sends and no body it reads.
 
 **Mirrored byte-for-byte.** This file sits beside the contract fixtures in BOTH repositories, at
 `server/src/test/resources/conformance-contract/v1/CONTRACT.md` in `~/Sources/hammurabi` and in `~/Sources/toadie`, and the two copies are
@@ -237,7 +239,8 @@ Everywhere an entity is named, it is **one of** these:
   When it is non-empty, every count is `0` and `sample` is `[]`.
 - `sampleSize` is 0–50 (default 20).
 - `DEADLINE_EXCEEDED`, `BINDING_LIMIT` and `WORKSPACE_TOO_LARGE` come back as diagnostics.
-- Contention (no free query permit, or the ledger) is a plain `429`. The scope query language's caps all apply.
+- Contention (no free query permit, or the ledger) is a plain `429` with `Retry-After` in whole seconds. Toadie may first hold the request
+  for at most two seconds while it waits for a permit or for room (T-CR-12). The scope query language's caps all apply.
 - Nothing is stored, audited or logged, query text included.
 
 ### 6.4 Push a rule (Hammurabi → Toadie, `rules`)

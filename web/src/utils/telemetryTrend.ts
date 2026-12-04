@@ -120,11 +120,12 @@ export function workspaceSets(series: readonly TelemetrySeries[], t: TFunction):
 
 /**
  * Pressure: the refusals of the bounded things per bucket are drawn (a count of requests turned away - the one figure that says a
- * limit was HIT); the peaks of the gauges sit beside them in the table, each in its own unit.
+ * limit was HIT), and so are the reads that waited for read-ledger room (a limit that was TOUCHED); the peaks of the gauges sit beside them in the table, each in its own unit.
  */
 export function pressureColumns(series: readonly TelemetrySeries[], t: TFunction): TrendColumn[] {
   return [
     ...columnsOf(series, "ledger.refusals", t("telemetry.trend.ledgerRefusals"), "avg", true),
+    ...columnsOf(series, "ledger.waited", t("telemetry.trend.ledgerWaited"), "avg", true),
     ...columnsOf(series, "query.refusals", t("telemetry.trend.queryRefusals"), "avg", true),
     ...columnsOf(series, "integration.refusals", t("telemetry.trend.integrationRefusals"), "avg", true),
     ...columnsOf(series, "ledger.peak", t("telemetry.trend.ledgerPeak"), "max", false),

@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.48.0",
+    date: "2026-12-04",
+    en: `**Busy moments wait instead of failing.** When several people open the Entity graph, the Entity hierarchy, the Ontology Errors report or the Entities list at the same moment on a large workspace, Toadie now waits up to three seconds for the earlier requests to finish instead of asking you to try again at once. The same goes for entity queries when four are already running. AI assistants and integrations connected over GraphQL or MCP, and Hammurabi's scope preview, wait up to two seconds. For administrators: the telemetry panel shows how many reads had to wait. For operators: ENTITY_READ_WAIT_MILLIS (default 3000, 0 restores the old behaviour) and INTEGRATION_READ_WAIT_MILLIS (default 2000, at most 2000) set the waits.`,
+    pl: `**W chwilach dużego ruchu Toadie czeka zamiast odmawiać.** Gdy kilka osób jednocześnie otwiera graf encji, hierarchię encji, raport błędów ontologii lub listę encji w dużej przestrzeni roboczej, Toadie czeka teraz do trzech sekund, aż wcześniejsze żądania się zakończą, zamiast od razu prosić o ponowienie próby. To samo dotyczy zapytań o encje, gdy działają już cztery. Asystenci AI i integracje połączone przez GraphQL lub MCP oraz podgląd zakresu w Hammurabim czekają do dwóch sekund. Dla administratorów/administratorek: panel telemetrii pokazuje, ile odczytów musiało czekać. Dla operatorów/operatorek: ENTITY_READ_WAIT_MILLIS (domyślnie 3000, 0 przywraca dotychczasowe zachowanie) i INTEGRATION_READ_WAIT_MILLIS (domyślnie 2000, najwyżej 2000) ustawiają czas oczekiwania.`,
+  },
+  {
     version: "2.47.0",
     date: "2026-12-04",
     en: `**Large workspaces stay readable.** The Entity graph, the Entity hierarchy, the Ontology Errors report and entity queries now need about a third of the memory per request they needed before. A workspace whose entities carry many or long properties no longer stops showing them at around 7,000 entities: such a workspace now opens at the full 10,000-entity limit. With typical entities, more people can open the graph or the Errors report at the same moment before anyone is asked to try again. The Backstage export and queries that compare entity properties keep the previous budget. Nothing changes in how Toadie looks.`,

@@ -104,6 +104,7 @@ data class TelemetryPressure(
     val ledgerInFlightBytes: Long?,
     val ledgerPeakBytes: Long?,
     val ledgerRefusals: Long?,
+    val ledgerWaited: Long?,
     val queryInUse: Int?,
     val queryRefusals: Long?,
     val jqQuarantined: Int?,

@@ -39,7 +39,11 @@ class PasswordNotSetException : ConflictException("This account has no password 
  * Distinct from the per-IP RateLimit plugin's bodiless 429, which the StatusPages
  * `status(TooManyRequests)` handler completes with a generic problem body.
  */
-class TooManyRequestsException(message: String = "Too many requests") : RuntimeException(message)
+class TooManyRequestsException(
+    message: String = "Too many requests",
+    /** When set, the `429` carries `Retry-After` with these whole seconds (2.48.0: read contention). */
+    val retryAfterSeconds: Int? = null,
+) : RuntimeException(message)
 
 /**
  * An UPSTREAM failure while acting on the caller's behalf (the catalog URL fetch: the remote

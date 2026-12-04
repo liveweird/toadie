@@ -45,6 +45,13 @@ class OntologyReadBudget {
 internal fun estimatedFindingsBytes(findings: List<EntityFinding>): Long =
     64L + findings.sumOf { 160L + 2L * (it.code.length + it.field.length + it.message.length) }
 
+/**
+ * The budget one ATTEMPT of a waiting read starts from (2.48.0): a retried read ([ch.nokillswit.infra.concurrency.withWaitingReservation])
+ * re-reads everything, so it must not inherit the counts its refused attempt charged — a fresh budget when the caller bounds the read, none
+ * when it does not.
+ */
+internal fun OntologyReadBudget?.forAttempt(): OntologyReadBudget? = this?.let { OntologyReadBudget() }
+
 /** Keep ordinary REST reads unchanged; integration callers opt into a cumulative document cap. */
 internal inline fun <reified T> decodeForRead(raw: String, budget: OntologyReadBudget?): T =
     if (budget == null) blueprintJson.decodeFromString<T>(raw)

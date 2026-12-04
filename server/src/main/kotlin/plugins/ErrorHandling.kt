@@ -19,6 +19,7 @@ import ch.nokillswit.infra.validation.InvalidPayloadException
 import io.ktor.server.auth.jwt.JWTPrincipal
 import io.ktor.server.auth.principal
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.URLDecodeException
 import io.ktor.http.content.TextContent
@@ -274,6 +275,7 @@ fun Application.configureErrorHandling() {
             call.respondProblem(status, "Method not allowed for this resource")
         }
         exception<TooManyRequestsException> { call, cause ->
+            cause.retryAfterSeconds?.let { call.response.headers.append(HttpHeaders.RetryAfter, it.toString()) }
             call.respondProblem(HttpStatusCode.TooManyRequests, cause.message ?: "Too many requests")
         }
         // The global RequestBodyLimit plugin (plugins/Http.kt) rejects oversized bodies with

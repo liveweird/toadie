@@ -69,7 +69,10 @@ class ConformanceDueTest {
      */
     private fun assertDiscountFilterRidesTheProbe(plan: String) {
         assertEquals(2, Regex("""NOT \(ANY \(reporter_id = \(hashed SubPlan \d+\)\.col1\)\)""").findAll(plan).count(), plan)
-        assertEquals(2, Regex("""Limit {2}\(cost""").findAll(plan.substringAfter("Subquery Scan on d")).count(), plan)
+        // Each probe is a `Limit` directly over an index scan of the results; whether the planner keeps a `Subquery Scan on d` above them
+        // (or flattens it into the outer join) varies with the runner and the statistics, and is not the invariant.
+        val probes = Regex("""Limit {2}\(cost[^\n]*\n\s*->  Index Scan using idx_conformance_results_\w+ on conformance_results""")
+        assertEquals(2, probes.findAll(plan).count(), plan)
     }
 
     private class RollBackAfterPlan : RuntimeException()

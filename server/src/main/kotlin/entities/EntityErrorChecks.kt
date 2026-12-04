@@ -139,6 +139,7 @@ internal suspend fun EntityService.evaluateErrorChecks(
     catchingFailures(
         {
             try {
+                // No wait (ReadWait.NONE): runChecks fills [outcomes] as it goes, so this read must never be retried.
                 withScopeWorkspace { workspace -> runChecks(workspace, runnable, outcomes, maxEntities) }
             } catch (_: TooManyRequestsException) {
                 runnable.forEach { outcomes.putIfAbsent(it.check.id, notEvaluated("no entity-query permit was free")) }

@@ -443,11 +443,12 @@ class ConformanceService(
     /**
      * Section 6.3: evaluates [request]'s query over the whole active workspace and counts what it selects. Stores,
      * audits and logs nothing. A refused query (syntax, validation, budget, a workspace too large on its own) is a
-     * `200` carrying its diagnostics and zero counts; contention is a `429`.
+     * `200` carrying its diagnostics and zero counts; contention is a `429` (with `Retry-After`) once the request has waited up to
+     * `INTEGRATION_READ_WAIT_MILLIS` for a permit and for room (T-CR-12, 2.48.0).
      */
     suspend fun previewScope(request: ScopePreviewRequest): ScopePreviewResponse {
         requirePreviewRequest(request)
-        return when (val attempt = entities.evaluateScopeText(request.query)) {
+        return when (val attempt = entities.evaluateScopeText(request.query, entities.integrationReadWait())) {
             is ScopeAttempt.Refused -> emptyPreview(attempt.diagnostics)
             is ScopeAttempt.Evaluated -> {
                 val members = attempt.evaluation.members.sortedWith(compareBy({ it.blueprint }, { it.identifier }))

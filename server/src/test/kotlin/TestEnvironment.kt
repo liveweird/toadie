@@ -62,6 +62,10 @@ fun ApplicationTestBuilder.configureApp(vararg overrides: Pair<String, String>) 
                 // The suite starts no telemetry sampler: every test app must not sample into the one shared container
                 // (.claude/docs/testing.md "Telemetry"); telemetry tests build the sampler directly or opt in with "true".
                 "telemetry.enabled" to "false",
+                // Contention answers at once unless a test opts into the 2.48.0 wait (EntityReadWaitTest): the suite's 429 tests stay
+                // deterministic, and no request sits out a three-second wait behind a sibling test's read.
+                "entityRead.waitMillis" to "0",
+                "entityRead.integrationWaitMillis" to "0",
                 *overrides,
             )
         )
@@ -1109,6 +1113,7 @@ object TestEntities {
         jq: ch.nokillswit.entities.JqEvaluator = ch.nokillswit.entities.JqEvaluator(),
         conformanceFacts: ch.nokillswit.entities.ConformanceFactsSource? = null,
         onWriteCommitted: (() -> Unit)? = null,
+        readWaits: ch.nokillswit.infra.concurrency.ReadWaitSettings = ch.nokillswit.infra.concurrency.ReadWaitSettings(),
     ): ch.nokillswit.entities.EntityService = ch.nokillswit.entities.EntityService(
         sharedTestDatabase,
         jq = jq,
@@ -1118,6 +1123,7 @@ object TestEntities {
         readLedger = readLedger,
         conformanceFacts = conformanceFacts,
         onWriteCommitted = onWriteCommitted,
+        readWaits = readWaits,
     )
 
     data class RawRow(val id: UInt, val identifier: String, val blueprintId: UInt, val markedAsDeleted: Boolean, val createdBy: UInt)
