@@ -482,23 +482,34 @@ function largestReconcile(runs) {
 
 // ---- capacity statement -------------------------------------------------------------------------------------
 
-/** The group label of a run: its profile, with the switches that change the numbers. */
-export const groupOf = (run) => `${run.manifest?.profile ?? 'unknown'}${run.manifest?.conformance ? ', conformance on' : ''}${run.manifest?.cpus ? `, ${run.manifest.cpus} CPUs` : ''}`
+/** The group label of a run: its profile, with the switches that change the numbers (a quick run never pools with a full one). */
+export const groupOf = (run) => `${run.manifest?.profile ?? 'unknown'}${run.manifest?.conformance ? ', conformance on' : ''}${run.manifest?.cpus ? `, ${run.manifest.cpus} CPUs` : ''}${run.manifest?.quick ? ', quick' : ''}`
 
-/** Worst verdict of the cells at concurrency `k` of one rung (back end, query, check, writes); K=1 adds browser and ingest. */
-function rungVerdict(rung, k) {
-  const verdicts = []
-  for (const cell of rung.backend.cells) if (cell.k === k) verdicts.push(judgeBackendCell(cell).verdict)
-  for (const cell of rung.query.cells) if (cell.concurrency === k) verdicts.push(judgeQueryCell(cell).verdict)
-  for (const cell of rung.query.checks) if (cell.concurrency === k) verdicts.push(judgeCheckCell(cell).verdict)
-  for (const triplet of rung.writes.triplets) if (triplet.k === k) verdicts.push(judgeWrite(triplet.summary).verdict)
-  if (k === 1) {
-    for (const record of rung.browser.scenarios) verdicts.push(judgeBrowserScenario(record).verdict)
-    if (rung.import.wave) verdicts.push(judgeImport(rung).verdict)
+const STATEMENT_SURFACES = ['Back end', 'Query', 'Front end']
+
+/** The judged cells of one rung for one surface at concurrency `k`, each with the label the statement names it by. */
+function surfaceCells(rung, surface, k) {
+  const cells = []
+  if (surface === 'Back end') {
+    for (const cell of rung.backend.cells) if (cell.k === k) cells.push({ label: `${cell.id} ${cell.variant}`, verdict: judgeBackendCell(cell).verdict })
+    for (const triplet of rung.writes.triplets) if (triplet.k === k) cells.push({ label: `B17 ${triplet.operation}`, verdict: judgeWrite(triplet.summary).verdict })
+    if (k === 1 && rung.import.wave) cells.push({ label: 'import', verdict: judgeImport(rung).verdict })
+  } else if (surface === 'Query') {
+    for (const cell of rung.query.cells) if (cell.concurrency === k) cells.push({ label: cell.template, verdict: judgeQueryCell(cell).verdict })
+    for (const cell of rung.query.checks) if (cell.concurrency === k) cells.push({ label: 'check', verdict: judgeCheckCell(cell).verdict })
+  } else if (k === 1) {
+    for (const record of rung.browser.scenarios) cells.push({ label: record.id, verdict: judgeBrowserScenario(record).verdict })
   }
-  return verdicts.filter((verdict) => verdict !== 'guard').length === 0 ? undefined : worst(...verdicts.filter((verdict) => verdict !== 'guard'))
+  return cells.filter((cell) => cell.verdict !== 'guard')
 }
 
+const RANK = { ok: 0, watch: 1, breaks: 2 }
+const cite = (names) => (names.length > 3 ? `${names.slice(0, 3).join(', ')} +${names.length - 3}` : names.join(', '))
+
+/**
+ * Per profile group, surface and concurrency: the largest N up to which every judged cell (at that N and every smaller one)
+ * is `ok` (comfortable) or not `breaks` (degraded), the first N with a `breaks`, and the cells that end each range.
+ */
 export function capacityStatement(runs) {
   const groups = new Map()
   for (const run of runs) {
@@ -507,36 +518,45 @@ export function capacityStatement(runs) {
   }
   const rows = []
   for (const [key, members] of groups) {
-    for (const [label, k] of [['one user (K=1, with the browser and the import)', 1], ['5 in flight', 5], ['20 in flight', 20]]) {
-      const byN = new Map()
-      for (const run of members) {
-        for (const rung of rungsOf(run)) {
-          const verdict = rungVerdict(rung, k)
-          if (verdict === undefined) continue
-          const current = byN.get(rung.n)
-          byN.set(rung.n, current === undefined ? verdict : worst(current, verdict))
+    for (const surface of STATEMENT_SURFACES) {
+      for (const [label, k] of [['1', 1], ['5', 5], ['20', 20]]) {
+        if (surface === 'Front end' && k !== 1) continue
+        const byN = new Map()
+        for (const run of members) {
+          for (const rung of rungsOf(run)) {
+            const cells = surfaceCells(rung, surface, k)
+            if (cells.length > 0) byN.set(rung.n, [...(byN.get(rung.n) ?? []), ...cells])
+          }
         }
-      }
-      const ladder = [...byN.entries()].sort((a, b) => a[0] - b[0])
-      if (ladder.length === 0) {
-        rows.push([key, label, NOT_MEASURED, NOT_MEASURED, NOT_MEASURED, 'none'])
-        continue
-      }
-      const prefix = (accept) => {
-        let last
-        for (const [n, verdict] of ladder) {
-          if (!accept(verdict)) break
-          last = n
+        const ladder = [...byN.entries()].sort((a, b) => a[0] - b[0]).map(([n, cells]) => ({ n, cells, verdict: worst(...cells.map((cell) => cell.verdict)) }))
+        if (ladder.length === 0) {
+          rows.push([key, surface, label, NOT_MEASURED, NOT_MEASURED, NOT_MEASURED, 'none'])
+          continue
         }
-        return last
+        const endOf = (limit) => {
+          let last
+          for (const step of ladder) {
+            if (RANK[step.verdict] > limit) return { last, stop: step }
+            last = step
+          }
+          return { last }
+        }
+        const comfortable = endOf(RANK.ok)
+        const degraded = endOf(RANK.watch)
+        // the cells that end a range: anything not `ok` ends the comfortable one, a `breaks` ends the degraded one
+        const range = (end, limit) => {
+          const upTo = end.last ? `N=${num(end.last.n)}` : `below N=${num(ladder[0].n)}`
+          if (!end.stop) return `${upTo}, the largest measured`
+          const names = [...new Set(end.stop.cells.filter((cell) => RANK[cell.verdict] > limit).map((cell) => cell.label))]
+          return `${upTo} (${cite(names)} at N=${num(end.stop.n)})`
+        }
+        const broken = ladder.find((step) => step.verdict === 'breaks')
+        rows.push([
+          key, surface, label, range(comfortable, RANK.ok), range(degraded, RANK.watch),
+          broken ? `N=${num(broken.n)} (${cite([...new Set(broken.cells.filter((cell) => cell.verdict === 'breaks').map((cell) => cell.label))])})` : 'not reached',
+          ladder.map((step) => num(step.n)).join(', '),
+        ])
       }
-      const comfortable = prefix((verdict) => verdict === 'ok')
-      const degraded = prefix((verdict) => verdict !== 'breaks')
-      const broken = ladder.find(([, verdict]) => verdict === 'breaks')
-      rows.push([
-        key, label, comfortable === undefined ? `not even at N=${num(ladder[0][0])}` : `N=${num(comfortable)}`,
-        degraded === undefined ? 'none' : `N=${num(degraded)}`, broken ? `N=${num(broken[0])}` : `not reached (largest N=${num(ladder.at(-1)[0])})`, ladder.map(([n]) => num(n)).join(', '),
-      ])
     }
   }
   return { rows }
@@ -545,9 +565,9 @@ export function capacityStatement(runs) {
 export function statementSection(runs) {
   const lines = ['## Capacity statement', '']
   const { rows } = capacityStatement(runs)
-  lines.push(...table(['Profile', 'Concurrency', 'Comfortable up to', 'Degraded up to', 'Broken from', 'Entity counts measured'], rows))
+  lines.push(...table(['Profile', 'Surface', 'K', 'Comfortable up to', 'Degraded up to', 'Broken from', 'Entity counts measured'], rows))
   if (rows.length === 0) lines.push(NOT_MEASURED)
-  lines.push('', '"Comfortable" means every judged cell at that concurrency and every smaller rung is `ok`; "degraded" means none is `breaks`. A surface the runs did not measure cannot lower the verdict, so read the measured counts in the last column and the "not measured" cells above before quoting a figure.')
+  lines.push('', 'One row per surface and concurrency (Front end is measured with one user only). "Comfortable" means every judged cell of that surface at that concurrency, at that N and every smaller one, is `ok`; "degraded" means none is `breaks`; the cells in brackets are the ones that end the range, so one slow scenario reads as that scenario, not as the whole product. Quick runs (2-second cells) form their own group. A surface the runs did not measure cannot lower the verdict, so read the measured counts in the last column and the "not measured" cells above before quoting a figure.')
   return lines
 }
 

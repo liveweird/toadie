@@ -100,10 +100,12 @@ test('the beyond-the-cap section extrapolates W, and says when a series has no s
   assert.match(beyond, /\| B10 entity graph K=1 p95 \| 20 ms at N=296 to 75 ms at N=992 \|/)
 })
 
-test('the capacity statement groups runs by profile and conformance and names what it measured', () => {
+test('the capacity statement gives each surface its own range and names the cells that end it', () => {
   const statement = section(report, 'Capacity statement')
-  assert.match(statement, /\| typical \| one user \(K=1, with the browser and the import\) \| not even at N=296 \| N=296 \| N=992 \| 296, 992 \|/)
-  assert.match(statement, /\| typical, conformance on \| 20 in flight \| not measured \| not measured \| not measured \| none \|/)
+  assert.match(statement, /\| typical, quick \| Front end \| 1 \| below N=296 \(F4 at N=296\) \| N=296 \(F4 at N=992\) \| N=992 \(F4\) \| 296, 992 \|/)
+  assert.match(statement, /\| typical, quick \| Back end \| 1 \| N=992, the largest measured \| N=992, the largest measured \| not reached \| 296, 992 \|/)
+  assert.match(statement, /\| typical, conformance on, quick \| Back end \| 20 \| not measured \| not measured \| not measured \| none \|/)
+  assert.doesNotMatch(statement, /\| typical, quick \| Front end \| 5 \|/)
 })
 
 test('the same artefacts always render the same report, and nothing renders as undefined, NaN or [object]', () => {

@@ -407,7 +407,8 @@ function o7(ctx) {
     if (quarantined !== undefined) {
       testable = true
       evidence.push(`${rung.run.name} rung ${num(rung.rung)}: jq.quarantined peak ${quarantined}, jq.queued peak ${queued}`)
-      if (quarantined > 0) fired = true
+      // a quarantine is one expression missing its deadline, not a saturated pool: only a queue counts
+      if (queued > 0) fired = true
     }
     for (const answer of knownAnswer(rung, 'jq-saturation')) {
       testable = true
@@ -416,7 +417,7 @@ function o7(ctx) {
     }
   }
   if (evidence.length === 0) evidence.push('no telemetry reading and no jq-saturation known answer')
-  return decide('O7', title, { fired, testable: testable && reached(ctx), evidence: [...evidence, 'rule: any quarantine, or any value missing at K=20 that is present at K=1'], why: testable ? stopsAt(ctx) : 'neither telemetry nor the known answer was recorded', next: 'run the backend and writes phases' })
+  return decide('O7', title, { fired, testable: testable && reached(ctx), evidence: [...evidence, 'rule: any queued jq work, or any value missing at K=20 that is present at K=1 (a quarantine alone is one slow expression and does not count)'], why: testable ? stopsAt(ctx) : 'neither telemetry nor the known answer was recorded', next: 'run the backend and writes phases' })
 }
 
 function o8(ctx) {
@@ -607,23 +608,33 @@ function o16(ctx) {
   const lines = []
   let fired = false
   let testable = false
-  for (const rung of allRungs(ctx)) {
-    for (const triplet of rung.writes.triplets.filter((entry) => entry.k === 5)) {
-      testable = true
-      const value = triplet.summary.firstTry.p95
-      lines.push(`${rung.run.name} rung ${num(rung.rung)}: B17 ${triplet.operation} K=5 p95 ${ms(value)}`)
-      if (value > 1000) fired = true
+  for (const run of ctx.runs) {
+    // the signal must hold at the run's largest rung or at two rungs: one noisy rung in the middle of a ladder is not a bound
+    const hits = []
+    const rungs = measuredRungs(run).sort((a, b) => a.n - b.n)
+    for (const rung of rungs) {
+      let hit = false
+      for (const triplet of rung.writes.triplets.filter((entry) => entry.k === 5)) {
+        testable = true
+        const value = triplet.summary.firstTry.p95
+        lines.push(`${run.name} rung ${num(rung.rung)}: B17 ${triplet.operation} K=5 p95 ${ms(value)}`)
+        if (value > 1000) hit = true
+      }
+      const mixed = rung.writes.mixed
+      if (mixed?.during?.firstTry && mixed?.outside?.firstTry) {
+        const during = mixed.during.firstTry.p95
+        const outside = mixed.outside.firstTry.p95
+        lines.push(`${run.name} rung ${num(rung.rung)}: B18 bulk change ${mixed.bulk?.ms} ms (${mixed.bulk?.status}); reads p95 ${ms(during)} during against ${ms(outside)} outside = ${times(during / outside)}`)
+        if (during >= 2 * outside && classify('list.p95Ms', during) !== 'ok') hit = true
+      }
+      if (hit) hits.push(rung)
     }
-    const mixed = rung.writes.mixed
-    if (mixed?.during?.firstTry && mixed?.outside?.firstTry) {
-      const during = mixed.during.firstTry.p95
-      const outside = mixed.outside.firstTry.p95
-      lines.push(`${rung.run.name} rung ${num(rung.rung)}: B18 bulk change ${mixed.bulk?.ms} ms (${mixed.bulk?.status}); reads p95 ${ms(during)} during against ${ms(outside)} outside = ${times(during / outside)}`)
-      if (during >= 2 * outside && classify('list.p95Ms', during) !== 'ok') fired = true
-    }
+    const top = rungs.at(-1)
+    if (hits.length >= 2 || (top && hits.includes(top))) fired = true
+    else if (hits.length === 1) lines.push(`${run.name}: only rung ${num(hits[0].rung)} fired, and the larger rungs did not repeat it`)
   }
   if (lines.length === 0) lines.push('no B17 / B18 record: run the writes phase')
-  return decide('O16', title, { fired, testable: testable && reached(ctx), evidence: [...lines, 'rule: write p95 above 1 s at K=5, or reads degrade during B18 (the probe reads that as p95 doubling and leaving "ok")'], why: testable ? stopsAt(ctx) : 'the writes phase did not run', next: 'run the writes phase' })
+  return decide('O16', title, { fired, testable: testable && reached(ctx), evidence: [...lines, 'rule: write p95 above 1 s at K=5, or reads degrade during B18 (the probe reads that as p95 doubling and leaving "ok"), at the largest rung of a run or at two of its rungs'], why: testable ? stopsAt(ctx) : 'the writes phase did not run', next: 'run the writes phase' })
 }
 
 function o17(ctx) {
@@ -675,10 +686,11 @@ function o19(ctx) {
     if (peak === undefined && pending === undefined) continue
     testable = true
     lines.push(`${rung.run.name} rung ${num(rung.rung)}: connections peaked at ${peak ?? NM} of 20, share of samples at 20: ${share(plateau)}, pool.pending peak ${pending ?? NM}, acquire timeouts ${timeouts ?? NM}`)
-    if (peak >= 20 || plateau > 0 || pending > 0 || timeouts > 0) fired = true
+    // the pool keeps the connections it grew (max idle 30 min), so a plateau at 20 is its size, not a queue: only a wait counts
+    if (pending > 0 || timeouts > 0) fired = true
   }
   if (lines.length === 0) lines.push('no connection samples and no telemetry')
-  return decide('O19', title, { fired, testable: testable && reached(ctx), evidence: [...lines, 'rule: a plateau at 20 connections, or any acquire timeout'], why: testable ? stopsAt(ctx) : 'the backend phase did not run', next: 'run the backend phase' })
+  return decide('O19', title, { fired, testable: testable && reached(ctx), evidence: [...lines, 'rule: any pending acquire (pool.pending) or any acquire timeout; a plateau at 20 connections alone is the grown pool, not a wait'], why: testable ? stopsAt(ctx) : 'the backend phase did not run', next: 'run the backend phase' })
 }
 
 const NEXT = {

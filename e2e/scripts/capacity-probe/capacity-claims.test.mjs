@@ -170,3 +170,22 @@ test('candidates that a small run cannot settle stay inconclusive instead of bei
     assert.match(get(found, id).evidence.join(' '), /5,000 entities up/)
   }
 })
+
+test('O7, O16 and O19 fire on a real bound only: a lone quarantine, one noisy rung or a grown pool is dismissed', () => {
+  const group = (rung, telemetry) => ({ type: 'backend-group', rung, telemetry })
+  const triplet = (rung, p95) => ({ type: 'writes-triplet', rung, id: 'B17', operation: 'update', k: 5, summary: summary({ firstTry: { p95 } }) })
+  const grown = { type: 'backend-scenario', rung: 5000, id: 'B1', variant: 'service', connections: { samples: 10, peakTotal: 20, shareAtPoolMax: 1 } }
+  const quiet = run('quiet', [
+    snapshot(5000, 5000), group(5000, { jqQuarantined: 1, jqQueued: 0, poolPending: 0 }), triplet(5000, 900), grown,
+    snapshot(7500, 7500), triplet(7500, 1200),
+    snapshot(10000, 10000), triplet(10000, 150),
+  ])
+  for (const id of ['O7', 'O16', 'O19']) assert.equal(get(candidates(ctxOf(quiet)), id).verdict, 'dismissed', id)
+  assert.match(get(candidates(ctxOf(quiet)), 'O16').evidence.join(' '), /only rung 7,500 fired/)
+
+  const bound = run('bound', [
+    snapshot(5000, 5000), group(5000, { jqQuarantined: 0, jqQueued: 3, poolPending: 2 }), triplet(5000, 900), grown,
+    snapshot(10000, 10000), triplet(10000, 1500),
+  ])
+  for (const id of ['O7', 'O16', 'O19']) assert.equal(get(candidates(ctxOf(bound)), id).verdict, 'confirmed', id)
+})
