@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   countMemoryErrors,
-  parseVmStatus, percentile, renderReport, statusHistogram, summarize,
+  parseVmStatus, percentile, renderReport, statusHistogram, summarize, summarizeCell,
 } from './report.mjs'
 
 const sample = (status, ms, bytes = 0) => ({ status, ms, bytes })
@@ -70,4 +70,38 @@ test('app log memory errors are counted per line and reported as n/a when the lo
   const base = { workspace: { entities: 1, files: 1 }, cells: [], memory: { before: {}, after: {}, restartCount: 0, oomKilled: false } }
   assert.match(renderReport(base), /OutOfDirectMemoryError: n\/a\n/)
   assert.match(renderReport({ ...base, memory: { ...base.memory, memoryErrors: 2 } }), /OutOfDirectMemoryError: 2\n/)
+})
+
+const cellSample = (firstStatus, status, ms, totalMs = ms, bytes = 1000, retries = 0, encoding = 'gzip') => ({
+  firstStatus, status, ms, totalMs, bytes, encoding, retries,
+})
+
+test('a cell summary keeps the first attempt apart from what the user ends up with', () => {
+  const samples = [
+    cellSample(200, 200, 10), cellSample(200, 200, 20), cellSample(200, 200, 30), cellSample(200, 200, 40),
+    cellSample(429, 200, 5, 1_030, 2000, 1), cellSample(429, 429, 5, 3_020, 0, 2), cellSample(503, 503, 50, 50, 0),
+  ]
+  const summary = summarizeCell({ samples, elapsedMs: 2_000, concurrency: 5 })
+  assert.equal(summary.n, 7)
+  assert.equal(summary.firstTry.statuses, '200x4, 429x2, 503x1')
+  assert.equal(summary.firstTry.ok, 4)
+  assert.equal(Number(summary.firstTry.share429.toFixed(3)), 0.286)
+  assert.equal(summary.firstTry.p50, 20, 'first-try successes only: 10, 20, 30, 40')
+  assert.equal(summary.firstTry.p95, 40)
+  assert.equal(summary.firstTry.p99, undefined, 'p99 needs 200 samples')
+  assert.equal(summary.afterRetry.statuses, '200x5, 429x1, 503x1')
+  assert.equal(summary.afterRetry.failures, 2)
+  assert.equal(summary.afterRetry.retried, 2)
+  assert.equal(summary.afterRetry.timeToSuccessP95, 1_030, 'the waits count for the user')
+  assert.equal(summary.requestsPerSecond, 3.5)
+  assert.equal(summary.encoding, 'gzip')
+  assert.equal(summary.maxBytes, 2000)
+  assert.deepEqual(summary.failureStatuses.sort(), [429, 503])
+})
+
+test('p99 appears with 200 samples and an empty cell does not divide by zero', () => {
+  const many = Array.from({ length: 200 }, (_, index) => cellSample(200, 200, index + 1))
+  assert.equal(summarizeCell({ samples: many, elapsedMs: 1_000, concurrency: 1 }).firstTry.p99, 198)
+  const none = summarizeCell({ samples: [], elapsedMs: 0, concurrency: 1 })
+  assert.deepEqual({ n: none.n, share: none.firstTry.share429, failures: none.afterRetry.failureShare, rps: none.requestsPerSecond, bytes: none.bytes }, { n: 0, share: 0, failures: 0, rps: undefined, bytes: undefined })
 })

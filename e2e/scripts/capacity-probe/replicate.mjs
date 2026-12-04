@@ -14,7 +14,7 @@ export const GROUP = 5
 // Backstage: Groups, Users and Domains stay shared; everything else is copied per replica.
 const SHARED_KINDS = new Set(['Group', 'User', 'Domain'])
 
-function isUserProperty(definition) {
+export function isUserProperty(definition) {
   return definition?.format === 'user' || definition?.items?.format === 'user'
 }
 

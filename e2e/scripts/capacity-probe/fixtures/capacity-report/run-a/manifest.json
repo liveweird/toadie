@@ -1,0 +1,78 @@
+{
+  "id": "toadie-cap-mx8eu8d3-331d4810",
+  "startedAt": "2026-12-04T03:14:53.909Z",
+  "commit": "149ec33a21ad7677e498a647849cb0bb9c669435",
+  "seed": "toadie-capacity",
+  "profile": "typical",
+  "sources": "mixed",
+  "rungs": [
+    300,
+    1000
+  ],
+  "phases": [
+    "backend",
+    "query",
+    "browser",
+    "writes"
+  ],
+  "quick": true,
+  "conformance": false,
+  "rules": 24,
+  "fillerBlueprints": 0,
+  "cpus": null,
+  "memoryLimitBytes": 536870912,
+  "appEnvKeys": [
+    "TELEMETRY_SAMPLE_INTERVAL_SECONDS"
+  ],
+  "shapeDigest": "d22f7dcf0c1dc274dce6eb264901a287d30ffd3518bb56edddaed784de84032c",
+  "documentDigest": "975a68283adc5b5bff344804ee5f90df2f38d97cf9d7c413864fc8c35aff4e51",
+  "plan": [
+    {
+      "requested": 300,
+      "total": 296,
+      "counts": {
+        "_team": 6,
+        "_user": 16,
+        "domain": 8,
+        "product": 6,
+        "system": 5,
+        "environment": 5,
+        "cluster": 10,
+        "resource": 36,
+        "dataset": 9,
+        "library": 6,
+        "api": 20,
+        "service": 29,
+        "workload": 70,
+        "api_adoption": 52,
+        "dataset_adoption": 18
+      }
+    },
+    {
+      "requested": 1000,
+      "total": 992,
+      "counts": {
+        "_team": 19,
+        "_user": 60,
+        "domain": 9,
+        "product": 9,
+        "system": 18,
+        "environment": 5,
+        "cluster": 10,
+        "resource": 135,
+        "dataset": 32,
+        "library": 22,
+        "api": 76,
+        "service": 108,
+        "workload": 267,
+        "api_adoption": 168,
+        "dataset_adoption": 54
+      }
+    }
+  ],
+  "node": "v26.11.1",
+  "status": "complete",
+  "failures": [],
+  "seconds": 600,
+  "completedRungs": 2
+}

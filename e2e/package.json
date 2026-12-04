@@ -15,6 +15,8 @@
     "smoke:graphql": "node scripts/graphql-smoke/run.mjs",
     "drill:backup-restore": "node scripts/backup-restore/drill.mjs",
     "probe:capacity": "node scripts/capacity-probe/run.mjs",
+    "probe:ontology": "node scripts/capacity-probe/ontology.mjs",
+    "probe:report": "node scripts/capacity-probe/report.mjs",
     "test:smoke": "node --test scripts/graphql-smoke/*.test.mjs scripts/backup-restore/*.test.mjs scripts/capacity-probe/*.test.mjs"
   },
   "devDependencies": {

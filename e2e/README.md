@@ -141,6 +141,207 @@ Run configurations back to back, one probe at a time, and repeat one to see the 
 `npm run test:smoke` covers the pure replication and report modules; the live run is manual and
 adds no Playwright scenario.
 
+### Ontology ladder (`probe:ontology`)
+
+```bash
+cd e2e
+npm run probe:ontology -- --print-plan --rungs 1000,2500,5000,7500,10000   # no Docker: rung table, bytes, digest
+export DOCKER_HOST=unix://$HOME/.orbstack/run/docker.sock                  # OrbStack
+npm run probe:ontology -- --rungs 1000 --phases ''                         # the S2 smoke: import + drift only
+```
+
+The capacity question for the Port ontology ("how many blueprints, entities and relations can it
+hold, and where does it hurt?") is answered by a second entry point beside `probe:capacity`. It
+grows **one** owned stack through the rungs with a seeded, realistic organisation instead of
+replicating the sample uniformly. The generator (`org.mjs`, `org-plan.mjs`, `org-support.mjs`,
+`random.mjs`) reads the fifteen sample blueprints at run time and builds services, systems,
+domains, products, a three-level team tree, users, environments, clusters, resources, datasets,
+libraries, APIs, workloads and both adoption kinds, with heavy-tailed `consumes_apis` and
+`depends_on`, domain locality, preferential attachment, a few mutual dependencies, regulatory
+flags that follow the domain, and three payload profiles (`--profile lean|typical|rich`, about
+330 / 520 / 1,150 bytes per entity). Every ratio lives in one overridable file (`--shape file.json`,
+merged over `DEFAULT_SHAPE` in `org-plan.mjs`; an unknown key is refused). The same seed gives the
+same documents byte for byte (the digest is printed and written to the manifest); a rung is a prefix
+of the ladder, so every rung is a valid smaller organisation, and the caps (2,000 per blueprint,
+10,000 total less 50 slots kept for the write probes) hold on every rung.
+
+What one rung does (the measuring phases are modules in `phase-*.mjs`; `backend`, `writes`, `query` and `browser` are described below):
+dry-run the wave's first batch with `/import/check`, import the wave through the real API in batches
+of at most 200 (timed per batch; about 0.5% deliberately invalid rows, which must be refused with
+their expected `INVALID`/`CONFLICT` and are counted apart from failures; `--sources` stamps
+hand-maintained blueprints with a batch `sourceUrl` under `git.example.com`, which is never fetched),
+re-import one batch twice for the `EXISTS` and `UPDATED` paths, switch the **drift** on (four
+blueprint PUTs: `service.oncall_schedule`, `api.definition_url` and `dataset.contract_url` become
+required, `resource.technology_status` loses `grey-zone`, which leaves a known 3-7% of those
+entities stale; they are PUT back before the next wave), restart the app for a cold JVM, snapshot W
+(the workspace bytes the server budgets, read in the probe's own PostgreSQL) and the java
+`VmRSS`/`VmHWM`, and check the stale count through the list's `findings` against the generator's.
+
+**Back-end phase and writes (S3).** `--phases backend` runs the latency matrix B1-B16 of the capacity
+plan against the rung's workspace (`scenarios.mjs`: list pages, `q`, `team` and sort variants, the
+identity lookup, single GETs of the aggregation, jq and mirror hubs, history, the entity graph, the
+Errors report, the Port to Backstage conversion export, the bulk-change and import dry runs, and two
+full paged extractions) plus the harness floor `/readyz` (B0). One cell is one request shape at K = 1,
+5 and 20 requests in flight in a closed loop: three unrecorded warm-ups, then 6 s or 400 samples,
+whichever comes first, at least 20 samples, a hard stop at 60 s (`runCell` in `measure.mjs`). A `429` is
+retried as the SPA retries it (after 1 s and 2 s), so every cell keeps two views: what the first attempt
+saw (p50 / p95 / p99 of first-try successes, the first-try status histogram and `429` share; p99 only
+from 200 samples) and what the user ends up with (failures after the retries, p95 of the time to
+success including the waits), plus requests per second, the median decoded body and the
+`content-encoding` (`summarizeCell` in `report.mjs`). `--quick` keeps the scenarios flagged `core` at
+K = 1 and 5 in 2-second cells; a scenario with no anchor at the rung is recorded as skipped with its reason.
+
+Server-side signals run for the length of the phase (`signals.mjs`): the ADMIN telemetry reader
+(`/current` after every B group and at the phase edges, `/history` for the memory, pressure, requests
+and JVM groups at the end, paced under the 30-a-minute allowance and reading the newest live process
+after the restart; a full run waits one 60 s sample interval so the last bucket exists, a quick run does
+not), a `docker stats` stream of the app and PostgreSQL containers (mean and peak CPU % and memory per
+scenario), a 1 Hz count of the app's PostgreSQL connections by state (the pool-wait evidence: there is no
+server-side pool-wait timer, so look for a plateau at the pool size), java `VmRSS`/`VmHWM` after every
+scenario, PostgreSQL's W, the sync-baseline bytes and the eight largest tables, and per-phase log counts
+(out-of-memory, pool acquire timeout, statement timeout, response deadline; counted inside a shell pipe,
+no log line ever reaches an artefact). Artefact lines: `backend-start`, `backend-skipped`,
+`backend-cell` (summary plus the raw samples as `[firstStatus, status, firstMs, totalMs, bytes]`),
+`backend-scenario`, `backend-group`, `backend-history`, `backend-end`.
+
+`--phases writes` is B17 (create, update and delete 20 `library` entities at K = 1 and 5, each operation
+its own cell, everything deleted again), B18 (a real bulk change of 200 workloads while five virtual
+users read a service list page and one service, reads inside and outside the bulk window summarised
+apart) and the known-answer checks, reported and never fatal: the Errors report's stale count against
+the generator's, the hub aggregations against the truth (a mismatch above 1,000 exposes the silent
+fan-out cap), and the share of service rows missing `stack`/`risk` at K = 20 against K = 1 (jq saturation).
+The writes leave 200 workloads with an `updatedAt` newer than the generator's, so run them last (the
+default phase order).
+
+**Query phase** (`--phases query`, `phase-query.mjs`, texts in `queries.mjs`, the closed loop in `query-cell.mjs`).
+Per rung it sends every query text through `POST /api/v1/entities/query/check` first (a text refused for any reason aborts the
+phase with its diagnostic codes, except Q19, the unanchored 1..10-hop pattern, which is dropped and reported), then measures
+`GET /api/v1/entities/graph?query=` for twenty templates: the canvas Expand/Ancestors/Descendants/Owned-by shapes on the
+generated anchors (copied from `web/src/utils/queryTemplates.ts`, never imported), the sample saved queries
+(`sample-data/port/commerce-payments/queries/*.json`, read at run time), a string predicate, an `EXISTS` form, the four
+`NOT EXISTS` bookkeeping checks, Q19 and `MATCH (n) RETURN n` (Q20, the fixed cost of the query path). A cell is K virtual
+users in a closed loop (K = 1, 5, 20; core templates only K = 1, 5) for 6 s or 400 samples, at least 20, hard stop 60 s, with
+the SPA's 429 policy (two retries after 1 s and 2 s); `--quick` runs core templates in 2-second cells. Each cell records the
+first-try and after-retry outcome histograms, p50/p95/p99 of first-try successes (p99 only from 200 samples), the budget hit
+rate (`DEADLINE_EXCEEDED`), the near-budget share (1.5 s or more), the shown nodes and the payload. The check endpoint is
+measured on its own: every template, a 32-pattern 2,000-character query and a misspelled label.
+
+**Conformance** (`--conformance on [--rules N]`, `conformance.mjs`) starts the stack with `CONFORMANCE_ENABLED=true`, mints a
+`rules` key and a `report` key bound to the pack's check ids on the probe's own stack (in memory only, never printed, revoked at
+the end) and pushes the pack through `/integration/conformance/v1/rules/{key}` BEFORE the first wave is imported, so every
+import wakes the reconciler. The pack is 24 mixed rules (by blueprint, flag, lifecycle, owning team, relation pattern, `EXISTS`;
+automated and manual) including two deliberately broad ones (`MATCH (n) RETURN n` and the five-blueprint rule; if the label-less
+scope were refused the first becomes the alternation of every label); `--rules N` above 24 adds service-wide automated rules at
+the LAST rung (the stress pack: about 100,000 records at 90 rules). After each restart the run waits for the first reconcile
+cycle (read from the people's rules list) and posts runner results for due work (2,000 rows a rung, 400 with `--quick`, about
+15% FAIL, paced under the key's row window) so `$violations` is not empty. With conformance on, the query suite adds Q21 and Q22
+(`$rules` / `$violations` of the first rule).
+
+**Browser phase (`--phases browser`, S5).** Real Chromium, driven by the Playwright *library* from a
+standalone script (`browser.mjs`, `browser-scenarios.mjs`, `phase-browser.mjs`; no `test()`, nothing
+under `tests/`, so `check:scenarios` and CI's browser suite never see it), walks the production SPA
+the probe's own app serves. It uses `channel: "chromium"` (the new headless mode, which gets the GPU
+path; the default headless shell rasterises in software and misreports zoom), a 1440 x 900 viewport,
+and records the user agent and the WebGL renderer string (`browser-environment` in `events.jsonl`) so
+a software rasteriser is visible in the artefacts. Every repetition is a fresh context that signs in
+through the real form (not measured) and then navigates with a full page load. Scenarios: F1 Entities
+list (next page, sort, a search, 60 rows), F2 entity page (hub service, then a workload by client-side
+navigation), F3 entity editor with pickers-ready and the list-request count and bytes, F4 Entity graph
+(blueprint pill off and on, **Show everything** through the badge's clear button and the gate panel,
+one zoom-out click), F5 graph with only the service and api pills, F6 Entity hierarchy (expand all,
+scroll in steps, pin), F7 Errors report (scroll, class chip), F8 bulk change up to the Preview (never
+Confirm: it ticks whole branches until just under the 200 cap, and only the mounted rows can be
+reached, so the figure actually selected is recorded), F9 conformance page and one rule (needs
+`--conformance on`), F10 Blueprints page (needs `--filler-blueprints`), F11 graph while three API
+graph reads loop. `--quick` runs the core scenarios (F1-F4, F6, F7), one repetition; otherwise three
+repetitions (the first, cold one reported apart) plus one at 4x CPU throttling (the main thread
+only: the layout worker is not throttled). Per repetition: time to ready (navigation start to the
+scenario's marker), time to quiet (the end of the last long task of the chain that starts within 500 ms
+of the previous end), long tasks (count, longest, blocking time over 50 ms), JS heap after a forced GC
+and DOM node count (CDP `Performance.getMetrics`), API requests (count, wire and decoded bytes, the
+largest response), and per action step its time, long tasks and outcome. A failed step, an Alert or a
+layout that does not finish is a recorded outcome (`layout-failed`, `timeout`), never a thrown error.
+`--headed` shows the window.
+
+Artefacts: append-only `events.jsonl` plus `manifest.json` under `--out`, default
+`capacity-results/<id>/` (git-ignored), flushed after every record so a failed run keeps what it
+measured. They list environment KEYS only, never values, tokens or passwords.
+
+Safety is the same as the first probe and stricter in the entry point: the run creates and removes
+only its own `toadie-cap-<time>-<random>` Compose project, image tag and volume (a name that does not
+match that pattern is refused before any docker command), publishes only a loopback port Docker
+chooses, takes no URL, project, namespace or volume option, keeps the compose file's 512 MiB limit
+(asserted at start and recorded), and prints/records the long-lived `toadie` and `toadie-check`
+containers' start times before and after (read-only `docker inspect`) so an untouched stack is
+visible. `--cpus N` adds a CPU limit to the owned app only. `--use-image REF` tags an already built
+local image of this checkout (for example the one `docker compose build` produced) as the run's own
+tag instead of building; removing the run removes that tag only. One probe at a time, and no Gradle or
+e2e run beside it. The live run is manual; `npm run test:smoke` covers the generator, the planner,
+the override file, the import options and the argument rules, and adds no Playwright scenario.
+
+### Runs, artefacts and the capacity report (S6)
+
+The question is answered by a fixed set of runs, one at a time, each into its own artefact directory, and one report over them.
+A single invocation takes ONE `--profile`, `--sources`, `--conformance`, `--phases`, `--quick` and `--cpus` setting for every
+rung it climbs, so the plan's "full at 1,000/5,000/10,000, core at 2,500/7,500" is two invocations; the report takes several
+directories and sets them side by side. Durations are the plan's estimates, not measurements.
+
+| Run | What it answers | Command (from `e2e/`, after `export DOCKER_HOST=...` on OrbStack) | Estimate |
+|---|---|---|---|
+| R0 smoke | the pipeline works end to end; settles what the plan assumed (drift is accepted with entities present, a label-less scope, GPU Chromium, Q19) | `npm run probe:ontology -- --rungs 300 --quick --out capacity-results/R0` | 10-15 min |
+| R1 baseline | the capacity curve, `typical` payload, mixed sources, conformance off | `npm run probe:ontology -- --rungs 1000,5000,10000 --out capacity-results/R1` and `npm run probe:ontology -- --rungs 2500,7500 --quick --out capacity-results/R1b` | 2-2.5 h |
+| R2 payload | where the byte budget binds (P1, P2): `rich` payload (about 1,150 bytes per entity) | `npm run probe:ontology -- --profile rich --rungs 1000,5000,7500,10000 --phases backend,query,writes --out capacity-results/R2` and the browser at 5,000 only: `npm run probe:ontology -- --profile rich --rungs 5000 --phases browser --out capacity-results/R2b` | 1.5 h |
+| R3 conformance | reconciler cost, `$rules` / `$violations`, the 5,000 scope cap (the 90-rule stress pack lands on the last rung) | `npm run probe:ontology -- --conformance on --rules 90 --rungs 1000,5000,10000 --out capacity-results/R3` | 2 h |
+| R4 sources | the sync-baseline cost (O3) and the Errors row count (O14): the same 10,000 rung with `none`, then `all` | `npm run probe:ontology -- --sources none --rungs 10000 --phases backend --out capacity-results/R4-none` then `--sources all ... --out capacity-results/R4-all` | 2 x 20 min |
+| R5 blueprints | the blueprint axis (O18): 15, 50, 100 and 200 blueprints at 5,000 entities (15 sample blueprints + `--filler-blueprints` 0, 35, 85, 185) | `npm run probe:ontology -- --rungs 5000 --filler-blueprints 185 --phases backend,writes --out capacity-results/R5-200` (and 0, 35, 85) | 40 min |
+| R6 cpu | CPU sensitivity: the 10,000 rung with a 2-CPU limit on the probe's own app container | `npm run probe:ontology -- --cpus 2 --rungs 10000 --phases backend,query --out capacity-results/R6` | 35 min |
+| R7 continuity | the first probe, unchanged, to compare with the 2026-10-24 numbers | `npm run probe:capacity -- --entities 10000 --files 0` | 15 min |
+
+Minimum useful answer: R0 + R1 (about 3 hours of machine time); R0-R3 is about 6.5 hours, everything about 9, almost all unattended.
+`--print-plan` (no Docker) prints the rung table, the realised bytes and the digest of the generated documents first.
+
+Requirements for the live runs: Node 26, Docker with Compose (on OrbStack `export
+DOCKER_HOST=unix://$HOME/.orbstack/run/docker.sock`), bash, curl and jq (the sample loaders), `npx playwright install chromium`
+for the browser phase (a GPU-capable Chromium: the artefacts record the renderer string, and a software rasteriser is flagged in
+the report), and a quiet machine: one probe at a time, no Gradle build or e2e run
+beside it, the load generator and the browser share the host with the stack. The report itself needs only Node and the artefact
+directories.
+
+**Disposable-only, for every entry point.** `probe:ontology` (like `probe:capacity`) creates and removes only its own
+`toadie-cap-<time>-<random>` Compose project, image tag and volume, takes no URL, project, namespace or volume option, publishes
+only a loopback port Docker chooses, never calls `/fetch` or `/sync` (the `sourceUrl` values sit under a reserved example domain
+and are never resolved), and records the long-lived `toadie` and `toadie-check` containers' start times before and after. The
+live run never touches the long-lived stacks and is never part of CI: `npm run test:smoke` is hermetic (no Docker, no network).
+`probe:report` is a pure reader: it opens `events.jsonl` and `manifest.json` in the directories it is given, starts nothing,
+calls no Docker command and no URL, and writes one markdown file.
+
+**Where the artefacts go.** Each run writes append-only `events.jsonl` (flushed after every record, so a run that dies keeps what
+it measured) and `manifest.json` under `--out`; the default is `e2e/capacity-results/<project id>/` (git-ignored). Give every run
+of the table an explicit `--out capacity-results/<name>` so the report command stays readable. The files list environment KEYS
+only, never values, tokens, passwords or keys. A directory that already holds a `manifest.json` is refused (pick another name).
+
+**Rendering the report.**
+
+```bash
+cd e2e
+npm run probe:report -- capacity-results/R0                                   # one run: writes capacity-results/R0/capacity-report.md
+npm run probe:report -- capacity-results/R1,capacity-results/R1b,capacity-results/R3 --out ../capacity-report.md
+npm run probe:report -- capacity-results/R1 --out -                            # print instead of writing
+```
+
+The report follows the plan's section 6: the verdict in five lines, the setup and its caveats, the workspace, the ingest, the
+back end, query language and front end per rung (a verdict of `ok` / `watch` / `breaks` per cell against the thresholds in
+`scripts/capacity-probe/thresholds.mjs`, the plan's table 3.8, one file to edit if you disagree with a number), conformance on
+against off, server resources, **where it breaks first** (every `breaks`, ordered by rung and surface, with the limit behind it),
+which cap binds where, the capacity statement per profile and concurrency, the extrapolation beyond the shipped caps, the
+predictions P1-P8 (held or corrected) and the optimisation candidates O1-O19 (confirmed, dismissed or inconclusive, each with its
+evidence and a next step). The same artefacts always render the same text. A cell the runs did not produce is written
+`not measured`; a read the server refused is `refused (...)`; a Show-everything layout failure in the browser is a `**breaks**`
+cell with its failure class (`layout-failed`, and whether the worker failed at once or the 30-second deadline elapsed), never a
+missing number. A prediction or candidate that needs a rung or a second run the artefacts do not hold says which one (for
+example O3 needs a `--sources none` and a `--sources all` run at the same rung). Several directories are matched by rung and
+profile (conformance on against off, sources `none` against `all`, with and without `JAVA_OPTS`, different filler counts).
+
 ## Parallel execution
 
 The suite runs on **4 workers by default** (`E2E_WORKERS` overrides; `E2E_WORKERS=1` restores
