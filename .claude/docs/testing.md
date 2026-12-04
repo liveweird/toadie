@@ -570,6 +570,34 @@ pins across `EntityTest`, `EntityQueryRouteTest`, `EntityGraphTest`, `QueryEvalu
 (the default-capacity ledger never trips at ordinary test-fixture scale) — `EntityGraphTest`'s
 own fixtures were mechanically updated for `EntityGraphSource.relations` replacing `.document`.
 
+**Shared workspace (2.49.0).** `ReadLedgerSharedTest` is the pure suite of the ledger's `SharedHold`
+(`infra/concurrency/ReadLedger.kt`, `.claude/docs/security.md` "A long-lived shared holder is charged to the read ledger and makes
+way under pressure"): settling keeps what was charged and releases the unused estimate, a hold counts toward the in-flight total and
+the interval peak, a read `beside` a hold it can never fit beside is its own request (one that fits later is contention), an idle
+hold is evicted by a refused admission or a queued/waiting reader only when that admits it (never a leased hold, never for a
+background reservation), the last lease released or a close leaving a waiter short evicts it, a retired hold takes no lease and is
+freed by its last release, `adopt` moves charged bytes without moving the total (a retired hold adopts nothing), the eviction
+callback runs once and never on retire, a second active hold is refused, and a racing run (`Dispatchers.Default`) leaves nothing
+booked. An idle hold and a waiter its room would admit never coexist (eviction grants the waiter first), so "retiring an idle hold
+… grants a waiter" queues its waiter behind a leased hold. `ReadLedgerWaitTest` adds a waiting read beside a hold and an
+uncounted own-request refusal. `SharedWorkspaceTest` drives `entities/SharedWorkspace.kt` over a FAKE loader (no database, an
+injected clock, one `runBlocking` thread, gates instead of sleeps): single-flight builds, the acceptance rule (revision, ticket,
+age), retirement and eviction, contention and own-request refusals of the build (the latter uncounted and marking the revision
+unshareable until it moves), the build-lock wait (no budget: refused at once; at most `SHARED_BUILD_MAX_WAITERS` waiting),
+cancellation of a builder (nothing booked, lock free) and of a reader (lease released), the background reader (never waits,
+yields to a queued reader) and the room figures. `SharedWorkspaceLoadTest` runs the loader against the database through
+`TestEntities.tunedService(sharedWorkspace = true)`: every active row in id order and decoded, no soft-deleted row, one snapshot
+even when a write commits between the revision read and the rows (the loader's `afterRevisionRead` seam), the held bytes rising by
+exactly the added rows' figures, and the generation's own blueprints, hierarchies and query schema; each case ends with only the
+generation booked (`inFlightBytes == sharedBytes`). `SharedWorkspaceSitesTest` pins the seven bump sites, the four `blueprints`
+write sites (each reached from a function that bumps) and that only the shared workspace settles or adopts ledger bytes (the
+`EntityWriteSitesTest` source-scan idiom). `OntologyRevisionTest` adds the 2.49.0 write paths (`.claude/docs/persistence.md` "A
+write that changes what a whole-workspace read shows bumps the ontology revision in its own transaction"). The shared workspace is
+OFF in the shared suite (`EntityReadSettings` defaults to off): fixtures write `entities`/`blueprints` rows without a bump, every
+test service would decode the whole shared database once, and the 2.48.0 budget suites (`EntityReadBudgetTest`,
+`EntityReadLineTest`, `EntityResponseBodyTest`, `EntityReadWaitTest`, `QueryReadsTest`) pin the unshared admission arithmetic
+unchanged. The suites that turn it on create their fixtures through the services (which bump).
+
 **Bounded TTL store.** `BoundedTtlStoreTest` is the pure suite of the bounded TTL primitive
 (`infra/concurrency/BoundedTtlStore.kt`, injected clock, no database): `admit` reports `ADMITTED` then
 `DUPLICATE` and re-admits a key after expiry, `REFUSE` at capacity answers `FULL`/null with live entries

@@ -64,3 +64,63 @@ internal fun rowOverheadBytes(ratio: Long): Long =
 
 /** A String outside Latin-1 is UTF-16 on the heap: the response estimates count every string's chars at this width (conservative). */
 internal const val UTF16_BYTES_PER_CHAR = 2L
+
+// The shared workspace (2.49.0, `entities/SharedWorkspace.kt`, `.claude/docs/security.md` "A long-lived shared holder is charged to
+// the read ledger and makes way under pressure"): ONE decoded copy of the active workspace per ontology revision, booked on the read
+// ledger as a `SharedHold`. A generation keeps, per row, its raw document (for the on-demand `properties` decode), the decoded
+// relations and team, and the row objects; a read leasing it reserves only its own working set beside it. Derived from the object
+// shapes (the model notes above), checked by the capacity probe's heap figures, never heap-measured one by one.
+
+/**
+ * Per-row objects a generation RETAINS beside the strings it counts on their own: the SharedRow, its RawEntityColumns, the IndexedRow
+ * and its EntityDocument, the OwnedRow, the lookup index's two map entries and the row's list slot — about 300 B; rounded up.
+ */
+const val SHARED_ROW_BASE_BYTES = 320L
+
+/**
+ * Per-row PREPAY of a generation build on top of `2 x octets + rawHeap`: [SHARED_ROW_BASE_BYTES] plus the identifier, title, icon
+ * and source URL Strings (40 B each before their content, at most a few hundred chars together at typical shapes) — what the build
+ * admits before it has seen a row. The charge that follows counts each string at its real length, so a workspace of long source URLs
+ * runs past this estimate into ordinary overflow instead of being refused.
+ */
+const val SHARED_ROW_PREPAY_BYTES = 640L
+
+/** A generation admits and keeps the active blueprints' decoded definitions at this multiple of their stored octets (JSON trees). */
+const val SHARED_BLUEPRINT_RATIO = 4L
+
+/**
+ * What an Errors read holds per SHOWN row beside the generation: its row wrapper and the subject it builds (about 100 B), plus the
+ * findings-count entry (about 64 B) — 164 B measured on the object shapes, rounded up.
+ */
+const val SHARED_SCAN_ROW_BYTES = 192L
+
+/** What a graph read holds per SHOWN row beside the generation: the row wrapper, the graph source and its node DTO with a fresh id. */
+const val SHARED_GRAPH_ROW_BYTES = 512L
+
+/**
+ * What a graph read holds per EDGE it can emit beside the generation: the edge DTO with its id strings and the dedupe set entry
+ * (the strings of relation and hierarchy names are the generation's own).
+ */
+const val SHARED_GRAPH_EDGE_BYTES = 256L
+
+/** What a graph read holds per id a `q` match returned (the probe's id set): a boxed id and its set entry. */
+const val SHARED_MATCH_ID_BYTES = 64L
+
+/**
+ * What a query or scope read holds per row of the WHOLE generation beside it: a `QueryRow` with its six lazies and three index
+ * entries is about 0.8 KiB (`entityquery/QueryGraph.kt`) — the known-safe legacy figure [ROW_OVERHEAD_BYTES].
+ */
+const val SHARED_QUERY_ROW_BYTES = ROW_OVERHEAD_BYTES
+
+/**
+ * How long a generation is served at most (60 s), whatever the revision says: the staleness bound for a change the ontology revision
+ * cannot see (manual SQL, a restore) — the `ERROR_CHECKS_CACHE_TTL_NANOS` precedent. Its price: an unchanged workspace is rebuilt
+ * once a minute while it is being read.
+ */
+const val SHARED_WORKSPACE_MAX_AGE_NANOS = 60_000_000_000L
+
+/**
+ * The most readers waiting at once for a build in flight. A waiter holds nothing (no connection, no ledger room), and the capacity
+ * probe's twenty concurrent readers must never be refused at this door; the next one is refused for contention at once.
+ */
+const val SHARED_BUILD_MAX_WAITERS = 64

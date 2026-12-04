@@ -43,11 +43,11 @@ private fun active(): Op<Boolean> = ReadEntities.markedAsDeleted eq false
 /**
  * `octet_length(column)` — the STORED byte length, read straight off PostgreSQL without ever
  * bringing the value itself into the application layer ([loadReadSet]'s up-front admission
- * charge). A private, EntityService-owned copy: the write-side workspace-byte-budget check
- * defines its OWN `octetLengthOf` (this service's read side and the write side never share the
+ * charge). An `entities/`-owned copy (internal since 2.49.0: the shared workspace's build reads the same lengths): the write-side
+ * workspace-byte-budget check defines its OWN `octetLengthOf` (this service's read side and the write side never share the
  * helper, by design — see the feature's own scaffold comment).
  */
-private fun octetLengthOf(column: Expression<*>): CustomFunction<Long?> = CustomFunction("octet_length", LongColumnType(), column)
+internal fun octetLengthOf(column: Expression<*>): CustomFunction<Long?> = CustomFunction("octet_length", LongColumnType(), column)
 
 /**
  * `char_length(column)` — the CHARACTER count, [octetLengthOf]'s companion: where the two agree the value is ASCII and the JVM keeps it
@@ -56,17 +56,17 @@ private fun octetLengthOf(column: Expression<*>): CustomFunction<Long?> = Custom
  * follows reads it anyway, so the cost is one more pass inside the database over bytes that are about to be fetched, and nothing
  * on the wire.
  */
-private fun charLengthOf(column: Expression<*>): CustomFunction<Long?> = CustomFunction("char_length", LongColumnType(), column)
+internal fun charLengthOf(column: Expression<*>): CustomFunction<Long?> = CustomFunction("char_length", LongColumnType(), column)
 
 /** Decodes ONLY the `relations` (or `properties`) top-level key of a stored document — see [WorkspaceRow]. */
 @kotlinx.serialization.Serializable
-private data class DocumentRelationsOnly(val relations: JsonObject = JsonObject(emptyMap()))
+internal data class DocumentRelationsOnly(val relations: JsonObject = JsonObject(emptyMap()))
 
 @kotlinx.serialization.Serializable
-private data class DocumentPropertiesOnly(val properties: JsonObject = JsonObject(emptyMap()))
+internal data class DocumentPropertiesOnly(val properties: JsonObject = JsonObject(emptyMap()))
 
 /** `blueprintJson`'s settings, but tolerating the ONE sibling top-level key each partial decode above ignores. */
-private val partialDocumentJson = Json(blueprintJson) { ignoreUnknownKeys = true }
+internal val partialDocumentJson = Json(blueprintJson) { ignoreUnknownKeys = true }
 
 /** [WorkspaceRow]'s raw, undecoded columns — bundled into ONE param so the constructor stays under the repo's `LongParameterList` cap. */
 internal data class RawEntityColumns(

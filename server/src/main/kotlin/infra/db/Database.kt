@@ -35,6 +35,7 @@ import ch.nokillswit.conformance.readConformanceConfig
 import ch.nokillswit.dictionaries.DictionaryServiceKey
 import ch.nokillswit.entities.EntityEventService
 import ch.nokillswit.entities.EntityEventServiceKey
+import ch.nokillswit.entities.EntityReadSettings
 import ch.nokillswit.entities.EntityService
 import ch.nokillswit.entities.EntityServiceKey
 import ch.nokillswit.entities.JqEvaluator
@@ -352,10 +353,13 @@ suspend fun Application.configureDatabase() {
             null
         },
         onWriteCommitted = wakeReconciler,
-        // The 2.48.0 read waits, boot-checked by ReadWaitSettings (`entityRead.*` in application.yaml).
-        readWaits = ReadWaitSettings(
-            environment.config.property("entityRead.waitMillis").getString().toLong(),
-            environment.config.property("entityRead.integrationWaitMillis").getString().toLong(),
+        // The 2.48.0 read waits, boot-checked by ReadWaitSettings (`entityRead.*` in application.yaml); the 2.49.0 shared-workspace
+        // switch joins these settings when its readers move onto it (it stays off until then).
+        readSettings = EntityReadSettings(
+            ReadWaitSettings(
+                environment.config.property("entityRead.waitMillis").getString().toLong(),
+                environment.config.property("entityRead.integrationWaitMillis").getString().toLong(),
+            ),
         ),
     )
     attributes.put(EntityServiceKey, entityService)

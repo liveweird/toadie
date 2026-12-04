@@ -17,7 +17,6 @@ import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
 import ch.nokillswit.infra.concurrency.ReadLedger
 import ch.nokillswit.infra.concurrency.ReadWait
 import ch.nokillswit.infra.concurrency.ReadWaitLane
-import ch.nokillswit.infra.concurrency.ReadWaitSettings
 import ch.nokillswit.infra.concurrency.throwReadBudgetHttp
 import ch.nokillswit.infra.concurrency.withWaitingReservation
 import ch.nokillswit.infra.db.bumpOntologyRevision
@@ -130,10 +129,14 @@ class EntityService(
     internal val onWriteCommitted: (() -> Unit)? = null,
     /**
      * `entityRead.*` (2.48.0): how long a user's whole-workspace read on `/api/v1` (graph, Errors, list, read) and a machine read under
-     * `/integration/` may wait for a query permit and for ledger room before the `429`; the default (0) refuses at once.
+     * `/integration/` may wait for a query permit and for ledger room before the `429`; the default (0) refuses at once. Since 2.49.0
+     * also whether whole-workspace reads may share one decoded workspace per ontology revision ([sharedWorkspace]; off by default).
      */
-    internal val readWaits: ReadWaitSettings = ReadWaitSettings(),
+    internal val readSettings: EntityReadSettings = EntityReadSettings(),
 ) {
+    /** The one decoded workspace per ontology revision (2.49.0, `entities/SharedWorkspace.kt`), or null while the switch is off. */
+    internal val sharedWorkspace: SharedWorkspace? = newSharedWorkspace()
+
     /**
      * The query permits: `tryAcquire` first; since 2.48.0 a user's read may then wait for one within its [ReadWait] (at most
      * [MAX_READ_WAITERS] waiting at once, [queryWaiters]) before the `429` — the background reconciler never waits.
@@ -144,10 +147,10 @@ class EntityService(
     internal val queryWaiters = AtomicInteger(0)
 
     /** A user's `/api/v1` read budget: one deadline from now (2.48.0). */
-    internal fun userReadWait(): ReadWait = ReadWait(readWaits.userMillis)
+    internal fun userReadWait(): ReadWait = ReadWait(readSettings.waits.userMillis)
 
     /** A machine read's budget under `/integration/` (2.48.0, T-CR-12): its own lane in the ledger's queue. */
-    internal fun integrationReadWait(): ReadWait = ReadWait(readWaits.integrationMillis, ReadWaitLane.INTEGRATION)
+    internal fun integrationReadWait(): ReadWait = ReadWait(readSettings.waits.integrationMillis, ReadWaitLane.INTEGRATION)
     private val queryPermitCount = queryPermits
 
     /** The Errors report's shared check results (`EntityErrorChecks.kt`, SA-M2): one evaluation per revision and check set. */

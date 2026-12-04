@@ -1114,6 +1114,8 @@ object TestEntities {
         conformanceFacts: ch.nokillswit.entities.ConformanceFactsSource? = null,
         onWriteCommitted: (() -> Unit)? = null,
         readWaits: ch.nokillswit.infra.concurrency.ReadWaitSettings = ch.nokillswit.infra.concurrency.ReadWaitSettings(),
+        // 2.49.0: off like the whole suite (`.claude/docs/testing.md`); the shared-workspace suites turn it on.
+        sharedWorkspace: Boolean = false,
     ): ch.nokillswit.entities.EntityService = ch.nokillswit.entities.EntityService(
         sharedTestDatabase,
         jq = jq,
@@ -1123,7 +1125,7 @@ object TestEntities {
         readLedger = readLedger,
         conformanceFacts = conformanceFacts,
         onWriteCommitted = onWriteCommitted,
-        readWaits = readWaits,
+        readSettings = ch.nokillswit.entities.EntityReadSettings(readWaits, sharedWorkspace),
     )
 
     data class RawRow(val id: UInt, val identifier: String, val blueprintId: UInt, val markedAsDeleted: Boolean, val createdBy: UInt)
