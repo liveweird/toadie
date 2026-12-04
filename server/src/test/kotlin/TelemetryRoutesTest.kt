@@ -456,7 +456,8 @@ class TelemetryRoutesTest {
         store.put(
             rawRow(full, latest - 5 * TELE_MINUTE, m.QUERY_IN_USE, 9.0), // an older tick: not carried
             rawRow(full, latest, m.LEDGER_IN_FLIGHT, 1_000_000.0), rawRow(full, latest, m.LEDGER_PEAK, 5_000_000.0),
-            rawRow(full, latest, m.LEDGER_REFUSALS, 2.0), rawRow(full, latest, m.QUERY_IN_USE, 1.0),
+            rawRow(full, latest, m.LEDGER_REFUSALS, 2.0), rawRow(full, latest, m.LEDGER_WAITED, 5.0),
+            rawRow(full, latest, m.QUERY_IN_USE, 1.0),
             rawRow(full, latest, m.QUERY_REFUSALS, 3.0), rawRow(full, latest, m.JQ_QUARANTINED, 1.0),
             rawRow(full, latest, m.JQ_ACTIVE, 2.0), rawRow(full, latest, m.JQ_QUEUED, 4.0),
             rawRow(full, latest, m.FETCH_ACTIVE, 1.0), rawRow(full, latest, m.FETCH_QUEUED, 0.0),
@@ -470,6 +471,7 @@ class TelemetryRoutesTest {
         assertEquals(1_000_000L, p.ledgerInFlightBytes)
         assertEquals(5_000_000L, p.ledgerPeakBytes)
         assertEquals(2L, p.ledgerRefusals)
+        assertEquals(5L, p.ledgerWaited)
         assertEquals(1, p.queryInUse)
         assertEquals(3L, p.queryRefusals)
         assertEquals(listOf(1, 2, 4), listOf(p.jqQuarantined, p.jqActive, p.jqQueued))
@@ -482,6 +484,7 @@ class TelemetryRoutesTest {
         assertEquals(0, s.fetchActive)
         assertNull(s.fetchQueued)
         assertNull(s.ledgerInFlightBytes)
+        assertNull(s.ledgerWaited)
         assertNull(s.queryInUse)
         assertNull(s.integrationInUse, "no integration rows: the API is off")
         assertNull(s.integrationRefusals)

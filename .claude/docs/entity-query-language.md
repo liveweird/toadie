@@ -300,7 +300,7 @@ SET, never rows: two bindings of the same entity count once.
 | `MAX_QUERY_BINDINGS` | 100 000 intermediate join rows, checked after EVERY produced row | `BINDING_LIMIT` |
 | `entityQuery.deadlineMillis` | `$ENTITY_QUERY_DEADLINE_MILLIS:2000`, boot-validated `1..60000` (`MAX_ENTITY_QUERY_DEADLINE_MILLIS`) | `DEADLINE_EXCEEDED` |
 | `MAX_STRING_OPERAND_CHARS` / `MAX_STRING_NEEDLE_CHARS` | 16 384 / 256 characters for the string operators | the comparison is UNKNOWN (never an error) |
-| `MAX_CONCURRENT_ENTITY_QUERIES` | 4 in-flight evaluations per instance | `429 Too Many Requests` (plain problem, no diagnostics) |
+| `MAX_CONCURRENT_ENTITY_QUERIES` | 4 in-flight evaluations per instance; since 2.48.0 a further query waits up to `ENTITY_READ_WAIT_MILLIS` (3 s) for one, at most 16 waiting | `429 Too Many Requests` with `Retry-After: 1` (plain problem, no diagnostics) |
 | `MAX_ERROR_CHECKS` / `MAX_CHECK_ENTITIES` / 5 s phase (2.46.0) | 10 checks marked and evaluated per Errors report / 1000 entities one check may return / the wall-clock after which no further check is started | `400` on an 11th mark / `CHECK_TOO_BROAD` / `CHECK_NOT_EVALUATED` (rows on the check, never a refusal of the report) |
 | `MAX_SUGGESTION_INPUT_CHARS` | 128 — an unknown name longer than any identifier gets no suggestion | (no refusal) |
 | `MAX_QUERY_CONFORMANCE_RECORDS` (2.42.0) | 100 000 current conformance records across the ACTIVE rules, read only when a query reads `$rules` or `$violations` (128 / 512 ledger bytes a record) | `WORKSPACE_TOO_LARGE` with its own message |
@@ -319,9 +319,11 @@ pool (`MAX_CONCURRENT_ENTITY_QUERIES` = 4 daemon threads, never `Dispatchers.Def
 bcrypt and the request pipeline share) AFTER the read transaction closed (the phase-5 rule: CPU
 work never pins a pooled connection or the entity lock — `.claude/docs/persistence.md`), and
 hands out the same number of permits, taken AFTER validation and before the workspace read: a
-valid query arriving while four evaluations are in flight answers `429` immediately (a refused
-query costs no permit), since each in-flight evaluation holds a decoded workspace on a 256 MiB
-heap. Caller cancellation propagates unchanged; nothing is
+valid query arriving while four evaluations are in flight waits, queued, up to
+`ENTITY_READ_WAIT_MILLIS` (default 3 s; the integration surfaces `INTEGRATION_READ_WAIT_MILLIS`,
+2 s) for a permit and then answers `429` with `Retry-After: 1` (a refused query costs no permit;
+`.claude/docs/security.md` "Heavy reads wait briefly before a 429", 2.48.0), since each in-flight
+evaluation holds a decoded workspace on a 256 MiB heap. Caller cancellation propagates unchanged; nothing is
 quarantined or cached across requests.
 
 ## Diagnostics (`QueryDiagnosticCodes`)
@@ -357,7 +359,7 @@ the OpenAPI enum are unchanged, and the SPA renders the messages verbatim.
 - `GET /api/v1/entities/graph?query=…` — any authenticated user (the entities shared-workspace
   rule). The service reads the blueprints + hierarchies in one short transaction, parses and
   validates OUTSIDE it (a refusal never reads an entity row, and the suggestion scan never
-  holds a pooled connection), takes a permit (none free → `429`, before the workspace read; a
+  holds a pooled connection), takes a permit (none free within the wait → `429`, before the workspace read; a
   refused query never costs one), then loads the WHOLE active workspace (`loadReadSet` with
   `targetIdentifiers` widened to every active blueprint identifier — `entities/
   EntityWorkspaceRead.kt`, `.claude/docs/persistence.md` "Entity query reads" — every active row

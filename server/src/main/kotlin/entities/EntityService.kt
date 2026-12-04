@@ -12,9 +12,14 @@ import ch.nokillswit.dictionaries.DictionaryService
 import ch.nokillswit.entityquery.DEFAULT_ENTITY_QUERY_DEADLINE_MILLIS
 import ch.nokillswit.entityquery.MAX_CONCURRENT_ENTITY_QUERIES
 import ch.nokillswit.entityquery.QuerySchema
+import ch.nokillswit.infra.concurrency.MAX_READ_WAITERS
 import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
 import ch.nokillswit.infra.concurrency.ReadLedger
+import ch.nokillswit.infra.concurrency.ReadWait
+import ch.nokillswit.infra.concurrency.ReadWaitLane
+import ch.nokillswit.infra.concurrency.ReadWaitSettings
 import ch.nokillswit.infra.concurrency.throwReadBudgetHttp
+import ch.nokillswit.infra.concurrency.withWaitingReservation
 import ch.nokillswit.infra.db.bumpOntologyRevision
 import ch.nokillswit.infra.db.lockingTransaction
 import ch.nokillswit.infra.db.lowerByDatabase
@@ -27,6 +32,7 @@ import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.users.UserService
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.util.AttributeKey
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.singleOrNull
@@ -122,9 +128,26 @@ class EntityService(
      * the feature is on (`infra/db/Database.kt`), null otherwise — then a write pays nothing. It must not throw or block.
      */
     internal val onWriteCommitted: (() -> Unit)? = null,
+    /**
+     * `entityRead.*` (2.48.0): how long a user's whole-workspace read on `/api/v1` (graph, Errors, list, read) and a machine read under
+     * `/integration/` may wait for a query permit and for ledger room before the `429`; the default (0) refuses at once.
+     */
+    internal val readWaits: ReadWaitSettings = ReadWaitSettings(),
 ) {
-    /** `tryAcquire` only — a saturated instance answers `429` immediately rather than queueing a workspace load. */
+    /**
+     * The query permits: `tryAcquire` first; since 2.48.0 a user's read may then wait for one within its [ReadWait] (at most
+     * [MAX_READ_WAITERS] waiting at once, [queryWaiters]) before the `429` — the background reconciler never waits.
+     */
     internal val querySlots = Semaphore(queryPermits)
+
+    /** Readers waiting for a query permit now (2.48.0): capped at [MAX_READ_WAITERS], like the ledger's queue. */
+    internal val queryWaiters = AtomicInteger(0)
+
+    /** A user's `/api/v1` read budget: one deadline from now (2.48.0). */
+    internal fun userReadWait(): ReadWait = ReadWait(readWaits.userMillis)
+
+    /** A machine read's budget under `/integration/` (2.48.0, T-CR-12): its own lane in the ledger's queue. */
+    internal fun integrationReadWait(): ReadWait = ReadWait(readWaits.integrationMillis, ReadWaitLane.INTEGRATION)
     private val queryPermitCount = queryPermits
 
     /** The Errors report's shared check results (`EntityErrorChecks.kt`, SA-M2): one evaluation per revision and check set. */
@@ -395,10 +418,11 @@ class EntityService(
         filter: EntityFilter,
         paging: PageRequest,
         budget: OntologyReadBudget? = null,
+        wait: ReadWait = ReadWait.NONE,
     ): EntityListResult {
         val now = System.currentTimeMillis()
-        readLedger.open().use { reservation ->
-            try {
+        try {
+            return readLedger.withWaitingReservation(wait) { reservation ->
                 val materialized = ontologyReadTransaction(database) {
                     val activeBlueprints = loadActiveBlueprints(budget)
                     val blueprintsByIdentifier = activeBlueprints.associateBy { it.identifier }
@@ -433,17 +457,17 @@ class EntityService(
                     Materialized(Triple(rows, total, revision), context)
                 }
                 val (rows, total, revision) = materialized.payload
-                return EntityListResult(rows.map { toResponse(it, materialized.context, budget) }, total, revision)
-            } catch (cause: ReadBudgetExceeded) {
-                throwReadBudgetHttp(cause, "entity")
+                EntityListResult(rows.map { toResponse(it, materialized.context, budget) }, total, revision)
             }
+        } catch (cause: ReadBudgetExceeded) {
+            throwReadBudgetHttp(cause, "entity")
         }
     }
 
-    suspend fun read(id: UInt, budget: OntologyReadBudget? = null): EntityResponse? {
+    suspend fun read(id: UInt, budget: OntologyReadBudget? = null, wait: ReadWait = ReadWait.NONE): EntityResponse? {
         val now = System.currentTimeMillis()
-        readLedger.open().use { reservation ->
-            try {
+        try {
+            return readLedger.withWaitingReservation(wait) { reservation ->
                 val materialized = suspendTransaction(database) {
                     val row = joined().selectAll().where { (Entities.id eq id) and active() }.singleOrNull()
                         ?: return@suspendTransaction null
@@ -456,11 +480,11 @@ class EntityService(
                     val readSet = loadReadSet(Op.FALSE, targets, blueprintsByIdentifier, reservation, TARGETS_ONLY_ADMISSION)
                     val context = EntityContext(blueprintsById, definitionsByIdentifier, readSet.snapshot, jq, now)
                     Materialized(row.toRawEntity(budget), context)
-                } ?: return null
-                return toResponse(materialized.payload, materialized.context, budget)
-            } catch (cause: ReadBudgetExceeded) {
-                throwReadBudgetHttp(cause, "entity")
+                } ?: return@withWaitingReservation null
+                toResponse(materialized.payload, materialized.context, budget)
             }
+        } catch (cause: ReadBudgetExceeded) {
+            throwReadBudgetHttp(cause, "entity")
         }
     }
 

@@ -72,17 +72,18 @@ describe("telemetryTrend", () => {
     expect(workspaceSets([], t)).toEqual([]);
   });
 
-  test("pressure draws the refusals per bucket and keeps the gauge peaks in the table", () => {
+  test("pressure draws the refusals and read waits per bucket and keeps the gauge peaks in the table", () => {
     const columns = pressureColumns(
       [
         seriesFixture("ledger.refusals", [0, 2], { unit: "COUNT", kind: "DELTA" }),
+        seriesFixture("ledger.waited", [3, 0], { unit: "COUNT", kind: "DELTA" }),
         seriesFixture("query.refusals", [1], { unit: "COUNT", kind: "DELTA" }),
         seriesFixture("ledger.peak", [8 * MB]),
         seriesFixture("jq.quarantined", [1], { unit: "COUNT" }),
       ],
       t,
     );
-    expect(columns.filter((c) => c.plot).map((c) => c.label)).toEqual(["Read budget refusals", "Entity query refusals"]);
+    expect(columns.filter((c) => c.plot).map((c) => c.label)).toEqual(["Read budget refusals", "Read waits", "Entity query refusals"]);
     expect(plottedUnits(columns)).toEqual(new Set(["COUNT"]));
     expect(columns.map((c) => c.label)).toContain("Read budget peak");
     expect(columns.map((c) => c.label)).toContain("jq quarantined (peak)");

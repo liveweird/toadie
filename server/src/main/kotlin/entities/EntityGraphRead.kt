@@ -28,12 +28,17 @@ import ch.nokillswit.entityquery.parseEntityQuery
 import ch.nokillswit.entityquery.validateAndBind
 import ch.nokillswit.entityquery.validateEntityQuery
 import ch.nokillswit.infra.concurrency.ChargedJsonBody
+import ch.nokillswit.infra.concurrency.MAX_READ_WAITERS
 import ch.nokillswit.infra.concurrency.READ_BUDGET_BYTES
+import ch.nokillswit.infra.concurrency.READ_RETRY_AFTER_SECONDS
 import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
 import ch.nokillswit.infra.concurrency.ReadLedger
+import ch.nokillswit.infra.concurrency.ReadWait
 import ch.nokillswit.infra.concurrency.throwReadBudgetHttp
+import ch.nokillswit.infra.concurrency.withWaitingReservation
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 import org.slf4j.LoggerFactory
 import java.util.concurrent.Executors
@@ -123,22 +128,27 @@ private data class GraphMaterialized(
  * other filters hide may still be a hop along the way), and only the `RETURN`ed entities
  * narrow the shown rows.
  */
-suspend fun EntityService.graph(filter: EntityGraphFilter): EntityGraph =
-    withParsedQuery(filter.query) { parsed -> graphWithPlan(filter, parsed) }
+suspend fun EntityService.graph(filter: EntityGraphFilter, wait: ReadWait = ReadWait.NONE): EntityGraph =
+    withParsedQuery(filter.query, wait) { parsed -> graphWithPlan(filter, parsed, wait) }
 
 /**
  * The query prologue every `query`-bearing entity read shares ([graph], the conversion export): with no
  * [query] text, [block] runs with `null`; otherwise the text is parsed/validated OUTSIDE any transaction
  * (a refused query never reads an entity row), one `entity-query` permit is taken (none free -> `429`,
- * before any workspace is loaded) and released when [block] ends.
+ * before any workspace is loaded) and released when [block] ends. Since 2.48.0 a caller with a [wait] budget first waits for a
+ * permit within it ([acquireQuerySlot]); the same budget then covers [block]'s wait for ledger room.
  */
-internal suspend fun <T> EntityService.withParsedQuery(query: String?, block: suspend (ParsedQuery?) -> T): T {
+internal suspend fun <T> EntityService.withParsedQuery(
+    query: String?,
+    wait: ReadWait = ReadWait.NONE,
+    block: suspend (ParsedQuery?) -> T,
+): T {
     val text = query ?: return block(null)
     val schema = suspendTransaction(database) { loadQuerySchema() }
     val (parsed, slots) = requireValidEntityQuery(text, schema)
-    if (!querySlots.tryAcquire()) {
+    if (!acquireQuerySlot(wait)) {
         queryRefusals.incrementAndGet()
-        throw TooManyRequestsException("Too many entity queries are being evaluated — retry shortly")
+        throw TooManyRequestsException("Too many entity queries are being evaluated — retry shortly", READ_RETRY_AFTER_SECONDS)
     }
     try {
         return block(ParsedQuery(parsed, slots, schema.hierarchies, text.length, parsed.conformanceReads(), parsed.propertyReads()))
@@ -147,15 +157,32 @@ internal suspend fun <T> EntityService.withParsedQuery(query: String?, block: su
     }
 }
 
-private suspend fun EntityService.graphWithPlan(filter: EntityGraphFilter, parsed: ParsedQuery?): EntityGraph {
-    readLedger.open().use { reservation ->
-        try {
-            return buildGraph(filter, parsed, reservation)
-        } catch (cause: ReadBudgetExceeded) {
-            throwReadBudgetQuery(cause)
-        }
+/**
+ * Takes one query permit at once, or (2.48.0) waits for one within what is left of [wait] — at most [MAX_READ_WAITERS] readers wait
+ * at once, the next is refused at once. False when none came: the caller answers its `429`.
+ */
+internal suspend fun EntityService.acquireQuerySlot(wait: ReadWait): Boolean {
+    if (querySlots.tryAcquire()) return true
+    val remaining = wait.remainingMillis
+    if (remaining <= 0) return false
+    if (queryWaiters.incrementAndGet() > MAX_READ_WAITERS) {
+        queryWaiters.decrementAndGet()
+        return false
+    }
+    try {
+        // kotlinx Semaphore.acquire is cancellable and atomic: a timed-out wait never holds a permit.
+        return withTimeoutOrNull(remaining) { querySlots.acquire() } != null
+    } finally {
+        queryWaiters.decrementAndGet()
     }
 }
+
+private suspend fun EntityService.graphWithPlan(filter: EntityGraphFilter, parsed: ParsedQuery?, wait: ReadWait): EntityGraph =
+    try {
+        readLedger.withWaitingReservation(wait) { reservation -> buildGraph(filter, parsed, reservation) }
+    } catch (cause: ReadBudgetExceeded) {
+        throwReadBudgetQuery(cause)
+    }
 
 /**
  * [graph]'s ROUTE form (2.47.0): the JSON the response carries, built and ENCODED inside the one reservation
@@ -165,17 +192,17 @@ private suspend fun EntityService.graphWithPlan(filter: EntityGraphFilter, parse
  * outweighs it is refused as any other overrun (`400` alone, `429` beside a sibling). The reservation closes once the body is
  * complete. [graph] stays the in-process seam returning the DTO.
  */
-suspend fun EntityService.graphBody(filter: EntityGraphFilter): ChargedJsonBody =
-    withParsedQuery(filter.query) { parsed ->
-        readLedger.open().use { reservation ->
-            try {
+suspend fun EntityService.graphBody(filter: EntityGraphFilter, wait: ReadWait = ReadWait.NONE): ChargedJsonBody =
+    withParsedQuery(filter.query, wait) { parsed ->
+        try {
+            readLedger.withWaitingReservation(wait) { reservation ->
                 val graph = buildGraph(filter, parsed, reservation)
                 reservation.recycle()
                 reservation.charge(graphResponseEstimate(graph))
                 ChargedJsonBody.encode(reservation, blueprintJson, EntityGraph.serializer(), graph)
-            } catch (cause: ReadBudgetExceeded) {
-                throwReadBudgetQuery(cause)
             }
+        } catch (cause: ReadBudgetExceeded) {
+            throwReadBudgetQuery(cause)
         }
     }
 

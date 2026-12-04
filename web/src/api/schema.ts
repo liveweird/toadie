@@ -2262,8 +2262,9 @@ export interface paths {
          *     Since 2.4.0 the page's own rows plus the validation/computed-property lookup targets
          *     they widen to are checked against a process-wide entity read memory budget before any
          *     document is decoded (`.claude/docs/security.md` "Entity read memory budget"): a
-         *     workspace too large on its own answers `400`, contention from other in-flight reads
-         *     answers `429`.
+         *     workspace too large on its own answers `400`; contention from other in-flight reads first
+         *     waits, queued, up to `ENTITY_READ_WAIT_MILLIS` (default 3 s) for room and answers `429`
+         *     with `Retry-After: 1` only when none came in time.
          */
         get: operations["listEntities"];
         put?: never;
@@ -2342,15 +2343,18 @@ export interface paths {
          *     answers `400` with the `diagnostics` list (positions 1-based, end exclusive, plus a
          *     `suggestion` for the nearest known name); a query longer than 2000 characters is a
          *     plain `400`. Each instance evaluates at most four queries at once (each holds the
-         *     decoded workspace for its evaluation): a fifth concurrent VALID query answers `429`
-         *     immediately, before the workspace is loaded — retry shortly. Evaluation is a pure read —
+         *     decoded workspace for its evaluation): a fifth concurrent VALID query first waits, queued,
+         *     up to `ENTITY_READ_WAIT_MILLIS` (default 3 s) for a permit, before the workspace is loaded,
+         *     and answers `429` with `Retry-After: 1` only when none came free in time. Evaluation is a pure read —
          *     no audit event.
          *
          *     Since 2.4.0 the combined shown-plus-lookup-target row set is checked against a
          *     process-wide entity read memory budget BEFORE any document is decoded
          *     (`.claude/docs/security.md` "Entity read memory budget") — with OR without a `query`.
          *     A workspace too large on its own answers `400` `WORKSPACE_TOO_LARGE` (one `diagnostics`
-         *     entry, no position); contention from other in-flight reads answers `429` instead. The
+         *     entry, no position); contention from other in-flight reads first waits, queued, up to
+         *     `ENTITY_READ_WAIT_MILLIS` (default 3 s) for room and answers `429` with `Retry-After: 1`
+         *     only when none came in time. The
          *     PLAIN graph (no `query`) never takes one of the four query-evaluation permits above —
          *     only a `query` does.
          *
@@ -2484,7 +2488,9 @@ export interface paths {
          *     combined shown-plus-lookup-target row set is checked against the process-wide entity read
          *     memory budget before any document is decoded (`.claude/docs/security.md` "Entity read
          *     memory budget"), the same as the plain graph: a workspace too large on its own answers
-         *     `400`, contention from other in-flight reads answers `429`.
+         *     `400`; contention from other in-flight reads first waits, queued, up to
+         *     `ENTITY_READ_WAIT_MILLIS` (default 3 s) for room and answers `429` with `Retry-After: 1`
+         *     only when none came in time.
          */
         get: operations["getEntityErrors"];
         put?: never;
@@ -2768,7 +2774,7 @@ export interface paths {
         };
         /**
          * Get an entity
-         * @description Any authenticated user. Plain `404` for a missing or soft-deleted entity — the workspace idiom, no existence secrecy. Carries `findings` re-evaluated against the blueprint's CURRENT definition, so an entity left stale by a blueprint edit since this entity's last save is flagged without waiting for a save attempt. Since 2.4.0 the validation/computed-property lookup targets this read widens to are checked against a process-wide entity read memory budget before any document is decoded (`.claude/docs/security.md` "Entity read memory budget"): a workspace too large on its own answers `400`, contention from other in-flight reads answers `429`.
+         * @description Any authenticated user. Plain `404` for a missing or soft-deleted entity — the workspace idiom, no existence secrecy. Carries `findings` re-evaluated against the blueprint's CURRENT definition, so an entity left stale by a blueprint edit since this entity's last save is flagged without waiting for a save attempt. Since 2.4.0 the validation/computed-property lookup targets this read widens to are checked against a process-wide entity read memory budget before any document is decoded (`.claude/docs/security.md` "Entity read memory budget"): a workspace too large on its own answers `400`; contention from other in-flight reads first waits, queued, up to `ENTITY_READ_WAIT_MILLIS` (default 3 s) for room and answers `429` with `Retry-After: 1` only when none came in time.
          */
         get: operations["getEntity"];
         /**
@@ -5781,6 +5787,11 @@ export interface components {
              */
             ledgerRefusals: number | null;
             /**
+             * Format: int64
+             * @description Reads that waited for read-ledger room in the latest interval (2.48.0).
+             */
+            ledgerWaited: number | null;
+            /**
              * Format: int32
              * @description Entity-query permits taken.
              */
@@ -6476,6 +6487,8 @@ export interface components {
         /** @description Throttled — either the per-IP rate-limit bucket is exhausted (generic detail), on /login the per-account lockout is active (account-specific detail), a whole-workspace read found no room in the read memory budget, or, on a telemetry read (`/api/v1/telemetry/**`), the per-USER telemetry bucket is exhausted. All carry a ProblemDetail body. */
         TooManyRequests: {
             headers: {
+                /** @description Whole seconds to wait before retrying. Sent on a read-contention 429 (2.48.0: other reads hold the read budget or every entity-query permit); absent on other 429s. */
+                "Retry-After"?: number;
                 [name: string]: unknown;
             };
             content: {

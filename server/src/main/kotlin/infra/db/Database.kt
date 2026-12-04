@@ -42,6 +42,7 @@ import ch.nokillswit.entities.MAX_JQ_DEADLINE_MILLIS
 import ch.nokillswit.entityquery.MAX_ENTITY_QUERY_DEADLINE_MILLIS
 import ch.nokillswit.entityquery.SavedEntityQueryService
 import ch.nokillswit.entityquery.SavedEntityQueryServiceKey
+import ch.nokillswit.infra.concurrency.ReadWaitSettings
 import ch.nokillswit.infra.concurrency.ReadLedger
 import ch.nokillswit.infra.concurrency.ReadLedgerKey
 import ch.nokillswit.labels.LabelService
@@ -351,6 +352,11 @@ suspend fun Application.configureDatabase() {
             null
         },
         onWriteCommitted = wakeReconciler,
+        // The 2.48.0 read waits, boot-checked by ReadWaitSettings (`entityRead.*` in application.yaml).
+        readWaits = ReadWaitSettings(
+            environment.config.property("entityRead.waitMillis").getString().toLong(),
+            environment.config.property("entityRead.integrationWaitMillis").getString().toLong(),
+        ),
     )
     attributes.put(EntityServiceKey, entityService)
     attributes.put(EntityEventServiceKey, entityEventService)

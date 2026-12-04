@@ -1,5 +1,25 @@
 package ch.nokillswit.infra.concurrency
 
+/** The upper bound of `entityRead.waitMillis` (`ENTITY_READ_WAIT_MILLIS`, 2.48.0): a user's read waits at most ten seconds. */
+const val MAX_ENTITY_READ_WAIT_MILLIS = 10_000L
+
+/** The upper bound of `entityRead.integrationWaitMillis` (`INTEGRATION_READ_WAIT_MILLIS`): `CONTRACT.md` T-CR-12's two seconds. */
+const val MAX_INTEGRATION_READ_WAIT_MILLIS = 2_000L
+
+/**
+ * The configured waits (2.48.0): `entityRead.waitMillis` for a user's `/api/v1` read and `entityRead.integrationWaitMillis` for a machine
+ * read, both validated at boot ([MAX_ENTITY_READ_WAIT_MILLIS], [MAX_INTEGRATION_READ_WAIT_MILLIS]). The defaults (0) refuse at once — the
+ * test seam; production reads `application.yaml`.
+ */
+class ReadWaitSettings(val userMillis: Long = 0, val integrationMillis: Long = 0) {
+    init {
+        require(userMillis in 0..MAX_ENTITY_READ_WAIT_MILLIS) { "entityRead.waitMillis must be between 0 and $MAX_ENTITY_READ_WAIT_MILLIS" }
+        require(integrationMillis in 0..MAX_INTEGRATION_READ_WAIT_MILLIS) {
+            "entityRead.integrationWaitMillis must be between 0 and $MAX_INTEGRATION_READ_WAIT_MILLIS"
+        }
+    }
+}
+
 /**
  * One request's wait budget (2.48.0, `.claude/docs/security.md` "Heavy reads wait briefly before a 429"): ONE deadline shared by
  * every wait the request makes — a query permit first, then room in the [ReadLedger] — so a request never waits longer than

@@ -47,6 +47,7 @@ function ProcessPressure({ process, current }: { process: TelemetryProcess; curr
               { label: t("telemetry.pressure.ledgerInFlight"), value: usageOf(t, p.ledgerInFlightBytes, limits.readLedgerBytes, formatBytes) },
               { label: t("telemetry.pressure.ledgerPeak"), value: usageOf(t, p.ledgerPeakBytes, limits.readLedgerBytes, formatBytes) },
               { label: t("telemetry.pressure.ledgerRefusals"), value: <Refusals count={p.ledgerRefusals} /> },
+              { label: t("telemetry.pressure.ledgerWaited"), value: formatCount(p.ledgerWaited) },
               { label: t("telemetry.pressure.queryInUse"), value: usageOf(t, p.queryInUse, limits.entityQueryPermits) },
               { label: t("telemetry.pressure.queryRefusals"), value: <Refusals count={p.queryRefusals} /> },
               { label: t("telemetry.pressure.jqQuarantined"), value: <Quarantined count={p.jqQuarantined} /> },

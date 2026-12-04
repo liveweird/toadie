@@ -25,7 +25,9 @@ import ch.nokillswit.entityquery.validateEntityQuery
 import ch.nokillswit.infra.concurrency.ChargedJsonBody
 import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
 import ch.nokillswit.infra.concurrency.ReadLedger
+import ch.nokillswit.infra.concurrency.ReadWait
 import ch.nokillswit.infra.concurrency.throwReadBudgetHttp
+import ch.nokillswit.infra.concurrency.withWaitingReservation
 import ch.nokillswit.infra.db.currentOntologyRevision
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
@@ -357,9 +359,14 @@ internal suspend fun EntityService.shownScope(
  * phase-5 posture), with [JqEvaluator.calculationVerdict] as `check` — never
  * [JqEvaluator.evaluateBounded], so this endpoint never touches the jq worker pool.
  */
-suspend fun EntityService.errors(filter: EntityGraphFilter, callerId: UInt, conformanceEnabled: Boolean = false): EntityErrorsReport {
+suspend fun EntityService.errors(
+    filter: EntityGraphFilter,
+    callerId: UInt,
+    conformanceEnabled: Boolean = false,
+    wait: ReadWait = ReadWait.NONE,
+): EntityErrorsReport {
     val (checks, checkOutcomes) = errorCheckOutcomes()
-    return readErrorReport(filter, callerId, conformanceEnabled = conformanceEnabled, checks = checks, checkOutcomes = checkOutcomes).first
+    return readErrorReport(filter, callerId, null, conformanceEnabled, checks, checkOutcomes, wait).first
 }
 
 /**
@@ -380,10 +387,15 @@ private suspend fun EntityService.errorCheckOutcomes(): Pair<List<ErrorCheck>, M
  * unreachable; the DTO's estimate and the encoded chunks are then charged against that same room, and a response that outweighs it
  * is refused as any other overrun (`400` alone, `429` beside a sibling). [errors] stays the in-process seam returning the DTO.
  */
-suspend fun EntityService.errorsBody(filter: EntityGraphFilter, callerId: UInt, conformanceEnabled: Boolean = false): ChargedJsonBody {
+suspend fun EntityService.errorsBody(
+    filter: EntityGraphFilter,
+    callerId: UInt,
+    conformanceEnabled: Boolean = false,
+    wait: ReadWait = ReadWait.NONE,
+): ChargedJsonBody {
     val (checks, checkOutcomes) = errorCheckOutcomes()
-    readLedger.open().use { reservation ->
-        try {
+    try {
+        return readLedger.withWaitingReservation(wait) { reservation ->
             val (report, _) = buildErrorReport(reservation, filter, callerId, null, conformanceEnabled, checks, checkOutcomes)
             // Accounting, stated once: every subject's findings were charged as it was built (peak = decoded rows + findings, so an
             // oversized list is refused before it exists), and recycle() then frees that whole room because the rows are gone. What
@@ -391,10 +403,10 @@ suspend fun EntityService.errorsBody(filter: EntityGraphFilter, callerId: UInt, 
             // never live together (the room is reused), and the reservation's high-water mark is the larger of the two phases.
             reservation.recycle()
             reservation.charge(errorsResponseEstimate(report))
-            return ChargedJsonBody.encode(reservation, blueprintJson, EntityErrorsReport.serializer(), report)
-        } catch (cause: ReadBudgetExceeded) {
-            throwReadBudgetHttp(cause, "entity")
+            ChargedJsonBody.encode(reservation, blueprintJson, EntityErrorsReport.serializer(), report)
         }
+    } catch (cause: ReadBudgetExceeded) {
+        throwReadBudgetHttp(cause, "entity")
     }
 }
 
@@ -439,8 +451,9 @@ data class OntologyErrorsReport(
 suspend fun EntityService.ontologyErrors(
     filter: EntityGraphFilter,
     budget: OntologyReadBudget? = null,
+    wait: ReadWait = ReadWait.NONE,
 ): OntologyErrorsReport {
-    val (report, revision) = readErrorReport(filter, callerId = null, budget)
+    val (report, revision) = readErrorReport(filter, callerId = null, budget, wait = wait)
     return OntologyErrorsReport(report.entities, report.blueprints, report.checkedEntities, report.checkedBlueprints, revision)
 }
 
@@ -456,15 +469,15 @@ private suspend fun EntityService.readErrorReport(
     conformanceEnabled: Boolean = false,
     checks: List<ErrorCheck> = emptyList(),
     checkOutcomes: Map<UInt, ErrorCheckOutcome> = emptyMap(),
-): Pair<EntityErrorsReport, Long> {
-    readLedger.open().use { reservation ->
-        try {
-            return buildErrorReport(reservation, filter, callerId, budget, conformanceEnabled, checks, checkOutcomes)
-        } catch (cause: ReadBudgetExceeded) {
-            throwReadBudgetHttp(cause, "entity")
+    wait: ReadWait = ReadWait.NONE,
+): Pair<EntityErrorsReport, Long> =
+    try {
+        readLedger.withWaitingReservation(wait) { reservation ->
+            buildErrorReport(reservation, filter, callerId, budget, conformanceEnabled, checks, checkOutcomes)
         }
+    } catch (cause: ReadBudgetExceeded) {
+        throwReadBudgetHttp(cause, "entity")
     }
-}
 
 /** The whole report read minus its reservation: loads the subjects and builds the DTO — and returns ONLY that (and the revision). */
 private suspend fun EntityService.buildErrorReport(
