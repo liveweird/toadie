@@ -95,6 +95,9 @@ private suspend fun <T> ReadLedger.attempt(
             if (countOwnRequest) countRefusal()
             throw cause
         }
+        // A contention refusal that names no bytes is not a ledger booking (2.49.0: the shared workspace's build lock did not come in
+        // time, counted where it was thrown): there is no room to wait for, so it is never a zero-byte wait and never counted again.
+        if (cause.requested <= 0) throw cause
         if (wait.remainingMillis <= 0) {
             countRefusal()
             throw cause

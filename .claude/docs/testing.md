@@ -577,16 +577,23 @@ the interval peak, a read `beside` a hold it can never fit beside is its own req
 hold is evicted by a refused admission or a queued/waiting reader only when that admits it (never a leased hold, never for a
 background reservation), the last lease released or a close leaving a waiter short evicts it, a retired hold takes no lease and is
 freed by its last release, `adopt` moves charged bytes without moving the total (a retired hold adopts nothing), the eviction
-callback runs once and never on retire, a second active hold is refused, and a racing run (`Dispatchers.Default`) leaves nothing
-booked. An idle hold and a waiter its room would admit never coexist (eviction grants the waiter first), so "retiring an idle hold
-… grants a waiter" queues its waiter behind a leased hold. `ReadLedgerWaitTest` adds a waiting read beside a hold and an
+callback runs once and never on retire, a second active hold is refused, an eviction whose freed room a lock-free reserve takes
+first (made from the eviction callback, the one code that runs between the free and the booking) ends in one ordinary refusal with
+nothing leaked, and a racing run (`Dispatchers.Default`) leaves nothing booked. An idle hold and a waiter its room would admit never
+coexist (eviction grants the waiter first), so "retiring frees an idle hold at once and a leased one at its last release" queues its
+waiter behind a leased hold — and the variant of that race where the taken room comes back before the retry has no deterministic
+test (`admitByEviction`'s KDoc says why). `ReadLedgerWaitTest` adds a waiting read beside a hold and an
 uncounted own-request refusal. `SharedWorkspaceTest` drives `entities/SharedWorkspace.kt` over a FAKE loader (no database, an
 injected clock, one `runBlocking` thread, gates instead of sleeps): single-flight builds, the acceptance rule (revision, ticket,
 age), retirement and eviction, contention and own-request refusals of the build (the latter uncounted and marking the revision
-unshareable until it moves), the build-lock wait (no budget: refused at once; at most `SHARED_BUILD_MAX_WAITERS` waiting),
-cancellation of a builder (nothing booked, lock free) and of a reader (lease released), the background reader (never waits,
-yields to a queued reader) and the room figures. `SharedWorkspaceLoadTest` runs the loader against the database through
-`TestEntities.tunedService(sharedWorkspace = true)`: every active row in id order and decoded, no soft-deleted row, one snapshot
+unshareable until it moves), the real rollover (a build that does not fit beside the retired-but-leased generation queues for room
+and is granted when its last lease is released), a build that read an earlier revision than the reader's (published, answered as
+null), the build-lock wait (no budget: refused at once; at most `SHARED_BUILD_MAX_WAITERS` waiting; a waiter cancelled in the queue
+leaves it and the lock free), the build-lock refusal naming no bytes (inside a waiting reservation it is rethrown at once and
+counted once, never a zero-byte wait), cancellation of a builder (nothing booked, lock free) and of a reader (lease released), the
+background reader (never waits, yields to a queued reader) and the room figures. `SharedWorkspaceLoadTest` runs the loader against the database through
+`TestEntities.tunedService(sharedWorkspace = true)`: the rows strictly in id order, the test's own decoded and present, no
+soft-deleted row, every row's blueprint an active one (the shape of the shared database, never its absolute contents), one snapshot
 even when a write commits between the revision read and the rows (the loader's `afterRevisionRead` seam), the held bytes rising by
 exactly the added rows' figures, and the generation's own blueprints, hierarchies and query schema; each case ends with only the
 generation booked (`inFlightBytes == sharedBytes`). `SharedWorkspaceSitesTest` pins the seven bump sites, the four `blueprints`
@@ -612,6 +619,15 @@ the build lock); a reconcile cycle's lease and its background build refused whil
 the routes, a malformed value refusing the boot). The byte cases measure a read's high-water mark as `snapshot().intervalPeak -
 sharedBytes` after `endInterval()`, compare it with the room function evaluated on the generation itself, and size a sibling
 reservation from it so "fits" and "refused, nothing booked" are deterministic.
+`SharedGraphBodyTest` pins the unfiltered graph's kept body (`SharedGeneration.unfilteredGraphBody`, `.claude/docs/security.md`
+"The response of a whole-workspace read is built inside its reservation"). Five cases run the real readers with the switch on: the
+route answers the unshared response byte for byte (status, `Content-Type`, `Content-Length`; gzip when asked), encoded and then
+cached; readers arriving together encode it once (`graphBodyBuilds`); a write between two reads answers the new graph; a
+`blueprint` (also one naming every blueprint), `q`, `team` or `query` read never serves or fills it; and its `chargedBytes` ride
+`sharedBytes` and leave with the generation (retired by a write, then evicted). Three drive one generation over a hand-made hold on
+one `runBlocking` thread with a gate: a reader without the body lock in time builds its own and keeps nothing (a waiting one is
+served the kept body), a body that leaves no room for a whole graph read beside the generation is served and not kept, and a body
+finished after its generation was retired is served and not kept.
 
 **Bounded TTL store.** `BoundedTtlStoreTest` is the pure suite of the bounded TTL primitive
 (`infra/concurrency/BoundedTtlStore.kt`, injected clock, no database): `admit` reports `ADMITTED` then

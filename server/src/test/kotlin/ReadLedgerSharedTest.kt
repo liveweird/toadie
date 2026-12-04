@@ -156,6 +156,24 @@ class ReadLedgerSharedTest {
     }
 
     @Test
+    fun `an eviction whose freed room a reserve takes first ends in one ordinary refusal with nothing leaked`() {
+        val ledger = ReadLedger(capacity = 100)
+        val taker = ledger.open()
+        // The eviction callback runs between the free and the booking: a reserve made there takes the freed room first.
+        idle(ledger, 60) { taker.reserve(60) }
+        val reader = ledger.open()
+        val refused = assertFailsWith<ReadBudgetExceeded> { reader.reserve(50) }
+        assertFalse(refused.ownRequest)
+        assertEquals(50L, refused.requested)
+        assertEquals(1L, ledger.refusals, "the retried loop refused once, with no hold left to evict")
+        assertEquals(60L, ledger.inFlightBytes, "the taker's room only: the hold was freed and the refused read holds nothing")
+        assertEquals(0L, ledger.sharedBytes)
+        reader.close()
+        taker.close()
+        assertEquals(0L, ledger.inFlightBytes)
+    }
+
+    @Test
     fun `an idle hold stays when evicting it would still not admit the reader`() {
         val ledger = ReadLedger(capacity = 100)
         val evicted = AtomicInteger(0)
@@ -287,11 +305,12 @@ class ReadLedgerSharedTest {
      * retired with nobody waiting is freed at once.
      */
     @Test
-    fun `retiring an idle hold frees it at once and grants a waiter`() = runBlocking<Unit> {
+    fun `retiring frees an idle hold at once and a leased one at its last release, which grants the waiter`() = runBlocking<Unit> {
         val ledger = ReadLedger(capacity = 100)
         val evicted = AtomicInteger(0)
         val first = idle(ledger, 30) { evicted.incrementAndGet() }
-        first.retire()
+        assertEquals(0, first.retire(), "retired with no lease: freed by this call")
+        assertEquals(null, first.retire(), "idempotent: nothing changed")
         assertEquals(0L, ledger.inFlightBytes, "idle: freed at once")
         assertEquals(0L, ledger.sharedBytes)
 
@@ -300,7 +319,7 @@ class ReadLedgerSharedTest {
         val granted = mutableListOf<Long>()
         val job = waiter(ledger, 50, granted)
         awaitQueued(ledger, 1)
-        hold.retire()
+        assertEquals(1, hold.retire(), "retired under one lease")
         assertTrue(ledger.hasWaiters, "retired but leased: still booked")
         hold.release()
         assertFalse(ledger.hasWaiters)

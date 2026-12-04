@@ -24,7 +24,9 @@ const val READ_BUDGET_BYTES = 64L * 1024 * 1024
  * Thrown by [ReadLedger.Reservation.reserve] and [ReadLedger.Reservation.charge] when the bytes do
  * not fit. [ownRequest] is true when THIS reservation alone would exceed the capacity (the
  * caller's workspace is too large — a `400`), false when other in-flight reads hold the room
- * (contention — a `429`).
+ * (contention — a `429`). A ledger refusal always names the bytes it asked for; [requested] 0 is a contention refusal that booked
+ * nothing (2.49.0: the shared workspace's build lock did not come in time), which `withWaitingReservation` rethrows as it is — there is
+ * no room to wait for.
  */
 class ReadBudgetExceeded(val ownRequest: Boolean, val requested: Long) :
     RuntimeException("read budget exceeded (ownRequest=$ownRequest, requested=$requested)")
@@ -242,20 +244,36 @@ class ReadLedger(private val capacity: Long = READ_BUDGET_BYTES) {
 
     /**
      * The refusal path's eviction (2.49.0): when an idle [SharedHold] stands between a non-background reservation and the [bytes] it
-     * asks for, the hold is evicted and the bytes booked in the same locked step; the room left over goes to the queue. False (nothing
-     * evicted) when no idle hold exists or evicting it would still not admit the reservation.
+     * asks for, the hold is evicted and the bytes booked in the same locked step; the room left over goes to the queue. [Eviction.NONE]
+     * (nothing evicted) when no idle hold exists or evicting it would still not admit the reservation; [Eviction.EVICTED] when the hold
+     * was evicted but the booking found the freed room taken — a lock-free [Reservation.reserve] on another thread booked it between
+     * the free and the booking — so the caller goes back to its compare-and-set loop instead of refusing (with no hold left to evict,
+     * the loop either books or refuses on the ledger's own figures).
+     *
+     * That race has no deterministic test: the free and the booking are one step under [waitLock], and the only code that runs
+     * between them is the eviction callback, which runs on the evicting thread and can only TAKE room (a reserve it makes is still
+     * held when the booking runs). Room taken there and given back before the retry needs a second thread to close its reservation
+     * exactly between this function returning and the loop's next read — a timing no gate can reach without a hook inside
+     * `Reservation.add`.
+     * `ReadLedgerSharedTest` pins the deterministic half: the room taken in the callback, the booking failing, and the retried loop
+     * ending in one ordinary refusal with nothing leaked.
      */
-    private fun admitByEviction(bytes: Long): Boolean {
+    private fun admitByEviction(bytes: Long): Eviction {
         var granted: List<Waiter> = emptyList()
-        val booked = synchronized(waitLock) {
+        val outcome = synchronized(waitLock) {
             val hold = activeShared
-            if (hold == null || !hold.idleLocked || inFlight.get() - hold.bytes + bytes > capacity) return false
+            if (hold == null || !hold.idleLocked || inFlight.get() - hold.bytes + bytes > capacity) return Eviction.NONE
             evictLocked(hold)
-            tryBook(bytes).also { granted = grantLocked() }
+            val booked = tryBook(bytes)
+            granted = grantLocked()
+            if (booked) Eviction.BOOKED else Eviction.EVICTED
         }
         wake(granted)
-        return booked
+        return outcome
     }
+
+    /** What [admitByEviction] did: nothing, evicted and booked, or evicted without booking (the freed room was taken first). */
+    private enum class Eviction { NONE, BOOKED, EVICTED }
 
     private fun wake(granted: List<Waiter>) {
         granted.forEach { it.signal.complete(Unit) }
@@ -316,18 +334,23 @@ class ReadLedger(private val capacity: Long = READ_BUDGET_BYTES) {
 
         /**
          * ACTIVE -> RETIRED: no new lease; freed at once when unleased, else by the last [release]. Idempotent; never calls
-         * [onEvicted].
+         * [onEvicted]. Answers the leases still holding it when this call retired it — 0: its bytes were freed here — or null when it
+         * was not ACTIVE (already retired or evicted: nothing changed).
          */
-        fun retire() {
-            val granted = synchronized(waitLock) {
-                if (state != SharedState.ACTIVE) return
+        fun retire(): Int? {
+            var granted: List<Waiter> = emptyList()
+            val leased = synchronized(waitLock) {
+                if (state != SharedState.ACTIVE) return null
                 state = SharedState.RETIRED
                 if (activeShared === this) activeShared = null
-                if (leases > 0) return
-                freeLocked()
-                grantLocked()
+                if (leases == 0) {
+                    freeLocked()
+                    granted = grantLocked()
+                }
+                leases
             }
             wake(granted)
+            return leased
         }
 
         /**
@@ -515,27 +538,37 @@ class ReadLedger(private val capacity: Long = READ_BUDGET_BYTES) {
             while (true) {
                 val current = inFlight.get()
                 val next = current + bytes
-                if (next > capacity) {
-                    // 2.49.0: an idle shared hold makes way when that admits this read; a background reader never evicts one.
-                    if (!background && admitByEviction(bytes)) {
+                if (next <= capacity) {
+                    if (inFlight.compareAndSet(current, next)) {
+                        held += bytes
+                        recordPeak(next)
+                        return
+                    }
+                    continue
+                }
+                // 2.49.0: an idle shared hold makes way when that admits this read; a background reader never evicts one. Evicted but
+                // not booked (a lock-free reserve took the freed room first): the loop reads the total again, with no hold left.
+                when (if (background) Eviction.NONE else admitByEviction(bytes)) {
+                    Eviction.BOOKED -> {
                         held += bytes
                         return
                     }
-                    if (countRefusals) refusalCount.incrementAndGet()
-                    val requested = held + bytes
-                    val own = ownRequest(requested)
-                    log.info(
-                        "read budget refused: ownRequest={} requested={} inFlight={} capacity={}",
-                        own, requested, current, capacity,
-                    )
-                    throw ReadBudgetExceeded(ownRequest = own, requested = requested)
-                }
-                if (inFlight.compareAndSet(current, next)) {
-                    held += bytes
-                    recordPeak(next)
-                    return
+                    Eviction.EVICTED -> continue
+                    Eviction.NONE -> refuse(current, bytes)
                 }
             }
+        }
+
+        /** Refuses a booking of [bytes] the ledger at [current] has no room for: counted (unless this reservation counts none), logged. */
+        private fun refuse(current: Long, bytes: Long): Nothing {
+            if (countRefusals) refusalCount.incrementAndGet()
+            val requested = held + bytes
+            val own = ownRequest(requested)
+            log.info(
+                "read budget refused: ownRequest={} requested={} inFlight={} capacity={}",
+                own, requested, current, capacity,
+            )
+            throw ReadBudgetExceeded(ownRequest = own, requested = requested)
         }
 
         override fun close() {

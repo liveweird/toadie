@@ -223,7 +223,9 @@ suspend fun EntityService.graphBody(filter: EntityGraphFilter, wait: ReadWait = 
         try {
             graphRead(
                 filter, wait,
-                shared = { generation, matchIds, reservation -> sharedGraphBody(generation, filter, matchIds, parsed, reservation) },
+                shared = { generation, matchIds, reservation ->
+                    sharedGraphBody(generation, filter, matchIds, parsed, reservation, wait)
+                },
                 unshared = { reservation ->
                     val graph = buildGraph(filter, parsed, reservation)
                     reservation.recycle()
@@ -238,8 +240,9 @@ suspend fun EntityService.graphBody(filter: EntityGraphFilter, wait: ReadWait = 
 
 /**
  * [graphBody]'s shared response (2.49.0): [sharedGraph] returns only the DTO, so the wrappers and sources are out of scope when the room
- * is recycled; the DTO is charged at [sharedGraphResponseEstimate] and encoded inside the same reservation. The one place an unfiltered
- * graph's body could be taken from (or kept for) the generation instead of being built per read.
+ * is recycled; the DTO is charged at [sharedGraphResponseEstimate] and encoded inside the same reservation. An UNFILTERED graph
+ * ([isUnfiltered]) is encoded once per generation and kept with it ([SharedGeneration.unfilteredGraphBody], waiting within [wait] for a
+ * reader encoding it now); every other filter builds its own.
  */
 private suspend fun EntityService.sharedGraphBody(
     generation: SharedGeneration,
@@ -247,12 +250,23 @@ private suspend fun EntityService.sharedGraphBody(
     matchIds: Set<UInt>?,
     parsed: ParsedQuery?,
     reservation: ReadLedger.Reservation,
+    wait: ReadWait,
 ): ChargedJsonBody {
-    val graph = sharedGraph(generation, filter, matchIds, parsed, reservation)
-    reservation.recycle()
-    reservation.charge(sharedGraphResponseEstimate(graph))
-    return ChargedJsonBody.encode(reservation, blueprintJson, EntityGraph.serializer(), graph)
+    val encode: suspend () -> ChargedJsonBody = {
+        val graph = sharedGraph(generation, filter, matchIds, parsed, reservation)
+        reservation.recycle()
+        reservation.charge(sharedGraphResponseEstimate(graph))
+        ChargedJsonBody.encode(reservation, blueprintJson, EntityGraph.serializer(), graph)
+    }
+    return if (filter.isUnfiltered) generation.unfilteredGraphBody(readLedger, wait, reservation, encode) else encode()
 }
+
+/**
+ * The graph whose body the shared workspace keeps: exactly no `blueprint`, no `q`, no `team` and no `query` (blank parameters are
+ * dropped by the route already). A `blueprint` filter naming every blueprint is not it: it is answered, and encoded, per read.
+ */
+private val EntityGraphFilter.isUnfiltered: Boolean
+    get() = blueprints.isEmpty() && q == null && team == null && query == null
 
 // A node keeps its object, five or six String objects with their arrays and a list slot (~256 B before content); an edge its object, two
 // or three Strings and the hierarchies list (~160 B). The CONTENT is the strings' actual length at two bytes per char: a title or an

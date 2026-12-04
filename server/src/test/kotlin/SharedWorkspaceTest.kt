@@ -23,6 +23,7 @@ import ch.nokillswit.entities.teamValues
 import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
 import ch.nokillswit.infra.concurrency.ReadLedger
 import ch.nokillswit.infra.concurrency.ReadWait
+import ch.nokillswit.infra.concurrency.withWaitingReservation
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -153,6 +154,40 @@ class SharedWorkspaceTest {
     }
 
     @Test
+    fun `a build that does not fit beside the retired but leased generation waits for its last lease`() = runBlocking<Unit> {
+        // 100 held by the old generation + 200 the build admits > 250: the build queues for room until the old one is freed.
+        val ledger = ReadLedger(capacity = 250)
+        val load = FakeLoad(reserve = 200, charge = 100)
+        val workspace = workspace(ledger, load)
+        val reading = assertNotNull(workspace.leaseAt(1))
+        load.revision = 2
+        val next = async { workspace.leaseAt(2, ReadWait(long)) }
+        until { ledger.hasWaiters }
+        assertFalse(reading.generation.hold.isActive, "retired before the build")
+        assertEquals(100L, ledger.sharedBytes, "retired but leased: still booked")
+        reading.close()
+        val lease = assertNotNull(next.await())
+        assertEquals(2L, lease.generation.revision)
+        assertEquals(100L, ledger.sharedBytes, "the new build's charge")
+        assertEquals(ledger.sharedBytes, ledger.inFlightBytes)
+        assertEquals(0L, ledger.refusals, "a build that waited and then succeeded is no refusal")
+        lease.close()
+    }
+
+    @Test
+    fun `a build that read an earlier revision than the reader's is published for that revision and answers null`() = runBlocking<Unit> {
+        val ledger = ReadLedger(capacity = 10_000)
+        val workspace = workspace(ledger, FakeLoad(revision = 3))
+        assertNull(workspace.leaseAt(5), "the counter went backwards (a restore): this reader reads unshared")
+        assertEquals(100L, ledger.sharedBytes, "published all the same")
+        val own = assertNotNull(workspace.leaseAt(3), "a reader of the restored revision shares it")
+        assertEquals(1L, workspace.builds.get())
+        assertEquals(1, own.generation.hold.leaseCount, "the builder's lease was released")
+        own.close()
+        assertEquals(0L, ledger.refusals)
+    }
+
+    @Test
     fun `a generation newer than the reader's revision is shared when it was read after the reader's check began`() = runBlocking<Unit> {
         val ledger = ReadLedger(capacity = 10_000)
         val load = FakeLoad(revision = 5)
@@ -280,6 +315,54 @@ class SharedWorkspaceTest {
         assertEquals(0, workspace.waitingForBuild)
         built.close()
         shared.close()
+    }
+
+    @Test
+    fun `a reader cancelled while it waits for the build lock leaves the queue and the lock to the next reader`() = runBlocking<Unit> {
+        val ledger = ReadLedger(capacity = 10_000)
+        val load = FakeLoad().apply { gate = CompletableDeferred() }
+        val workspace = workspace(ledger, load)
+        val builder = async { workspace.leaseAt(1, ReadWait(long)) }
+        until { load.started == 1 }
+        val waiter = launch { workspace.leaseAt(1, ReadWait(long)) }
+        until { workspace.waitingForBuild == 1 }
+        waiter.cancel()
+        waiter.join()
+        assertEquals(0, workspace.waitingForBuild)
+        load.gate!!.complete(Unit)
+        assertNotNull(builder.await()).close()
+
+        load.gate = null
+        load.revision = 2
+        val next = assertNotNull(workspace.leaseAt(2), "the lock is free: a reader without a wait budget builds at once")
+        assertEquals(2L, workspace.builds.get())
+        next.close()
+        assertEquals(0L, ledger.refusals)
+    }
+
+    @Test
+    fun `a build-lock refusal reaching a waiting reservation is rethrown at once and counted once`() = runBlocking<Unit> {
+        val ledger = ReadLedger(capacity = 10_000)
+        val load = FakeLoad().apply { gate = CompletableDeferred() }
+        val workspace = workspace(ledger, load)
+        val builder = async { workspace.leaseAt(1, ReadWait(long)) }
+        until { load.started == 1 }
+        // Against the rule ("never inside a withWaitingReservation lambda") on purpose: the refusal names no bytes, so the wait loop
+        // must neither wait for zero bytes nor retry it.
+        var attempts = 0
+        val refused = assertFailsWith<ReadBudgetExceeded> {
+            ledger.withWaitingReservation(ReadWait(long)) {
+                attempts++
+                workspace.leaseAt(1)
+            }
+        }
+        assertFalse(refused.ownRequest)
+        assertEquals(0L, refused.requested)
+        assertEquals(1, attempts, "one attempt, no zero-byte wait")
+        assertEquals(1L, ledger.refusals, "counted where it was thrown, never again by the wait loop")
+        load.gate!!.complete(Unit)
+        assertNotNull(builder.await()).close()
+        assertEquals(100L, ledger.inFlightBytes)
     }
 
     @Test

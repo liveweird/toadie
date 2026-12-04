@@ -4,6 +4,7 @@ import ch.nokillswit.blueprints.BlueprintDefinition
 import ch.nokillswit.blueprints.BlueprintService
 import ch.nokillswit.blueprints.blueprintJson
 import ch.nokillswit.entityquery.QuerySchema
+import ch.nokillswit.infra.concurrency.ChargedJsonBody
 import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
 import ch.nokillswit.infra.concurrency.ReadLedger
 import ch.nokillswit.infra.concurrency.ReadWait
@@ -186,6 +187,52 @@ internal class SharedGeneration(loaded: LoadedWorkspace, val hold: ReadLedger.Sh
     }
 
     private fun largestPeek(rows: List<SharedRow>): Long = ENTITY_FULL_ROW_RATIO * (rows.maxOfOrNull { it.octets } ?: 0L)
+
+    /** The unfiltered graph's encoded response once one was kept (its chunks booked on [hold]); never cleared: it leaves with the hold. */
+    @Volatile
+    private var encodedGraph: ChargedJsonBody? = null
+    private val graphBodyLock = Mutex()
+
+    /** Unfiltered graph bodies encoded over this generation, kept or not (a test seam, the [SharedWorkspace.builds] idiom). */
+    internal val graphBodyBuilds = AtomicLong(0)
+
+    /** Whether this generation keeps an encoded unfiltered graph body (a test seam). */
+    internal val keepsGraphBody: Boolean get() = encodedGraph != null
+
+    /**
+     * The unfiltered Entity graph's response over this generation (2.49.0, `.claude/docs/security.md` "The response of a whole-workspace
+     * read is built inside its reservation"): the kept body when there is one — the same immutable chunks, answered through a fresh
+     * `toContent` each time, so the status, headers and compression are the unshared response's. Otherwise [build] runs inside the
+     * caller's [reservation] under a lock taken within [wait], so readers arriving together encode it once, and the body is KEPT when a
+     * whole graph read still fits beside the generation with it ([ReadLedger.fitsBeside]) and [hold] adopts its chunks from
+     * [reservation] — a retired hold adopts nothing, so a body finished after its generation was retired is served and dropped. A reader
+     * that does not get the lock in time builds its own response in its own room and keeps nothing.
+     */
+    suspend fun unfilteredGraphBody(
+        ledger: ReadLedger,
+        wait: ReadWait,
+        reservation: ReadLedger.Reservation,
+        build: suspend () -> ChargedJsonBody,
+    ): ChargedJsonBody {
+        encodedGraph?.let { return it }
+        val remaining = wait.remainingMillis
+        if (!graphBodyLock.tryLock() && !(remaining > 0 && graphBodyLock.lockWithin(remaining))) return encodeGraphBody(build)
+        try {
+            encodedGraph?.let { return it }
+            val body = encodeGraphBody(build)
+            if (ledger.fitsBeside(hold, body.chargedBytes + graphRoom(rows)) && hold.adopt(reservation, body.chargedBytes)) {
+                encodedGraph = body
+            }
+            return body
+        } finally {
+            graphBodyLock.unlock()
+        }
+    }
+
+    private suspend fun encodeGraphBody(build: suspend () -> ChargedJsonBody): ChargedJsonBody {
+        graphBodyBuilds.incrementAndGet()
+        return build()
+    }
 }
 
 /** A read's hold on one [generation]: closing it releases the lease, exactly once. The generation is read only while it is open. */
@@ -236,10 +283,11 @@ internal class SharedWorkspace(
 
     /**
      * A lease on a generation valid for a reader that read [revision] after taking [ticket], building one when none is (retiring the
-     * old one first). Null: use the unshared path (this revision is too large to share). Throws a contention [ReadBudgetExceeded]
-     * when the build lock did not come within [wait] (counted once for a user, never for a [background] reader, which never waits for
-     * it), or when the build's own reservation was refused for contention (counted by its wait loop). Never call it inside a
-     * `withWaitingReservation` lambda, and hold no database connection while calling it.
+     * old one first). Null: use the unshared path (this revision is too large to share, or the build read an earlier one). Throws a
+     * contention [ReadBudgetExceeded] when the build lock did not come within [wait] (counted once for a user, never for a [background]
+     * reader, which never waits for it; it names no bytes, so a wait loop it ever reached would rethrow it as it is), or when the
+     * build's own reservation was refused for contention (counted by its wait loop). Never call it inside a `withWaitingReservation`
+     * lambda, and hold no database connection while calling it.
      */
     suspend fun lease(revision: Long, ticket: Long, wait: ReadWait, background: Boolean = false): SharedLease? {
         logEviction()
@@ -273,9 +321,18 @@ internal class SharedWorkspace(
         return SharedLease(generation)
     }
 
+    /**
+     * Retires [generation] and says what that did: "released" only when this call freed its bytes (nobody leased it), "retired" with
+     * the lease count when its readers still hold it (their last release frees it), nothing when it was already gone (an eviction
+     * logs itself).
+     */
     private fun retire(generation: SharedGeneration) {
-        generation.hold.retire()
-        log.info("shared workspace released: revision={} bytes={} reason=retired", generation.revision, generation.hold.bytes)
+        val leases = generation.hold.retire() ?: return
+        if (leases == 0) {
+            log.info("shared workspace released: revision={} bytes={} reason=retired", generation.revision, generation.hold.bytes)
+        } else {
+            log.info("shared workspace retired: revision={} bytes={} leases={}", generation.revision, generation.hold.bytes, leases)
+        }
     }
 
     /**
@@ -304,20 +361,11 @@ internal class SharedWorkspace(
             buildWaiters.decrementAndGet()
             return false
         }
-        // The flag, not withTimeoutOrNull's result: the timeout can fire after lock() returned, and the lock must still be released.
-        var acquired = false
         try {
-            withTimeoutOrNull(remaining) {
-                buildLock.lock()
-                acquired = true
-            }
-        } catch (cause: CancellationException) {
-            if (acquired) buildLock.unlock()
-            throw cause
+            return buildLock.lockWithin(remaining)
         } finally {
             buildWaiters.decrementAndGet()
         }
-        return acquired
     }
 
     /**
@@ -344,6 +392,7 @@ internal class SharedWorkspace(
     /**
      * Loads into [reservation], settles it into the hold (with the builder's lease, in one step) and publishes the generation — unless a
      * whole-workspace graph read could never fit beside it, when the hold is released at once and the revisions marked unshareable.
+     * A generation loaded at a revision EARLIER than [revision] is published but answered as null (the reader reads unshared).
      */
     private suspend fun publish(reservation: ReadLedger.Reservation, revision: Long, started: Long): SharedLease? {
         val loaded = load(reservation, ::ticket)
@@ -362,7 +411,14 @@ internal class SharedWorkspace(
                 "shared workspace built: revision={} rows={} bytes={} millis={}",
                 loaded.revision, loaded.rows.size, hold.bytes, (clock() - started) / NANOS_PER_MILLI,
             )
-            return SharedLease(generation)
+            val lease = SharedLease(generation)
+            // The acceptance rule, applied to the build too: a generation read at an EARLIER revision than the reader's (the counter
+            // went backwards — a restore) is published for the readers of its own revision, but this reader takes the unshared path.
+            if (loaded.revision < revision) {
+                lease.close()
+                return null
+            }
+            return lease
         } finally {
             if (!published) {
                 hold.retire()
@@ -378,6 +434,25 @@ internal class SharedWorkspace(
     private companion object {
         const val NANOS_PER_MILLI = 1_000_000L
     }
+}
+
+/**
+ * Takes this lock within [millis] — the `acquireQuerySlot` shape: the flag, not `withTimeoutOrNull`'s result, decides, because the
+ * timeout can fire after `lock()` returned, and the lock is then still taken (the caller holds it and releases it); a cancellation after
+ * the lock was taken releases it before propagating.
+ */
+private suspend fun Mutex.lockWithin(millis: Long): Boolean {
+    var acquired = false
+    try {
+        withTimeoutOrNull(millis) {
+            lock()
+            acquired = true
+        }
+    } catch (cause: CancellationException) {
+        if (acquired) unlock()
+        throw cause
+    }
+    return acquired
 }
 
 /** The service's [SharedWorkspace] while `EntityReadSettings.sharedWorkspace` is on, loading through [loadSharedWorkspace]. */
