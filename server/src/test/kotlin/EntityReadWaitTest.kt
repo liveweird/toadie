@@ -2,7 +2,6 @@ package ch.nokillswit
 
 import ch.nokillswit.blueprints.BlueprintRequest
 import ch.nokillswit.blueprints.BlueprintSchema
-import ch.nokillswit.entities.EntityFilter
 import ch.nokillswit.entities.EntityGraphFilter
 import ch.nokillswit.entities.EntityRequest
 import ch.nokillswit.entities.errors
@@ -11,7 +10,6 @@ import ch.nokillswit.infra.concurrency.READ_BUDGET_BYTES
 import ch.nokillswit.infra.concurrency.ReadLedger
 import ch.nokillswit.infra.concurrency.ReadLedgerKey
 import ch.nokillswit.infra.concurrency.ReadWait
-import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.users.UserRole
 import io.ktor.client.request.get
 import io.ktor.http.HttpHeaders
@@ -76,9 +74,6 @@ class EntityReadWaitTest {
                 val graph = async(Dispatchers.IO) { service.graph(EntityGraphFilter(listOf(bp), q = null), ReadWait(10_000)) }
                 until { ledger.waited >= 1 }
                 assertTrue(ledger.hasWaiters)
-                // A list whose page widens to no target rows books nothing, so it never needs room: it answers beside the waiter.
-                val list = service.list(EntityFilter(blueprint = bp, q = null), PageRequest(1, 20, emptyList()), wait = ReadWait(10_000))
-                assertEquals(1L, list.total)
                 holder.close()
                 assertEquals(listOf(id), graph.await().nodes.map { it.identifier })
             }

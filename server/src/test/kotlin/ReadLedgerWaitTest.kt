@@ -264,4 +264,53 @@ class ReadLedgerWaitTest {
         assertEquals(0L, ledger.waited)
         assertEquals(1L, ledger.refusals)
     }
+
+    @Test
+    fun `a read refused inside a charge is granted the overflow too, and its retry books it once`() = runBlocking<Unit> {
+        val ledger = ReadLedger(capacity = 100)
+        val holder = ledger.open().also { it.reserve(30) }
+        val held = mutableListOf<Long>()
+        val read = async {
+            ledger.withWaitingReservation(ReadWait(long)) { reservation ->
+                reservation.reserve(60)
+                reservation.charge(90) // 60 from the prepaid pool, 30 beyond it: refused beside the holder on the first attempt
+                held += ledger.inFlightBytes
+            }
+        }
+        awaitQueued(ledger, 1) { ledger.waited.toInt() }
+        holder.close()
+        read.await()
+        assertEquals(listOf(90L), held, "the retry holds the 90 it asked for, never 90 plus the overflow again")
+        assertEquals(0L, ledger.inFlightBytes)
+        assertEquals(0L, ledger.refusals)
+    }
+
+    @Test
+    fun `recycle folds unused credit into the prepaid pool instead of counting it twice`() = runBlocking<Unit> {
+        val ledger = ReadLedger(capacity = 200)
+        ledger.open().use { reservation ->
+            assertTrue(reservation.awaitRoom(80, long))
+            reservation.reserve(50) // 30 of the credit unused
+            reservation.recycle()
+            reservation.reserve(30) // a later reserve must not draw the same 30 again
+            assertEquals(110L, ledger.inFlightBytes, "80 granted plus 30 newly booked: the folded credit is not drawn again")
+        }
+        assertEquals(0L, ledger.inFlightBytes)
+    }
+
+    @Test
+    fun `a background reader's decode overflow is not refused because a reader waits`() = runBlocking<Unit> {
+        val ledger = ReadLedger(capacity = 100)
+        val background = ledger.open(countRefusals = false, background = true).also { it.reserve(40) }
+        val granted = mutableListOf<Long>()
+        val job = waiter(ledger, 70, granted) // 40 + 70 > 100: queued
+        awaitQueued(ledger, 1) { ledger.waited.toInt() }
+        background.charge(50) // 40 prepaid + 10 overflow: fits, and an admitted evaluation never yields mid-way
+        assertEquals(50L, ledger.inFlightBytes)
+        background.close()
+        withTimeout(5_000) { while (granted.isEmpty()) yield() }
+        job.cancel()
+        job.join()
+        assertEquals(0L, ledger.inFlightBytes)
+    }
 }

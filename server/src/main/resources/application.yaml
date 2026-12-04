@@ -139,7 +139,7 @@ entityQuery:
 # read refused for want of a query permit or of read-ledger room waits up to this long for one, queued (at most 16 readers), before the
 # same 429, which carries Retry-After: 1. waitMillis is a user's /api/v1 read (entity graph, Errors, list, read; 0..10000, 0 = refuse at
 # once as before 2.48.0); integrationWaitMillis a machine read under /integration/ (GraphQL, MCP, the conformance scope preview;
-# 0..2000, CONTRACT.md T-CR-12), at most two of them queued.
+# 0..2000, CONTRACT.md T-CR-12), holding at most two of the 16 places in the read-ledger queue.
 entityRead:
   waitMillis: "$ENTITY_READ_WAIT_MILLIS:3000"
   integrationWaitMillis: "$INTEGRATION_READ_WAIT_MILLIS:2000"

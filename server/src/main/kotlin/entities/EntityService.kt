@@ -423,8 +423,9 @@ class EntityService(
         val now = System.currentTimeMillis()
         try {
             return readLedger.withWaitingReservation(wait) { reservation ->
+                val attemptBudget = budget.forAttempt()
                 val materialized = ontologyReadTransaction(database) {
-                    val activeBlueprints = loadActiveBlueprints(budget)
+                    val activeBlueprints = loadActiveBlueprints(attemptBudget)
                     val blueprintsByIdentifier = activeBlueprints.associateBy { it.identifier }
                     val blueprintsById = activeBlueprints.associateBy { it.id }
                     val definitionsByIdentifier = activeBlueprints.associate { it.identifier to it.definition }
@@ -445,7 +446,7 @@ class EntityService(
                     }
 
                     val total = if (unknownBlueprint) 0L else joined().selectAll().where { predicate }.count()
-                    val (rows, revision) = entityPageRowsWithRevision(predicate, unknownBlueprint, paging, budget)
+                    val (rows, revision) = entityPageRowsWithRevision(predicate, unknownBlueprint, paging, attemptBudget)
                     // REST bounds the page by row count; integration additionally caps decoded
                     // page documents with budget. The shared read
                     // budget's ledger charge here covers the TARGET rows a computed property might
@@ -457,7 +458,7 @@ class EntityService(
                     Materialized(Triple(rows, total, revision), context)
                 }
                 val (rows, total, revision) = materialized.payload
-                EntityListResult(rows.map { toResponse(it, materialized.context, budget) }, total, revision)
+                EntityListResult(rows.map { toResponse(it, materialized.context, attemptBudget) }, total, revision)
             }
         } catch (cause: ReadBudgetExceeded) {
             throwReadBudgetHttp(cause, "entity")
@@ -468,10 +469,11 @@ class EntityService(
         val now = System.currentTimeMillis()
         try {
             return readLedger.withWaitingReservation(wait) { reservation ->
+                val attemptBudget = budget.forAttempt()
                 val materialized = suspendTransaction(database) {
                     val row = joined().selectAll().where { (Entities.id eq id) and active() }.singleOrNull()
                         ?: return@suspendTransaction null
-                    val activeBlueprints = loadActiveBlueprints(budget)
+                    val activeBlueprints = loadActiveBlueprints(attemptBudget)
                     val blueprintsByIdentifier = activeBlueprints.associateBy { it.identifier }
                     val blueprintsById = activeBlueprints.associateBy { it.id }
                     val definitionsByIdentifier = activeBlueprints.associate { it.identifier to it.definition }
@@ -479,9 +481,9 @@ class EntityService(
                     val targets = narrowTargets(listOfNotNull(definition), definitionsByIdentifier, computed = true)
                     val readSet = loadReadSet(Op.FALSE, targets, blueprintsByIdentifier, reservation, TARGETS_ONLY_ADMISSION)
                     val context = EntityContext(blueprintsById, definitionsByIdentifier, readSet.snapshot, jq, now)
-                    Materialized(row.toRawEntity(budget), context)
+                    Materialized(row.toRawEntity(attemptBudget), context)
                 } ?: return@withWaitingReservation null
-                toResponse(materialized.payload, materialized.context, budget)
+                toResponse(materialized.payload, materialized.context, attemptBudget)
             }
         } catch (cause: ReadBudgetExceeded) {
             throwReadBudgetHttp(cause, "entity")

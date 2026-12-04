@@ -486,8 +486,9 @@ class ConformanceReconciler(
                 log.debug("conformance reconcile cycle budget spent; {} rules carried over", due.size - index)
                 break
             }
-            // A user's read is queued for room this cycle's workspace holds (2.48.0): stop here, release it, carry the rest over.
-            if (index > 0 && entities.readLedger.hasWaiters) {
+            // A user's read is queued for room this cycle's workspace holds, or for the permit it holds (2.48.0): stop here, release
+            // both, carry the rest over.
+            if (index > 0 && (entities.readLedger.hasWaiters || entities.queryWaiters.get() > 0)) {
                 due.drop(index).forEach { carriedOver += it.key }
                 log.debug("conformance reconcile yields to a waiting read; {} rules carried over", due.size - index)
                 break

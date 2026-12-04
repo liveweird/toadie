@@ -178,8 +178,13 @@ class ReadLedger(private val capacity: Long = READ_BUDGET_BYTES) {
         intervalPeak.accumulateAndGet(next, ::maxOf)
     }
 
-    /** Grants every queued waiter whose bytes fit now, first-fit in arrival order. Caller holds [waitLock]. */
-    private fun grantLocked() {
+    /**
+     * Grants every queued waiter whose bytes fit now, first-fit in arrival order, and returns them. Caller holds [waitLock] and wakes
+     * the returned waiters ([wake]) only AFTER leaving it: a waiter resumed inline (an unconfined dispatcher, the same Netty event loop)
+     * must never run its retried read while the lock is held.
+     */
+    private fun grantLocked(): List<Waiter> {
+        val granted = mutableListOf<Waiter>()
         val iterator = waiters.iterator()
         while (iterator.hasNext()) {
             val waiter = iterator.next()
@@ -187,15 +192,20 @@ class ReadLedger(private val capacity: Long = READ_BUDGET_BYTES) {
                 waiter.granted = true
                 iterator.remove()
                 waiterCount.decrementAndGet()
-                waiter.signal.complete(Unit)
+                granted += waiter
             }
         }
+        return granted
+    }
+
+    private fun wake(granted: List<Waiter>) {
+        granted.forEach { it.signal.complete(Unit) }
     }
 
     /** After bytes were released: hands them to the queue, if anyone waits. */
     private fun released() {
         if (waiterCount.get() == 0) return
-        synchronized(waitLock) { grantLocked() }
+        wake(synchronized(waitLock) { grantLocked() })
     }
 
     inner class Reservation(
@@ -250,13 +260,14 @@ class ReadLedger(private val capacity: Long = READ_BUDGET_BYTES) {
             require(bytes in 1..capacity) { "a waiter asks for 1..capacity bytes" }
             if (timeoutMillis <= 0) return false
             val waiter = Waiter(bytes, lane)
-            synchronized(waitLock) {
+            val granted = synchronized(waitLock) {
                 if (waiters.size >= MAX_READ_WAITERS || waiters.count { it.lane == lane } >= lane.maxWaiters) return false
                 waiters.addLast(waiter)
                 waiterCount.incrementAndGet()
                 // Room freed before this waiter was queued would otherwise wake nobody: grant now if it already fits.
                 grantLocked()
             }
+            wake(granted)
             waitedCount.incrementAndGet()
             try {
                 withTimeoutOrNull(timeoutMillis) { waiter.signal.await() }
@@ -284,12 +295,15 @@ class ReadLedger(private val capacity: Long = READ_BUDGET_BYTES) {
             check(!closed) { "reservation already closed" }
             if (bytes <= 0) return
             val drawn = minOf(prepaid, bytes)
-            val excess = bytes - drawn
+            // Room granted by [awaitRoom] beyond what the reserves took (the overflow a refused attempt charged) is drawn next.
+            val fromCredit = minOf(credit, bytes - drawn)
+            val excess = bytes - drawn - fromCredit
             if (excess > 0) {
-                add(excess)
+                add(excess, admission = false)
                 overflowTotal += excess
             }
             prepaid -= drawn
+            credit -= fromCredit
             chargedTotal += bytes
         }
 
@@ -302,10 +316,16 @@ class ReadLedger(private val capacity: Long = READ_BUDGET_BYTES) {
         fun recycle() {
             check(!closed) { "reservation already closed" }
             prepaid = held
+            // The prepaid pool now covers everything held, unused credit included: never count those bytes twice.
+            credit = 0
         }
 
-        private fun add(bytes: Long) {
-            if (background && waiterCount.get() > 0) {
+        /**
+         * Books [bytes] on the shared total. [admission] false marks a decode overflow ([charge]) of a read already admitted: a background
+         * reader yields to waiting readers only at admission, never in the middle of an evaluation it has started.
+         */
+        private fun add(bytes: Long, admission: Boolean = true) {
+            if (background && admission && waiterCount.get() > 0) {
                 // A queued user read is waiting for room: the background reader yields (contention, never counted).
                 throw ReadBudgetExceeded(ownRequest = held + bytes > capacity, requested = held + bytes)
             }
@@ -348,15 +368,15 @@ class ReadLedger(private val capacity: Long = READ_BUDGET_BYTES) {
  */
 val ReadLedgerKey = AttributeKey<ReadLedger>("ReadLedger")
 
+/** The `Retry-After` of a read-contention `429` (2.48.0, D4): a second is the usual time a whole-workspace read holds its room. */
+const val READ_RETRY_AFTER_SECONDS = 1
+
 /**
  * `.claude/docs/security.md` "Entity read memory budget": the refusal mapping of a plain
  * (non-query) whole-workspace read — [ReadBudgetExceeded.ownRequest] means THIS call's own
  * [workspace] read is too large for the budget on its own (a plain `400`); otherwise other
  * in-flight reads hold the room (a `429` naming contention, not this caller's fault).
  */
-/** The `Retry-After` of a read-contention `429` (2.48.0, D4): a second is the usual time a whole-workspace read holds its room. */
-const val READ_RETRY_AFTER_SECONDS = 1
-
 fun throwReadBudgetHttp(cause: ReadBudgetExceeded, workspace: String): Nothing {
     if (cause.ownRequest) {
         throw BadRequestException("The $workspace workspace exceeds the server's read budget")

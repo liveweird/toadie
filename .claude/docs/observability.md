@@ -229,8 +229,9 @@ cluster section is retried in the next bucket, not the same one), because its in
   asserts every counted table is a grouped one); `StorageCollectorsTest` fails when a `public` table (Flyway's history aside) is in no
   group or in two, so a migration that adds a table must assign it. No content column is ever selected.
 - **Pressure** (`PressureCollector.kt`): the five bounded things that answer "is Toadie near a limit?", each read through a seam
-  that only counts - `ReadLedger.snapshot()` (`ledger.in_flight`, `ledger.peak` since the previous committed interval, `ledger.refusals`, and since 2.48.0 `ledger.waited`, the reads that queued for room
-  — a wait is not a refusal: a read that waited and then answered counts only there;
+  that only counts - `ReadLedger.snapshot()` (`ledger.in_flight`, `ledger.peak` since the previous committed interval, `ledger.refusals`, and since 2.48.0 `ledger.waited`, the times a read queued for room
+  (a read that grew while it waited and queued again counts twice) — a wait is not a refusal: a read that waited and then answered counts
+  only there;
   the ledger is published as `ReadLedgerKey` by `configureDatabase`), `EntityService.pressure()` (`query.in_use` permits taken
   of `MAX_CONCURRENT_ENTITY_QUERIES`, `query.refusals`, and `JqEvaluator.poolStats()`: `jq.quarantined`, `jq.active`,
   `jq.queued`), `UrlFetcher.poolStats()` (`fetch.active`, `fetch.queued` of the shared `url-fetch` pool), and

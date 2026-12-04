@@ -124,12 +124,12 @@ Measured with the capacity probe (`e2e/README.md`, "Capacity probe") on owned st
 up to the 10,000-entity cap: typical payloads (~517 B per entity), rich (~1.1 KB), conformance
 on, 2 CPUs, and sources none and all. Each item quotes the probe figure that confirmed it.
 
-- [next] **Heavy reads are refused instead of waiting.** The read ledger and the four
-  `MAX_CONCURRENT_ENTITY_QUERIES` slots answer an immediate `429` when full. With typical data at
-  10,000 entities, five concurrent Entity graph or Errors reads got a first-try `429` 45% of the
-  time and 30% still failed after the SPA's retries; queries were refused from five in flight at
-  any size (1,000 entities included). Queue briefly before refusing, or serve whole-workspace reads
-  and queries from one shared snapshot per ontology revision.
+- [next] **Every heavy read decodes its own copy of the workspace.** Since 2.48.0 a refused read
+  waits up to 3 s for room or a query permit instead of answering an immediate `429`, but each
+  Entity graph, Errors report and query still loads and decodes the whole workspace on its own, so
+  only about two typical 10,000-entity reads fit the ledger at once (the 2026-12-04 probe: five
+  concurrent graph reads got a first-try `429` 45% of the time on 2.46.0, 23% on 2.47.0). Serve
+  whole-workspace reads and queries from one shared snapshot per ontology revision.
 
 - [new] **"Show everything" fails from ~970 entities.** dagre 3.1.4 spreads one value per rank
   into `Math.max(...)`; with blueprint clusters and `$team` edges the internal graph passes the

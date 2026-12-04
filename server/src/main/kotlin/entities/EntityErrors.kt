@@ -473,7 +473,7 @@ private suspend fun EntityService.readErrorReport(
 ): Pair<EntityErrorsReport, Long> =
     try {
         readLedger.withWaitingReservation(wait) { reservation ->
-            buildErrorReport(reservation, filter, callerId, budget, conformanceEnabled, checks, checkOutcomes)
+            buildErrorReport(reservation, filter, callerId, budget.forAttempt(), conformanceEnabled, checks, checkOutcomes)
         }
     } catch (cause: ReadBudgetExceeded) {
         throwReadBudgetHttp(cause, "entity")

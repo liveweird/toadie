@@ -101,7 +101,7 @@ fun Application.configureIntegration() {
                 val principal = call.authenticateIntegration(clients, limits) ?: return@post
                 call.requireIntegrationScope(principal, GRAPHQL_SURFACE, *READ_SCOPES)
                 withAdmission(limits) {
-                    call.respondIntegrationGraphQL(principal, retainedLedger, executor, graphQL, services.entities.integrationReadWait())
+                    call.respondIntegrationGraphQL(principal, retainedLedger, executor, graphQL, services.entities::integrationReadWait)
                 }
             }
             route("/integration/mcp") {
@@ -217,8 +217,8 @@ private suspend fun ApplicationCall.respondIntegrationGraphQL(
     retainedLedger: IntegrationRetainedLedger,
     executor: IntegrationExecutor,
     graphQL: GraphQL,
-    // ONE wait deadline for the whole request (2.48.0): every entity read its fields resolve shares it, so a request never waits longer.
-    readWait: ReadWait,
+    // ONE wait deadline for the whole request (2.48.0), started once the body is in: every entity read its fields resolve shares it.
+    readWait: () -> ReadWait,
 ) {
     val body = receiveGraphQLRequest() ?: run {
         respondProblem(HttpStatusCode.RequestTimeout, "Integration request timed out")
@@ -229,7 +229,7 @@ private suspend fun ApplicationCall.respondIntegrationGraphQL(
         return
     }
     retainedLedger.open().use { retained ->
-        val specification = executeBounded(graphQL, body, retained, executor, readWait)
+        val specification = executeBounded(graphQL, body, retained, executor, readWait())
         auditIntegrationRequest(principal, body, specification)
         val encoded = boundedGraphQLJson(specification)
         if (encoded == null) {

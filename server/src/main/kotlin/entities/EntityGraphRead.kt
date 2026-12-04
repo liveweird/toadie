@@ -170,8 +170,13 @@ internal suspend fun EntityService.acquireQuerySlot(wait: ReadWait): Boolean {
         return false
     }
     try {
-        // kotlinx Semaphore.acquire is cancellable and atomic: a timed-out wait never holds a permit.
-        return withTimeoutOrNull(remaining) { querySlots.acquire() } != null
+        // The flag, not withTimeoutOrNull's result: the timeout can fire after acquire() returned, and the permit must still count.
+        var acquired = false
+        withTimeoutOrNull(remaining) {
+            querySlots.acquire()
+            acquired = true
+        }
+        return acquired
     } finally {
         queryWaiters.decrementAndGet()
     }
