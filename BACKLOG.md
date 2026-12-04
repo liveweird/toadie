@@ -124,12 +124,27 @@ Measured with the capacity probe (`e2e/README.md`, "Capacity probe") on owned st
 up to the 10,000-entity cap: typical payloads (~517 B per entity), rich (~1.1 KB), conformance
 on, 2 CPUs, and sources none and all. Each item quotes the probe figure that confirmed it.
 
-- [next] **Every heavy read decodes its own copy of the workspace.** Since 2.48.0 a refused read
-  waits up to 3 s for room or a query permit instead of answering an immediate `429`, but each
-  Entity graph, Errors report and query still loads and decodes the whole workspace on its own, so
-  only about two typical 10,000-entity reads fit the ledger at once (the 2026-12-04 probe: five
-  concurrent graph reads got a first-try `429` 45% of the time on 2.46.0, 23% on 2.47.0). Serve
-  whole-workspace reads and queries from one shared snapshot per ontology revision.
+- [new] **Team-filtered reads decode their own workspace.** Since 2.49.0 the Entity graph, Errors
+  report, queries and scope reads share one decoded workspace per ontology revision, but a `team`
+  filter (graph and Errors) still takes the 2.48.0 path: its Inherited-ownership prologue is a
+  database read with database-side case folding. Match it in memory over the shared generation
+  (a folded team map built with it, parity-tested against the SQL predicate).
+
+- [new] **Entity findings are computed per read.** The shared workspace keeps relations and team
+  decoded, but every Errors read and graph read still decodes each entity's properties to count its
+  findings (about 17.7 MiB of short-lived garbage per typical 10,000-entity Errors read). Compute
+  findings once per revision and keep them with the generation.
+
+- [new] **List and read lookups load their targets from the database.** The entity list and read
+  resolve relation targets with their own queries; serve them from the shared workspace when one
+  is held.
+
+- [new] **GraphQL and MCP `errors` read their own workspace.** They stay on the 2.48.0 path because
+  their per-request document budget charges blueprint definitions and findings; move them onto the
+  shared workspace with the same budget verdicts.
+
+- [new] **The cached unfiltered graph body is gzipped per request.** The Compression plugin
+  compresses the ~7.3 MiB body (10,000 entities) on every response; keep a gzip variant beside it.
 
 - [new] **"Show everything" fails from ~970 entities.** dagre 3.1.4 spreads one value per rank
   into `Math.max(...)`; with blueprint clusters and `$team` edges the internal graph passes the
