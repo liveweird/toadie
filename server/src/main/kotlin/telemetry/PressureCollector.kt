@@ -35,6 +35,7 @@ class PressureCollector(
             add(Reading(TelemetryMetrics.LEDGER_PEAK, it.intervalPeak.toDouble()))
             add(Reading(TelemetryMetrics.LEDGER_REFUSALS, delta(nextBaseline, "ledger", it.refusals)))
             add(Reading(TelemetryMetrics.LEDGER_WAITED, delta(nextBaseline, "ledger.waited", it.waited)))
+            add(Reading(TelemetryMetrics.LEDGER_SHARED, it.sharedBytes.toDouble()))
         }
         entities?.invoke()?.let {
             add(Reading(TelemetryMetrics.QUERY_IN_USE, it.queryInUse.toDouble()))

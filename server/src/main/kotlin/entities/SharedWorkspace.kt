@@ -210,6 +210,12 @@ internal class SharedWorkspace(
 ) {
     private val tickets = AtomicLong(0)
     private val current = AtomicReference<SharedGeneration?>(null)
+
+    /**
+     * The revision and bytes of the generation the ledger evicted, until its log line is written outside the ledger's lock (at the next
+     * [lease]). The figures only: keeping the generation would keep its rows on the heap after the ledger freed their bytes.
+     */
+    private val evicted = AtomicReference<Pair<Long, Long>?>(null)
     private val buildLock = Mutex()
     private val buildWaiters = AtomicInteger(0)
 
@@ -236,6 +242,7 @@ internal class SharedWorkspace(
      * `withWaitingReservation` lambda, and hold no database connection while calling it.
      */
     suspend fun lease(revision: Long, ticket: Long, wait: ReadWait, background: Boolean = false): SharedLease? {
+        logEviction()
         leaseCurrent(revision, ticket)?.let { return it }
         if (isUnshareable(revision)) return null
         if (!acquireBuildLock(wait, background)) {
@@ -271,10 +278,21 @@ internal class SharedWorkspace(
         log.info("shared workspace released: revision={} bytes={} reason=retired", generation.revision, generation.hold.bytes)
     }
 
-    /** The eviction callback: runs under the ledger's lock, so it only drops the reference to the evicted generation. */
+    /**
+     * The eviction callback: runs under the ledger's lock, so it only drops the reference to the evicted generation and leaves it for
+     * [logEviction] (no logging under the lock).
+     */
     private fun forget(hold: ReadLedger.SharedHold) {
         val generation = current.get()
-        if (generation != null && generation.hold === hold) current.compareAndSet(generation, null)
+        if (generation != null && generation.hold === hold && current.compareAndSet(generation, null)) {
+            evicted.set(generation.revision to hold.bytes)
+        }
+    }
+
+    /** Writes the "released … reason=evicted" line of the generation [forget] dropped, once, outside the ledger's lock. */
+    private fun logEviction() {
+        val (revision, bytes) = evicted.getAndSet(null) ?: return
+        log.info("shared workspace released: revision={} bytes={} reason=evicted", revision, bytes)
     }
 
     /** Takes the build lock at once, or waits for it within [wait] — the `acquireQuerySlot` shape; a background reader never waits. */

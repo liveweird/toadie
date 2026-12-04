@@ -231,7 +231,9 @@ cluster section is retried in the next bucket, not the same one), because its in
 - **Pressure** (`PressureCollector.kt`): the five bounded things that answer "is Toadie near a limit?", each read through a seam
   that only counts - `ReadLedger.snapshot()` (`ledger.in_flight`, `ledger.peak` since the previous committed interval, `ledger.refusals`, and since 2.48.0 `ledger.waited`, the times a read queued for room
   (a read that grew while it waited and queued again counts twice) — a wait is not a refusal: a read that waited and then answered counts
-  only there;
+  only there; and since 2.49.0 `ledger.shared`, the bytes of `ledger.in_flight` the shared workspace's generation holds (a PART of
+  the in-flight figure, never an addition; 0 while no generation is built or after an eviction — `.claude/docs/security.md` "A long-lived
+  shared holder is charged to the read ledger and makes way under pressure");
   the ledger is published as `ReadLedgerKey` by `configureDatabase`), `EntityService.pressure()` (`query.in_use` permits taken
   of `MAX_CONCURRENT_ENTITY_QUERIES`, `query.refusals`, and `JqEvaluator.poolStats()`: `jq.quarantined`, `jq.active`,
   `jq.queued`), `UrlFetcher.poolStats()` (`fetch.active`, `fetch.queued` of the shared `url-fetch` pool), and
@@ -239,6 +241,13 @@ cluster section is retried in the next bucket, not the same one), because its in
   rate refusals; the key is absent, and the rows with it, while the integration API is disabled). Refusal figures are DELTAS
   of cumulative counters. No limit and no behaviour changed: counters and snapshots only. Seam tests: `ReadLedgerTest`,
   `IntegrationLimitsTest`, `JqCalculationTest`, `UrlFetchTest`, `EntityQueryRouteTest`; `PressureCollectorTest`.
+- **Shared workspace log lines (2.49.0, `entities/SharedWorkspace.kt`, INFO, no content, no query text, no identifiers but the
+  revision):** `shared workspace built: revision=… rows=… bytes=… millis=…` when a generation is published, and `shared workspace
+  released: revision=… bytes=… reason=retired|evicted|too large` when one leaves — `retired` (the revision moved or it aged out),
+  `evicted` (the ledger reclaimed an idle generation under pressure; the ledger's callback runs under its lock, so the line is written at
+  the next lease, from the figures alone), `too large` (built, but a whole-workspace graph read could never fit beside it). A build whose
+  own reservation is over the ledger logs `shared workspace not built: revision=… requested=… reason=too large`. Together with the
+  `ledger.shared` trend they make rebuild churn visible.
 - **Measured cost.** Method: 20 warm-up ticks then 200 timed ticks on the shared Testcontainers PostgreSQL 18 (macOS/OrbStack, 18
   CPUs); allocation is summed over all threads. Before the multi-row insert (per-row `batchInsert`), p50 (p95): a tick holding the
   cluster section 27.4 ms (34.1), 4.79 MiB; a skipping tick (another process served the interval) 24.7 ms (30.4), 4.68 MiB; the

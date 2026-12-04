@@ -46,6 +46,7 @@ function ProcessPressure({ process, current }: { process: TelemetryProcess; curr
             rows={[
               { label: t("telemetry.pressure.ledgerInFlight"), value: usageOf(t, p.ledgerInFlightBytes, limits.readLedgerBytes, formatBytes) },
               { label: t("telemetry.pressure.ledgerPeak"), value: usageOf(t, p.ledgerPeakBytes, limits.readLedgerBytes, formatBytes) },
+              { label: t("telemetry.pressure.ledgerShared"), value: usageOf(t, p.ledgerSharedBytes, limits.readLedgerBytes, formatBytes) },
               { label: t("telemetry.pressure.ledgerRefusals"), value: <Refusals count={p.ledgerRefusals} /> },
               { label: t("telemetry.pressure.ledgerWaited"), value: formatCount(p.ledgerWaited) },
               { label: t("telemetry.pressure.queryInUse"), value: usageOf(t, p.queryInUse, limits.entityQueryPermits) },

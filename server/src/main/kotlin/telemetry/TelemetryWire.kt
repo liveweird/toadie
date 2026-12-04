@@ -105,6 +105,8 @@ data class TelemetryPressure(
     val ledgerPeakBytes: Long?,
     val ledgerRefusals: Long?,
     val ledgerWaited: Long?,
+    /** Bytes of the read ledger the shared workspace holds at the latest sample (2.49.0): a part of [ledgerInFlightBytes]. */
+    val ledgerSharedBytes: Long?,
     val queryInUse: Int?,
     val queryRefusals: Long?,
     val jqQuarantined: Int?,

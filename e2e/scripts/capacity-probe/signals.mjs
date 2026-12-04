@@ -50,6 +50,8 @@ export function parseTelemetryCurrent(body) {
     ledgerInFlightBytes: pressure.ledgerInFlightBytes,
     ledgerPeakBytes: pressure.ledgerPeakBytes,
     ledgerRefusals: pressure.ledgerRefusals,
+    // 2.49.0: the part of ledgerInFlightBytes the shared workspace holds (absent before 2.49.0, then undefined).
+    ledgerSharedBytes: pressure.ledgerSharedBytes,
     queryInUse: pressure.queryInUse,
     queryRefusals: pressure.queryRefusals,
     jqQuarantined: pressure.jqQuarantined,

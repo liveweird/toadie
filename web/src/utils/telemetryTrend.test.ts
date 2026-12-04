@@ -79,6 +79,7 @@ describe("telemetryTrend", () => {
         seriesFixture("ledger.waited", [3, 0], { unit: "COUNT", kind: "DELTA" }),
         seriesFixture("query.refusals", [1], { unit: "COUNT", kind: "DELTA" }),
         seriesFixture("ledger.peak", [8 * MB]),
+        seriesFixture("ledger.shared", [4 * MB]),
         seriesFixture("jq.quarantined", [1], { unit: "COUNT" }),
       ],
       t,
@@ -86,6 +87,10 @@ describe("telemetryTrend", () => {
     expect(columns.filter((c) => c.plot).map((c) => c.label)).toEqual(["Read budget refusals", "Read waits", "Entity query refusals"]);
     expect(plottedUnits(columns)).toEqual(new Set(["COUNT"]));
     expect(columns.map((c) => c.label)).toContain("Read budget peak");
+    // 2.49.0: the shared workspace's bytes are a table column right after the read budget peak, never drawn.
+    const labels = columns.map((c) => c.label);
+    expect(labels.indexOf("Shared workspace (peak)")).toBe(labels.indexOf("Read budget peak") + 1);
+    expect(columns.find((c) => c.label === "Shared workspace (peak)")?.plot).toBe(false);
     expect(columns.map((c) => c.label)).toContain("jq quarantined (peak)");
   });
 

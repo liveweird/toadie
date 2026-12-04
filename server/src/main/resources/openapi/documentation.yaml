@@ -8980,6 +8980,7 @@ components:
         - ledgerPeakBytes
         - ledgerRefusals
         - ledgerWaited
+        - ledgerSharedBytes
         - queryInUse
         - queryRefusals
         - jqQuarantined
@@ -8995,6 +8996,7 @@ components:
         ledgerPeakBytes: { type: integer, format: int64, nullable: true, description: The highest in-flight total in the latest interval. }
         ledgerRefusals: { type: integer, format: int64, nullable: true, description: Reads the ledger refused in the latest interval. }
         ledgerWaited: { type: integer, format: int64, nullable: true, description: Reads that waited for read-ledger room in the latest interval (2.48.0). }
+        ledgerSharedBytes: { type: integer, format: int64, nullable: true, description: Bytes of the read ledger held by the shared workspace at the latest sample (2.49.0); part of `ledgerInFlightBytes`. }
         queryInUse: { type: integer, format: int32, nullable: true, description: Entity-query permits taken. }
         queryRefusals: { type: integer, format: int64, nullable: true, description: Entity queries refused for want of a permit in the latest interval. }
         jqQuarantined: { type: integer, format: int32, nullable: true, description: jq expressions quarantined on this instance after missing their deadline. }

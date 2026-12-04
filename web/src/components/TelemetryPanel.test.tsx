@@ -156,6 +156,8 @@ describe("TelemetryPanel", () => {
     const row = (label: string) => within(table).getByText(label).closest("tr")!;
     expect(within(row("Read memory budget in use")).getByText("8 MB of 64 MB")).toBeInTheDocument();
     expect(within(row("Read memory budget peak (last interval)")).getByText("16 MB of 64 MB")).toBeInTheDocument();
+    // 2.49.0: the shared workspace's part of the budget in use, its own row after the peak.
+    expect(within(row("Shared workspace in the read budget")).getByText("4 MB of 64 MB")).toBeInTheDocument();
     expect(within(row("Entity queries running")).getByText("1 of 4")).toBeInTheDocument();
     expect(within(row("jq workers busy")).getByText("0 of 4")).toBeInTheDocument();
     expect(within(row("jq calculations waiting")).getByText("0 of 64")).toBeInTheDocument();

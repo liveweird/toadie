@@ -137,7 +137,11 @@ count (flagged when OOM-killed) and the number of app-log lines naming an `OutOf
 To compare runtime settings without rebuilding code, add `--app-env KEY=VALUE` (repeatable) —
 it sets that variable on the probe's OWN app container only (the report lists the keys, never
 the values), e.g. `--app-env MALLOC_ARENA_MAX=4 --app-env 'JAVA_OPTS=-XX:MaxDirectMemorySize=64m'`.
-Run configurations back to back, one probe at a time, and repeat one to see the noise.
+Run configurations back to back, one probe at a time, and repeat one to see the noise. Since 2.49.0,
+`--app-env ENTITY_SHARED_WORKSPACE=false` runs the whole-workspace reads on the unshared 2.48.0 path,
+so the same probe against `true` (the default) compares the shared workspace with per-request reads;
+the telemetry's `ledgerSharedBytes` (the report's "Shared workspace peak" column) is the
+generation's part of the ledger.
 `npm run test:smoke` covers the pure replication and report modules; the live run is manual and
 adds no Playwright scenario.
 
