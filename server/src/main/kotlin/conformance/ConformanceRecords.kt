@@ -285,6 +285,19 @@ private fun statusCounts(rows: List<CurrentRecord>, keepZeros: Boolean): Map<Str
 }
 
 /**
+ * The filter, order and page cut shared by [records] and [recordsForPeople]: the records of [status] (all when null), worst status first
+ * then by identifier, cut to [paging]'s page. Returns the page's rows and the total of the matching ones.
+ */
+private fun recordsPager(status: ConformanceStatus?, paging: PageRequest): (List<CurrentRecord>) -> Pair<List<CurrentRecord>, Long> =
+    { records ->
+        inMemoryPage(
+            records.filter { status == null || it.status == status }.sortedWith(SEVERITY_THEN_IDENTIFIER),
+            paging.page,
+            paging.pageSize,
+        )
+    }
+
+/**
  * Section 6.7: one page of the rule's current records, worst status first then by identifier (blueprint and id break ties), optionally
  * narrowed to one [status] and one primary [team] (case-insensitive, like the entity list's `team` filter). `mode` is the record's mode
  * in force (the rule's, or its entity's override's). The page's `latest` (evidence URL, reporter) is loaded in the snapshot that
@@ -296,10 +309,7 @@ suspend fun ConformanceService.records(
     team: String?,
     paging: PageRequest,
 ): PageResponse<ConformanceRecordRow>? {
-    fun matching(records: List<CurrentRecord>) = records
-        .filter { status == null || it.status == status }
-        .sortedWith(SEVERITY_THEN_IDENTIFIER)
-    fun pageOf(records: List<CurrentRecord>) = inMemoryPage(matching(records), paging.page, paging.pageSize)
+    val pageOf = recordsPager(status, paging)
     val view = currentView(key, teamFilter = team, detailsFor = { pageOf(it).first }) ?: return null
     val (items, total) = pageOf(view.teamRecords)
     return PageResponse(
@@ -332,10 +342,7 @@ suspend fun ConformanceService.recordsForPeople(
     team: String?,
     paging: PageRequest,
 ): PageResponse<ConformanceRuleRecordRow>? {
-    fun matching(records: List<CurrentRecord>) = records
-        .filter { status == null || it.status == status }
-        .sortedWith(SEVERITY_THEN_IDENTIFIER)
-    fun pageOf(records: List<CurrentRecord>) = inMemoryPage(matching(records), paging.page, paging.pageSize)
+    val pageOf = recordsPager(status, paging)
     val view = currentView(key, withDiscountMarker = true, teamFilter = team) { pageOf(it).first } ?: return null
     val (items, total) = pageOf(view.teamRecords)
     return PageResponse(

@@ -278,7 +278,7 @@ private suspend fun RoutingContext.reportResults(
     var response: ConformanceResultsResponse? = null
     try {
         response = withTimeoutOrNull(requestTimeoutMillis) {
-            service.reportResults(request, principal.writerId(), principal.name, principal.resultsDiscounted)
+            service.reportResults(request, principal.writerId(), principal.name)
         }
     } finally {
         // In `finally`, like `integration.mcp_call`: a deadline or a disconnect that cancels the call around the commit still leaves the

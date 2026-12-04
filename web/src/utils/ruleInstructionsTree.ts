@@ -4,7 +4,7 @@
  * through. The instructions are untrusted Markdown from another application, capped at 4000 characters — enough for
  * thousands of nested containers (`>>>>…`, `- - - …`), which crash React's commit with a stack overflow.
  *
- * It does four things, all with explicit stacks (never recursion — the point is that a hostile depth cannot overflow ours):
+ * It does five things, all with explicit stacks (never recursion — the point is that a hostile depth cannot overflow ours):
  *  1. measures the depth of the tree and, above `MAX_TREE_DEPTH`, replaces the whole document with ONE paragraph of the
  *     original text, byte for byte (the old plain pre-wrapped rendering, marked `PLAIN_MARK`; `RuleInstructions.tsx` runs
  *     a cheap line scan BEFORE parsing, `utils/ruleInstructionsScan.ts`, so this is the second wall);
@@ -12,7 +12,10 @@
  *     written instead of losing its tags), as a paragraph when the HTML stood at block level;
  *  3. clamps every image's alt text to `MAX_LABEL` characters with "…", and inside a link label turns hard breaks into
  *     spaces and clamps the label (images counted by what they render: "Image: alt", or "Image") to `MAX_LABEL`
- *     characters with "…", so the DOM and the accessible name stay short whatever the author wrote.
+ *     characters with "…", so the DOM and the accessible name stay short whatever the author wrote;
+ *  5. removes the bidirectional control characters (`BIDI_CONTROLS`, the very set the server refuses in a rule's text) that the
+ *     Markdown parser DECODES out of character references (`&#x202E;`, `&#8238;`, `&rlm;`): the server cannot see them in the
+ *     raw text it validates, and a decoded one would reorder what follows it on screen.
  */
 
 /** The deepest tree rendered as Markdown. Real instructions nest a handful of levels (a four-level list is 11 nodes deep); failures start near 900. */
@@ -29,6 +32,8 @@ interface TreeNode {
   type: string;
   value?: string;
   alt?: string | null;
+  title?: string | null;
+  url?: string;
   children?: TreeNode[];
   data?: { hProperties?: Record<string, unknown>; hChildren?: TreeNode[] };
 }
@@ -50,6 +55,8 @@ function plainParagraph(text: string): TreeNode {
 
 interface Walked {
   maxDepth: number;
+  /** Every node visited, for the text sweep. */
+  all: TreeNode[];
   htmls: Array<{ node: TreeNode; parent: TreeNode }>;
   links: TreeNode[];
   images: TreeNode[];
@@ -57,12 +64,13 @@ interface Walked {
 
 /** One iterative pass: the depth, and the nodes to rewrite. Stops as soon as the depth cap is passed. */
 function walk(root: TreeNode): Walked {
-  const walked: Walked = { maxDepth: 0, htmls: [], links: [], images: [] };
+  const walked: Walked = { maxDepth: 0, all: [], htmls: [], links: [], images: [] };
   const stack: Array<{ node: TreeNode; parent: TreeNode | null; depth: number }> = [{ node: root, parent: null, depth: 0 }];
   for (let item = stack.pop(); item !== undefined; item = stack.pop()) {
     const { node, parent, depth } = item;
     walked.maxDepth = Math.max(walked.maxDepth, depth);
     if (walked.maxDepth > MAX_TREE_DEPTH) break;
+    walked.all.push(node);
     if (node.type === "html" && parent !== null) walked.htmls.push({ node, parent });
     else if (node.type === "link" || node.type === "linkReference") walked.links.push(node);
     else if (node.type === "image" || node.type === "imageReference") walked.images.push(node);
@@ -141,14 +149,36 @@ function literalHtml({ node, parent }: { node: TreeNode; parent: TreeNode }): vo
   }
 }
 
+/**
+ * The 14 bidirectional control code points a rule's text must not carry (`hasBidiControl` on the server, `BIDI_CONTROLS`): the
+ * Arabic letter mark U+061C, the two directional marks U+200E/U+200F, the line and paragraph separators U+2028/U+2029, the
+ * embeddings and overrides U+202A–U+202E and the isolates U+2066–U+2069.
+ */
+const BIDI_CONTROLS = /[\u061C\u200E\u200F\u2028\u2029\u202A-\u202E\u2066-\u2069]/g;
+
+/** `text` without its bidirectional controls. */
+function stripBidi(text: string): string {
+  return text.replace(BIDI_CONTROLS, "");
+}
+
+/** Strips every string a node can render or link to (its text, alt, title and url): the decoded form of a character reference. */
+function stripNodeBidi(node: TreeNode): void {
+  if (typeof node.value === "string") node.value = stripBidi(node.value);
+  if (typeof node.alt === "string") node.alt = stripBidi(node.alt);
+  if (typeof node.title === "string") node.title = stripBidi(node.title);
+  if (typeof node.url === "string") node.url = stripBidi(node.url);
+}
+
 /** The remark plugin: `remarkPlugins={[ruleInstructionsPlugin]}`. */
 export function ruleInstructionsPlugin() {
   return (tree: TreeNode, file: unknown): void => {
     const walked = walk(tree);
     if (walked.maxDepth > MAX_TREE_DEPTH) {
-      tree.children = [plainParagraph(String(file))];
+      tree.children = [plainParagraph(stripBidi(String(file)))];
       return;
     }
+    // First, before any rewrite measures or copies a text: what is decoded here is what the reader would see.
+    walked.all.forEach(stripNodeBidi);
     walked.htmls.forEach(literalHtml);
     // Images first: a link label is measured with its images' (already clamped) alts.
     for (const image of walked.images) if (typeof image.alt === "string") image.alt = clamp(image.alt, MAX_LABEL);

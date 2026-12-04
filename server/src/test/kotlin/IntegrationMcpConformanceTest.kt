@@ -371,6 +371,44 @@ class IntegrationMcpConformanceTest {
     }
 
     @Test
+    fun `rules_for_entity never learns of a discount, its row reads the status the plain head gives`() = testApplication {
+        runner.start(this)
+        val admin = seededClient("cf-mcp-disc", UserRole.ADMIN)
+        val (readId, readKey, _) = mintScopedKey(IntegrationScope.READ)
+        val (discountedId, _, discountedUser) = mintDiscountedKey()
+        val client = jsonClient()
+        val bp = unique("bp-cf-mcp-disc")
+        val name = unique("ent-disc")
+        val check = unique("check")
+        val key = uniqueRuleKey()
+        try {
+            admin.postJson("/api/v1/blueprints", runnerBlueprint(bp))
+            val id = admin.postJson("/api/v1/entities", runnerEntity(bp, name)).body<EntityResponse>().id
+            val owner = TestUsers.seed(uniqueEmail("cf-mcp-disc-by"), "pw")
+            TestConformance.service().pushRule(key, conformanceRule(key, query = "MATCH (s:`$bp`) RETURN s", checkId = check), owner)
+            runner.cycle(key)
+            // The record's only PASS comes from a discounted key: the people's row says so, no head counts it.
+            TestConformance.runnerResult(TestConformance.openRecordId(key, id), discountedUser, "PASS", runner.now.get() - 1_000, check)
+            val rest = Json.parseToJsonElement(admin.get("/api/v1/entities/$id/conformance").bodyAsText())
+                .jsonObject.getValue("items").jsonArray.single().jsonObject
+            assertEquals(JsonPrimitive(true), rest["discounted"], "the people's view flags it")
+
+            val row = client.call(readKey, "rules_for_entity", buildJsonObject { put("blueprint", bp); put("identifier", name) })
+                .structured().getValue("items").jsonArray.single().jsonObject
+            assertNull(row["discounted"], "no MCP tool learns of a discount")
+            assertEquals(rest.getValue("status"), row["status"], "the status the plain head gives")
+            assertTrue(row.getValue("status").jsonPrimitive.content != "COMPLIANT")
+            assertNull(row["latest"], "the discounted PASS is no head")
+            assertEquals(withoutNulls(JsonObject(rest - "discounted")), row)
+        } finally {
+            TestConformance.purge(key)
+            TestEntities.remove(name)
+            TestBlueprints.remove(bp)
+            listOf(readId, discountedId).forEach { TestIntegrationClients.service.revoke(it) }
+        }
+    }
+
+    @Test
     fun `an overridden row is the REST row, and paging walks past page one`() = testApplication {
         runner.start(this)
         val admin = seededClient("cf-mcp-over", UserRole.ADMIN)

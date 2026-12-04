@@ -3396,8 +3396,9 @@ export interface paths {
          *     blueprint declares the repository property counts toward `AMBIGUOUS_ENTITY`, in scope or not. An entity named by `id` is matched
          *     exactly (an unknown id, or the id of a deleted entity or of one whose blueprint is deleted, is `UNKNOWN_ENTITY`). A row that is not `ACCEPTED` may carry
          *     `detail`: one fixed sentence naming the broken bound or the reason, never a submitted value. `entity` is the one live entity the
-         *     row's reference resolved to, whatever the status of a row that passed its own bounds, else `null`; an `INVALID` row is never
-         *     resolved, so its `entity` is always `null`.
+         *     row's reference resolved to, else `null` (an `INVALID` row is never resolved, so its `entity` is always `null`). A row naming its
+         *     entity by `id` echoes it only when `ACCEPTED` or `DUPLICATE`: ids are sequential, so echoing a refused id row would let any
+         *     `report` key page the entity directory. Identity and repository rows echo the entity they resolved to on any status.
          *
          *     A `PASS` or `FAIL` clears a pending re-check request of its record when its `checkedAt` is at or after the request; an `ERROR`
          *     never judges a record (it stays UNKNOWN, or keeps its older verdict) and never clears the request. The evidence link is stored
@@ -5993,7 +5994,7 @@ export interface components {
             index: number;
             /** @enum {string} */
             status: "ACCEPTED" | "DUPLICATE" | "UNKNOWN_RULE" | "RULE_NOT_ACTIVE" | "UNKNOWN_ENTITY" | "AMBIGUOUS_ENTITY" | "NOT_IN_SCOPE" | "MODE_MISMATCH" | "INVALID";
-            /** @description The one live entity the row's reference resolved to (whatever the status), else null. */
+            /** @description The one live entity the row's reference resolved to, else null. An `INVALID` row is never resolved. A row naming its entity by `id` echoes it only when `ACCEPTED` or `DUPLICATE`; identity and repository rows echo it on any status. */
             entity: {
                 /** Format: int64 */
                 id: number;

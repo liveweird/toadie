@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { notifications } from "@mantine/notifications";
+import { QueryClient } from "@tanstack/react-query";
 import { useLocation } from "react-router-dom";
 import IntegrationClients from "./IntegrationClients";
 import { TOKEN_KEY, USER_ID_KEY } from "../api/session";
@@ -626,7 +627,7 @@ describe("IntegrationClients page", () => {
     expect(callsWith("PUT")[0]).toEqual([expect.stringMatching(/\/integration-clients\/\d+\/results-discount$/), { discounted }]);
   });
 
-  test("revoking a Report key can discount its results first, and the checkbox is offered for Report keys only", async () => {
+  test("revoking a Report key can discount its results after the revoke, and the checkbox is offered for Report keys only", async () => {
     serve({ items: [...REPORT_KEYS, CLIENTS[0]] });
     const user = userEvent.setup();
     renderWithProviders(<IntegrationClients />);
@@ -646,7 +647,7 @@ describe("IntegrationClients page", () => {
     expect(within(dialog).getByRole("checkbox", { name: "Also discount the results this key reported" })).not.toBeChecked();
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
 
-    // Checked: the discount PUT comes first, the revoke POST second.
+    // Checked: the revoke POST comes first, the discount PUT second.
     await user.click(screen.getByRole("button", { name: "Operations for runner-bound" }));
     await user.click(await screen.findByRole("menuitem", { name: "Revoke API key for runner-bound" }));
     dialog = await screen.findByRole("dialog", { name: "Revoke this API key?" });
@@ -657,6 +658,90 @@ describe("IntegrationClients page", () => {
     const order = fetchMock.mock.calls
       .map(([url, init]) => `${(init as RequestInit | undefined)?.method ?? "GET"} ${url as string}`)
       .filter((call) => call.includes("/31/"));
-    expect(order).toEqual(["PUT /api/v1/integration-clients/31/results-discount", "POST /api/v1/integration-clients/31/revoke"]);
+    expect(order).toEqual(["POST /api/v1/integration-clients/31/revoke", "PUT /api/v1/integration-clients/31/results-discount"]);
+  });
+
+  /** Opens the revoke dialog of the Report key `runner-bound` (id 31) with "also discount" ticked, and confirms. */
+  async function revokeRunnerBoundWithDiscount(user: ReturnType<typeof userEvent.setup>) {
+    await screen.findByText("runner-bound");
+    await user.click(screen.getByRole("button", { name: "Operations for runner-bound" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Revoke API key for runner-bound" }));
+    const dialog = await screen.findByRole("dialog", { name: "Revoke this API key?" });
+    await user.click(within(dialog).getByRole("checkbox", { name: "Also discount the results this key reported" }));
+    await user.click(within(dialog).getByRole("button", { name: "Revoke" }));
+    return dialog;
+  }
+
+  test("a discount that fails after the revoke says the key IS revoked and its results are still counted, and refreshes everything", async () => {
+    serve({ items: REPORT_KEYS, putStatus: 500 });
+    const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+    const toast = vi.spyOn(notifications, "show").mockReturnValue("toast");
+    const user = userEvent.setup();
+    renderWithProviders(<IntegrationClients />);
+    await revokeRunnerBoundWithDiscount(user);
+
+    const notice = await screen.findByText(/“runner-bound” is revoked, but its results are still counted/);
+    expect(notice).toHaveTextContent("Use “Discount results” in the key's row menu.");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Revoke this API key?" })).not.toBeInTheDocument());
+    expect(callsWith("POST").filter(([url]) => url.endsWith("/31/revoke"))).toHaveLength(1);
+    expect(callsWith("PUT")).toHaveLength(1);
+    // The revoke committed, so the registry and the status readers are refreshed all the same; no "revoked" success toast contradicts the notice.
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["integrationClients"] });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["conformance"] });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["entities", "conformance"] });
+    expect(toast).not.toHaveBeenCalled();
+    invalidate.mockRestore();
+    toast.mockRestore();
+  });
+
+  test("a revoke that fails discounts nothing: no discount call, the error stays in the dialog", async () => {
+    serve({ items: REPORT_KEYS, revokeStatus: 409 });
+    const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+    const user = userEvent.setup();
+    renderWithProviders(<IntegrationClients />);
+    const dialog = await revokeRunnerBoundWithDiscount(user);
+
+    expect(await within(dialog).findByText("This API key has already been revoked.")).toBeInTheDocument();
+    expect(callsWith("PUT")).toHaveLength(0);
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ["conformance"] });
+    invalidate.mockRestore();
+  });
+
+  test("a revoke with a discount that succeeds invalidates the registry and both conformance prefixes, and toasts the revoke", async () => {
+    serve({ items: REPORT_KEYS });
+    const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+    const toast = vi.spyOn(notifications, "show").mockReturnValue("toast");
+    const user = userEvent.setup();
+    renderWithProviders(<IntegrationClients />);
+    await revokeRunnerBoundWithDiscount(user);
+
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ message: "API key revoked" })));
+    expect(callsWith("PUT")).toHaveLength(1);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["integrationClients"] });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["conformance"] });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["entities", "conformance"] });
+    expect(screen.queryByText(/its results are still counted/)).not.toBeInTheDocument();
+    invalidate.mockRestore();
+    toast.mockRestore();
+  });
+
+  test("a session change between the revoke and the discount sends no discount under the new login, and says so", async () => {
+    localStorage.setItem(TOKEN_KEY, tokenFor("admin-a", 1));
+    localStorage.setItem(USER_ID_KEY, "1");
+    const revoke = deferred<Response>();
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      if (url === "/api/v1/conformance/status") return Promise.resolve(jsonResponse(200, { enabled: true }));
+      if ((init?.method ?? "GET") === "POST" && url.endsWith("/revoke")) return revoke.promise;
+      return Promise.resolve(jsonResponse(200, { items: REPORT_KEYS, page: 1, pageSize: 20, total: REPORT_KEYS.length }));
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<IntegrationClients />);
+    await revokeRunnerBoundWithDiscount(user);
+
+    replaceSession("admin-b", 2);
+    await act(async () => { revoke.resolve(new Response(null, { status: 204 })); });
+
+    expect(await screen.findByText(/“runner-bound” is revoked, but its results are still counted/)).toBeInTheDocument();
+    expect(callsWith("PUT")).toHaveLength(0);
   });
 });

@@ -101,7 +101,15 @@ private fun Server.addRulesForEntity(context: McpToolContext, conformance: Confo
                             put("identifier", entity.identifier)
                         },
                     )
-                    put("items", JsonArray(page.items.map { blueprintJson.encodeToJsonElement(EntityConformanceRow.serializer(), it) }))
+                    // The people's view carries the discount marker; no MCP tool learns of a discount (the plain head's facts only).
+                    put(
+                        "items",
+                        JsonArray(
+                            page.items.map {
+                                blueprintJson.encodeToJsonElement(EntityConformanceRow.serializer(), it.copy(discounted = null))
+                            },
+                        ),
+                    )
                     put("page", page.page)
                     put("pageSize", page.pageSize)
                     put("total", page.total)

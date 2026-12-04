@@ -89,6 +89,7 @@ export default function IntegrationClients() {
   const [revokeError, setRevokeError] = useState<string | null>(null);
   const [revoking, setRevoking] = useState(false);
   const [revokeAlsoDiscount, setRevokeAlsoDiscount] = useState(false);
+  const [revokedNotice, setRevokedNotice] = useState<string | null>(null);
   const [editTarget, setEditTarget] = useState<IntegrationClient | null>(null);
   const [editCheckIds, setEditCheckIds] = useState<string[]>([]);
   const [editError, setEditError] = useState<string | null>(null);
@@ -115,6 +116,7 @@ export default function IntegrationClients() {
     setRevokeError(null);
     setRevoking(false);
     setRevokeAlsoDiscount(false);
+    setRevokedNotice(null);
     setEditTarget(null);
     setEditCheckIds([]);
     setEditError(null);
@@ -170,24 +172,48 @@ export default function IntegrationClients() {
     }
   }
 
+  /** Everything a revoke or a discount can have moved: the registry, the rule pages and every entity's Rules section. */
+  async function refreshAfterChange() {
+    await queryClient.invalidateQueries({ queryKey: ["integrationClients"] });
+    void queryClient.invalidateQueries({ queryKey: ["conformance"] });
+    void queryClient.invalidateQueries({ queryKey: ["entities", "conformance"] });
+  }
+
+  /**
+   * The discount that follows a revoke that already committed (the server allows it on a revoked key): null when it went through,
+   * else the sentence saying the key IS revoked but its results are still counted. A login that replaced the one that asked never
+   * sends it (it would go out under another account), and says so just the same.
+   */
+  async function discountRevoked(target: IntegrationClient, owner: ReturnType<typeof sessionBoundary>): Promise<string | null> {
+    const failure = t("integration.error.revokedNotDiscounted", { name: target.name });
+    if (!ownsCurrentSession(owner)) return failure;
+    try {
+      await setIntegrationClientResultsDiscount(target.id, true);
+      return null;
+    } catch {
+      return failure;
+    }
+  }
+
   async function revokeClient() {
     if (!revokeTarget) return;
     const owner = sessionBoundary();
     const target = revokeTarget;
+    // A Report key may be discounted in the same step: the revoke FIRST (a failure leaves the key live and untouched), then the
+    // discount (a failure leaves it revoked, which the page then says outright).
+    const alsoDiscount = revokeAlsoDiscount && target.scope === "report" && target.resultsDiscountedAt == null;
     setRevoking(true);
     setRevokeError(null);
     try {
-      // A Report key may be discounted in the same step (the discount first: a failure leaves the key live and counted).
-      if (revokeAlsoDiscount && target.scope === "report" && target.resultsDiscountedAt == null) {
-        await setIntegrationClientResultsDiscount(target.id, true);
-        if (!ownsCurrentSession(owner)) return;
-      }
       await revokeIntegrationClient(target.id);
+      const notice = alsoDiscount ? await discountRevoked(target, owner) : null;
+      // The revoke committed whatever happened to the discount, and the session may have changed meanwhile: never silent.
+      if (notice !== null) setRevokedNotice(notice);
       if (!ownsCurrentSession(owner)) return;
       setCreated((current) => (current?.client.id === target.id ? null : current));
-      await queryClient.invalidateQueries({ queryKey: ["integrationClients"] });
+      await refreshAfterChange();
       if (!ownsCurrentSession(owner)) return;
-      showSuccessToast(t("integration.toast.revoked"));
+      if (notice === null) showSuccessToast(t("integration.toast.revoked"));
       setRevokeTarget(null);
     } catch (err) {
       if (!ownsCurrentSession(owner)) return;
@@ -245,9 +271,8 @@ export default function IntegrationClients() {
     try {
       await setIntegrationClientResultsDiscount(target.id, discounted);
       if (!ownsCurrentSession(owner)) return;
-      await queryClient.invalidateQueries({ queryKey: ["integrationClients"] });
       // The status of every record may have moved: the rule pages and entity rules read it fresh.
-      void queryClient.invalidateQueries({ queryKey: ["conformance"] });
+      await refreshAfterChange();
       if (!ownsCurrentSession(owner)) return;
       showSuccessToast(t(discounted ? "integration.toast.discounted" : "integration.toast.counted"));
       setDiscountTarget(null);
@@ -272,6 +297,12 @@ export default function IntegrationClients() {
   return (
     <Stack gap="md">
       <PageHeader title={t("integration.title")} description={t("integration.hint")} />
+
+      {revokedNotice && (
+        <Alert color="red" variant="light" title={t("integration.revokedNoticeTitle")} withCloseButton onClose={() => setRevokedNotice(null)}>
+          {revokedNotice}
+        </Alert>
+      )}
 
       <Paper withBorder p="md" radius="md">
         <Stack gap="sm">

@@ -62,7 +62,8 @@ private val SCP_FORM = Regex("^(?:[^/:\\[\\]]*@)?([A-Za-z0-9._-]+|\\[[0-9A-Fa-f:
  *    form) is rewritten to `https://host/path` and rebuilt like a URL, so a `?` or `#` in it is cut too.
  * 4. Any other value (a bare name) is compared as an opaque trimmed string.
  *
- * Then, on the whole string, a trailing `/` is stripped, then ONE trailing `.git`, then a trailing `/` again, so
+ * Then, on the whole string, a trailing `/` and a trailing `.git` are stripped REPEATEDLY until neither is left ([stripTail]: a fixed
+ * point, so a normalised value normalises to itself, even for `x.git.git` or `x.git/.git`), so
  * `https://GitHub.com/acme/app.git/`, `git@github.com:acme/app.git` and `ssh://git@github.com:22/acme/app` are the same repository. The
  * result must be printable ASCII without whitespace or any control character (a NUL reaching PostgreSQL would fail the whole batch) and
  * must not start with `-` (an option-shaped value); an internationalised host must be written in punycode. A rewritten scp form is
@@ -75,8 +76,18 @@ internal fun normalizeRepository(raw: String): String? {
     val trimmed = raw.trim()
     val shape = URL_SHAPE.matchEntire(trimmed)
     val rebuilt = if (shape != null) rebuildUrl(shape.groupValues[1], shape.groupValues[2]) else nonUrl(trimmed)
-    val cleaned = rebuilt?.trimEnd('/')?.removeSuffix(".git")?.trimEnd('/')
+    val cleaned = rebuilt?.let(::stripTail)
     return cleaned?.takeIf { it.isNotEmpty() && it.length <= MAX_REPOSITORY_LENGTH && it[0] != '-' && it.all { c -> c.code in 0x21..0x7E } }
+}
+
+/** Strips a trailing `/` and a trailing `.git` until neither is left, so [normalizeRepository] is idempotent. */
+private fun stripTail(value: String): String {
+    var current = value
+    while (true) {
+        val next = current.trimEnd('/').removeSuffix(".git")
+        if (next == current) return current
+        current = next
+    }
 }
 
 /** A value that is not `scheme://…`: refused ([hasCredentialShape]), the scp form rewritten to its `https` URL, anything else opaque. */

@@ -1,5 +1,8 @@
 package ch.nokillswit.integration
 
+import ch.nokillswit.conformance.LOCK_CONFORMANCE_RULES
+import ch.nokillswit.conformance.restampRechecksClearedBy
+import ch.nokillswit.infra.db.lockingTransaction
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.applyPaging
 import ch.nokillswit.infra.paging.toPage
@@ -231,24 +234,32 @@ class IntegrationClientService(val database: R2dbcDatabase) {
      * Sets ([discounted]) or clears a `report` key's results discount (2.45.0, V59). Valid on a live or a revoked key; the result rows
      * themselves are never touched. A no-op is [ClientEditOutcome.UNCHANGED]; a client that is not a `report` key is
      * [ClientEditOutcome.NOT_REPORT].
+     *
+     * It runs under `LOCK_CONFORMANCE_RULES`, the lock a runner's result batch judges and stores under (the first lock either takes; the
+     * client row's `FOR UPDATE` comes after it, and no path takes them the other way round), so a batch either committed before the
+     * discount or reads the flag. Setting it also asks again for every re-check the key's PASS/FAIL cleared
+     * ([restampRechecksClearedBy], in the same transaction): the discounted result no longer answers it.
      */
-    suspend fun setResultsDiscount(id: UInt, discounted: Boolean): ResultsDiscountChange = suspendTransaction(database) {
-        val row = IntegrationClients.selectAll().where { IntegrationClients.id eq id }.forUpdate().singleOrNull()
-            ?: return@suspendTransaction ResultsDiscountChange(ClientEditOutcome.NOT_FOUND)
-        val serviceUserId = row[IntegrationClients.serviceUserId]?.value
-        when {
-            row[IntegrationClients.scope] != IntegrationScope.REPORT.name.lowercase() ->
-                ResultsDiscountChange(ClientEditOutcome.NOT_REPORT, serviceUserId)
-            (row[IntegrationClients.resultsDiscountedAt] != null) == discounted ->
-                ResultsDiscountChange(ClientEditOutcome.UNCHANGED, serviceUserId)
-            else -> {
-                IntegrationClients.update({ IntegrationClients.id eq id }) {
-                    it[resultsDiscountedAt] = if (discounted) System.currentTimeMillis() else null
+    suspend fun setResultsDiscount(id: UInt, discounted: Boolean): ResultsDiscountChange =
+        lockingTransaction(database, LOCK_CONFORMANCE_RULES) {
+            val row = IntegrationClients.selectAll().where { IntegrationClients.id eq id }.forUpdate().singleOrNull()
+                ?: return@lockingTransaction ResultsDiscountChange(ClientEditOutcome.NOT_FOUND)
+            val serviceUserId = row[IntegrationClients.serviceUserId]?.value
+            when {
+                row[IntegrationClients.scope] != IntegrationScope.REPORT.name.lowercase() ->
+                    ResultsDiscountChange(ClientEditOutcome.NOT_REPORT, serviceUserId)
+                (row[IntegrationClients.resultsDiscountedAt] != null) == discounted ->
+                    ResultsDiscountChange(ClientEditOutcome.UNCHANGED, serviceUserId)
+                else -> {
+                    val now = System.currentTimeMillis()
+                    IntegrationClients.update({ IntegrationClients.id eq id }) {
+                        it[resultsDiscountedAt] = if (discounted) now else null
+                    }
+                    if (discounted && serviceUserId != null) restampRechecksClearedBy(serviceUserId, now)
+                    ResultsDiscountChange(ClientEditOutcome.CHANGED, serviceUserId)
                 }
-                ResultsDiscountChange(ClientEditOutcome.CHANGED, serviceUserId)
             }
         }
-    }
 
     /** The bearer-provider lookup: non-revoked hash match → principal (stamping `last_used_at`), else null. */
     suspend fun authenticate(rawKey: String): IntegrationClientPrincipal? = suspendTransaction(database) {

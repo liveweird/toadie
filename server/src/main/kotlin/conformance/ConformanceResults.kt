@@ -17,6 +17,7 @@ import kotlinx.serialization.Serializable
 import org.jetbrains.exposed.v1.core.Column
 import org.jetbrains.exposed.v1.core.IColumnType
 import org.jetbrains.exposed.v1.core.IntegerColumnType
+import org.jetbrains.exposed.v1.core.LongColumnType
 import org.jetbrains.exposed.v1.core.VarCharColumnType
 import org.jetbrains.exposed.v1.core.statements.StatementType
 import org.jetbrains.exposed.v1.r2dbc.transactions.TransactionManager
@@ -187,6 +188,30 @@ internal suspend fun latestRunnerHeadsOf(recordIds: Collection<UInt>): Map<UInt,
  */
 internal const val DISCOUNTED_REPORTERS_SQL =
     "SELECT c.service_user_id FROM integration_clients c WHERE c.results_discounted_at IS NOT NULL AND c.service_user_id IS NOT NULL"
+
+/**
+ * The re-check requests a key's PASS/FAIL cleared, requested again (V59, [discount][ch.nokillswit.integration.IntegrationClientService]):
+ * ONE set-based `UPDATE` stamping `recheck_requested_at = [now]` on every OPEN AUTOMATED record whose request is clear and whose newest
+ * PASS/FAIL runner result of the record's check id in force, IGNORING the discount (the probe of the marker shape of
+ * [newestRunnerHeadSql]), came from [reporterId]: that result stops counting, so the request it answered is pending again (the
+ * stamp is [now]: a cleared request keeps no time, and a record that never had one cannot be told apart, so it reads as due again too,
+ * which it is, being its newest counted result gone). A record whose newest result is another key's is not touched. Must
+ * run in the caller's `LOCK_CONFORMANCE_RULES` transaction, the one a result batch judges and stores under.
+ */
+internal suspend fun restampRechecksClearedBy(reporterId: UInt, now: Long) {
+    val sql = """
+        UPDATE conformance_records r SET recheck_requested_at = ?
+        WHERE r.left_at IS NULL AND r.mode = '${ConformanceMode.AUTOMATED.name}' AND r.recheck_requested_at IS NULL
+          AND (
+            SELECT y.reporter_id FROM conformance_results y
+            WHERE y.record_id = r.id AND y.check_id = r.check_id AND y.source = '$SOURCE_RUNNER'
+              AND y.verdict IN ('${ConformanceVerdict.PASS.name}', '${ConformanceVerdict.FAIL.name}')
+            ORDER BY y.checked_at DESC, y.id DESC
+            LIMIT 1
+          ) = ?
+    """.trimIndent()
+    TransactionManager.current().exec(sql, listOf(LongColumnType() to now, IntegerColumnType() to reporterId.toInt()))
+}
 
 /**
  * The runner heads of a people's view (V59): the same [heads] the plain read gives, plus the ids of the records whose newest PASS/FAIL

@@ -37,7 +37,7 @@ class ConformanceRepositoryTest {
     // -- The normaliser (pure) ----------------------------------------------------------------------
 
     @Test
-    fun `the normaliser lowercases scheme and host, drops credentials and strips the trailing slash and one dot-git`() {
+    fun `the normaliser lowercases scheme and host, drops credentials and strips the trailing slash and every trailing dot-git`() {
         val cases = listOf(
             "https://github.com/acme/app" to "https://github.com/acme/app",
             "  https://github.com/acme/app \n" to "https://github.com/acme/app",
@@ -46,7 +46,9 @@ class ConformanceRepositoryTest {
             "https://github.com/acme/app.git" to "https://github.com/acme/app",
             "https://github.com/acme/app/" to "https://github.com/acme/app",
             "https://github.com/acme/app.git/" to "https://github.com/acme/app",
-            "https://github.com/acme/app.git.git" to "https://github.com/acme/app.git",
+            "https://github.com/acme/app.git.git" to "https://github.com/acme/app",
+            "https://github.com/acme/app.git/.git" to "https://github.com/acme/app",
+            "https://github.com/acme/app.git/.git/" to "https://github.com/acme/app",
             "https://github.com/acme/app//" to "https://github.com/acme/app",
             "https://github.com" to "https://github.com",
             "https://github.com/" to "https://github.com",
@@ -204,13 +206,28 @@ class ConformanceRepositoryTest {
         "a\$b:c", "git@h:",
     )
 
+    /** Values that stress the tail and the opaque form: repeated `.git`, an `@` or a `?` in a value that is not a URL. */
+    private val stressValues = listOf(
+        "x.git.git", "x.git/.git", "x.git/.git/", "x.git//.git.git/", "host.git:.git", "git@host.git:.git", "https://host.git/.git",
+        "https://h/x.git.git/", "ssh://git@h/x.git/.git", "git@github.com:acme/app.git/.git", "a@b", "a@b?c", "a?b", "a?b@c", "acme/app@v1",
+        "acme/app?ref=a@b", "x@y.git", "x?.git", "?", "@", ".git.git", "/.git/.git/", "host:.git", "host:/.git/",
+    )
+
     @Test
-    fun `normalising is idempotent, loses no value that normalised before and keeps equal values equal`() {
-        val all = canonicalVectors.map { it.first } + priorValues
+    fun `normalising is idempotent over every vector, loses no value that normalised before and keeps equal values equal`() {
+        val all = canonicalVectors.map { it.first } + priorValues + stressValues
         all.forEach { raw ->
             val once = normalizeRepository(raw)
             if (once != null) assertEquals(once, normalizeRepository(once), "idempotence of \"$raw\"")
         }
+        // The same over the whole first column of the other tables, each as written and once normalised again.
+        listOf("x.git.git" to "x", "x.git/.git" to "x", "host.git:.git" to "https://host").forEach { (raw, expected) ->
+            assertEquals(expected, normalizeRepository(raw), "normalizeRepository(\"$raw\")")
+        }
+        // An opaque value holding an at sign or a question mark is compared as written (only trimmed and cleaned), and it is stable.
+        assertEquals("a@b", normalizeRepository("a@b"))
+        assertEquals("a@b?c", normalizeRepository("a@b?c"))
+        assertEquals("a?b@c", normalizeRepository("a?b@c"))
         // Nothing that normalised under the pre-2.45.0 rules becomes null: the prior forms were opaque or https; the rewrite only folds.
         priorValues.forEach { assertTrue(normalizeRepository(it) != null, "\"$it\" is still matchable") }
         // Values equal before stay equal: the trim, the case of scheme and host, the `.git` and `/` tail and the dropped userinfo.

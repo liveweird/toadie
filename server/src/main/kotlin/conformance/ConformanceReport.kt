@@ -40,8 +40,9 @@ data class ConformanceResultsRequest(val runId: String, val results: List<JsonEl
 data class ConformanceReportedEntity(val id: Long, val blueprint: String, val identifier: String)
 
 /**
- * One row's answer, in request order. `entity` is the one live entity the row's reference resolved to (whatever the status) or an
- * explicit `null`; `detail` is present on a row that is not `ACCEPTED` only: one fixed sentence naming the broken bound or the reason,
+ * One row's answer, in request order. `entity` is the one live entity the row's reference resolved to or an explicit `null` (a row
+ * naming its entity by `{id}` echoes it only when `ACCEPTED` or `DUPLICATE`, CONTRACT.md 6.2: ids are sequential; an `INVALID` row is
+ * never resolved); `detail` is present on a row that is not `ACCEPTED` only: one fixed sentence naming the broken bound or the reason,
  * never a submitted value (T-CR-4).
  */
 @OptIn(ExperimentalSerializationApi::class)

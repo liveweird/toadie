@@ -7,6 +7,7 @@ import ch.nokillswit.infra.db.lockingTransaction
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
 import org.jetbrains.exposed.v1.core.IColumnType
+import org.jetbrains.exposed.v1.core.IntegerColumnType
 import org.jetbrains.exposed.v1.core.LowerCase
 import org.jetbrains.exposed.v1.core.VarCharColumnType
 import org.jetbrains.exposed.v1.core.dao.id.EntityID
@@ -30,7 +31,8 @@ import org.jetbrains.exposed.v1.r2dbc.update
  * the entities by id, only when a row names one, the open records of the exact (rule, entity) pairs, the stored results of this key's
  * run id), the multi-row insert
  * of the accepted rows (`insertRows`: the binary decomposition of at most 200 rows, so at most seven statements, and no `ON CONFLICT`),
- * and the flag read and clear (two). Every `IN` list is chunked at [IN_CHUNK], the reconciler's size.
+ * and the discount flag read, the re-check flag read and the clear (three). Every `IN` list is chunked at [IN_CHUNK], the
+ * reconciler's size.
  */
 
 /** Ids per `IN (...)` list: the reconciler's chunk size. A batch holds at most 200 rows, so no list reaches it today. */
@@ -39,7 +41,7 @@ private const val IN_CHUNK = 1000
 /** Entities one repository address resolves to: two are enough to call it ambiguous, so a third is never read. */
 private const val MAX_ENTITIES_PER_ADDRESS = 2
 
-/** One row's verdict of the judging: its status, the entity it resolved to (any status) and the fixed sentence of a refusal. */
+/** One row's verdict: its status, the entity it echoes (an id row's only when ACCEPTED or DUPLICATE), the fixed refusal sentence. */
 private class Judgement(val status: ResultRowStatus, val entity: LiveEntity?, val detail: String?, val recordId: UInt?)
 
 private class LiveEntity(val id: UInt, val blueprint: String, val identifier: String) {
@@ -82,15 +84,16 @@ private class BatchFacts(
  * takes it. The reporter is the key's service account ([reporterId]) and [reporterName] the client's name, snapshotted into each row.
  * Status precedence (the contract's table): INVALID, UNKNOWN_RULE, RULE_NOT_ACTIVE, UNKNOWN_ENTITY, AMBIGUOUS_ENTITY, NOT_IN_SCOPE,
  * MODE_MISMATCH, DUPLICATE, ACCEPTED. DUPLICATE is per `(reporter, runId, record)` (T-CR-5, the unique index of V54); two rows of one batch
- * naming one record: the first that would be accepted is, the later is a DUPLICATE. A [discounted] reporter (V59) is judged and stored
+ * naming one record: the first that would be accepted is, the later is a DUPLICATE. A DISCOUNTED reporter (V59) is judged and stored
  * exactly like any other (the same statements, the same `ACCEPTED`): only the clearing of a re-check request is skipped, because the
- * record heads ignore its rows.
+ * record heads ignore its rows. The flag is read UNDER the write lock ([isDiscountedReporter]), never taken from the authentication that
+ * preceded the lock: an administrator's discount takes the same lock, so a batch either committed before it (and the discount re-stamps
+ * the requests the batch cleared) or sees the flag.
  */
 suspend fun ConformanceService.reportResults(
     request: ConformanceResultsRequest,
     reporterId: UInt,
     reporterName: String,
-    discounted: Boolean = false,
 ): ConformanceResultsResponse {
     requireResultsRequest(request)
     val now = clock()
@@ -100,7 +103,7 @@ suspend fun ConformanceService.reportResults(
         emptyMap()
     } else {
         lockingTransaction(database, LOCK_CONFORMANCE_RULES) {
-            judgeAndStore(valid, request.runId, reporterId, reporterName, clock(), discounted)
+            judgeAndStore(valid, request.runId, reporterId, reporterName, clock())
         }
     }
     return ConformanceResultsResponse(
@@ -121,14 +124,13 @@ private suspend fun judgeAndStore(
     reporterId: UInt,
     reporterName: String,
     createdAt: Long,
-    discounted: Boolean,
 ): Map<Int, Judgement> {
     val facts = loadFacts(rows.map { it.second }, reporterId, runId)
     val claimed = HashSet<UInt>()
     val judgements = rows.associate { (index, row) -> index to judge(row, facts, claimed) }
     val accepted = rows.filter { judgements.getValue(it.first).status == ResultRowStatus.ACCEPTED }
         .map { (index, row) -> row to checkNotNull(judgements.getValue(index).recordId) }
-    store(accepted, runId, reporterId, reporterName, createdAt, discounted)
+    store(accepted, runId, reporterId, reporterName, createdAt)
     return judgements
 }
 
@@ -293,7 +295,7 @@ private suspend fun recordsWithRun(reporterId: UInt, runId: String, recordIds: S
  * Inserts the accepted rows as multi-row statements (`insertRows`, never `ON CONFLICT DO NOTHING`: under the lock a conflict cannot
  * happen, and if one did it must fail loudly rather than report ACCEPTED for a row that was not stored), then clears the pending
  * re-check flag of every record that got a PASS or FAIL checked at or after it (an `ERROR` never clears it, and neither does any row of a
- * [discounted] key: V59).
+ * discounted key: V59, read here, under the lock, by [isDiscountedReporter]).
  */
 private suspend fun store(
     accepted: List<Pair<ValidRow, UInt>>,
@@ -301,7 +303,6 @@ private suspend fun store(
     reporterId: UInt,
     reporterName: String,
     createdAt: Long,
-    discounted: Boolean,
 ) {
     if (accepted.isEmpty()) return
     val results = ConformanceService.Results
@@ -319,8 +320,16 @@ private suspend fun store(
         this[results.runId] = runId
     }
     // A DISCOUNTED key's rows are stored (the record heads skip them) but never answer a person's re-check request: that stays pending.
-    if (!discounted) clearRechecks(accepted.filter { it.first.verdict != ConformanceVerdict.ERROR })
+    val decisive = accepted.filter { it.first.verdict != ConformanceVerdict.ERROR }
+    if (decisive.isNotEmpty() && !isDiscountedReporter(reporterId)) clearRechecks(decisive)
 }
+
+/** Whether the key paired with the service account [reporterId] is discounted NOW: one constant statement, under the write lock. */
+private suspend fun isDiscountedReporter(reporterId: UInt): Boolean = TransactionManager.current().exec(
+    "SELECT EXISTS (SELECT 1 FROM integration_clients c WHERE c.service_user_id = ? AND c.results_discounted_at IS NOT NULL)",
+    listOf(IntegerColumnType() to reporterId.toInt()),
+    StatementType.SELECT,
+) { row -> row.get(0, Boolean::class.javaObjectType) == true }?.toList()?.single() == true
 
 private suspend fun clearRechecks(decisive: List<Pair<ValidRow, UInt>>) {
     if (decisive.isEmpty()) return
