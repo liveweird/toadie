@@ -9,8 +9,7 @@ import ch.nokillswit.infra.concurrency.withWaitingReservation
 import ch.nokillswit.infra.db.currentOntologyRevision
 import ch.nokillswit.infra.db.ontologyReadTransaction
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.toList
-import org.jetbrains.exposed.v1.core.and
+import kotlinx.coroutines.flow.toSet
 import org.jetbrains.exposed.v1.r2dbc.select
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
@@ -19,9 +18,11 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
  * generation it leased"): the Entity graph (unless `team`-filtered), the REST Errors report (unless `team`-filtered) and the
  * conformance scope reads take the ontology revision as the first statement of their own short snapshot (T1, closed before anything
  * else), lease the generation of that revision, and compute over it inside a reservation opened BESIDE its hold, admitted at their
- * kind's figure (`SharedGeneration.scanRoom`/`graphRoom`/`queryRoom`). Both paths feed the same pure builders ([graphSources],
- * [materializeEntityErrorSubjects], [entityErrorsReport], [evaluateOnQueryPool]) with rows in id order. A read the generation leaves no
- * room for falls back to its 2.48.0 path; contention is never a fallback.
+ * kind's figure (`SharedGeneration.scanRoom`/`graphRoom`/`queryRoom`) and charged with it at once ([occupy]), so whatever is charged
+ * later — findings, decoded `properties`, the ids a `q` matches — is the read's overflow, never a draw on room booked for something
+ * else. Both paths feed the same pure builders ([graphSources], [materializeEntityErrorSubjects], [entityErrorsReport],
+ * [evaluateOnQueryPool]) with rows in id order. A read the generation leaves no room for falls back to its 2.48.0 path; contention is
+ * never a fallback.
  */
 
 /**
@@ -111,16 +112,6 @@ internal suspend fun <P, T> EntityService.sharedOrUnshared(
     return leasedOrUnshared(readLedger, lease, wait, { generation, reservation -> shared(generation, probed, reservation) }, unshared)
 }
 
-/**
- * The ids the `q` filter matches (null when the filter has none), read inside T1 by the database's own accent- and case-insensitive
- * predicate — the same [qPredicate] the unshared read folds into its SQL.
- */
-internal suspend fun EntityService.qMatchIds(q: String?): Set<UInt>? {
-    if (q == null) return null
-    val entities = EntityService.Entities
-    return entities.select(entities.id).where { active() and qPredicate(q) }.map { it[entities.id].value }.toList().toSet()
-}
-
 /** The candidate blueprints of [filter] (every active one without a `blueprint` filter); null when it names only unknown blueprints. */
 internal fun SharedGeneration.candidates(filter: EntityGraphFilter): List<EntityService.ActiveBlueprint>? =
     if (filter.blueprints.isEmpty()) {
@@ -140,6 +131,55 @@ internal fun SharedGeneration.shownRows(filter: EntityGraphFilter, matchIds: Set
     return rows.filter { (blueprintIds == null || it.blueprintId in blueprintIds) && (matchIds == null || it.id in matchIds) }
 }
 
+/**
+ * [shownRows] of a shared read: the ids the `q` filter matches are read by [sharedQMatches] inside [reservation] and dropped when this
+ * returns — only the rows are kept.
+ */
+internal suspend fun EntityService.sharedShownRows(
+    generation: SharedGeneration,
+    filter: EntityGraphFilter,
+    reservation: ReadLedger.Reservation,
+): List<SharedRow>? {
+    if (generation.candidates(filter) == null) return null
+    return generation.shownRows(filter, sharedQMatches(generation, filter, reservation))
+}
+
+/**
+ * The ids the `q` filter matches (null when the filter has none), read AFTER the lease, inside the read's [reservation], in their own
+ * short transaction (T3), by the unshared read's own SQL predicate ([shownScope] over the generation's blueprints: the `blueprint`
+ * narrowing and [qPredicate], whose PostgreSQL `unaccent` and `lower()` fold Kotlin cannot reproduce) — every id charged
+ * [SHARED_MATCH_ID_BYTES] as it arrives, so the set is never held outside the ledger, and never across a wait. Read-committed against the
+ * generation: a write committed after the generation's revision may move a row in or out of the match, the tolerance the conformance
+ * facts have (`.claude/docs/persistence.md` "Ontology revision (V39)"). Only a filter without `team` gets here.
+ */
+private suspend fun EntityService.sharedQMatches(
+    generation: SharedGeneration,
+    filter: EntityGraphFilter,
+    reservation: ReadLedger.Reservation,
+): Set<UInt>? {
+    if (filter.q == null) return null
+    val scope = shownScope(filter, generation.blueprints) ?: return emptySet()
+    val entities = EntityService.Entities
+    return suspendTransaction(database) {
+        entities.select(entities.id).where { scope.predicate }
+            .map { row ->
+                reservation.charge(SHARED_MATCH_ID_BYTES)
+                row[entities.id].value
+            }
+            .toSet(HashSet())
+    }
+}
+
+/**
+ * Admits [room] and accounts for it at once: what the room stands for (the read's own wrappers, sources, subjects or evaluator rows and
+ * the row decoded in passing) is never left in the prepaid pool for a later [ReadLedger.Reservation.charge] to draw on, so what is
+ * charged after it is overflow on top.
+ */
+private fun ReadLedger.Reservation.occupy(room: Long) {
+    reserve(room)
+    charge(room)
+}
+
 // A node's object, its five or six String fields and a list slot (the strings are the generation's: only the id is new) and an edge's
 // object with its list (its strings are the generation's relation keys and the node ids).
 private const val SHARED_GRAPH_NODE_BYTES = 96L
@@ -153,28 +193,29 @@ internal fun sharedGraphResponseEstimate(graph: EntityGraph): Long =
     graph.nodes.sumOf { SHARED_GRAPH_NODE_BYTES + UTF16_BYTES_PER_CHAR * it.id.length } + graph.edges.size * SHARED_GRAPH_EDGE_BYTES_DTO
 
 /**
- * The Entity graph over [generation] — the same nodes and edges, in the same order, as the unshared read. Without a query: admitted at
- * [SharedGeneration.graphRoom] of the shown rows, then [graphSources] and [buildEntityGraph]. With one: admitted at
- * [SharedGeneration.queryRoom] over every row, the conformance facts read in their own short transaction (T3), the query evaluated, its
- * wrappers dropped and the room recycled, then the graph built for the rows shown AND returned. Returns only the DTO.
+ * The Entity graph over [generation] — the same nodes and edges, in the same order, as the unshared read. Without a query: the shown rows
+ * ([sharedShownRows]), then [SharedGeneration.graphRoom] of them admitted and occupied, then [graphSources] and [buildEntityGraph]. With
+ * one: [SharedGeneration.queryRoom] over every row admitted and its per-row part occupied (decoded `properties` draw only on the
+ * property prepay, then overflow), the conformance facts read in their own short transaction (T3), the query evaluated, its wrappers
+ * dropped and the room recycled, then [SharedGeneration.graphRoom] of the rows shown AND returned charged and the graph built for them.
+ * Returns only the DTO.
  */
 internal suspend fun EntityService.sharedGraph(
     generation: SharedGeneration,
     filter: EntityGraphFilter,
-    matchIds: Set<UInt>?,
     parsed: ParsedQuery?,
     reservation: ReadLedger.Reservation,
 ): EntityGraph {
-    val shown = generation.shownRows(filter, matchIds) ?: return EntityGraph(emptyList(), emptyList())
+    val shown = sharedShownRows(generation, filter, reservation) ?: return EntityGraph(emptyList(), emptyList())
     val graphed = if (parsed == null) {
-        reservation.reserve(generation.graphRoom(shown, matchIds?.size ?: 0))
+        reservation.occupy(generation.graphRoom(shown))
         shown
     } else {
         val matched = sharedQueryMatches(generation, parsed, reservation)
-        // The evaluation's wrappers, decoded properties and query graph are out of scope: its room is reused for the graph below.
+        // The `q` ids, the evaluation's wrappers, decoded properties and query graph are out of scope: its room is reused below.
         reservation.recycle()
         val returned = shown.filter { (it.blueprint to it.identifier) in matched }
-        reservation.charge(generation.graphRoom(returned, matchIds?.size ?: 0))
+        reservation.charge(generation.graphRoom(returned))
         returned
     }
     val (sources, findingsByRowId) = graphSources(
@@ -183,13 +224,18 @@ internal suspend fun EntityService.sharedGraph(
     return buildEntityGraph(sources, generation.graphBlueprintsById) { source -> findingsByRowId[source.id] ?: 0 }
 }
 
-/** Evaluates [parsed] over EVERY row of [generation] (each a fresh [LeasedRow]) and returns only the `RETURN`ed identities. */
+/**
+ * Evaluates [parsed] over EVERY row of [generation] (each a fresh [LeasedRow]) and returns only the `RETURN`ed identities. The room's
+ * per-row part ([SHARED_QUERY_ROW_BYTES] a row: the evaluator's own rows and index entries) is charged at once, so the `properties` the
+ * rows decode draw only on the (8 - 3) x octets prepaid for the blueprints the query reads, and overflow past it.
+ */
 private suspend fun EntityService.sharedQueryMatches(
     generation: SharedGeneration,
     parsed: ParsedQuery,
     reservation: ReadLedger.Reservation,
 ): Set<Pair<String, String>> {
     reservation.reserve(generation.queryRoom(parsed.propertyReads.resolve(generation.blueprintsByIdentifier.keys), peek = false))
+    reservation.charge(generation.rows.size * SHARED_QUERY_ROW_BYTES)
     val rows = generation.rows.map { LeasedRow(it, shown = false, reservation) }
     // T3: read-committed against the workspace, the tolerance `.claude/docs/entity-query-language.md` documents for the facts.
     val conformance = if (parsed.conformanceReads.isEmpty || conformanceFacts == null) {
@@ -203,18 +249,16 @@ private suspend fun EntityService.sharedQueryMatches(
     return evaluateEntityQuery(plan).rows.mapTo(HashSet()) { it.key }
 }
 
-/** What an Errors read reads in T1 beside the revision: the ids its `q` matched and the parts the revision does not cover. */
-internal class ErrorsProbe(val matchIds: Set<UInt>?, val inputs: ErrorInputs)
-
 /**
- * The REST Errors report over [generation] — the same rows as the unshared read: admitted at [SharedGeneration.scanRoom] of the shown
- * rows, subjects built with [LeasedRow]s and the generation's lookups (findings charged as built), [ErrorsProbe.inputs] read in T1, the
- * generation's query schema, then the unchanged [entityErrorsReport]. Returns only the DTO.
+ * The REST Errors report over [generation] — the same rows as the unshared read: the shown rows ([sharedShownRows]), their
+ * [SharedGeneration.scanRoom] admitted and occupied (so the findings, charged as each subject is built, are overflow), subjects built with
+ * [LeasedRow]s and the generation's lookups, [inputs] read in T1, the generation's query schema, then the unchanged [entityErrorsReport].
+ * Returns only the DTO.
  */
-internal fun EntityService.sharedErrorReport(
+internal suspend fun EntityService.sharedErrorReport(
     generation: SharedGeneration,
     filter: EntityGraphFilter,
-    probe: ErrorsProbe,
+    inputs: ErrorInputs,
     checks: List<ErrorCheck>,
     checkOutcomes: Map<UInt, ErrorCheckOutcome>,
     reservation: ReadLedger.Reservation,
@@ -223,14 +267,14 @@ internal fun EntityService.sharedErrorReport(
     val (entities, blueprintCandidates) = if (candidates == null) {
         emptyList<EntityErrorEntitySubject>() to emptyList()
     } else {
-        val shown = checkNotNull(generation.shownRows(filter, probe.matchIds))
-        reservation.reserve(generation.scanRoom(shown))
+        val shown = checkNotNull(sharedShownRows(generation, filter, reservation))
+        reservation.occupy(generation.scanRoom(shown))
         materializeEntityErrorSubjects(
             shown.map { LeasedRow(it, shown = true, reservation) }, generation, candidates, generation.blueprintsById,
             generation.definitionsByIdentifier, budget = null, reservation = reservation,
         )
     }
-    val subjects = probe.inputs.subjects(
+    val subjects = inputs.subjects(
         entities, blueprintCandidates, generation.definitionsByIdentifier, generation.schema, checks, checkOutcomes,
     )
     return entityErrorsReport(subjects, budget = null, check = jq::calculationVerdict)
@@ -248,9 +292,9 @@ internal suspend fun EntityService.scopeLease(workspace: SharedWorkspace, backgr
 
 /**
  * Runs [block] over [generation] as a [ScopeWorkspace]: a reservation beside the hold (the reconciler's a background one that never
- * waits; a user's may wait within [wait]) admitted at [SharedGeneration.queryRoom] (every row, the largest decoded in passing), every
- * row a [LeasedRow] whose property reads are charged as overflow and memoized for the workspace's lifetime. No fallback once [block]
- * has started.
+ * waits; a user's may wait within [wait]) admitted at [SharedGeneration.scopeRoom] (every row, the largest decoded in passing) and
+ * occupied at once, every row a [LeasedRow] whose property reads are therefore charged as overflow and memoized for the workspace's
+ * lifetime. No fallback once [block] has started.
  */
 internal suspend fun <T> EntityService.sharedScopeRead(
     generation: SharedGeneration,
@@ -258,15 +302,14 @@ internal suspend fun <T> EntityService.sharedScopeRead(
     wait: ReadWait,
     block: suspend (ScopeWorkspace) -> T,
 ): T {
-    val room = generation.queryRoom(emptySet(), peek = true)
     if (background) {
         return readLedger.open(countRefusals = false, background = true, beside = generation.hold).use { reservation ->
-            reservation.reserve(room)
+            reservation.occupy(generation.scopeRoom)
             block(ScopeWorkspace(generation.rows.map { LeasedRow(it, shown = false, reservation) }, generation.schema))
         }
     }
     return readLedger.withWaitingReservation(wait, beside = generation.hold) { reservation ->
-        reservation.reserve(room)
+        reservation.occupy(generation.scopeRoom)
         block(ScopeWorkspace(generation.rows.map { LeasedRow(it, shown = false, reservation) }, generation.schema))
     }
 }

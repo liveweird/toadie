@@ -9,6 +9,8 @@ import ch.nokillswit.conformance.ConformanceReconciler
 import ch.nokillswit.conformance.CycleResult
 import ch.nokillswit.entities.ConformanceFacts
 import ch.nokillswit.entities.ConformanceFactsSource
+import ch.nokillswit.entities.ENTITY_FULL_ROW_RATIO
+import ch.nokillswit.entities.ENTITY_SKELETON_ROW_RATIO
 import ch.nokillswit.entities.EntityErrorsReport
 import ch.nokillswit.entities.EntityGraph
 import ch.nokillswit.entities.EntityGraphFilter
@@ -19,20 +21,29 @@ import ch.nokillswit.entities.ErrorCheck
 import ch.nokillswit.entities.ErrorCheckOutcome
 import ch.nokillswit.entities.ErrorCheckSet
 import ch.nokillswit.entities.ErrorChecksCache
+import ch.nokillswit.entities.ErrorInputs
 import ch.nokillswit.entities.LoadedWorkspace
 import ch.nokillswit.entities.OntologyReadBudget
+import ch.nokillswit.entities.SHARED_MATCH_ID_BYTES
 import ch.nokillswit.entities.ScopeAttempt
 import ch.nokillswit.entities.SharedGeneration
 import ch.nokillswit.entities.SharedLease
 import ch.nokillswit.entities.SharedWorkspace
 import ch.nokillswit.entities.errors
+import ch.nokillswit.entities.errorsBody
+import ch.nokillswit.entities.estimatedFindingsBytes
+import ch.nokillswit.entities.estimatedHeapBytes
 import ch.nokillswit.entities.evaluateErrorChecks
 import ch.nokillswit.entities.evaluateScopeText
 import ch.nokillswit.entities.graph
+import ch.nokillswit.entities.graphBody
 import ch.nokillswit.entities.leasedOrUnshared
 import ch.nokillswit.entities.ontologyErrors
+import ch.nokillswit.entities.sharedErrorReport
+import ch.nokillswit.entities.sharedOrUnshared
 import ch.nokillswit.entities.shownRows
 import ch.nokillswit.entities.withScopeWorkspace
+import ch.nokillswit.entityquery.EntityQueryInvalidException
 import ch.nokillswit.entityquery.QueryDiagnosticCodes
 import ch.nokillswit.entityquery.SavedEntityQueryRequest
 import ch.nokillswit.entityquery.SavedEntityQueryService
@@ -49,7 +60,10 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
 import io.ktor.server.testing.testApplication
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -58,9 +72,11 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -72,10 +88,12 @@ import kotlinx.serialization.json.put
 
 /**
  * The 2.49.0 shared-workspace READERS (`entities/EntitySharedRead.kt`, `.claude/docs/security.md` "A shared read holds only its own
- * working set, beside the generation it leased"): parity with the unshared path, read-after-write, the readers that stay unshared,
- * what each kind of read holds beside the generation, the own-request fallback, waits, rollover, the Errors check phase, the
- * reconciler, and the switch. Services are built with the switch ON (`TestEntities.tunedService(sharedWorkspace = true)`) over the
- * whole shared database, fixtures are written through the services (which bump the revision), and nothing is asserted absolutely:
+ * working set, beside the generation it leased"): parity with the unshared path (`q` and the bodies included), read-after-write, the
+ * readers that stay unshared, what each kind of read holds beside the generation and what it charges on top, the own-request
+ * fallback, a scope read giving the generation up, waits and their cancellation, a budget miss, rollover, the Errors check phase and
+ * its bounded lock, the reconciler, and the switch. Services are built with the switch ON
+ * (`TestEntities.tunedService(sharedWorkspace = true)`) over the whole shared database, fixtures are written through the services
+ * (which bump the revision), and nothing is asserted absolutely:
  * parity compares the two paths at one revision, and the byte cases measure the read's high-water mark as the interval peak above the
  * held generation (`.claude/docs/testing.md`).
  */
@@ -322,7 +340,7 @@ class SharedWorkspaceReadTest {
     }
 
     @Test
-    fun `an Errors read holds 192 bytes a shown row beside the generation`() = testApplication {
+    fun `an Errors read holds 192 bytes a shown row beside the generation and charges the findings on top`() = testApplication {
         usePostgresTestcontainer()
         val fx = fixture("swr-errors-room")
         try {
@@ -335,8 +353,19 @@ class SharedWorkspaceReadTest {
                 assertEquals(3, shown.size)
                 generation.scanRoom(shown)
             }
-            val peak = ledger.measure { service.errors(filterOf(fx.bp), fx.owner) }
-            assertEquals(room, peak, "the report's own reservation: 192 B a shown row and the largest row decoded in passing")
+            // The subject phase alone: the check phase (any check-marked saved query anywhere in the shared database) runs before it on a
+            // reservation of its own, so `errors()` would measure the larger of the two.
+            val peak = ledger.measure {
+                service.sharedOrUnshared(
+                    ReadWait.NONE, { ErrorInputs() },
+                    { generation, inputs, reservation ->
+                        service.sharedErrorReport(generation, filterOf(fx.bp), inputs, emptyList(), emptyMap(), reservation)
+                    },
+                    { error("the generation leaves room for the report") },
+                )
+            }
+            // No fixture row has an entity finding: each subject charges its empty findings list, as overflow on top of the room.
+            assertEquals(room + 3 * estimatedFindingsBytes(emptyList()), peak, "the room occupied at once, the findings on top")
             assertEquals(ledger.sharedBytes, ledger.inFlightBytes)
         } finally {
             fx.remove()
@@ -355,6 +384,11 @@ class SharedWorkspaceReadTest {
                 lease.generation.let { it.graphRoom(assertNotNull(it.shownRows(filterOf(fx.bp), null))) }
             }
             assertEquals(room, ledger.measure { service.graph(filterOf(fx.bp)) })
+            val qRoom = service.leaseNow().use { lease ->
+                lease.generation.let { it.graphRoom(assertNotNull(it.shownRows(filterOf(fx.bp), setOf(fx.entityIds[1])))) }
+            }
+            val qPeak = ledger.measure { service.graph(filterOf(fx.bp, q = fx.ids[1])) }
+            assertEquals(SHARED_MATCH_ID_BYTES + qRoom, qPeak, "the one id `q` matched, charged as it was read, and the room of its row")
             val free = READ_BUDGET_BYTES - ledger.sharedBytes
             ledger.open().use { sibling ->
                 sibling.reserve(free - room + 1)
@@ -382,12 +416,20 @@ class SharedWorkspaceReadTest {
             val service = shared(ledger)
             service.graph(filterOf(fx.bp))
             val held = ledger.sharedBytes
-            val room = service.leaseNow().use { it.generation.queryRoom(setOf(fx.bp), peek = false) }
+            val (room, overflow) = service.leaseNow().use { lease ->
+                val rows = lease.generation.rows.filter { it.blueprint == fx.bp }
+                val decoded = rows.sumOf { estimatedHeapBytes(it.decodeProperties()) }
+                val prepay = (ENTITY_FULL_ROW_RATIO - ENTITY_SKELETON_ROW_RATIO) * rows.sumOf { it.octets }
+                lease.generation.queryRoom(setOf(fx.bp), peek = false) to maxOf(0L, decoded - prepay)
+            }
             val query = "MATCH (s:`${fx.bp}`) WHERE s.note = 'note of ${fx.ids[0]}' RETURN s"
             var graph: EntityGraph? = null
             val peak = ledger.measure { graph = service.graph(filterOf(query = query)) }
             assertEquals(listOf(fx.ids[0]), graph?.nodes?.map { it.identifier })
-            assertEquals(room, peak, "every row's query slot and the read blueprint's properties at the full ratio, prepaid")
+            assertEquals(
+                room + overflow, peak,
+                "every row's query slot charged at once; the read blueprint's properties draw on their prepay, and overflow past it",
+            )
             assertEquals(held, ledger.sharedBytes, "nothing the query decoded was added to the generation")
             service.leaseNow().use { lease ->
                 assertTrue(lease.generation.rows.filter { it.blueprint == fx.bp }.all { it.skeleton.document.properties.isEmpty() })
@@ -399,7 +441,7 @@ class SharedWorkspaceReadTest {
     }
 
     @Test
-    fun `a scope read holds one kibibyte a row and its property reads live for the workspace's lifetime`() = testApplication {
+    fun `a scope read holds one kibibyte a row and its property reads are overflow for the workspace's lifetime`() = testApplication {
         usePostgresTestcontainer()
         val fx = fixture("swr-scope-room")
         try {
@@ -413,7 +455,10 @@ class SharedWorkspaceReadTest {
                 val full = row.full()
                 assertSame(full, row.full(), "memoized on the read's own row")
                 assertEquals("note of ${fx.ids[0]}", (full.document.properties["note"] as JsonPrimitive).content)
-                assertEquals(room, ledger.inFlightBytes - ledger.sharedBytes, "drawn from the prepaid room")
+                assertEquals(
+                    room + estimatedHeapBytes(full.document.properties), ledger.inFlightBytes - ledger.sharedBytes,
+                    "the room was occupied at admission: a property read is overflow on top of it",
+                )
             }
             assertEquals(ledger.sharedBytes, ledger.inFlightBytes)
             assertEquals(1L, service.builds())
@@ -623,6 +668,279 @@ class SharedWorkspaceReadTest {
             fx.remove()
         }
     }
+
+    @Test
+    fun `a q filter shows over the shared generation exactly the rows the database predicate matches`() = testApplication {
+        usePostgresTestcontainer()
+        val owner = TestUsers.seed(uniqueEmail("swr-q"), "pw")
+        val bp = unique("swr-q")
+        val tag = UUID.randomUUID().toString().substring(0, 8)
+        val ids = listOf("Żółw_$tag", "snake\\case_$tag", "Plain-$tag")
+        val titles = listOf("Żółw 50% Off", "under_score back\\slash", "ZOLW plain")
+        TestBlueprints.service.create(blueprintRequest(bp), owner)
+        try {
+            ids.zip(titles).forEach { (id, title) -> TestEntities.service.create(entityRequest(bp, id).copy(title = title), owner) }
+            val sharedService = shared()
+            val twin = unshared()
+            // Mixed case, LIKE metacharacters, a backslash, diacritics on either side, and a value matching nothing.
+            val values = listOf("żÓŁw", "zolw", "50%", "%", "_", "\\", "E\\C", "ł", "%off", "SCORE B", tag.uppercase(), "none-$tag")
+            for (q in values) {
+                assertEquals(twin.graph(filterOf(bp, q = q)), sharedService.graph(filterOf(bp, q = q)), "graph q=$q")
+                assertEquals(twin.errors(filterOf(bp, q = q), owner), sharedService.errors(filterOf(bp, q = q), owner), "errors q=$q")
+            }
+            assertEquals(listOf(ids[0], ids[2]), sharedService.graph(filterOf(bp, q = "żÓŁw")).nodes.map { it.identifier })
+            assertEquals(listOf(ids[0]), sharedService.graph(filterOf(bp, q = "%")).nodes.map { it.identifier })
+            assertEquals(listOf(ids[0], ids[1]), sharedService.graph(filterOf(bp, q = "_")).nodes.map { it.identifier })
+            assertEquals(listOf(ids[1]), sharedService.graph(filterOf(bp, q = "\\")).nodes.map { it.identifier })
+            val everywhere = filterOf(q = tag.uppercase())
+            assertEquals(ids, sharedService.graph(everywhere).nodes.map { it.identifier }, "no blueprint filter: the tag is unique")
+            assertEquals(twin.graph(everywhere), sharedService.graph(everywhere))
+            assertEquals(twin.errors(everywhere, owner), sharedService.errors(everywhere, owner))
+            val queried = filterOf(bp, q = "zolw", query = "MATCH (s:`$bp`) WHERE s.note IS NOT NULL RETURN s")
+            assertEquals(twin.graph(queried), sharedService.graph(queried))
+            assertEquals(listOf(ids[0], ids[2]), sharedService.graph(queried).nodes.map { it.identifier })
+            assertEquals(1L, sharedService.builds())
+        } finally {
+            TestEntities.remove(*ids.toTypedArray())
+            TestBlueprints.remove(bp)
+        }
+    }
+
+    @Test
+    fun `the filtered graph and Errors bodies are the unshared path's byte for byte`() = testApplication {
+        usePostgresTestcontainer()
+        val fx = fixture("swr-bodies")
+        try {
+            val sharedService = shared()
+            val twin = unshared()
+            for (filter in listOf(filterOf(fx.bp), filterOf(fx.bp, q = fx.ids[0].uppercase()))) {
+                assertContentEquals(twin.graphBody(filter).toByteArray(), sharedService.graphBody(filter).toByteArray(), "graph $filter")
+                assertContentEquals(
+                    twin.errorsBody(filter, fx.owner).toByteArray(),
+                    sharedService.errorsBody(filter, fx.owner).toByteArray(),
+                    "errors $filter",
+                )
+            }
+            assertEquals(1L, sharedService.builds())
+        } finally {
+            fx.remove()
+        }
+    }
+
+    @Test
+    fun `a query that can never fit beside the generation falls back and only the unshared 400 is counted`() = testApplication {
+        usePostgresTestcontainer()
+        val owner = TestUsers.seed(uniqueEmail("swr-own"), "pw")
+        val bp = unique("swr-own")
+        val ids = List(16) { unique("own") }
+        TestBlueprints.service.create(blueprintRequest(bp), owner)
+        try {
+            // Long notes: a query reading every blueprint's properties then needs far more room than any other read of the workspace.
+            ids.forEach { TestEntities.service.create(entityRequest(bp, it, note = "n".repeat(60_000)), owner) }
+            val probe = ReadLedger()
+            val (capacity, held, readsAll) = shared(probe).leaseNow().use { lease ->
+                val generation = lease.generation
+                // The least capacity that still builds and publishes this generation: its build's peak, or the generation beside the
+                // widest read every generation must leave room for.
+                val least = maxOf(probe.peak, generation.hold.bytes + generation.widestRoom)
+                Triple(least, generation.hold.bytes, generation.queryRoom(generation.blueprintsByIdentifier.keys, peek = false))
+            }
+            assertTrue(held + readsAll > capacity, "the shared query can never fit beside the generation")
+            val ledger = ReadLedger(capacity)
+            val service = shared(ledger)
+            service.leaseNow().close()
+            assertEquals(1L, service.builds())
+            val refused = assertFailsWith<EntityQueryInvalidException> {
+                service.graph(filterOf(query = "MATCH (s) WHERE s.note = 'none' RETURN s"), ReadWait(10_000))
+            }
+            assertEquals(QueryDiagnosticCodes.WORKSPACE_TOO_LARGE, refused.diagnostics.single().code)
+            assertEquals(1L, ledger.refusals, "the unshared read's own verdict, once; the shared attempt's refusal is not counted")
+            assertEquals(1L, service.builds(), "evicting the generation would not have admitted the unshared read: it stays")
+            assertTrue(ledger.sharedBytes > 0)
+            assertEquals(ledger.sharedBytes, ledger.inFlightBytes)
+        } finally {
+            TestEntities.remove(*ids.toTypedArray())
+            TestBlueprints.remove(bp)
+        }
+    }
+
+    /** Grows [generation]'s hold by adopted bytes until [room] no longer fits beside it (a hold that outgrew a read). */
+    private fun ReadLedger.outgrow(generation: SharedGeneration, room: Long) {
+        val bytes = READ_BUDGET_BYTES - inFlightBytes - room + 1
+        open().use { reservation ->
+            reservation.reserve(bytes)
+            reservation.charge(bytes)
+            assertTrue(generation.hold.adopt(reservation, bytes))
+        }
+        assertFalse(fitsBeside(generation.hold, room))
+    }
+
+    @Test
+    fun `a graph and an Errors read the generation leaves no room for are answered by the unshared path with no refusal`() =
+        testApplication {
+            usePostgresTestcontainer()
+            val fx = fixture("swr-outgrown")
+            try {
+                val ledger = ReadLedger()
+                val service = shared(ledger)
+                val twin = unshared()
+                val generation = service.leaseNow().use { lease ->
+                    val shown = assertNotNull(lease.generation.shownRows(filterOf(fx.bp), null))
+                    ledger.outgrow(lease.generation, lease.generation.graphRoom(shown))
+                    lease.generation
+                }
+                assertEquals(twin.graph(filterOf(fx.bp)), service.graph(filterOf(fx.bp)))
+                assertEquals(0, generation.hold.leaseCount, "the fallback released the lease")
+                assertEquals(0L, ledger.refusals)
+                assertEquals(ledger.sharedBytes, ledger.inFlightBytes)
+
+                // The Errors report, over the next generation. Any check-marked saved query in the shared database runs its check phase
+                // first, which gives a generation it cannot fit beside up: the report then reads unshared from the start. Either way the
+                // unshared path answers, and nothing is counted.
+                ledger.open().use { it.reserve(READ_BUDGET_BYTES) } // evicts the idle generation, unless the unshared read already did
+                assertEquals(0L, ledger.sharedBytes)
+                service.leaseNow().use { lease ->
+                    val generation = lease.generation
+                    ledger.outgrow(generation, generation.scanRoom(assertNotNull(generation.shownRows(filterOf(fx.bp), null))))
+                }
+                assertEquals(twin.errors(filterOf(fx.bp), fx.owner), service.errors(filterOf(fx.bp), fx.owner))
+                assertEquals(0L, ledger.refusals)
+                assertEquals(ledger.sharedBytes, ledger.inFlightBytes)
+            } finally {
+                fx.remove()
+            }
+        }
+
+    @Test
+    fun `a scope read the generation leaves no room for gives it up and reads unshared, the reconciler's included`() =
+        testApplication {
+            usePostgresTestcontainer()
+            val fx = fixture("swr-scope-giveway")
+            try {
+                val ledger = ReadLedger()
+                val service = shared(ledger)
+                val generation = service.leaseNow().use { lease ->
+                    ledger.outgrow(lease.generation, lease.generation.scopeRoom)
+                    lease.generation
+                }
+                // A background reservation never evicts a hold: without giving the generation up the cycle could not read at all.
+                val rows = service.withScopeWorkspace(background = true) { workspace -> workspace.rows.count { it.blueprint == fx.bp } }
+                assertEquals(3, rows)
+                assertFalse(generation.hold.isActive, "given up")
+                assertEquals(0L, ledger.sharedBytes, "idle, it was freed at once")
+                assertEquals(0L, ledger.inFlightBytes)
+                assertEquals(fx.ids, service.graph(filterOf(fx.bp)).nodes.map { it.identifier })
+                assertEquals(1L, service.builds(), "its revision now reads unshared until it moves")
+                assertEquals(0L, ledger.refusals)
+            } finally {
+                fx.remove()
+            }
+        }
+
+    @Test
+    fun `a cancelled shared read waiting for room releases its lease and books nothing`() = testApplication {
+        usePostgresTestcontainer()
+        val fx = fixture("swr-cancel-room")
+        try {
+            val ledger = ReadLedger()
+            val service = shared(ledger)
+            val generation = service.leaseNow().use { it.generation }
+            val sibling = ledger.open().apply { reserve(READ_BUDGET_BYTES - ledger.sharedBytes - 1) }
+            try {
+                coroutineScope {
+                    val waiting = async(Dispatchers.IO) { service.graph(filterOf(fx.bp), ReadWait(10_000)) }
+                    until { ledger.waited >= 1 }
+                    assertEquals(1, generation.hold.leaseCount, "the waiting reader keeps its lease")
+                    waiting.cancelAndJoin()
+                }
+            } finally {
+                sibling.close()
+            }
+            assertEquals(0, generation.hold.leaseCount)
+            assertFalse(ledger.hasWaiters)
+            assertTrue(generation.hold.isActive)
+            assertEquals(ledger.sharedBytes, ledger.inFlightBytes)
+            assertEquals(0L, ledger.refusals, "a cancelled read is not a refusal")
+        } finally {
+            fx.remove()
+        }
+    }
+
+    @Test
+    fun `a cancelled shared read waiting for the build lock leaves the queue and holds no lease`() = testApplication {
+        usePostgresTestcontainer()
+        val fx = fixture("swr-cancel-build")
+        try {
+            val ledger = ReadLedger()
+            val service = shared(ledger)
+            val workspace = assertNotNull(service.sharedWorkspace)
+            withBuildInFlight(ledger, service, fx) { scope ->
+                val waiting = scope.async(Dispatchers.IO) { service.graph(filterOf(fx.bp), ReadWait(10_000)) }
+                until { workspace.waitingForBuild == 1 }
+                waiting.cancelAndJoin()
+                assertEquals(0, workspace.waitingForBuild)
+            }
+            service.leaseNow().use { lease -> assertEquals(1, lease.generation.hold.leaseCount, "this lease alone") }
+            assertEquals(1L, service.builds())
+            assertEquals(ledger.sharedBytes, ledger.inFlightBytes)
+        } finally {
+            fx.remove()
+        }
+    }
+
+    @Test
+    fun `a query that misses its budget on the shared path answers its 400 and releases its lease`() = testApplication {
+        usePostgresTestcontainer()
+        val fx = fixture("swr-deadline")
+        try {
+            val ledger = ReadLedger()
+            // A clock that stands still until the query runs, then moves a second a reading: the evaluation misses its deadline.
+            val now = AtomicLong(0)
+            val stepping = AtomicBoolean(false)
+            val clock = { if (stepping.get()) now.addAndGet(1_000_000_000) else now.get() }
+            val service = TestEntities.tunedService(readLedger = ledger, queryClock = clock, sharedWorkspace = true)
+            val generation = service.leaseNow().use { it.generation }
+            stepping.set(true)
+            val refused = try {
+                assertFailsWith<EntityQueryInvalidException> { service.graph(filterOf(query = "MATCH (s:`${fx.bp}`) RETURN s")) }
+            } finally {
+                stepping.set(false)
+            }
+            assertEquals(QueryDiagnosticCodes.DEADLINE_EXCEEDED, refused.diagnostics.single().code)
+            assertEquals(0, generation.hold.leaseCount)
+            assertTrue(generation.hold.isActive)
+            assertEquals(1L, service.builds())
+            assertEquals(ledger.sharedBytes, ledger.inFlightBytes)
+        } finally {
+            fx.remove()
+        }
+    }
+
+    @Test
+    fun `the check results' lock is taken within the request's wait and a request that misses it evaluates nothing`() =
+        runBlocking<Unit> {
+            val cache = ErrorChecksCache(System::nanoTime)
+            val check = ErrorCheck(1u, "swr-lock", "MATCH (s) RETURN s")
+            val set = ErrorCheckSet(listOf(check), 1)
+            val gate = CompletableDeferred<Unit>()
+            val first = async {
+                cache.outcomes(set, ReadWait(10_000)) {
+                    gate.await()
+                    mapOf(check.id to ErrorCheckOutcome.Matched(setOf(7u)))
+                }
+            }
+            until { cache.evaluations.get() == 1L }
+            for (wait in listOf(ReadWait(50), ReadWait.NONE)) {
+                val missed = cache.outcomes(set, wait) { error("never evaluated while the lock is held") }
+                val diagnostic = assertIs<ErrorCheckOutcome.Refused>(missed.getValue(check.id)).diagnostics.single()
+                assertEquals(QueryDiagnosticCodes.CHECK_NOT_EVALUATED, diagnostic.code)
+            }
+            gate.complete(Unit)
+            assertIs<ErrorCheckOutcome.Matched>(first.await().getValue(check.id))
+            val cached = cache.outcomes(set, ReadWait.NONE) { error("stored by the first evaluation") }
+            assertEquals(setOf(7u), assertIs<ErrorCheckOutcome.Matched>(cached.getValue(check.id)).entityIds)
+            assertEquals(1L, cache.evaluations.get(), "the requests that missed the lock evaluated nothing and stored nothing")
+        }
 
     @Test
     fun `with the switch off nothing is built and no bytes are shared`() = testApplication {

@@ -121,7 +121,9 @@ private data class GraphMaterialized(
  * of the blueprints and hierarchies (a refused query never reads an entity row, and the
  * suggestion scan never holds a pooled connection), then one of
  * [MAX_CONCURRENT_ENTITY_QUERIES] permits is taken (none free → `429`, before the workspace
- * is loaded — each in-flight evaluation holds a decoded workspace; a refused query costs no
+ * is loaded — each in-flight evaluation holds a decoded workspace, or since 2.49.0 its own working
+ * set beside the shared generation it leased (`.claude/docs/security.md` "A shared read holds only its
+ * own working set, beside the generation it leased"); a refused query costs no
  * permit), and only then is the workspace loaded and the query EVALUATED on the dedicated
  * `entity-query` pool after that transaction closed (the phase-5
  * computed-property rule: a pathological query pins a pool thread, never a pooled connection
@@ -187,7 +189,7 @@ private suspend fun EntityService.graphWithPlan(filter: EntityGraphFilter, parse
     try {
         graphRead(
             filter, wait,
-            shared = { generation, matchIds, reservation -> sharedGraph(generation, filter, matchIds, parsed, reservation) },
+            shared = { generation, reservation -> sharedGraph(generation, filter, parsed, reservation) },
             unshared = { reservation -> buildGraph(filter, parsed, reservation) },
         )
     } catch (cause: ReadBudgetExceeded) {
@@ -195,19 +197,20 @@ private suspend fun EntityService.graphWithPlan(filter: EntityGraphFilter, parse
     }
 
 /**
- * The graph's read entry (2.49.0): over the shared workspace ([sharedOrUnshared], the ids `q` matches read in T1) unless the filter
- * names a `team` — whose Inherited prologue is a database read of its own and stays on the 2.48.0 path, as [unshared].
+ * The graph's read entry (2.49.0): over the shared workspace ([sharedOrUnshared]; T1 reads only the revision, the ids `q` matches are
+ * read inside the shared read's reservation) unless the filter names a `team` — whose Inherited prologue is a database read of its own
+ * and stays on the 2.48.0 path, as [unshared].
  */
 private suspend fun <T> EntityService.graphRead(
     filter: EntityGraphFilter,
     wait: ReadWait,
-    shared: suspend (SharedGeneration, Set<UInt>?, ReadLedger.Reservation) -> T,
+    shared: suspend (SharedGeneration, ReadLedger.Reservation) -> T,
     unshared: suspend (ReadLedger.Reservation) -> T,
 ): T =
     if (filter.team != null) {
         readLedger.withWaitingReservation(wait, read = unshared)
     } else {
-        sharedOrUnshared(wait, { qMatchIds(filter.q) }, shared, unshared)
+        sharedOrUnshared(wait, {}, { generation, _, reservation -> shared(generation, reservation) }, unshared)
     }
 
 /**
@@ -223,9 +226,7 @@ suspend fun EntityService.graphBody(filter: EntityGraphFilter, wait: ReadWait = 
         try {
             graphRead(
                 filter, wait,
-                shared = { generation, matchIds, reservation ->
-                    sharedGraphBody(generation, filter, matchIds, parsed, reservation, wait)
-                },
+                shared = { generation, reservation -> sharedGraphBody(generation, filter, parsed, reservation, wait) },
                 unshared = { reservation ->
                     val graph = buildGraph(filter, parsed, reservation)
                     reservation.recycle()
@@ -247,13 +248,12 @@ suspend fun EntityService.graphBody(filter: EntityGraphFilter, wait: ReadWait = 
 private suspend fun EntityService.sharedGraphBody(
     generation: SharedGeneration,
     filter: EntityGraphFilter,
-    matchIds: Set<UInt>?,
     parsed: ParsedQuery?,
     reservation: ReadLedger.Reservation,
     wait: ReadWait,
 ): ChargedJsonBody {
     val encode: suspend () -> ChargedJsonBody = {
-        val graph = sharedGraph(generation, filter, matchIds, parsed, reservation)
+        val graph = sharedGraph(generation, filter, parsed, reservation)
         reservation.recycle()
         reservation.charge(sharedGraphResponseEstimate(graph))
         ChargedJsonBody.encode(reservation, blueprintJson, EntityGraph.serializer(), graph)

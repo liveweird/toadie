@@ -16,6 +16,7 @@ import ch.nokillswit.entities.LoadedWorkspace
 import ch.nokillswit.entities.RawEntityColumns
 import ch.nokillswit.entities.RowLength
 import ch.nokillswit.entities.SHARED_GRAPH_ROW_BYTES
+import ch.nokillswit.entities.SHARED_QUERY_ROW_BYTES
 import ch.nokillswit.entities.SharedGeneration
 import ch.nokillswit.entities.SharedLease
 import ch.nokillswit.entities.SharedRow
@@ -343,12 +344,14 @@ class SharedGraphBodyTest {
     }
 
     @Test
-    fun `a body that would leave no room for a whole graph read is served and not kept`() = runBlocking<Unit> {
-        val room = SHARED_GRAPH_ROW_BYTES + ENTITY_FULL_ROW_RATIO * 10
-        // Room for the body beside the hold, one byte short of room for the body AND a whole graph read beside it.
+    fun `a body that would leave no room for a whole graph read or a scope read is served and not kept`() = runBlocking<Unit> {
+        // One plain row: a scope read (a kibibyte a row) needs more room than a whole graph read beside the generation.
+        val room = SHARED_QUERY_ROW_BYTES + ENTITY_FULL_ROW_RATIO * 10
+        // Room for the body beside the hold, one byte short of room for the body AND the wider read beside it.
         val ledger = ReadLedger(capacity = HOLD + CHARGED_BODY_CHUNK_BYTES + room - 1)
         val generation = generation(ledger, listOf(row(octets = 10)))
-        assertEquals(room, generation.graphRoom(generation.rows))
+        assertEquals(SHARED_GRAPH_ROW_BYTES + ENTITY_FULL_ROW_RATIO * 10, generation.graphRoom(generation.rows))
+        assertEquals(room, generation.widestRoom)
         val reservation = ledger.open(beside = generation.hold)
         val body = generation.unfilteredGraphBody(ledger, ReadWait.NONE, reservation) { encodeEmpty(reservation) }
         assertTrue(body.size > 0, "served")

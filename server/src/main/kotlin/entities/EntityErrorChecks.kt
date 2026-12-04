@@ -24,7 +24,6 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 import org.slf4j.LoggerFactory
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
 /**
  * Check queries on the Port Errors report (2.46.0 — `.claude/docs/port-data-model.md` "Check queries",
@@ -88,6 +87,9 @@ internal suspend fun EntityService.loadErrorChecks(): ErrorCheckSet = suspendTra
  * anything the counter does not see); a result holding a [QueryDiagnosticCodes.CHECK_NOT_EVALUATED] refusal (permit, ledger
  * contention, the phase budget — transient by nature) is never stored. ONE evaluation runs at a time: concurrent callers queue on
  * [lock] and, once it is their turn, find the result the first one stored (single-flight). A cancelled evaluation stores nothing.
+ * Since 2.49.0 a caller may bound its place in that queue by its request's [ReadWait] (over the shared workspace an evaluation can wait
+ * for a build, so an unbounded queue would outlast every request's deadline): one that does not get the lock in time answers
+ * [QueryDiagnosticCodes.CHECK_NOT_EVALUATED] for every check, evaluates nothing and stores nothing.
  */
 internal class ErrorChecksCache(private val clock: () -> Long, private val ttlNanos: Long = ERROR_CHECKS_CACHE_TTL_NANOS) {
     private class Entry(val key: String, val storedAt: Long, val outcomes: Map<UInt, ErrorCheckOutcome>)
@@ -98,15 +100,37 @@ internal class ErrorChecksCache(private val clock: () -> Long, private val ttlNa
     /** How many evaluations this cache ran (a test seam: N concurrent reports share one). */
     internal val evaluations = AtomicLong(0)
 
-    suspend fun outcomes(set: ErrorCheckSet, evaluate: suspend () -> Map<UInt, ErrorCheckOutcome>): Map<UInt, ErrorCheckOutcome> {
+    /** The outcomes of [set]: the stored ones, or [evaluate]'s. [lockWait] null queues without a deadline (the 2.48.0 single-flight). */
+    suspend fun outcomes(
+        set: ErrorCheckSet,
+        lockWait: ReadWait? = null,
+        evaluate: suspend () -> Map<UInt, ErrorCheckOutcome>,
+    ): Map<UInt, ErrorCheckOutcome> {
         val key = "${set.revision}|" + set.checks.joinToString(",") { "${it.id}:${it.updatedAt}" }
-        return lock.withLock {
-            entry?.takeIf { it.key == key && clock() - it.storedAt < ttlNanos }?.let { return@withLock it.outcomes }
-            evaluations.incrementAndGet()
-            val outcomes = evaluate()
-            entry = if (outcomes.values.any(::isTransient)) null else Entry(key, clock(), outcomes)
-            outcomes
+        if (!acquire(lockWait)) {
+            return set.checks.associate { it.id to notEvaluated("another Errors report was evaluating the checks") }
         }
+        return try {
+            entry?.takeIf { it.key == key && clock() - it.storedAt < ttlNanos }?.outcomes ?: run {
+                evaluations.incrementAndGet()
+                val outcomes = evaluate()
+                entry = if (outcomes.values.any(::isTransient)) null else Entry(key, clock(), outcomes)
+                outcomes
+            }
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    /** Takes [lock] at once or within what is left of [wait] (the acquired-flag idiom, [lockWithin]); with no [wait], whenever it comes. */
+    private suspend fun acquire(wait: ReadWait?): Boolean {
+        if (wait == null) {
+            lock.lock()
+            return true
+        }
+        if (lock.tryLock()) return true
+        val remaining = wait.remainingMillis
+        return remaining > 0 && lock.lockWithin(remaining)
     }
 
     private fun isTransient(outcome: ErrorCheckOutcome) =

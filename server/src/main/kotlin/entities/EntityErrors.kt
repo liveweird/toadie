@@ -379,8 +379,11 @@ private suspend fun EntityService.errorCheckOutcomes(wait: ReadWait): Pair<List<
     val checkSet = loadErrorChecks()
     val checks = checkSet.checks
     // Shared between requests (SA-M2): one evaluation per (the checks' text versions, the ontology revision), single-flight. The
-    // request's [wait] covers only a shared-workspace build in flight (2.49.0); the evaluation's own room never waits.
-    return checks to errorChecksCache.outcomes(checkSet) { evaluateErrorChecks(checks, wait = wait) }
+    // request's [wait] covers only a shared-workspace build in flight (2.49.0); the evaluation's own room never waits. Over the shared
+    // workspace the cache's lock is taken within that same [wait] too — its holder may be waiting for a build — and a request that does
+    // not get it reports its checks as not evaluated; switched off, the 2.48.0 unbounded single-flight.
+    val lockWait = if (sharedWorkspace != null) wait else null
+    return checks to errorChecksCache.outcomes(checkSet, lockWait) { evaluateErrorChecks(checks, wait = wait) }
 }
 
 /**
@@ -409,8 +412,8 @@ suspend fun EntityService.errorsBody(
     try {
         return errorsRead(
             filter, callerId, conformanceEnabled, wait,
-            shared = { generation, probe, reservation ->
-                encode(reservation, sharedErrorReport(generation, filter, probe, checks, checkOutcomes, reservation))
+            shared = { generation, inputs, reservation ->
+                encode(reservation, sharedErrorReport(generation, filter, inputs, checks, checkOutcomes, reservation))
             },
             unshared = { reservation ->
                 val (report, _) = buildErrorReport(reservation, filter, callerId, null, conformanceEnabled, checks, checkOutcomes)
@@ -423,23 +426,22 @@ suspend fun EntityService.errorsBody(
 }
 
 /**
- * The REST Errors report's read entry (2.49.0): over the shared workspace ([sharedOrUnshared]; T1 reads the ids `q` matches and the
- * [ErrorInputs] the revision does not cover) unless the filter names a `team`, whose Inherited prologue stays on the 2.48.0 path.
+ * The REST Errors report's read entry (2.49.0): over the shared workspace ([sharedOrUnshared]; T1 reads the [ErrorInputs] the revision
+ * does not cover, the ids `q` matches are read inside the shared read's reservation) unless the filter names a `team`, whose Inherited
+ * prologue stays on the 2.48.0 path.
  */
 private suspend fun <T> EntityService.errorsRead(
     filter: EntityGraphFilter,
     callerId: UInt,
     conformanceEnabled: Boolean,
     wait: ReadWait,
-    shared: suspend (SharedGeneration, ErrorsProbe, ReadLedger.Reservation) -> T,
+    shared: suspend (SharedGeneration, ErrorInputs, ReadLedger.Reservation) -> T,
     unshared: suspend (ReadLedger.Reservation) -> T,
 ): T =
     if (filter.team != null) {
         readLedger.withWaitingReservation(wait, read = unshared)
     } else {
-        sharedOrUnshared(
-            wait, { ErrorsProbe(qMatchIds(filter.q), loadErrorInputs(callerId, conformanceEnabled)) }, shared, unshared,
-        )
+        sharedOrUnshared(wait, { loadErrorInputs(callerId, conformanceEnabled) }, shared, unshared)
     }
 
 /** The Errors report scans every shown row, keeping relations/team and counting findings over properties decoded in passing. */
@@ -511,8 +513,8 @@ private suspend fun EntityService.readErrorReport(
         if (budget != null || callerId == null) {
             readLedger.withWaitingReservation(wait, read = unshared)
         } else {
-            errorsRead(filter, callerId, conformanceEnabled, wait, { generation, probe, reservation ->
-                sharedErrorReport(generation, filter, probe, checks, checkOutcomes, reservation) to generation.revision
+            errorsRead(filter, callerId, conformanceEnabled, wait, { generation, inputs, reservation ->
+                sharedErrorReport(generation, filter, inputs, checks, checkOutcomes, reservation) to generation.revision
             }, unshared)
         }
     } catch (cause: ReadBudgetExceeded) {

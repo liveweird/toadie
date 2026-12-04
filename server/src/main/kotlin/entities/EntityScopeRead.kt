@@ -26,11 +26,13 @@ import org.jetbrains.exposed.v1.core.Op
 
 /**
  * The whole-workspace read the conformance scope queries share (`.claude/docs/conformance.md`): one
- * `entity-query` permit, one [ReadLedger] reservation and ONE repeatable-read snapshot of the active
- * blueprints, hierarchies and every active entity row, handed to a caller who evaluates any number of
- * scope queries over it ([evaluateScope]) OUTSIDE the transaction, on the `entity-query` pool — the
- * `graph` read's discipline (`EntityGraphRead.kt`) with the workspace as the only shown set. The
- * preview evaluates one query over it, the reconciler (a later slice) every active rule's.
+ * `entity-query` permit, one [ReadLedger] reservation and the active blueprints, hierarchies and every
+ * active entity row, handed to a caller who evaluates any number of scope queries over it ([evaluateScope])
+ * OUTSIDE any transaction, on the `entity-query` pool — the `graph` read's discipline (`EntityGraphRead.kt`)
+ * with the workspace as the only shown set. Unshared (the 2.48.0 path) the rows are ONE repeatable-read
+ * snapshot decoded into this read's reservation; over the shared workspace (2.49.0) they are the leased
+ * generation's, wrapped per read (`.claude/docs/security.md` "A shared read holds only its own working set,
+ * beside the generation it leased"). The preview evaluates one query over it, the reconciler every active rule's.
  */
 internal class ScopeWorkspace(val rows: List<WorkspaceRow>, val schema: QuerySchema) {
     /** Rows by the evaluator's own identity — (blueprint identifier, entity identifier), byte-exact. */
@@ -38,7 +40,7 @@ internal class ScopeWorkspace(val rows: List<WorkspaceRow>, val schema: QuerySch
 }
 
 /**
- * One entity in a scope, as plain values (never the row, so the decoded workspace is collectable once the
+ * One entity in a scope, as plain values (never the row, so the read's rows — and the lease on a shared generation — can go once the
  * read ends): its id and identity and its EFFECTIVE team values (the primary team first).
  */
 internal class ScopeMember(val id: UInt, val blueprint: String, val identifier: String, val title: String, val team: List<String>)
@@ -70,12 +72,7 @@ internal suspend fun <T> EntityService.withScopeWorkspace(
     try {
         // 2.49.0: the shared generation of the current revision when it leaves room for this read beside it (a build in flight is
         // waited for within [leaseWait]; a background caller never waits for one); otherwise the 2.48.0 read below.
-        sharedWorkspace?.let { scopeLease(it, background, leaseWait) }?.use { lease ->
-            val generation = lease.generation
-            if (readLedger.fitsBeside(generation.hold, generation.queryRoom(emptySet(), peek = true))) {
-                return sharedScopeRead(generation, background, wait, block)
-            }
-        }
+        sharedWorkspace?.let { workspace -> sharedScope(workspace, background, wait, leaseWait, block) }?.let { return it.value }
         if (background) {
             return readLedger.open(countRefusals = false, background = true).use { reservation ->
                 block(ontologyReadTransaction(database) { loadScopeWorkspace(reservation) })
@@ -89,6 +86,33 @@ internal suspend fun <T> EntityService.withScopeWorkspace(
     } finally {
         querySlots.release()
     }
+}
+
+/** A value [sharedScope] computed (a holder, so a block answering `null` is still an answer). */
+private class SharedScopeAnswer<T>(val value: T)
+
+/**
+ * [block] over the shared generation of the current revision, or null — the caller then reads unshared: no lease (the revision is
+ * unshareable, or the build read an earlier one), or a generation that leaves no room for a scope read beside it, which is given up
+ * ([SharedWorkspace.giveWay]) once the lease is released, so the unshared read — the reconciler's background one included, which never
+ * evicts — is not kept out by it.
+ */
+private suspend fun <T> EntityService.sharedScope(
+    workspace: SharedWorkspace,
+    background: Boolean,
+    wait: ReadWait,
+    leaseWait: ReadWait,
+    block: suspend (ScopeWorkspace) -> T,
+): SharedScopeAnswer<T>? {
+    val lease = scopeLease(workspace, background, leaseWait) ?: return null
+    val generation = lease.generation
+    lease.use {
+        if (readLedger.fitsBeside(generation.hold, generation.scopeRoom)) {
+            return SharedScopeAnswer(sharedScopeRead(generation, background, wait, block))
+        }
+    }
+    workspace.giveWay(generation)
+    return null
 }
 
 private suspend fun EntityService.loadScopeWorkspace(reservation: ReadLedger.Reservation): ScopeWorkspace {

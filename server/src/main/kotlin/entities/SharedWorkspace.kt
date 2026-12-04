@@ -166,13 +166,12 @@ internal class SharedGeneration(loaded: LoadedWorkspace, val hold: ReadLedger.Sh
 
     /**
      * A graph read's room beside this generation: [SHARED_GRAPH_ROW_BYTES] a shown row, [SHARED_GRAPH_EDGE_BYTES] for every edge the
-     * shown rows can emit (their relation values plus [teamWidth] ownership edges each), the largest shown row decoded in passing, and
-     * [SHARED_MATCH_ID_BYTES] for each of [matchIds] ids a `q` match returned.
+     * shown rows can emit (their relation values plus [teamWidth] ownership edges each) and the largest shown row decoded in passing. The
+     * ids a `q` filter matched are not in it: they are charged as they are read (`sharedQMatches`).
      */
-    fun graphRoom(shown: List<SharedRow>, matchIds: Int = 0): Long {
+    fun graphRoom(shown: List<SharedRow>): Long {
         val edgesAtMost = shown.sumOf { it.relationValues.toLong() } + shown.size.toLong() * teamWidth
-        return shown.size * SHARED_GRAPH_ROW_BYTES + edgesAtMost * SHARED_GRAPH_EDGE_BYTES + largestPeek(shown) +
-            matchIds * SHARED_MATCH_ID_BYTES
+        return shown.size * SHARED_GRAPH_ROW_BYTES + edgesAtMost * SHARED_GRAPH_EDGE_BYTES + largestPeek(shown)
     }
 
     /**
@@ -187,6 +186,16 @@ internal class SharedGeneration(loaded: LoadedWorkspace, val hold: ReadLedger.Sh
     }
 
     private fun largestPeek(rows: List<SharedRow>): Long = ENTITY_FULL_ROW_RATIO * (rows.maxOfOrNull { it.octets } ?: 0L)
+
+    /** A conformance scope read's room beside this generation: [queryRoom] of every row with the largest row decoded in passing. */
+    val scopeRoom: Long = queryRoom(emptySet(), peek = true)
+
+    /**
+     * The room this generation must always leave beside it: a whole graph read's or a scope read's, whichever is larger. A generation
+     * that leaves less is never published, and a graph body that would leave less is never kept — so neither kind of read, the
+     * reconciler's included, can find a published generation in its way for good.
+     */
+    val widestRoom: Long = maxOf(graphRoom(rows), scopeRoom)
 
     /** The unfiltered graph's encoded response once one was kept (its chunks booked on [hold]); never cleared: it leaves with the hold. */
     @Volatile
@@ -203,8 +212,8 @@ internal class SharedGeneration(loaded: LoadedWorkspace, val hold: ReadLedger.Sh
      * The unfiltered Entity graph's response over this generation (2.49.0, `.claude/docs/security.md` "The response of a whole-workspace
      * read is built inside its reservation"): the kept body when there is one — the same immutable chunks, answered through a fresh
      * `toContent` each time, so the status, headers and compression are the unshared response's. Otherwise [build] runs inside the
-     * caller's [reservation] under a lock taken within [wait], so readers arriving together encode it once, and the body is KEPT when a
-     * whole graph read still fits beside the generation with it ([ReadLedger.fitsBeside]) and [hold] adopts its chunks from
+     * caller's [reservation] under a lock taken within [wait], so readers arriving together encode it once, and the body is KEPT when the
+     * generation's [widestRoom] still fits beside it with the body ([ReadLedger.fitsBeside]) and [hold] adopts its chunks from
      * [reservation] — a retired hold adopts nothing, so a body finished after its generation was retired is served and dropped. A reader
      * that does not get the lock in time builds its own response in its own room and keeps nothing.
      */
@@ -220,7 +229,7 @@ internal class SharedGeneration(loaded: LoadedWorkspace, val hold: ReadLedger.Sh
         try {
             encodedGraph?.let { return it }
             val body = encodeGraphBody(build)
-            if (ledger.fitsBeside(hold, body.chargedBytes + graphRoom(rows)) && hold.adopt(reservation, body.chargedBytes)) {
+            if (ledger.fitsBeside(hold, body.chargedBytes + widestRoom) && hold.adopt(reservation, body.chargedBytes)) {
                 encodedGraph = body
             }
             return body
@@ -391,7 +400,8 @@ internal class SharedWorkspace(
 
     /**
      * Loads into [reservation], settles it into the hold (with the builder's lease, in one step) and publishes the generation — unless a
-     * whole-workspace graph read could never fit beside it, when the hold is released at once and the revisions marked unshareable.
+     * whole-workspace graph read or a scope read could never fit beside it ([SharedGeneration.widestRoom]), when the hold is released at
+     * once and the revisions marked unshareable.
      * A generation loaded at a revision EARLIER than [revision] is published but answered as null (the reader reads unshared).
      */
     private suspend fun publish(reservation: ReadLedger.Reservation, revision: Long, started: Long): SharedLease? {
@@ -400,7 +410,7 @@ internal class SharedWorkspace(
         var published = false
         try {
             val generation = SharedGeneration(loaded, hold, clock())
-            if (!ledger.fitsBeside(hold, generation.graphRoom(generation.rows))) {
+            if (!ledger.fitsBeside(hold, generation.widestRoom)) {
                 markUnshareable(minOf(revision, loaded.revision), maxOf(revision, loaded.revision))
                 log.info("shared workspace released: revision={} bytes={} reason=too large", loaded.revision, hold.bytes)
                 return null
@@ -427,6 +437,18 @@ internal class SharedWorkspace(
         }
     }
 
+    /**
+     * Called by a scope read [generation] left no room for, after its lease was released (unreachable while [publish] and the kept
+     * graph body hold [SharedGeneration.widestRoom] free, kept as the guard against a hold that ever grows past it): the revision is
+     * marked unshareable and the generation retired when it is still the current one — freed at once when nobody leases it — so the
+     * reader's unshared fallback finds the room (the reconciler's background reservation never evicts a hold), and the next readers
+     * of that revision read unshared instead of rebuilding it.
+     */
+    fun giveWay(generation: SharedGeneration) {
+        markUnshareable(generation.revision, generation.revision)
+        if (current.compareAndSet(generation, null)) retire(generation)
+    }
+
     private fun markUnshareable(from: Long, to: Long) {
         unshareable.set(from..to)
     }
@@ -441,7 +463,7 @@ internal class SharedWorkspace(
  * timeout can fire after `lock()` returned, and the lock is then still taken (the caller holds it and releases it); a cancellation after
  * the lock was taken releases it before propagating.
  */
-private suspend fun Mutex.lockWithin(millis: Long): Boolean {
+internal suspend fun Mutex.lockWithin(millis: Long): Boolean {
     var acquired = false
     try {
         withTimeoutOrNull(millis) {

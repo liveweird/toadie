@@ -10,7 +10,6 @@ import ch.nokillswit.entities.RowLength
 import ch.nokillswit.entities.SHARED_BUILD_MAX_WAITERS
 import ch.nokillswit.entities.SHARED_GRAPH_EDGE_BYTES
 import ch.nokillswit.entities.SHARED_GRAPH_ROW_BYTES
-import ch.nokillswit.entities.SHARED_MATCH_ID_BYTES
 import ch.nokillswit.entities.SHARED_QUERY_ROW_BYTES
 import ch.nokillswit.entities.SHARED_SCAN_ROW_BYTES
 import ch.nokillswit.entities.SHARED_WORKSPACE_MAX_AGE_NANOS
@@ -284,6 +283,44 @@ class SharedWorkspaceTest {
         }
 
     @Test
+    fun `a generation that leaves room for a whole graph read but not for a scope read is not published`() = runBlocking<Unit> {
+        // One plain row of 10 octets: a whole graph read needs 512 + 80 bytes beside it, a scope read 1,024 + 80.
+        val ledger = ReadLedger(capacity = 2_000)
+        val load = FakeLoad(reserve = 1_000, charge = 1_000).apply { rows = listOf(row(1u, "a", "x", octets = 10)) }
+        val workspace = workspace(ledger, load)
+        assertNull(workspace.leaseAt(1), "1,000 held leaves room for the graph read and not for the reconciler's scope read")
+        assertEquals(0L, ledger.sharedBytes)
+        assertEquals(0L, ledger.inFlightBytes)
+        assertNull(workspace.leaseAt(1), "the revision is unshareable")
+        assertEquals(1L, workspace.builds.get())
+
+        load.revision = 2
+        load.charge = 800
+        val lease = assertNotNull(workspace.leaseAt(2), "800 held leaves room for both")
+        assertTrue(ledger.fitsBeside(lease.generation.hold, lease.generation.widestRoom))
+        lease.close()
+    }
+
+    @Test
+    fun `giving a generation up retires it and marks its revision unshareable`() = runBlocking<Unit> {
+        val ledger = ReadLedger(capacity = 10_000)
+        val load = FakeLoad()
+        val workspace = workspace(ledger, load)
+        val lease = assertNotNull(workspace.leaseAt(1))
+        val generation = lease.generation
+        lease.close()
+        workspace.giveWay(generation)
+        assertFalse(generation.hold.isActive)
+        assertEquals(0L, ledger.inFlightBytes, "idle, it was freed at once")
+        assertNull(workspace.leaseAt(1), "its revision reads unshared")
+        assertEquals(1L, workspace.builds.get())
+        workspace.giveWay(generation) // no longer the current one: nothing happens
+        load.revision = 2
+        assertNotNull(workspace.leaseAt(2)).close()
+        assertEquals(2L, workspace.builds.get(), "a moved revision is built again")
+    }
+
+    @Test
     fun `a reader without a wait budget is refused at once while another reader builds`() = runBlocking<Unit> {
         val ledger = ReadLedger(capacity = 10_000)
         val load = FakeLoad().apply { gate = CompletableDeferred() }
@@ -486,11 +523,13 @@ class SharedWorkspaceTest {
             generation.graphRoom(listOf(a, b)),
         )
         assertEquals(
-            SHARED_GRAPH_ROW_BYTES + 2 * SHARED_GRAPH_EDGE_BYTES + ENTITY_FULL_ROW_RATIO * 50 + 5 * SHARED_MATCH_ID_BYTES,
-            generation.graphRoom(listOf(b), matchIds = 5),
+            SHARED_GRAPH_ROW_BYTES + 2 * SHARED_GRAPH_EDGE_BYTES + ENTITY_FULL_ROW_RATIO * 50,
+            generation.graphRoom(listOf(b)),
         )
         assertEquals(2 * SHARED_QUERY_ROW_BYTES + 5 * 100, generation.queryRoom(setOf("alpha"), peek = false))
         assertEquals(2 * SHARED_QUERY_ROW_BYTES + largest, generation.queryRoom(emptySet(), peek = true))
+        assertEquals(generation.queryRoom(emptySet(), peek = true), generation.scopeRoom)
+        assertEquals(maxOf(generation.graphRoom(listOf(a, b)), generation.scopeRoom), generation.widestRoom)
         assertEquals(0L, generation.scanRoom(emptyList()))
 
         assertTrue(generation.targetExists("alpha", "a1"))

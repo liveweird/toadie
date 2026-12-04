@@ -1389,11 +1389,12 @@ Changes the counter cannot see — manual SQL without a bump, a restore — are 
 60 s, or at once after the next service write; the price of that ceiling is one rebuild a minute of
 an unchanged workspace while it is being read. A query's conformance facts (`$rules`/`$violations`)
 are read in their own short transaction after the lease, read-committed against the workspace
-(`.claude/docs/entity-query-language.md`). Several instances need no signal: each read checks the
+(`.claude/docs/entity-query-language.md`), and so are the ids a `q` filter matches (by the unshared
+read's own SQL predicate, charged to the read as they arrive). Several instances need no signal: each read checks the
 database counter itself. One request never holds two database connections (T1 closes before T2 or
-the facts read opens), nor a connection while it waits for a build, a lock, a permit or room. A
+the facts or `q` read opens), nor a connection while it waits for a build, a lock, a permit or room. A
 workspace too large to share (its build refused as its own request, or a generation that leaves no
-room for a whole graph read beside it) marks its revision unshareable until the revision moves, and
+room for a whole graph read or a scope read beside it) marks its revision unshareable until the revision moves, and
 its readers keep the unshared path.
 
 **A write that changes what a whole-workspace read shows bumps the ontology revision in its own transaction** (2.49.0).
