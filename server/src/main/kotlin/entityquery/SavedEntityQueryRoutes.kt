@@ -11,6 +11,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.resources.Resource
 import io.ktor.server.application.*
+import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.auth.authenticate
 import io.ktor.server.request.receive
 import io.ktor.server.resources.delete
@@ -41,11 +42,6 @@ class EntityQueriesRoute {
  * `.claude/docs/authorization.md`): foreign-PRIVATE and unknown ids are uniformly 404,
  * foreign-PUBLIC is the honest 403 (audited `authz.denied` centrally by throwing).
  */
-private fun SavedEntityQueryMutationOutcome.orThrow(): Boolean {
-    result.orThrow()
-    return checkCleared
-}
-
 private fun SavedEntityQueryMutationResult.orThrow() {
     when (this) {
         SavedEntityQueryMutationResult.OK -> Unit
@@ -96,7 +92,8 @@ fun Application.configureSavedEntityQueryRoutes() {
                 // inside the same transaction — sanitizing route-side could itself 400 (e.g. a
                 // control character in `name`) before the verdict ever ran.
                 val request = call.receive<SavedEntityQueryRequest>()
-                val checkCleared = entityQueryService.update(route.id, request, caller.userId, caller.isAdmin()).orThrow()
+                val outcome = entityQueryService.update(route.id, request, caller.userId, caller.isAdmin())
+                outcome.result.orThrow()
                 // Sanitize AFTER the verdict succeeded, purely to audit the value actually
                 // stored (trimmed) rather than the raw request — safe here since the service
                 // already sanitized+validated the identical request without throwing.
@@ -107,39 +104,48 @@ fun Application.configureSavedEntityQueryRoutes() {
                     "entityQueryId" to route.id.toLong(),
                     "name" to sanitized.name,
                     "visibility" to sanitized.visibility.name,
-                    "checkCleared" to checkCleared,
+                    "check" to outcome.check,
+                    "checkCleared" to outcome.checkCleared,
                 )
                 call.respond(HttpStatusCode.NoContent)
             }
             delete<EntityQueriesRoute.Id> { route ->
                 val caller = call.caller()
-                val checkCleared = entityQueryService.delete(route.id, caller.userId).orThrow()
+                val outcome = entityQueryService.delete(route.id, caller.userId)
+                outcome.result.orThrow()
                 audit(
                     "entity_query.deleted",
                     "byUserId" to caller.userId.toLong(),
                     "entityQueryId" to route.id.toLong(),
-                    "checkCleared" to checkCleared,
+                    "checkCleared" to outcome.checkCleared,
                 )
                 call.respond(HttpStatusCode.NoContent)
             }
             put<EntityQueriesRoute.Id.Check> { route ->
                 val caller = call.caller()
                 // The one ADMIN gate in this file. Guard before receive/id lookup: a non-admin
-                // gets 403 even for an unknown id or a malformed body. Then 400 (body), 404
-                // (unknown, deleted, or another user's PRIVATE row), 409 (marking a PRIVATE row),
-                // 400 (the check registry is full). Idempotent: a repeat answers 204 without an audit.
+                // gets 403 even for an unknown id or a malformed body. Then 400 (body, including a
+                // missing `expectedUpdatedAt` on a mark), 404 (unknown, deleted, or another user's
+                // PRIVATE row), 409 (marking a PRIVATE row), 409 typed (the row changed since the admin
+                // reviewed it), 400 (the check registry is full). Idempotent: a repeat answers 204 without an audit.
                 requireAdmin(caller)
                 val request = call.receive<SavedEntityQueryCheckRequest>()
-                when (entityQueryService.setCheck(route.parent.id, request.check, caller.userId)) {
+                if (request.check && request.expectedUpdatedAt == null) {
+                    throw BadRequestException("expectedUpdatedAt is required when check is true")
+                }
+                val outcome = entityQueryService.setCheck(route.parent.id, request.check, request.expectedUpdatedAt, caller.userId)
+                when (outcome.result) {
                     SavedEntityQueryCheckResult.NOT_FOUND -> throw NotFoundException("Saved entity query not found")
                     SavedEntityQueryCheckResult.NOT_PUBLIC ->
                         throw ConflictException("Only a public saved entity query can be marked as a check")
+                    SavedEntityQueryCheckResult.CHANGED_SINCE_REVIEW -> throw EntityQueryChangedException()
                     SavedEntityQueryCheckResult.UNCHANGED -> Unit
                     SavedEntityQueryCheckResult.CHANGED -> audit(
                         "entity_query.check_changed",
                         "byUserId" to caller.userId.toLong(),
                         "entityQueryId" to route.parent.id.toLong(),
                         "check" to request.check,
+                        "updatedAt" to outcome.updatedAt,
                     )
                 }
                 call.respond(HttpStatusCode.NoContent)

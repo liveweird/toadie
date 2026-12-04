@@ -5,6 +5,7 @@ import ch.nokillswit.blueprints.MAX_BLUEPRINT_IDENTIFIER_LENGTH
 import ch.nokillswit.blueprints.blueprintJson
 import ch.nokillswit.blueprints.containsNonFiniteNumber
 import ch.nokillswit.infra.importing.requireBatchSize
+import ch.nokillswit.plugins.API_MAX_JSON_DEPTH
 import io.ktor.server.plugins.BadRequestException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
@@ -23,6 +24,9 @@ import kotlinx.serialization.json.JsonObject
 
 /** The request member naming the targets — the 200-entry cap is the ontology imports' (`MAX_IMPORT_DOCUMENTS`), one request, no paging. */
 private const val BULK_FIELD_ENTITIES = "entities"
+
+/** An ADD/REMOVE `value` names at most this many items (a longer one is a request-level `400`, REST and MCP alike). */
+internal const val MAX_BULK_ITEMS = 1_000
 
 /** `before`/`after` ride a result only up to this many encoded characters each; beyond it both are withheld (`valuesOmitted`). */
 internal const val MAX_BULK_VALUE_CHARS = 2_000
@@ -89,7 +93,11 @@ data class EntityBulkStaleFieldsRequest(val blueprint: String, val entities: Lis
 data class EntityBulkStaleField(val field: String, val entities: Int)
 
 @Serializable
-data class EntityBulkStaleFieldsResponse(val fields: List<EntityBulkStaleField>)
+data class EntityBulkStaleFieldsResponse(
+    val fields: List<EntityBulkStaleField>,
+    /** True when more than [MAX_BULK_STALE_FIELDS] undeclared keys exist: [fields] is the first (by name) of them, not the whole set. */
+    val truncated: Boolean,
+)
 
 /** At most this many undeclared fields are listed (sorted by name) — a blueprint rewritten wholesale must not bloat the answer. */
 internal const val MAX_BULK_STALE_FIELDS = 100
@@ -97,27 +105,31 @@ internal const val MAX_BULK_STALE_FIELDS = 100
 /**
  * The undeclared `properties.<id>` / `relations.<id>` keys [stored] (the entities of [blueprint] among them) still hold, each with the
  * number of entities holding it (an explicit `null` value counts: the key is stored), sorted by field name and capped at
- * [MAX_BULK_STALE_FIELDS]. A computed property's id is undeclared here too — a stored key shadowed by one is exactly what a clear sheds.
+ * [MAX_BULK_STALE_FIELDS] (`truncated` says the cap bit). A computed property's id is undeclared here too — a stored key shadowed
+ * by one is exactly what a clear sheds.
  */
 internal fun staleFieldsOf(
     stored: Collection<StoredEntity>,
     blueprint: String,
     definition: BlueprintDefinition,
-): List<EntityBulkStaleField> {
+): EntityBulkStaleFieldsResponse {
     val counts = sortedMapOf<String, Int>()
     stored.filter { it.blueprint == blueprint }.forEach { entity ->
         val keys = entity.properties.keys.filter { it !in definition.schema.properties }.map { "properties.$it" } +
             entity.relations.keys.filter { it !in definition.relations }.map { "relations.$it" }
         keys.forEach { counts.merge(it, 1, Int::plus) }
     }
-    return counts.entries.take(MAX_BULK_STALE_FIELDS).map { EntityBulkStaleField(it.key, it.value) }
+    return EntityBulkStaleFieldsResponse(
+        counts.entries.take(MAX_BULK_STALE_FIELDS).map { EntityBulkStaleField(it.key, it.value) },
+        truncated = counts.size > MAX_BULK_STALE_FIELDS,
+    )
 }
 
 /** One committed row, handed to the route's audit callback right after its transaction committed. */
 internal data class EntityBulkCommit(val id: UInt, val blueprint: String, val identifier: String, val field: String, val bulkId: String)
 
 /** Which part of the entity a [ResolvedBulkField] addresses. */
-internal enum class BulkSection { PROPERTIES, RELATIONS, TEAM }
+enum class BulkSection { PROPERTIES, RELATIONS, TEAM }
 
 /**
  * The field a bulk change addresses, resolved against the blueprint: [listLike] fields accept ADD/REMOVE. [undeclared] marks the ONE
@@ -131,6 +143,38 @@ internal data class ResolvedBulkField(
     val listLike: Boolean,
     val undeclared: Boolean = false,
 )
+
+/**
+ * The key one [EntityWriteKind.BULK_CLEAR_UNDECLARED] write sheds — what confines the strictness exception inside
+ * `EntityService.applyUpdate` instead of trusting its caller: under the write lock the request must be the STORED row minus exactly this
+ * key ([requirePureClear]), and the lenient gate applies only while the key is still undeclared in the CURRENT blueprint
+ * ([isUndeclaredIn]); a re-declared key is judged strictly, like the ordinary CLEAR of a declared field.
+ */
+data class UndeclaredClear(val section: BulkSection, val key: String) {
+    /** The planner's own test (`resolveBulkField`): a computed property's id is not in the schema, so it is undeclared too. */
+    fun isUndeclaredIn(definition: BlueprintDefinition): Boolean = when (section) {
+        BulkSection.PROPERTIES -> key !in definition.schema.properties
+        BulkSection.RELATIONS -> key !in definition.relations
+        BulkSection.TEAM -> false
+    }
+
+    /**
+     * Refuses ([BadRequestException], a per-row INVALID) a [request] that is not [stored] with this key dropped and nothing else
+     * changed: the envelope fields, the other keys and their values must be the stored ones (an explicit `null` is an absent key).
+     */
+    internal fun requirePureClear(stored: EntityEventState, request: EntityRequest) {
+        fun JsonObject.present() = filterValues { it != JsonNull }
+        fun JsonObject.without(dropped: Boolean) = JsonObject(if (dropped) present() - key else present())
+        val expected = EntityDocument(
+            stored.document.properties.without(section == BulkSection.PROPERTIES),
+            stored.document.relations.without(section == BulkSection.RELATIONS),
+        )
+        val pure = request.identifier == stored.identifier && request.title == stored.title && request.icon == stored.icon &&
+            request.team.takeUnless { it is JsonNull } == stored.team.takeUnless { it is JsonNull } &&
+            request.toDocument() == expected
+        if (!pure) throw BadRequestException("a clear of a key the blueprint no longer declares may change nothing else")
+    }
+}
 
 /** A request that passed every request-level rule, with its field resolved against the blueprint's CURRENT definition. */
 internal data class ResolvedBulkChange(
@@ -170,14 +214,28 @@ internal fun requireBulkShape(request: EntityBulkChangeRequest) {
     when (request.operation) {
         EntityBulkOperation.SET -> if (value == null) throw BadRequestException("SET needs a value")
         EntityBulkOperation.CLEAR -> if (value != null) throw BadRequestException("CLEAR takes no value")
-        EntityBulkOperation.ADD, EntityBulkOperation.REMOVE ->
+        EntityBulkOperation.ADD, EntityBulkOperation.REMOVE -> {
             if (value !is JsonArray || value.isEmpty()) throw BadRequestException("${request.operation} needs a non-empty array of items")
+            if (value.size > MAX_BULK_ITEMS) throw BadRequestException("${request.operation} takes at most $MAX_BULK_ITEMS items")
+        }
     }
     // BEFORE the encode below: kotlinx refuses to encode a literal like `1e999`, which would be a 500 instead of this request-level 400.
     if (value != null && value.containsNonFiniteNumber()) throw BadRequestException("value must not contain a number that is not finite")
+    // The MCP tool's body scan allows 512 levels (`MCP_MAX_JSON_DEPTH`); a stored value must stay re-PUT-able through REST, so the REST
+    // depth (the body wraps `value` in one object) binds here too — the same verdict for both surfaces.
+    if (value != null && value.nestsDeeperThan(API_MAX_JSON_DEPTH - 1)) {
+        throw BadRequestException("value must not be nested deeper than ${API_MAX_JSON_DEPTH - 1} levels")
+    }
     if (value != null && blueprintJson.encodeToString(value).toByteArray(Charsets.UTF_8).size > MAX_ENTITY_DOCUMENT_BYTES) {
         throw BadRequestException("value must be at most $MAX_ENTITY_DOCUMENT_BYTES bytes")
     }
+}
+
+/** Whether this value holds more than [levels] nested objects/arrays (stops at the limit, so the recursion is bounded by it). */
+private fun JsonElement.nestsDeeperThan(levels: Int): Boolean = when (this) {
+    is JsonObject -> levels < 1 || values.any { it.nestsDeeperThan(levels - 1) }
+    is JsonArray -> levels < 1 || any { it.nestsDeeperThan(levels - 1) }
+    else -> false
 }
 
 /**
@@ -270,15 +328,18 @@ internal fun applyBulkOperation(existing: JsonElement?, operation: EntityBulkOpe
         is JsonArray -> existing.toList()
         else -> listOf(existing)
     }
+    // Hash-set membership (order still comes from the lists): ADD/REMOVE stay linear however long the stored list and the value are.
     return when (operation) {
         EntityBulkOperation.SET -> value
         EntityBulkOperation.CLEAR -> null
         EntityBulkOperation.ADD -> {
-            val added = items.distinct().filterNot { it in current }
+            val present = current.toHashSet()
+            val added = items.distinct().filterNot { it in present }
             if (added.isEmpty()) existing else JsonArray(current + added)
         }
         EntityBulkOperation.REMOVE -> {
-            val remaining = current.filterNot { it in items }
+            val dropped = items.toHashSet()
+            val remaining = current.filterNot { it in dropped }
             when {
                 remaining.size == current.size -> existing
                 remaining.isEmpty() -> null

@@ -385,9 +385,10 @@ class SavedEntityQueryTest {
 
     /** Marks [id] as a check through the ADMIN endpoint (the only writer of the flag). */
     private suspend fun HttpClient.markCheck(id: UInt) {
+        val reviewed = readQueries().items.single { it.id == id }.updatedAt
         assertEquals(
             HttpStatusCode.NoContent,
-            putJson("/api/v1/entity-queries/$id/check", SavedEntityQueryCheckRequest(true)).status,
+            putJson("/api/v1/entity-queries/$id/check", SavedEntityQueryCheckRequest(true, reviewed)).status,
         )
     }
 
@@ -402,7 +403,7 @@ class SavedEntityQueryTest {
         message == "entity_query.updated" && hasKeyValue("entityQueryId", id.toLong())
 
     @Test
-    fun `a check survives a rename and an admin creator's text change, never a non-admin's text change or going private`() =
+    fun `a check survives an unchanged replace or an admin creator's edit, never a non-admin's rename, text change or going private`() =
         testApplication {
             usePostgresTestcontainer()
             val admin = seededClient("eqchkadm", UserRole.ADMIN)
@@ -413,28 +414,40 @@ class SavedEntityQueryTest {
                     val text = "MATCH (a) RETURN a"
                     val newText = "MATCH (b) RETURN b"
                     val public = SavedEntityQueryVisibility.PUBLIC
-                    val mine = user.postJson("/api/v1/entity-queries", request(eqName(), public, text)).body<SavedEntityQuery>()
+                    val name = eqName()
+                    val mine = user.postJson("/api/v1/entity-queries", request(name, public, text)).body<SavedEntityQuery>()
                     ids += mine.id
                     val adminOwn = admin.postJson("/api/v1/entity-queries", request(eqName(), public, text)).body<SavedEntityQuery>()
                     ids += adminOwn.id
                     admin.markCheck(mine.id)
                     admin.markCheck(adminOwn.id)
 
-                    // A rename (same text, still PUBLIC) keeps the flag; the audit line says nothing was cleared.
-                    user.replace(mine.id, eqName(), public, text)
+                    // A replace that changes neither the name nor the text (still PUBLIC) keeps the flag; the audit line says so.
+                    user.replace(mine.id, name, public, text)
                     assertTrue(user.isCheck(mine.id))
-                    val renamed = capture.awaitEvent { it.isUpdateOf(mine.id) }
-                    assertNotNull(renamed)
-                    assertTrue(renamed.hasKeyValue("checkCleared", false))
+                    val unchanged = capture.awaitEvent { it.isUpdateOf(mine.id) }
+                    assertNotNull(unchanged)
+                    assertTrue(unchanged.hasKeyValue("checkCleared", false))
+                    assertTrue(unchanged.hasKeyValue("check", true), "the audit line carries the flag after the write")
 
-                    // An ADMIN creator may change the text of their own check.
+                    // An ADMIN creator may rename AND change the text of their own check (SA-L4 binds non-admins only).
                     admin.replace(adminOwn.id, eqName(), public, newText)
                     assertTrue(admin.isCheck(adminOwn.id))
 
-                    // A non-admin creator changing the text clears it, in the same transaction.
-                    user.replace(mine.id, eqName(), public, newText)
+                    // A non-admin creator RENAMING it clears it too (SA-L4): the name is what the report prints on every matched row.
+                    user.replace(mine.id, eqName(), public, text)
                     assertFalse(user.isCheck(mine.id))
-                    assertTrue(capture.events.last { it.isUpdateOf(mine.id) }.hasKeyValue("checkCleared", true))
+                    val renamed = capture.events.last { it.isUpdateOf(mine.id) }
+                    assertTrue(renamed.hasKeyValue("checkCleared", true))
+                    assertTrue(renamed.hasKeyValue("check", false))
+
+                    // So does a non-admin text change.
+                    val second = user.postJson("/api/v1/entity-queries", request(eqName(), public, text)).body<SavedEntityQuery>()
+                    ids += second.id
+                    admin.markCheck(second.id)
+                    user.replace(second.id, second.name, public, newText)
+                    assertFalse(user.isCheck(second.id))
+                    assertTrue(capture.events.last { it.isUpdateOf(second.id) }.hasKeyValue("checkCleared", true))
 
                     // Going PRIVATE clears it for an admin creator too (and the table CHECK never fires).
                     admin.replace(adminOwn.id, eqName(), SavedEntityQueryVisibility.PRIVATE, newText)

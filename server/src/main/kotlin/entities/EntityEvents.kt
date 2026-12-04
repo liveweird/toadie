@@ -61,7 +61,7 @@ data class EntityEventDescriptor(
  * rule ([replaceEvent]): [EDIT] is the ordinary create/PUT, [SYNC] the entity's own HTTP re-sync,
  * [IMPORT] pass one of the batch import (REST import, the conversion import and every MCP write
  * all ride it), [IMPORT_DEFERRED] its pass-two restoration of the references pass one withheld and
- * [BULK] one row of the bulk change of a single property across a blueprint's entities
+ * [BULK] one row of the bulk change of a single field across a blueprint's entities
  * (`entities/EntityBulk.kt`; the event additionally carries the run's `bulkId`).
  */
 enum class EntityWriteKind(internal val origin: String?) {
@@ -74,7 +74,9 @@ enum class EntityWriteKind(internal val origin: String?) {
     /**
      * One row of a bulk CLEAR of a key the blueprint no longer declares (2.46.0): the same `bulk` origin, but the strict findings gate
      * refuses the row only for findings the STORED document did not already have (`EntityService.applyUpdate`) — the documented
-     * exception to "every entity write is strict", so a stale entity can shed the key without first being repaired elsewhere.
+     * exception to "every entity write is strict", so a stale entity can shed the key without first being repaired elsewhere. The
+     * write names the cleared key ([UndeclaredClear]); under the lock the request must be the stored row minus that key, and the
+     * exception holds only while the key is still undeclared in the CURRENT blueprint.
      */
     BULK_CLEAR_UNDECLARED("bulk"),
 }
@@ -298,7 +300,7 @@ internal fun entityCreationEvent(blueprint: String, kind: EntityWriteKind = Enti
  * ([synced], a batch `sourceUrl`) is UPDATED when it changed something and SYNCED otherwise; any
  * other write is UPDATED only when something changed — a no-op PUT mints nothing (null).
  * [cascaded] is the count of referrers a rename rewrote; [bulkId] is the bulk change run the write belongs to
- * (only [EntityWriteKind.BULK] passes one).
+ * (only [EntityWriteKind.BULK] and [EntityWriteKind.BULK_CLEAR_UNDECLARED] pass one).
  */
 internal fun replaceEvent(
     kind: EntityWriteKind,

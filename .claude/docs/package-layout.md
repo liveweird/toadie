@@ -462,7 +462,7 @@ ch.nokillswit
 │                       newest result — an attestation, or the runner's; the record resolution
 │                       `resolveEntityRule`/`resolveRecord`), ConformanceHistory.kt (2.46.0, V61: the
 │                       two history reads — the attestations and the runner results — over the one
-│                       shared `historyRecords` resolution, closed records and a deleted twin included),
+│                       shared `HISTORY_FROM_SQL` statement pair, closed records and a deleted twin included),
 │                       ConformanceRepository.kt
 │                       (V54, 2.41.0: the pure `normalizeRepository` and the reconciler's refresh of the
 │                       repository index), ConformanceDue.kt (2.41.0: `GET …/due`, the runner's work list),

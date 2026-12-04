@@ -1015,6 +1015,12 @@ class IntegrationMcpTest {
             assertEquals(listOf("UPDATED", "UPDATED", "CREATED"), items.map { it["type"]!!.jsonPrimitive.content })
             assertEquals("properties.note", items.first()["params"]!!.jsonObject["changed"]!!.jsonPrimitive.content)
             assertTrue(items.all { item -> item.values.none { it is JsonNull } }, "no explicit null member")
+            // the "history actors" provenance exception (integration-api.md): the display name and the two flags, NEVER the login
+            // account's id - the exact member set of an item is pinned, so a new REST member cannot ride into the tool unseen
+            val actorKeys = setOf("id", "entityId", "userName", "userDeleted", "userServiceAccount", "timestamp", "type", "params")
+            assertEquals(actorKeys, items.first().keys, "the item key set")
+            assertTrue(items.all { it.keys.all { member -> member in actorKeys } && "userId" !in it.keys })
+            assertTrue(rest.items.all { event -> event.userId != 0u }, "the REST twin still carries the id the tool drops")
 
             // paging: the second page of size one is the middle event
             val second = client.mcp(
@@ -1106,6 +1112,17 @@ class IntegrationMcpTest {
             val missing = call(writeKey, null)()
             assertTrue(missing.toolFailed())
             assertEquals("BAD_REQUEST", missing.toolCode())
+            // ... and a JSON boolean only: the string "false" would otherwise start a real run
+            val asString = toolCallParams(
+                "bulk_change_entities",
+                JsonObject(
+                    bulkArguments(bpId, "properties.note", "SET", listOf(stored.id to null), null, JsonPrimitive("b")) +
+                        ("dryRun" to JsonPrimitive("false")),
+                ),
+            )
+            val stringFlag = client.mcp(writeKey, "tools/call", asString).rpc()
+            assertTrue(stringFlag.toolFailed())
+            assertEquals("BAD_REQUEST", stringFlag.toolCode())
             assertEquals(JsonPrimitive("a"), TestEntities.service.read(stored.id)!!.properties["note"], "nothing was stored")
             assertEquals(1, TestEntityEvents.of(stored.id).size)
         } finally {
@@ -1174,7 +1191,13 @@ class IntegrationMcpTest {
                     assertTrue(it.hasKeyValue("clientId", clientId.toLong()))
                     assertTrue(it.keyValuePairs.none { pair -> pair.value == "new" })
                 }
-                assertNotNull(capture.awaitEvent { it.message == "integration.mcp_call" && it.hasKeyValue("tool", "bulk_change_entities") })
+                // the mcp_call line says which mode ran (a dry run and a real run look different to an operator)
+                for (mode in listOf(true, false)) {
+                    assertNotNull(capture.awaitEvent {
+                        it.message == "integration.mcp_call" && it.hasKeyValue("tool", "bulk_change_entities") &&
+                            it.hasKeyValue("dryRun", mode)
+                    })
+                }
             }
 
             // the entity's `updatedAt` is the staleness guard: an old stamp is STALE and nothing is stored for the row
@@ -1207,6 +1230,21 @@ class IntegrationMcpTest {
                 toolCallParams("bulk_change_entities", bulkArguments(bpId, "properties.ghost", "SET", targets, true, JsonPrimitive("x"))),
             ).rpc()
             assertEquals("BAD_REQUEST", undeclared.toolCode())
+            // an ADD/REMOVE value over 1000 items, and a value nested deeper than the REST routes accept back: the shared 400
+            val tooManyItems = client.mcp(
+                key, "tools/call",
+                toolCallParams(
+                    "bulk_change_entities",
+                    bulkArguments(bpId, "properties.note", "ADD", targets, true, JsonArray(List(1001) { JsonPrimitive("t$it") })),
+                ),
+            ).rpc()
+            assertEquals("BAD_REQUEST", tooManyItems.toolCode())
+            val deep = (1 until 200).fold<Int, JsonElement>(JsonArray(listOf(JsonPrimitive(1)))) { inner, _ -> JsonArray(listOf(inner)) }
+            val tooDeep = client.mcp(
+                key, "tools/call",
+                toolCallParams("bulk_change_entities", bulkArguments(bpId, "properties.note", "SET", targets, true, deep)),
+            ).rpc()
+            assertEquals("BAD_REQUEST", tooDeep.toolCode())
         } finally {
             TestIntegrationClients.service.revoke(clientId)
             TestEntities.remove(*idents.toTypedArray())
@@ -1257,6 +1295,10 @@ class IntegrationMcpTest {
                 toolCallParams("bulk_change_entities", bulkArguments(bpId, "properties.legacy", "CLEAR", listOf(stored.id to null), false)),
             ).rpc().toolContent()
             assertEquals(listOf("UPDATED"), cleared.statuses(), cleared.toString())
+            // the stored value of a key nothing validates any more is never echoed
+            val clearedRow = cleared["results"]!!.jsonArray.single().jsonObject
+            assertTrue("before" !in clearedRow && "after" !in clearedRow && "old-value" !in cleared.toString(), cleared.toString())
+            assertEquals(true, clearedRow["valuesOmitted"]!!.jsonPrimitive.booleanOrNull)
             val after = TestEntities.service.read(stored.id)!!
             assertNull(after.properties["legacy"])
             assertEquals(JsonPrimitive("short"), after.properties["note"])

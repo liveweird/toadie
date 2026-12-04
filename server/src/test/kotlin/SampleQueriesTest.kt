@@ -81,6 +81,7 @@ class SampleQueriesTest {
 
         val entityIdentifiers = mutableListOf<String>()
         val queryIds = mutableListOf<UInt>()
+        val queryUpdatedAt = mutableListOf<Long>()
         val hierarchiesBefore = SampleData.snapshotHierarchies()
         try {
             TestHierarchies.ensure(*SampleData.requiredHierarchies)
@@ -99,6 +100,7 @@ class SampleQueriesTest {
                 assertEquals(HttpStatusCode.Created, created.status, "POST ${file.name}: ${created.body<String>()}")
                 val saved = created.body<SavedEntityQuery>()
                 queryIds += saved.id
+                queryUpdatedAt += saved.updatedAt
                 assertEquals(request.query, saved.query, "${file.name} must be stored verbatim")
 
                 assertEquals(
@@ -137,19 +139,24 @@ class SampleQueriesTest {
             val checkFiles = queryFiles.indices.filter { queryFiles[it].name.matches(Regex("1[0-3]-.*")) }
             assertEquals(4, checkFiles.size)
             checkFiles.forEach { index ->
-                val marked = admin.putJson("/api/v1/entity-queries/${queryIds[index]}/check", SavedEntityQueryCheckRequest(true))
+                val marked = admin.putJson(
+                    "/api/v1/entity-queries/${queryIds[index]}/check",
+                    SavedEntityQueryCheckRequest(true, expectedUpdatedAt = queryUpdatedAt[index]),
+                )
                 assertEquals(HttpStatusCode.NoContent, marked.status, "marking ${queryFiles[index].name}")
             }
             val report = admin.get("/api/v1/entities/errors").body<EntityErrorsReport>()
-            assertEquals(4, report.checkedChecks)
+            // Other suites may hold checks of their own (the registry is shared): only the four sample checks are pinned.
+            assertTrue(report.checkedChecks >= checkFiles.size, "the report considers at least the four sample checks")
             val matchedByCheck = report.entities.flatMap { row -> row.findings.filter { it.code == CHECK_MATCHED } }
                 .groupingBy { it.field }.eachCount()
             checkFiles.forEach { index ->
                 val expected = EXPECTED_COUNTS.getValue(queryFiles[index].name).values.sum()
                 assertEquals(expected, matchedByCheck[requests[index].name], "${queryFiles[index].name} entities listed as CHECK_MATCHED")
             }
+            val sampleCheckIds = checkFiles.map { queryIds[it] }.toSet()
             assertTrue(
-                report.savedQueries.none { saved -> saved.diagnostics.any { it.code.startsWith("CHECK_") } },
+                report.savedQueries.none { saved -> saved.id in sampleCheckIds && saved.diagnostics.isNotEmpty() },
                 "no sample check is refused",
             )
         } finally {

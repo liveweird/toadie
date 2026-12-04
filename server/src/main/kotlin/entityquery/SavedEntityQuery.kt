@@ -1,5 +1,6 @@
 package ch.nokillswit.entityquery
 
+import ch.nokillswit.authz.ConflictException
 import ch.nokillswit.infra.validation.sanitizeMultiLine
 import ch.nokillswit.infra.validation.sanitizeSingleLine
 import io.ktor.server.plugins.BadRequestException
@@ -51,9 +52,16 @@ data class SavedEntityQueryRequest(
     val query: String,
 )
 
-/** The body of `PUT /api/v1/entity-queries/{id}/check` — an idempotent set of the ADMIN check flag. */
+/**
+ * The body of `PUT /api/v1/entity-queries/{id}/check` — an idempotent set of the ADMIN check flag. [expectedUpdatedAt] (epoch
+ * millis) is the `updatedAt` of the row the admin REVIEWED and is REQUIRED when [check] is true (SA-M1): a stored row with a
+ * different `updatedAt` is a typed `409` ([EntityQueryChangedException]), so the mark is bound to the text that was read.
+ */
 @Serializable
-data class SavedEntityQueryCheckRequest(val check: Boolean)
+data class SavedEntityQueryCheckRequest(val check: Boolean, val expectedUpdatedAt: Long? = null)
+
+/** The row an admin was about to mark as a check changed after they read it → typed `409` `urn:toadie:entity-query-changed`. */
+class EntityQueryChangedException : ConflictException("The saved query changed since you reviewed it")
 
 const val MAX_SAVED_ENTITY_QUERY_NAME_LENGTH = 100
 

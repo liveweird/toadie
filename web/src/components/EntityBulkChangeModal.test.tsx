@@ -45,7 +45,7 @@ function setup(overrides: { check?: MockRoute["respond"]; apply?: MockRoute["res
       respond: (_url, init) => {
         calls.stale.push(JSON.parse(init?.body as string));
         if (typeof overrides.stale === "function") return overrides.stale(_url, init);
-        return jsonResponse(200, { fields: [] });
+        return jsonResponse(200, { fields: [], truncated: false });
       },
     },
     {
@@ -391,6 +391,7 @@ describe("EntityBulkChangeModal", () => {
             { field: "properties.legacy", entities: 2 },
             { field: "relations.gone", entities: 1 },
           ],
+          truncated: false,
         }),
     });
     // the discovery names the selection and the blueprint, ids sorted
@@ -411,6 +412,20 @@ describe("EntityBulkChangeModal", () => {
     expect(calls.check).toEqual([
       { blueprint: "service", field: "properties.legacy", operation: "CLEAR", entities: [{ id: 1 }, { id: 2 }] },
     ]);
+  });
+
+  test("a discovery cut at its cap says so, and only then", async () => {
+    const user = userEvent.setup();
+    setup({
+      stale: () =>
+        jsonResponse(200, {
+          fields: [{ field: "properties.legacy", entities: 2 }],
+          truncated: true,
+        }),
+    });
+    expect(await screen.findByText(/Only the first 1 keys the blueprint no longer declares are listed/)).toBeInTheDocument();
+    await user.click(screen.getByRole("combobox", { name: "Field to change" }));
+    expect(await screen.findByText("No longer declared")).toBeInTheDocument();
   });
 
   test("a failed discovery is one dimmed note and the declared fields still work", async () => {

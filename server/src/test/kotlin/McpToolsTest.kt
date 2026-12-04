@@ -3,6 +3,9 @@ package ch.nokillswit
 import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.authz.TooManyRequestsException
 import ch.nokillswit.blueprints.BlueprintServiceKey
+import ch.nokillswit.entities.EntityBulkChangeResponse
+import ch.nokillswit.entities.EntityBulkResult
+import ch.nokillswit.entities.EntityBulkStatus
 import ch.nokillswit.entities.EntityFinding
 import ch.nokillswit.entities.EntityInvalidException
 import ch.nokillswit.entities.EntityReferencedException
@@ -13,7 +16,9 @@ import ch.nokillswit.integration.IntegrationLimits
 import ch.nokillswit.integration.IntegrationRetainedLedger
 import ch.nokillswit.integration.IntegrationScope
 import ch.nokillswit.integration.IntegrationServices
+import ch.nokillswit.integration.McpCallNotes
 import ch.nokillswit.integration.McpToolContext
+import ch.nokillswit.integration.bulkChangeTruncatedJson
 import ch.nokillswit.integration.argBool
 import ch.nokillswit.integration.argJson
 import ch.nokillswit.integration.argInt
@@ -115,6 +120,11 @@ class McpToolsTest {
         assertEquals("d is required", badRequest { request().requireBool("d") })
         assertEquals("d is required", badRequest { noArgs().requireBool("d") })
         assertEquals("d must be a boolean", badRequest { request("d" to "maybe").requireBool("d") })
+        // a JSON boolean only: the STRING "false"/"true" is no boolean (argBool stays lenient for the optional flags)
+        assertEquals("d must be a boolean", badRequest { request("d" to "false").requireBool("d") })
+        assertEquals("d must be a boolean", badRequest { request("d" to "true").requireBool("d") })
+        assertEquals("d must be a boolean", badRequest { request("d" to null).requireBool("d") })
+        assertEquals("d must be a boolean", badRequest { request("d" to 1).requireBool("d") })
         // a bulk change's `value`: any JSON as sent, an explicit null counts as absent
         assertEquals(JsonPrimitive(1), request("v" to 1).argJson("v"))
         assertEquals(JsonPrimitive("x"), request("v" to "x").argJson("v"))
@@ -240,6 +250,62 @@ class McpToolsTest {
             val calls = capture.events.filter { it.message == "integration.mcp_call" }
             assertTrue(calls.any { it.hasKeyValue("ok", true) } && calls.any { it.hasKeyValue("ok", false) })
             assertTrue(calls.all { it.hasKeyValue("tool", "t") })
+        } finally {
+            capture.detach()
+        }
+    }
+
+    @Test
+    fun `a committed write's fallback answers instead of BUDGET_EXCEEDED, and the call notes ride the mcp_call line`() = testApplication {
+        usePostgresTestcontainer()
+        val services = IntegrationServices(application.attributes[BlueprintServiceKey], application.attributes[EntityServiceKey])
+        val principal = IntegrationClientPrincipal(clientId = 1u, name = "t", scope = IntegrationScope.WRITE, serviceUserId = null)
+        val capture = LogCapture("ch.nokillswit.audit")
+        try {
+            val response = EntityBulkChangeResponse(
+                bulkId = "run-1",
+                results = listOf(
+                    EntityBulkResult(1u, status = EntityBulkStatus.UPDATED),
+                    EntityBulkResult(2u, status = EntityBulkStatus.STALE),
+                ),
+            )
+            val minimal = toolResult(bulkChangeTruncatedJson(response))
+            assertEquals(setOf("bulkId", "summary", "truncated"), minimal.structuredContent!!.keys)
+            assertEquals("run-1", minimal.structuredContent!!["bulkId"]!!.jsonPrimitive.content)
+            assertEquals(true, minimal.structuredContent!!["truncated"]!!.jsonPrimitive.content.toBoolean())
+            assertEquals(1, minimal.structuredContent!!["summary"]!!.jsonObject["UPDATED"]!!.jsonPrimitive.content.toInt())
+
+            val huge = buildJsonObject { put("blob", "x".repeat(4 * 1024 * 1024 + 1)) }
+            IntegrationRetainedLedger().open().use { retained ->
+                val context = McpToolContext(principal, services, retained)
+                // too large for the response: the fallback, a success; without one the old refusal
+                val notes = McpCallNotes().apply { dryRun = false; fallback = minimal }
+                val answered = context.guarded("t", write = true, notes) { toolResult(huge) }
+                assertTrue(answered.isError != true)
+                assertEquals("run-1", answered.structuredContent!!["bulkId"]!!.jsonPrimitive.content)
+                assertEquals("BUDGET_EXCEEDED", code(context.guarded("t", write = true) { toolResult(huge) }))
+            }
+            // memory busy: the same fallback (uncharged), never a refusal for a committed write
+            IntegrationRetainedLedger(capacity = 1).open().use { tiny ->
+                val context = McpToolContext(principal, services, tiny)
+                val notes = McpCallNotes().apply { dryRun = false; fallback = minimal }
+                val answered = context.guarded("t", write = true, notes) { toolResult(buildJsonObject { put("k", "v".repeat(64)) }) }
+                assertTrue(answered.isError != true)
+                assertEquals("run-1", answered.structuredContent!!["bulkId"]!!.jsonPrimitive.content)
+            }
+            // a fitting result is returned as is, and `dryRun` rides the audit line only when the tool noted it
+            IntegrationRetainedLedger().open().use { retained ->
+                val context = McpToolContext(principal, services, retained)
+                val notes = McpCallNotes().apply { dryRun = true }
+                val fits = context.guarded("t", write = true, notes) { toolResult(buildJsonObject { put("k", "v") }) }
+                assertEquals("v", fits.structuredContent!!["k"]!!.jsonPrimitive.content)
+                context.guarded("plain", write = true) { toolResult(buildJsonObject { put("k", "v") }) }
+            }
+            val calls = capture.events.filter { it.message == "integration.mcp_call" }
+            assertTrue(calls.any { it.hasKeyValue("tool", "t") && it.hasKeyValue("dryRun", true) })
+            assertTrue(calls.any { it.hasKeyValue("tool", "t") && it.hasKeyValue("dryRun", false) })
+            val plain = calls.single { it.hasKeyValue("tool", "plain") }
+            assertTrue(plain.keyValuePairs.none { it.key == "dryRun" }, "a tool without the flag leaves the line unchanged")
         } finally {
             capture.detach()
         }

@@ -54,6 +54,12 @@ export function isCatalogRevisionConflict(err: unknown): boolean {
     err.type === "urn:toadie:catalog-revision-conflict";
 }
 
+/** An ADMIN's check mark refused because the saved query changed after the admin read it (2.46.0). */
+export function isEntityQueryChanged(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 409 &&
+    err.type === "urn:toadie:entity-query-changed";
+}
+
 /** A guarded Port sync fetched from a source reference that changed before the write lock. */
 export function isSourceReferenceConflict(err: unknown): boolean {
   return err instanceof ApiError && err.status === 409 &&

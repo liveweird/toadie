@@ -2,6 +2,7 @@ package ch.nokillswit
 
 import ch.nokillswit.blueprints.BlueprintRequest
 import ch.nokillswit.blueprints.BlueprintResponse
+import ch.nokillswit.blueprints.SYSTEM_TEAM_BLUEPRINT
 import ch.nokillswit.entities.CHECK_MATCHED
 import ch.nokillswit.entities.EntityErrorsReport
 import ch.nokillswit.entities.EntityGraphFilter
@@ -16,6 +17,7 @@ import ch.nokillswit.entityquery.MAX_ERROR_CHECKS
 import ch.nokillswit.entityquery.QueryDiagnosticCodes
 import ch.nokillswit.entityquery.SavedEntityQuery
 import ch.nokillswit.entityquery.SavedEntityQueryCheckRequest
+import ch.nokillswit.entityquery.SavedEntityQueryList
 import ch.nokillswit.entityquery.SavedEntityQueryRequest
 import ch.nokillswit.entityquery.SavedEntityQueryVisibility
 import ch.nokillswit.infra.concurrency.ReadLedger
@@ -27,6 +29,11 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -67,10 +74,13 @@ class EntityErrorsQueryChecksTest {
         SavedEntityQueryRequest(name = unique("eqk"), visibility = visibility, query = query),
     ).also { assertEquals(HttpStatusCode.Created, it.status) }.body()
 
-    private suspend fun HttpClient.mark(id: UInt, check: Boolean = true) = assertEquals(
-        HttpStatusCode.NoContent,
-        putJson("/api/v1/entity-queries/$id/check", SavedEntityQueryCheckRequest(check)).status,
-    )
+    private suspend fun HttpClient.mark(id: UInt, check: Boolean = true) {
+        val reviewed = get("/api/v1/entity-queries").body<SavedEntityQueryList>().items.single { it.id == id }.updatedAt
+        assertEquals(
+            HttpStatusCode.NoContent,
+            putJson("/api/v1/entity-queries/$id/check", SavedEntityQueryCheckRequest(check, reviewed)).status,
+        )
+    }
 
     private suspend fun HttpClient.readErrors(query: String = ""): EntityErrorsReport = get("/api/v1/entities/errors$query").body()
 
@@ -79,7 +89,7 @@ class EntityErrorsQueryChecksTest {
     private fun filter(blueprint: String) = EntityGraphFilter(listOf(blueprint), q = null)
 
     /** The runnable check of [saved] as the report loads it. */
-    private fun checkOf(saved: SavedEntityQuery) = ErrorCheck(saved.id, saved.name, saved.query)
+    private fun checkOf(saved: SavedEntityQuery) = ErrorCheck(saved.id, saved.name, saved.query, saved.updatedAt)
 
     @Test
     fun `a check names every entity it returns on that entity's row, for a non-admin caller too, and the filters narrow them`() =
@@ -266,7 +276,7 @@ class EntityErrorsQueryChecksTest {
                 val existing = TestSavedEntityQueries.rawRows().count { it.isCheck && !it.markedAsDeleted }
                 repeat(MAX_ERROR_CHECKS + 1 - existing) { saved += admin.saveQuery(matchAll(bp)).id }
                 saved.forEach { TestSavedEntityQueries.forceCheck(it) }
-                val loaded = TestEntities.tunedService().loadErrorChecks()
+                val loaded = TestEntities.tunedService().loadErrorChecks().checks
                 assertEquals(MAX_ERROR_CHECKS, loaded.size)
                 assertEquals(loaded.map { it.id }.sorted(), loaded.map { it.id }, "ordered by id")
                 val flagged = TestSavedEntityQueries.rawRows().filter { it.isCheck && !it.markedAsDeleted }.map { it.id }
@@ -289,6 +299,141 @@ class EntityErrorsQueryChecksTest {
             } finally {
                 TestSavedEntityQueries.remove(*saved.toUIntArray())
                 TestEntities.remove(name)
+                TestBlueprints.remove(bp)
+            }
+        }
+
+    @Test
+    fun `the team filter narrows the CHECK_MATCHED rows to the entities of that team`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = seededClient("eqk-team", UserRole.ADMIN)
+        val bp = unique("bp-eqk-team")
+        val teamA = unique("team-eqk-a")
+        val teamB = unique("team-eqk-b")
+        val inA = unique("ent-eqk-a")
+        val inB = unique("ent-eqk-b")
+        val saved = mutableListOf<UInt>()
+        try {
+            admin.createBlueprint(bp)
+            listOf(teamA, teamB).forEach {
+                val team = EntityRequest(
+                    blueprint = SYSTEM_TEAM_BLUEPRINT, identifier = it, title = it, sourceUrl = "https://example.com/entities/$it.json",
+                )
+                assertEquals(HttpStatusCode.Created, admin.postJson("/api/v1/entities", team).status)
+            }
+            listOf(inA to teamA, inB to teamB).forEach { (identifier, team) ->
+                val request = EntityRequest(
+                    blueprint = bp, identifier = identifier, title = identifier, team = JsonPrimitive(team),
+                    sourceUrl = "https://example.com/entities/$identifier.json",
+                )
+                assertEquals(HttpStatusCode.Created, admin.postJson("/api/v1/entities", request).status)
+            }
+            val check = admin.saveQuery(matchAll(bp)).also { saved += it.id }
+            admin.mark(check.id)
+
+            val both = admin.readErrors("?blueprint=$bp")
+            assertEquals(setOf(inA, inB), both.entities.map { it.identifier }.toSet())
+            val onlyA = admin.readErrors("?blueprint=$bp&team=$teamA")
+            assertEquals(listOf(inA), onlyA.entities.map { it.identifier }, "the team filter narrows the check's rows")
+            assertEquals(CHECK_MATCHED, onlyA.entities.single().findings.single().code)
+            assertEquals(listOf(inB), admin.readErrors("?blueprint=$bp&team=$teamB").entities.map { it.identifier })
+            assertTrue(onlyA.checkedChecks >= 1, "the check itself is still evaluated and counted")
+        } finally {
+            TestSavedEntityQueries.remove(*saved.toUIntArray())
+            TestEntities.remove(inA, inB, teamA, teamB)
+            TestBlueprints.remove(bp)
+        }
+    }
+
+    @Test
+    fun `a failure inside one check is CHECK_NOT_EVALUATED on that check alone and the others still run`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = seededClient("eqk-boom", UserRole.ADMIN)
+        val bp = unique("bp-eqk-boom")
+        val name = unique("ent-eqk-boom")
+        val saved = mutableListOf<UInt>()
+        try {
+            admin.createBlueprint(bp)
+            admin.createEntity(bp, name)
+            val first = admin.saveQuery(matchAll(bp)).also { saved += it.id }
+            val second = admin.saveQuery(matchAll(bp)).also { saved += it.id }
+            // Clock reads: #1 starts the phase, #2 is the FIRST check's budget — it throws there, inside the evaluation.
+            val reads = AtomicLong(0)
+            val service = TestEntities.tunedService(
+                queryClock = { if (reads.incrementAndGet() == 2L) error("injected failure") else System.nanoTime() },
+            )
+            val outcomes = service.evaluateErrorChecks(listOf(checkOf(first), checkOf(second)))
+            assertEquals(
+                QueryDiagnosticCodes.CHECK_NOT_EVALUATED,
+                assertIs<ErrorCheckOutcome.Refused>(outcomes.getValue(first.id)).diagnostics.single().code,
+            )
+            assertEquals(1, assertIs<ErrorCheckOutcome.Matched>(outcomes.getValue(second.id)).entityIds.size)
+        } finally {
+            TestSavedEntityQueries.remove(*saved.toUIntArray())
+            TestEntities.remove(name)
+            TestBlueprints.remove(bp)
+        }
+    }
+
+    @Test
+    fun `concurrent reports share one evaluation, a write or an edited check re-evaluates, and a transient refusal is never kept`() =
+        testApplication {
+            usePostgresTestcontainer()
+            val admin = seededClient("eqk-cache", UserRole.ADMIN)
+            val callerId = TestUsers.seed(uniqueEmail("eqk-cache-caller"), "pw")
+            val bp = unique("bp-eqk-cache")
+            val names = mutableListOf(unique("ent-eqk-c"))
+            val saved = mutableListOf<UInt>()
+            try {
+                admin.createBlueprint(bp)
+                admin.createEntity(bp, names.single())
+                val check = admin.saveQuery(matchAll(bp)).also { saved += it.id }
+                admin.mark(check.id)
+                val service = TestEntities.tunedService()
+
+                // N concurrent Errors reads: ONE evaluation (the others queue on the single-flight and read its result).
+                val reports = coroutineScope {
+                    List(8) { async(Dispatchers.Default) { service.errors(filter(bp), callerId) } }.awaitAll()
+                }
+                assertEquals(1, service.errorChecksCache.evaluations.get(), "eight concurrent reports must share one evaluation")
+                reports.forEach { report ->
+                    assertEquals(names, report.entities.map { it.identifier }, "every report carries the shared result")
+                }
+                // A later request is served from the cache too.
+                service.errors(filter(bp), callerId)
+                assertEquals(1, service.errorChecksCache.evaluations.get())
+
+                // A committed entity write bumps the ontology revision: the next report evaluates again and sees the new row.
+                names += unique("ent-eqk-c2").also { admin.createEntity(bp, it) }
+                val afterWrite = service.errors(filter(bp), callerId)
+                assertEquals(2, service.errorChecksCache.evaluations.get())
+                assertEquals(names.toSet(), afterWrite.entities.map { it.identifier }.toSet())
+
+                // An edited check (a new `updatedAt`) is a new key as well.
+                assertEquals(
+                    HttpStatusCode.NoContent,
+                    admin.putJson(
+                        "/api/v1/entity-queries/${check.id}",
+                        SavedEntityQueryRequest(check.name, SavedEntityQueryVisibility.PUBLIC, matchAll(bp) + " LIMIT 1"),
+                    ).status,
+                )
+                assertEquals(1, service.errors(filter(bp), callerId).entities.size)
+                assertEquals(3, service.errorChecksCache.evaluations.get())
+
+                // A refusal for want of a permit is transient: it is not kept, the next request evaluates again.
+                val oneSlot = TestEntities.tunedService(queryPermits = 1)
+                assertTrue(oneSlot.querySlots.tryAcquire())
+                try {
+                    repeat(2) { oneSlot.errors(filter(bp), callerId) }
+                    assertEquals(2, oneSlot.errorChecksCache.evaluations.get(), "a CHECK_NOT_EVALUATED result is never cached")
+                } finally {
+                    oneSlot.querySlots.release()
+                }
+                assertEquals(1, oneSlot.errors(filter(bp), callerId).entities.size)
+                assertEquals(3, oneSlot.errorChecksCache.evaluations.get())
+            } finally {
+                TestSavedEntityQueries.remove(*saved.toUIntArray())
+                TestEntities.remove(*names.toTypedArray())
                 TestBlueprints.remove(bp)
             }
         }

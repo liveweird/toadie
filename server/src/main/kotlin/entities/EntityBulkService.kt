@@ -26,7 +26,10 @@ private val log = LoggerFactory.getLogger("ch.nokillswit.entities.EntityBulk")
  * usual `400`/`429` ([throwReadBudgetHttp]). The dry-run stops there; the real run then holds a SECOND, smaller reservation — only the
  * planned [BulkRowPlan.Write] rows' after-documents, which stay alive for the write loop — and writes each one through the ordinary
  * strict [EntityService.update]: its own transaction under the V28 lock, its own history event (`origin=bulk`, `bulkId`) and its own
- * audit callback, reporting and skipping per row.
+ * audit callback, reporting and skipping per row. The ONE relaxation of that strictness is the CLEAR of a key the blueprint no longer
+ * declares ([EntityWriteKind.BULK_CLEAR_UNDECLARED]): the write is handed the [UndeclaredClear] key, so `update` itself — under the
+ * lock — requires the request to be the stored row minus that key and judges only the findings the row did not already have, and
+ * only while the key is still undeclared in the current blueprint (a re-declared key is judged strictly).
  */
 
 /** The dry-run: the identical classification, storing, auditing and recording nothing. */
@@ -67,7 +70,7 @@ suspend fun EntityService.bulkStaleFields(request: EntityBulkStaleFieldsRequest)
         } catch (cause: ReadBudgetExceeded) {
             throwReadBudgetHttp(cause, "entity")
         }
-        EntityBulkStaleFieldsResponse(staleFieldsOf(stored.values, request.blueprint, blueprint.definition))
+        staleFieldsOf(stored.values, request.blueprint, blueprint.definition)
     }
 }
 
@@ -120,8 +123,10 @@ private suspend fun EntityService.writeBulkRow(
     val row = plan.row
     var committed = false
     val outcome = try {
-        val kind = if (change.field.undeclared) EntityWriteKind.BULK_CLEAR_UNDECLARED else EntityWriteKind.BULK
-        val result = update(row.id, plan.request, callerId, SourceWrite.Keep, plan.expectedUpdatedAt, kind, bulkId)
+        // The cleared key rides into the write: the service itself (under the lock) confines the strictness exception to it.
+        val clear = change.field.takeIf { it.undeclared }?.let { UndeclaredClear(it.section, it.key.orEmpty()) }
+        val kind = if (clear != null) EntityWriteKind.BULK_CLEAR_UNDECLARED else EntityWriteKind.BULK
+        val result = update(row.id, plan.request, callerId, SourceWrite.Keep, plan.expectedUpdatedAt, kind, bulkId, clear)
         if (result.affected == 0) {
             goneRow(row.id)
         } else {

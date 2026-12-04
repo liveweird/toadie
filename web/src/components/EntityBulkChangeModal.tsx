@@ -303,6 +303,11 @@ export default function EntityBulkChangeModal({
               )}
             </>
           )}
+          {stale.data?.truncated && (
+            <Text size="xs" c="dimmed">
+              {t("entityBulk.undeclaredTruncated", { max: stale.data.fields.length })}
+            </Text>
+          )}
           {stale.isError && (
             <Text size="xs" c="dimmed">
               {t("entityBulk.undeclaredLoadFailed")}

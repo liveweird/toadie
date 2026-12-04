@@ -169,7 +169,7 @@ private fun Server.addGetEntityHistory(context: McpToolContext) {
         description = "Get one Port entity's change history by blueprint + identifier (paged, newest first): the same events the " +
             "entity editor's History section shows — created / updated / synced / deleted, each with its field-level diff " +
             "in params (`changed` plus `<path>.from/.to/.added/.removed`, `origin` import/bulk/cascade, `bulkId`). Document text " +
-            "is recorded by name only.",
+            "is recorded by name only. The actor is `userName` plus `userDeleted`/`userServiceAccount` (no account id).",
         inputSchema = objectSchema(
             mapOf(
                 "blueprint" to stringProp("The owning blueprint's identifier"),
@@ -200,7 +200,7 @@ private fun Server.addGetEntityHistory(context: McpToolContext) {
                             put("identifier", entity.identifier)
                         },
                     )
-                    put("items", JsonArray(events.items.map { blueprintJson.encodeToJsonElement(EntityEventResponse.serializer(), it) }))
+                    put("items", JsonArray(events.items.map(::historyActorItemJson)))
                     put("page", paging.page)
                     put("pageSize", paging.pageSize)
                     put("total", events.total)
@@ -208,6 +208,16 @@ private fun Server.addGetEntityHistory(context: McpToolContext) {
             )
         }
     }
+}
+
+/**
+ * One history event for a machine caller: the REST [EntityEventResponse] WITHOUT `userId` — the "history actors" provenance exception
+ * (`.claude/docs/integration-api.md`): the actor is the display name plus the `userDeleted` / `userServiceAccount` flags (the
+ * `creatorName` shape), never the login account's id, which the integration surface does not expose.
+ */
+internal fun historyActorItemJson(event: EntityEventResponse): JsonObject {
+    val full = blueprintJson.encodeToJsonElement(EntityEventResponse.serializer(), event) as JsonObject
+    return JsonObject(full - "userId")
 }
 
 private fun Server.addOntologyErrors(context: McpToolContext) {

@@ -258,7 +258,8 @@ test("a check query's entities are Errors rows named after the query", async ({ 
       data: { name: checkName, visibility: "PUBLIC", query: `MATCH (n:\`${bpIdentifier}\`) RETURN n` },
     });
     expect(queryResp.status()).toBe(201);
-    queryId = (await queryResp.json()).id;
+    const savedQuery = await queryResp.json();
+    queryId = savedQuery.id;
 
     // 1. Before the mark the query is an ordinary saved query: the Errors report lists none of the entities.
     await page.goto("/ontology/errors");
@@ -270,7 +271,8 @@ test("a check query's entities are Errors rows named after the query", async ({ 
     // entities, each with the "Matched by a check" label and the query's NAME in the finding's field.
     const marked = await page.request.put(`/api/v1/entity-queries/${queryId}/check`, {
       headers: authHeaders,
-      data: { check: true },
+      // The mark is bound to the version the admin reviewed (the picker sends the same field).
+      data: { check: true, expectedUpdatedAt: savedQuery.updatedAt },
     });
     expect(marked.status()).toBe(204);
     await page.reload();

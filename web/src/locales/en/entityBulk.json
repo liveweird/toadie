@@ -18,7 +18,7 @@
   "overCap": "Select at most {{max}} entities per bulk change.",
   "confirm": "Confirm",
   "back": "Back",
-  "valuesOmitted": "Values too long to show",
+  "valuesOmitted": "Values not shown (too long, or the key is no longer declared)",
   "valueRequired": "Enter a value to set. To remove the value, use Clear.",
   "itemsRequired": "Enter at least one item.",
   "resultsTableLabel": "Bulk change results",
@@ -64,6 +64,7 @@
     "undeclared": "No longer declared"
   },
   "undeclaredHint": "The blueprint no longer declares this key, but the selected entities still store it. Clearing it removes the key; other problems these entities already had are left as they are.",
+  "undeclaredTruncated": "Only the first {{max}} keys the blueprint no longer declares are listed. Clear them and reopen this dialog to see the rest.",
   "undeclaredLoadFailed": "Could not check for keys the blueprint no longer declares; the declared fields are unaffected.",
   "operation": {
     "label": "Operation",

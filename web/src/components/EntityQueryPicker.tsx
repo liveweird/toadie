@@ -18,7 +18,7 @@ import { getUserId, isAdmin } from "../api/session";
 import { useDeleteConfirm } from "../hooks/useDeleteConfirm";
 import { useSavedEntityQueries } from "../hooks/useSavedEntityQueries";
 import { queryProblemDiagnostics } from "../utils/queryDiagnostics";
-import { saveErrorMessage } from "../utils/saveError";
+import { isEntityQueryChanged, saveErrorMessage } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
 import ConfirmDeleteModal from "./ConfirmDeleteModal";
 
@@ -26,15 +26,22 @@ const MAX_QUERY_NAME_LENGTH = 100;
 
 /**
  * Whether the server will clear this check's flag with the write (`SavedEntityQueryService.update`'s
- * rule, mirrored for the toast only): it goes PRIVATE, or the text changes and the caller is not an
- * ADMIN. A rename keeps it.
+ * rule, mirrored for the toast only): it goes PRIVATE, or the name or the text changes and the caller is not
+ * an ADMIN (the name is what the Errors report prints on every matched row).
  */
 function clearsCheck(target: SavedEntityQuery, body: SavedEntityQueryBody): boolean {
-  return target.check && (body.visibility !== "PUBLIC" || (body.query !== target.query && !isAdmin()));
+  return (
+    target.check &&
+    (body.visibility !== "PUBLIC" || ((body.query !== target.query || body.name !== target.name) && !isAdmin()))
+  );
 }
 
-/** The check-flag write's fixed error vocabulary (403 = not an admin, 409 = a private query, 400 = registry full). */
+/**
+ * The check-flag write's fixed error vocabulary (403 = not an admin, 409 = a private query — or, typed, a query that
+ * changed since it was read —, 400 = registry full).
+ */
 function checkErrorMessage(err: unknown, t: TFunction): string {
+  if (isEntityQueryChanged(err)) return t("entityQueries.check.error.changed");
   return saveErrorMessage(err, t, {
     forbidden: "entityQueries.check.error.forbidden",
     conflict: "entityQueries.check.error.notPublic",
@@ -112,13 +119,16 @@ export default function EntityQueryPicker({
     setSaveError(null);
     const next = !selected.check;
     try {
-      await setSavedEntityQueryCheck(selected.id, next);
+      // The mark is bound to the version the admin is looking at (`selected.updatedAt`).
+      await setSavedEntityQueryCheck(selected.id, next, selected.updatedAt);
       showSuccessToast(t(next ? "entityQueries.check.toast.marked" : "entityQueries.check.toast.unmarked"));
       await invalidate();
       // The Errors report lists a check's entities: it is stale the moment the flag moves.
       await queryClient.invalidateQueries({ queryKey: ["entities", "errors"] });
     } catch (err) {
       setSaveError(checkErrorMessage(err, t));
+      // The query changed under the admin: reload the list, so the next mark binds to the stored version.
+      if (isEntityQueryChanged(err)) await invalidate();
     }
   }
 

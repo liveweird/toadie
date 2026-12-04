@@ -1686,8 +1686,10 @@ export interface paths {
          *     same treatment. The verdict runs BEFORE validation (403/404 win over 400). Same
          *     validation and `409` rules as create. The ADMIN **check** flag is not writable here
          *     (`PUT …/{id}/check`): it stays on a replace only while the row remains PUBLIC and either
-         *     the query text is unchanged or the creator is an ADMIN; otherwise (going PRIVATE, or a
-         *     non-admin changing the text) it is cleared in the same transaction. A rename keeps it.
+         *     neither the name nor the query text changes or the creator is an ADMIN; otherwise (going
+         *     PRIVATE, or a non-admin renaming it or changing the text) it is cleared in the same
+         *     transaction — the name is what the Errors report prints on every matched entity's row.
+         *     Every replace advances `updatedAt` strictly, even within one millisecond.
          */
         put: operations["replaceEntityQuery"];
         post?: never;
@@ -1722,10 +1724,19 @@ export interface paths {
          *     report-only row named after the query. At most 10 checks exist at once; the report
          *     evaluates at most those 10.
          *
+         *     A mark is bound to the text that was reviewed: `expectedUpdatedAt` (the row's `updatedAt`
+         *     as the admin read it) is REQUIRED when `check` is `true`, and a stored row with another
+         *     `updatedAt` answers a typed `409` (`urn:toadie:entity-query-changed`, "the saved query
+         *     changed since you reviewed it") without marking it — the creator can swap the text
+         *     between the admin's reading and the mark otherwise.
+         *
          *     Idempotent: setting the value the row already has answers `204` without an audit event
-         *     (and is never refused for the cap). Order: `401`; `403`; `400` (malformed id or body);
+         *     (and is never refused for the cap or the expectation). Order: `401`; `403` (before the
+         *     body or an unknown id is looked at; a non-numeric or negative id is `400` for every
+         *     caller); `400` (malformed body, including a missing `expectedUpdatedAt` on a mark);
          *     `404` (unknown, deleted, or another user's PRIVATE row); `409` (marking a PRIVATE row —
-         *     clearing one is a no-op); `400` (marking an 11th check: the registry is full).
+         *     clearing one is a no-op); `409` typed (changed since reviewed); `400` (marking an 11th
+         *     check: the registry is full).
          */
         put: operations["setEntityQueryCheck"];
         post?: never;
@@ -2450,9 +2461,14 @@ export interface paths {
          *        added). A check whose text no longer parses or validates adds nothing here; class 4
          *        reports it. The evaluation NEVER fails the report: a refusal is a row, not a `4xx`. No
          *        check marked means nothing is read and no permit is taken. Checks are evaluated before
-         *        the report's own read, on their own permit and read-budget reservation, so a busy
-         *        instance degrades to `CHECK_NOT_EVALUATED` rows rather than a `429` for the report.
-         *        `checkedChecks` counts the checks considered.
+         *        the report's own read, on their own permit and read-budget reservation (held for the
+         *        workspace load plus at most the 5-second budget plus one query deadline), and the
+         *        outcomes are shared between requests — one evaluation per set of check versions and
+         *        ontology revision, served for at most 30 seconds — so a busy instance degrades the
+         *        CHECK PHASE to `CHECK_NOT_EVALUATED` rows rather than refusing it; the report's OWN
+         *        read is admitted like any other whole-workspace read and can still answer `429`
+         *        (contention) or `400` (too large on its own). A failure inside one check is
+         *        `CHECK_NOT_EVALUATED` on that check alone. `checkedChecks` counts the checks considered.
          *
          *     Filter semantics (REPORTED vs SHOWN, the catalog Errors report's own asymmetry):
          *     `blueprint` (any-of, case-insensitive, unknown identifiers ignored — an all-unknown list
@@ -2525,8 +2541,14 @@ export interface paths {
          *     left as they are (both sides computed under the write lock). It must be stored by at
          *     least one selected entity of the blueprint (any value — an explicit `null` counts),
          *     otherwise it is the same `400` as for an undeclared field; every other operation on an
-         *     undeclared field is that `400` still. The key is recorded in the history by NAME only
-         *     (`origin: bulk`). `bulkChangeStaleFields` lists the candidates.
+         *     undeclared field is that `400` still. Under the write lock the write must be exactly the
+         *     stored row minus that key (anything else is refused, `INVALID`), and the lenient verdict
+         *     holds only while the key is still undeclared in the CURRENT blueprint — a key a blueprint
+         *     edit re-declared since the classification is judged strictly, like the CLEAR of a declared
+         *     field. The history records an undeclared PROPERTY by NAME only (`origin: bulk`), an
+         *     undeclared RELATION with its target identifiers as `from` (identifiers are not document
+         *     text); a row of such a clear never carries `before`/`after` — `valuesOmitted` is `true`.
+         *     `bulkChangeStaleFields` lists the candidates.
          *
          *     `bulkId` is minted by the server for this run; it rides each written entity's history
          *     event (`origin: bulk`, `bulkId`) and its audit line, and nothing else — there is no bulk
@@ -2539,7 +2561,8 @@ export interface paths {
          *     the grammar above or over 111 characters, a field that is undeclared (other than the
          *     stored-key `CLEAR` above), computed or the team of an Inherited blueprint, an
          *     operation that does not fit the field or its
-         *     `value`, a `value` over 262144 bytes) and a stored workspace too large for the server's
+         *     `value`, a `value` over 262144 bytes, an `ADD`/`REMOVE` `value` of more than 1000 items)
+         *     and a stored workspace too large for the server's
          *     read budget; `429` means other workspace reads are in flight. The request body is also
          *     bounded by the server-wide request-size limit (`413`).
          */
@@ -2590,8 +2613,9 @@ export interface paths {
          *     declared" fields). Names the `properties.<id>` / `relations.<id>` keys that at least one
          *     of the selected entities of the blueprint still stores although the blueprint no longer
          *     declares them (a computed property's id included), each with the number of selected
-         *     entities storing it (an explicit `null` value counts). Sorted by name, at most 100;
-         *     names and counts only, never a value. Each of them is a valid `field` of a `CLEAR` in
+         *     entities storing it (an explicit `null` value counts). Sorted by name, at most 100
+         *     (`truncated` is `true` when there are more, so the list is the first 100 by name, not
+         *     the whole set); names and counts only, never a value. Each of them is a valid `field` of a `CLEAR` in
          *     `bulkChangeEntities` / `checkEntityBulkChange`. A pure read of the stored documents:
          *     no audit event, no history event. The same target rules as the bulk change (1..200
          *     distinct ids, a blueprint of at most 100 characters, an unknown blueprint is a `400`;
@@ -4343,6 +4367,13 @@ export interface components {
         SavedEntityQueryCheckRequest: {
             /** @description True marks the saved query as a check (ADMIN only, PUBLIC rows only, at most 10 at once); false clears it. */
             check: boolean;
+            /**
+             * Format: int64
+             * @description The `updatedAt` (epoch milliseconds) of the saved query the admin reviewed. REQUIRED when `check` is true
+             *     (`400` without it); a stored row with a different `updatedAt` is a typed `409`. Ignored when `check` is false
+             *     and by an idempotent repeat.
+             */
+            expectedUpdatedAt?: number;
         };
         TagCategory: {
             /** Format: int32 */
@@ -5018,7 +5049,7 @@ export interface components {
              * @enum {string}
              */
             operation: "SET" | "CLEAR" | "ADD" | "REMOVE";
-            /** @description Any JSON value, typed by the field: the new value for `SET`, the items for `ADD`/`REMOVE`, absent for `CLEAR`. At most 262144 encoded bytes. An explicit JSON `null` counts as absent. */
+            /** @description Any JSON value, typed by the field: the new value for `SET`, the items for `ADD`/`REMOVE` (at most 1000 items), absent for `CLEAR`. At most 262144 encoded bytes, nested at most 127 levels. An explicit JSON `null` counts as absent. */
             value?: unknown;
             /** @description The target entities, distinct ids, all of the named blueprint. */
             entities: components["schemas"]["EntityBulkTarget"][];
@@ -5058,7 +5089,7 @@ export interface components {
             before?: unknown;
             /** @description The field's value after the change (any JSON); absent = no value (CLEAR), or `valuesOmitted`. */
             after?: unknown;
-            /** @description Present and `true` when `before`/`after` exceeded 2000 encoded characters and were withheld. */
+            /** @description Present and `true` when `before`/`after` exceeded 2000 encoded characters and were withheld, and always on a row of a `CLEAR` of a key the blueprint no longer declares (its stored value is never shown). */
             valuesOmitted?: boolean;
         };
         EntityBulkChangeResponse: {
@@ -5085,6 +5116,8 @@ export interface components {
         EntityBulkStaleFieldsResponse: {
             /** @description Sorted by `field`; at most 100. */
             fields: components["schemas"]["EntityBulkStaleField"][];
+            /** @description `true` when more than 100 undeclared keys exist: `fields` is the first 100 by name, not the whole set. */
+            truncated: boolean;
         };
         EntityGraphNode: {
             /** @description Canonical node id `"<blueprint>|<identifier>"` (the dedupe key; `|` appears in neither charset, so the split is unambiguous). */

@@ -10,7 +10,9 @@ import ch.nokillswit.entityquery.QueryDiagnosticCodes
 import ch.nokillswit.entityquery.SavedEntityQueryService
 import ch.nokillswit.entityquery.VariableSlots
 import ch.nokillswit.entityquery.conformanceReads
+import ch.nokillswit.infra.catchingFailures
 import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
+import ch.nokillswit.infra.db.currentOntologyRevision
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
 import org.jetbrains.exposed.v1.core.SortOrder
@@ -18,6 +20,10 @@ import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.r2dbc.selectAll
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
+import org.slf4j.LoggerFactory
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Check queries on the Port Errors report (2.46.0 — `.claude/docs/port-data-model.md` "Check queries",
@@ -38,8 +44,11 @@ internal const val ERROR_CHECKS_PHASE_BUDGET_MILLIS = 5_000L
 /** A check returning more entities than this is "too broad": its row says so and no entity row is added. */
 internal const val MAX_CHECK_ENTITIES = 1_000
 
-/** One active check — the saved query's id, name and text. */
-internal class ErrorCheck(val id: UInt, val name: String, val query: String)
+/** One active check — the saved query's id, name and text, and the `updatedAt` its text version is known by (the cache key). */
+internal class ErrorCheck(val id: UInt, val name: String, val query: String, val updatedAt: Long = 0)
+
+/** [loadErrorChecks]'s answer: the active [checks] and the V39 ontology [revision] read BEFORE evaluating them (0 with no checks). */
+internal class ErrorCheckSet(val checks: List<ErrorCheck>, val revision: Long)
 
 /** What evaluating one check came to. */
 internal sealed interface ErrorCheckOutcome {
@@ -53,16 +62,60 @@ internal sealed interface ErrorCheckOutcome {
     data object Skipped : ErrorCheckOutcome
 }
 
-/** The active checks, `ORDER BY id LIMIT` [MAX_ERROR_CHECKS] — the report never evaluates more, whatever the table holds. */
-internal suspend fun EntityService.loadErrorChecks(): List<ErrorCheck> = suspendTransaction(database) {
+/**
+ * The active checks, `ORDER BY id LIMIT` [MAX_ERROR_CHECKS] — the report never evaluates more, whatever the table holds — with the
+ * ontology revision read in the same transaction and strictly BEFORE any evaluation, so a result computed from a newer snapshot is
+ * only ever filed under an older revision (a later request then re-evaluates: conservative, never stale).
+ */
+internal suspend fun EntityService.loadErrorChecks(): ErrorCheckSet = suspendTransaction(database) {
     val queries = SavedEntityQueryService.EntityQueries
-    queries.selectAll()
+    val checks = queries.selectAll()
         .where { (queries.isCheck eq true) and (queries.markedAsDeleted eq false) }
         .orderBy(queries.id to SortOrder.ASC)
         .limit(MAX_ERROR_CHECKS)
-        .map { ErrorCheck(it[queries.id].value, it[queries.name], it[queries.query]) }
+        .map { ErrorCheck(it[queries.id].value, it[queries.name], it[queries.query], it[queries.updatedAt]) }
         .toList()
+    ErrorCheckSet(checks, if (checks.isEmpty()) 0 else currentOntologyRevision())
 }
+
+/**
+ * The Errors report's check results, shared between requests (SA-M2). Evaluating a check set loads the whole workspace under a
+ * permit and a ledger reservation, so every Errors request re-doing it was an uncached whole-workspace read per request. The
+ * outcomes are a pure function of (the checks' ids and `updatedAt`, the workspace), and the V39 ontology revision bumps on EVERY
+ * committed entity, blueprint and HIERARCHY-dictionary write — the one signal that covers every input of a query — so the
+ * key is exactly that pair. [ttlNanos] is an additional ceiling on how long an entry is served at all (the staleness bound for
+ * anything the counter does not see); a result holding a [QueryDiagnosticCodes.CHECK_NOT_EVALUATED] refusal (permit, ledger
+ * contention, the phase budget — transient by nature) is never stored. ONE evaluation runs at a time: concurrent callers queue on
+ * [lock] and, once it is their turn, find the result the first one stored (single-flight). A cancelled evaluation stores nothing.
+ */
+internal class ErrorChecksCache(private val clock: () -> Long, private val ttlNanos: Long = ERROR_CHECKS_CACHE_TTL_NANOS) {
+    private class Entry(val key: String, val storedAt: Long, val outcomes: Map<UInt, ErrorCheckOutcome>)
+
+    private val lock = Mutex()
+    private var entry: Entry? = null
+
+    /** How many evaluations this cache ran (a test seam: N concurrent reports share one). */
+    internal val evaluations = AtomicLong(0)
+
+    suspend fun outcomes(set: ErrorCheckSet, evaluate: suspend () -> Map<UInt, ErrorCheckOutcome>): Map<UInt, ErrorCheckOutcome> {
+        val key = "${set.revision}|" + set.checks.joinToString(",") { "${it.id}:${it.updatedAt}" }
+        return lock.withLock {
+            entry?.takeIf { it.key == key && clock() - it.storedAt < ttlNanos }?.let { return@withLock it.outcomes }
+            evaluations.incrementAndGet()
+            val outcomes = evaluate()
+            entry = if (outcomes.values.any(::isTransient)) null else Entry(key, clock(), outcomes)
+            outcomes
+        }
+    }
+
+    private fun isTransient(outcome: ErrorCheckOutcome) =
+        outcome is ErrorCheckOutcome.Refused && outcome.diagnostics.any { it.code == QueryDiagnosticCodes.CHECK_NOT_EVALUATED }
+}
+
+/** How long a stored check result is served at most (30 s): see [ErrorChecksCache]. */
+internal const val ERROR_CHECKS_CACHE_TTL_NANOS = 30_000_000_000L
+
+private val log = LoggerFactory.getLogger("ch.nokillswit.entities.EntityErrorChecks")
 
 private class RunnableCheck(val check: ErrorCheck, val query: Query, val slots: VariableSlots)
 
@@ -83,13 +136,22 @@ internal suspend fun EntityService.evaluateErrorChecks(
     val outcomes = LinkedHashMap<UInt, ErrorCheckOutcome>()
     val runnable = prepareChecks(checks, outcomes)
     if (runnable.isEmpty()) return outcomes
-    try {
-        withScopeWorkspace { workspace -> runChecks(workspace, runnable, outcomes, maxEntities) }
-    } catch (_: TooManyRequestsException) {
-        runnable.forEach { outcomes.putIfAbsent(it.check.id, notEvaluated("no entity-query permit was free")) }
-    } catch (cause: ReadBudgetExceeded) {
-        runnable.forEach { outcomes.putIfAbsent(it.check.id, readRefusal(cause)) }
-    }
+    catchingFailures(
+        {
+            try {
+                withScopeWorkspace { workspace -> runChecks(workspace, runnable, outcomes, maxEntities) }
+            } catch (_: TooManyRequestsException) {
+                runnable.forEach { outcomes.putIfAbsent(it.check.id, notEvaluated("no entity-query permit was free")) }
+            } catch (cause: ReadBudgetExceeded) {
+                runnable.forEach { outcomes.putIfAbsent(it.check.id, readRefusal(cause)) }
+            }
+        },
+        { cause ->
+            // The workspace read itself failed: the report still answers (class names only — a message could carry document text).
+            log.warn("the Errors report's check phase failed ({})", cause.javaClass.name)
+            runnable.forEach { outcomes.putIfAbsent(it.check.id, notEvaluated("the workspace could not be read")) }
+        },
+    )
     return outcomes
 }
 
@@ -101,9 +163,21 @@ private suspend fun EntityService.prepareChecks(
     val schema = suspendTransaction(database) { loadQuerySchema() }
     val runnable = mutableListOf<RunnableCheck>()
     for (check in checks) {
-        val prepared = try {
-            requireValidEntityQuery(check.query, schema)
-        } catch (_: EntityQueryInvalidException) {
+        val prepared = catchingFailures(
+            {
+                try {
+                    requireValidEntityQuery(check.query, schema)
+                } catch (_: EntityQueryInvalidException) {
+                    null
+                }
+            },
+            { cause ->
+                log.warn("check {} could not be prepared ({})", check.id, cause.javaClass.name)
+                outcomes[check.id] = notEvaluated("it could not be prepared")
+                continue
+            },
+        )
+        if (prepared == null) {
             outcomes[check.id] = ErrorCheckOutcome.Skipped
             continue
         }
@@ -143,7 +217,17 @@ private suspend fun EntityService.runChecks(
     }
 }
 
-private suspend fun EntityService.runCheck(
+/**
+ * One check's evaluation, whatever happens in it: any non-cancellation failure is [QueryDiagnosticCodes.CHECK_NOT_EVALUATED] on
+ * THIS check alone (the exception's class is logged, never its message) — the others still run and the report still answers.
+ */
+private suspend fun EntityService.runCheck(workspace: ScopeWorkspace, prepared: RunnableCheck, maxEntities: Int): ErrorCheckOutcome =
+    catchingFailures({ evaluateCheck(workspace, prepared, maxEntities) }) { cause ->
+        log.warn("check {} was not evaluated ({})", prepared.check.id, cause.javaClass.name)
+        notEvaluated("it failed unexpectedly")
+    }
+
+private suspend fun EntityService.evaluateCheck(
     workspace: ScopeWorkspace,
     prepared: RunnableCheck,
     maxEntities: Int,

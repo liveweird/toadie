@@ -22,6 +22,7 @@ import io.ktor.server.testing.testApplication
 import java.sql.Connection
 import java.sql.DriverManager
 import java.util.UUID
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -56,8 +57,12 @@ class EntityQueryCheckFlagTest {
         SavedEntityQueryRequest(name = eqName(), visibility = visibility, query = query),
     ).body()
 
+    /** A mark carries the `updatedAt` the admin reviewed — here the row's current one (0 when it is not visible, so the 404 rules show). */
     private suspend fun HttpClient.setCheck(id: UInt, check: Boolean): HttpResponse =
-        putJson("/api/v1/entity-queries/$id/check", SavedEntityQueryCheckRequest(check))
+        setCheck(id, check, if (check) read(id)?.updatedAt ?: 0L else null)
+
+    private suspend fun HttpClient.setCheck(id: UInt, check: Boolean, expectedUpdatedAt: Long?): HttpResponse =
+        putJson("/api/v1/entity-queries/$id/check", SavedEntityQueryCheckRequest(check, expectedUpdatedAt))
 
     private suspend fun HttpClient.read(id: UInt): SavedEntityQuery? =
         get("/api/v1/entity-queries").body<SavedEntityQueryList>().items.firstOrNull { it.id == id }
@@ -115,6 +120,12 @@ class EntityQueryCheckFlagTest {
                     setBody("{}")
                 }
                 assertEquals(HttpStatusCode.BadRequest, missing.status)
+                // A mark without the `expectedUpdatedAt` it reviewed is a 400 before the id is even looked up (SA-M1).
+                val unbound = admin.setCheck(someone.id, true, expectedUpdatedAt = null)
+                assertEquals(HttpStatusCode.BadRequest, unbound.status)
+                assertTrue(unbound.body<ProblemDetail>().detail!!.contains("expectedUpdatedAt"))
+                assertEquals(HttpStatusCode.BadRequest, admin.setCheck(999_999_999u, true, expectedUpdatedAt = null).status)
+                assertFalse(admin.read(someone.id)!!.check)
 
                 assertEquals(HttpStatusCode.NotFound, admin.setCheck(999_999_999u, true).status)
                 assertEquals(HttpStatusCode.NotFound, admin.setCheck(deleted.id, true).status)
@@ -149,6 +160,7 @@ class EntityQueryCheckFlagTest {
                     assertNotNull(marked, "a real change must audit")
                     assertTrue(marked.hasKeyValue("entityQueryId", row.id.toLong()))
                     assertTrue(marked.hasKeyValue("check", true))
+                    assertTrue(marked.hasKeyValue("updatedAt", row.updatedAt), "the audit line names the text version that was marked")
                     assertTrue(marked.keyValuePairs?.any { it.key == "byUserId" } == true)
 
                     assertEquals(HttpStatusCode.NoContent, admin.setCheck(row.id, true).status)
@@ -198,6 +210,40 @@ class EntityQueryCheckFlagTest {
             assertEquals(HttpStatusCode.NoContent, admin.setCheck(alreadyMarked, false).status)
             assertEquals(HttpStatusCode.NoContent, admin.setCheck(over.id, true).status)
             assertTrue(admin.read(over.id)!!.check)
+        } finally {
+            TestSavedEntityQueries.remove(*ids.toUIntArray())
+        }
+    }
+
+    @Test
+    fun `a mark of a row edited after the admin reviewed it is a typed 409 and leaves the flag alone`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = seededClient("eqcstale", UserRole.ADMIN)
+        val owner = seededClient("eqcstaleo")
+        val ids = mutableListOf<UInt>()
+        try {
+            val row = owner.create().also { ids += it.id }
+            // The creator swaps the text after the admin read the row.
+            assertEquals(
+                HttpStatusCode.NoContent,
+                owner.putJson(
+                    "/api/v1/entity-queries/${row.id}",
+                    SavedEntityQueryRequest(row.name, SavedEntityQueryVisibility.PUBLIC, "MATCH (b) RETURN b"),
+                ).status,
+            )
+            val stale = admin.setCheck(row.id, true, expectedUpdatedAt = row.updatedAt)
+            assertEquals(HttpStatusCode.Conflict, stale.status)
+            assertEquals("urn:toadie:entity-query-changed", stale.body<ProblemDetail>().type)
+            assertFalse(admin.read(row.id)!!.check)
+
+            // Re-reading and marking the version now stored goes through; two edits in one millisecond still differ.
+            val current = admin.read(row.id)!!
+            assertTrue(current.updatedAt > row.updatedAt, "an edit always advances updatedAt")
+            assertEquals(HttpStatusCode.NoContent, admin.setCheck(row.id, true, expectedUpdatedAt = current.updatedAt).status)
+            assertTrue(admin.read(row.id)!!.check)
+            // An idempotent repeat is never refused for a stale expectation; clearing needs none.
+            assertEquals(HttpStatusCode.NoContent, admin.setCheck(row.id, true, expectedUpdatedAt = 1L).status)
+            assertEquals(HttpStatusCode.NoContent, admin.setCheck(row.id, false, expectedUpdatedAt = null).status)
         } finally {
             TestSavedEntityQueries.remove(*ids.toUIntArray())
         }
@@ -276,6 +322,70 @@ class EntityQueryCheckFlagTest {
                 responses.map { it.status }.sortedBy { it.value },
             )
             assertEquals(MAX_ERROR_CHECKS, activeCheckCount())
+        } finally {
+            TestSavedEntityQueries.remove(*ids.toUIntArray())
+        }
+    }
+
+    /**
+     * Races the ADMIN mark against [creatorWrite] on one row, mark first in the lock queue behind one barrier. Under the old order (the
+     * creator's row lock, then its UPDATE against the mark's table lock) this exact interleaving was a `40P01` deadlock and a `500`.
+     */
+    private suspend fun raceMarkAgainst(
+        admin: HttpClient,
+        row: SavedEntityQuery,
+        creatorWrite: suspend () -> HttpResponse,
+    ): Pair<HttpResponse, HttpResponse> = coroutineScope {
+        val barrier = WriteBarrier.acquire()
+        val mark = async { admin.setCheck(row.id, true, expectedUpdatedAt = row.updatedAt) }
+        val write = async(start = CoroutineStart.LAZY) { creatorWrite() }
+        try {
+            barrier.awaitWriters(1)
+            write.start()
+            barrier.awaitWriters(2)
+        } finally {
+            barrier.release()
+        }
+        withTimeout(15_000) { mark.await() to write.await() }
+    }
+
+    @Test
+    fun `a mark racing the creator's PUT on one row deadlocks neither side`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = seededClient("eqcracep", UserRole.ADMIN)
+        val owner = seededClient("eqcraceo")
+        val ids = mutableListOf<UInt>()
+        try {
+            val row = owner.create().also { ids += it.id }
+            val (mark, put) = raceMarkAgainst(admin, row) {
+                // Same name and text: the flag survives it.
+                owner.putJson(
+                    "/api/v1/entity-queries/${row.id}",
+                    SavedEntityQueryRequest(row.name, SavedEntityQueryVisibility.PUBLIC, row.query),
+                )
+            }
+            assertEquals(HttpStatusCode.NoContent, mark.status)
+            assertEquals(HttpStatusCode.NoContent, put.status)
+            assertTrue(admin.read(row.id)!!.check)
+        } finally {
+            TestSavedEntityQueries.remove(*ids.toUIntArray())
+        }
+    }
+
+    @Test
+    fun `a mark racing the creator's DELETE on one row deadlocks neither side`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = seededClient("eqcraced", UserRole.ADMIN)
+        val owner = seededClient("eqcraceq")
+        val ids = mutableListOf<UInt>()
+        try {
+            val row = owner.create().also { ids += it.id }
+            val (mark, delete) = raceMarkAgainst(admin, row) { owner.delete("/api/v1/entity-queries/${row.id}") }
+            assertEquals(HttpStatusCode.NoContent, mark.status)
+            assertEquals(HttpStatusCode.NoContent, delete.status)
+            val raw = TestSavedEntityQueries.rawRows().single { it.id == row.id }
+            assertTrue(raw.markedAsDeleted)
+            assertFalse(raw.isCheck, "a deleted row never keeps its flag")
         } finally {
             TestSavedEntityQueries.remove(*ids.toUIntArray())
         }

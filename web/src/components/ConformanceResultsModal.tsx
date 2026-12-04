@@ -22,7 +22,9 @@ const PAGE_SIZE = 10;
  *
  * Everything the runner wrote (`reporter`, `message`, `runId`, `checkId`) is plain React text in a `<bdi>` (so a direction override
  * cannot reorder the cell around it), never `<Trans>` or HTML; the evidence address is the `href` of an anchor only when it is a plain
- * `https` URL, and the anchor shows the host, never the raw URL. Mounted only while open by its caller, so every open reads afresh.
+ * `https` URL, and the anchor shows the host, never the raw URL. A DISCOUNTED row (an administrator withdrew its key's trust) offers
+ * no link at all: its evidence is the host as plain text, so the page never invites a click through to an address a distrusted key
+ * supplied (`security.md` "Stored evidence URLs"). Mounted only while open by its caller, so every open reads afresh.
  */
 export default function ConformanceResultsModal({
   entityId,
@@ -148,7 +150,12 @@ function ResultRow({ row, locale }: { row: ConformanceRunnerResult; locale: stri
               <bdi>{row.message}</bdi>
             </Text>
           )}
-          {host !== null && row.evidenceUrl && (
+          {host !== null && row.evidenceUrl && row.discounted && (
+            <Text size="xs" c="dimmed" style={{ overflowWrap: "anywhere" }}>
+              <bdi>{t("conformance.review.evidence", { host })}</bdi>
+            </Text>
+          )}
+          {host !== null && row.evidenceUrl && !row.discounted && (
             <Anchor
               href={row.evidenceUrl}
               target="_blank"

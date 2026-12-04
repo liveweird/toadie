@@ -22,7 +22,7 @@
   "overCap": "Zaznacz co najwyżej {{max}} encji w jednej zmianie zbiorczej.",
   "confirm": "Zatwierdź",
   "back": "Wstecz",
-  "valuesOmitted": "Wartości zbyt długie, by je pokazać",
+  "valuesOmitted": "Wartości nie są pokazywane (zbyt długie lub klucz nie jest już deklarowany)",
   "valueRequired": "Podaj wartość do ustawienia. Aby usunąć wartość, użyj opcji Wyczyść.",
   "itemsRequired": "Podaj co najmniej jeden element.",
   "resultsTableLabel": "Wyniki zmiany zbiorczej",
@@ -72,6 +72,7 @@
     "undeclared": "Już niezadeklarowane"
   },
   "undeclaredHint": "Blueprint już nie deklaruje tego klucza, ale zaznaczone encje wciąż go przechowują. Wyczyszczenie usuwa klucz; inne problemy, które te encje już miały, pozostają bez zmian.",
+  "undeclaredTruncated": "Wyświetlono tylko pierwsze {{max}} kluczy, których blueprint już nie deklaruje. Wyczyść je i otwórz to okno ponownie, aby zobaczyć resztę.",
   "undeclaredLoadFailed": "Nie udało się sprawdzić kluczy, których blueprint już nie deklaruje; zadeklarowane pola działają bez zmian.",
   "operation": {
     "label": "Operacja",

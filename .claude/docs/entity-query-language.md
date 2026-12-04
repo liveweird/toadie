@@ -460,8 +460,7 @@ never render or automatically evaluate another user's query; see `web/CLAUDE.md`
 synchronous storage-partition boundary.
 
 **Check queries (2.46.0, V60).** An ADMIN may mark a PUBLIC saved query as a **check**: the Port Errors
-report (step "The Errors report evaluates checks" in `.claude/docs/port-data-model.md` "Computed-property
-health") then evaluates it and lists every entity it returns. This section is the canonical home of the
+report (`.claude/docs/port-data-model.md` "Check queries on the Errors report") then evaluates it and lists every entity it returns. This section is the canonical home of the
 FLAG rules; the evaluation rules live in `port-data-model.md`.
 
 - **Applies when:** a saved entity query is marked, edited, made PRIVATE, or deleted.
@@ -470,16 +469,27 @@ FLAG rules; the evaluation rules live in `port-data-model.md`.
   without an audit event on a repeat) — never by the create/replace body. At most `MAX_ERROR_CHECKS`
   (10) active rows carry it: marking an 11th is a `400` "registry is full" under a table lock, and the
   report also reads `ORDER BY id LIMIT 10`. A row marked PRIVATE answers `409` (clearing one is a no-op).
-  The creator's replace keeps the flag only while the row stays PUBLIC and either the text is unchanged
-  or the creator is an ADMIN; going PRIVATE, a non-admin text change and the delete clear it in the same
-  transaction, and the `entity_query.updated`/`entity_query.deleted` audit line carries
-  `checkCleared`. A rename keeps it. The answer order is `401`, `403` (even for an unknown id), `400`
-  (id or body), `404` (unknown, deleted, or another user's PRIVATE row), `409`, `400` (full).
+  The creator's replace keeps the flag only while the row stays PUBLIC and either NEITHER the name NOR
+  the text changes or the creator is an ADMIN; going PRIVATE, a non-admin rename or text change and the
+  delete clear it in the same transaction (the name is what the report prints on every matched entity's
+  row, so a rename changes what the finding says as a text change changes what it matches), and the
+  `entity_query.updated`/`entity_query.deleted` audit line carries `checkCleared` (`updated` also `check`,
+  the flag after the write). **A mark is bound to the text that was reviewed:** the body's
+  `expectedUpdatedAt` (the row's `updatedAt` as the admin read it) is REQUIRED when `check` is `true`
+  (`400` without it), and a stored row with another `updatedAt` is a typed `409`
+  `urn:toadie:entity-query-changed` ("the query changed since you reviewed it"); every edit advances
+  `updatedAt` strictly, even within one millisecond, and the `entity_query.check_changed` audit line names
+  the `updatedAt` that was marked. A repeat of the value a row already has (and a clear) never needs it.
+  The answer order is `401`, `403` (before the body or an unknown id is looked at; a non-numeric or
+  negative id is `400` for every caller), `400` (body, including a missing `expectedUpdatedAt` on a
+  mark), `404` (unknown, deleted, or another user's PRIVATE row), `409` (PRIVATE row), `409` typed
+  (changed since reviewed), `400` (full).
 - **Reference:** `entityquery/SavedEntityQueryService.setCheck`/`update`/`delete`, `persistence.md` V60
   (the lock), `authorization.md` (the ADMIN gate), `observability.md` (`entity_query.check_changed`).
-- **Enforcement:** `EntityQueryCheckFlagTest` (guard order, idempotence, cap, concurrent marks),
-  `SavedEntityQueryTest` (clear/keep on replace and delete), the table CHECK of V60, and
-  `MigrationChecksumTest`.
+- **Enforcement:** `EntityQueryCheckFlagTest` (guard order, idempotence, cap, concurrent marks, the stale
+  `expectedUpdatedAt` `409`, and the mark-versus-PUT and mark-versus-DELETE races behind a `pg_locks`
+  barrier — they deadlock without the lock order of `persistence.md` V60), `SavedEntityQueryTest`
+  (clear/keep on replace and delete, the rename), the table CHECK of V60, and `MigrationChecksumTest`.
 - **Exception:** none — ADMIN gets no special access to a saved query's content or ownership, only
   this flag.
 

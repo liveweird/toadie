@@ -24,7 +24,8 @@ import kotlinx.io.readByteArray
  * three); 128 leaves a wide margin while keeping every recursive encoder downstream far from the stack limit. An entity stored
  * before 2.42.2 that nests deeper than about 125 levels can therefore no longer be PUT, synced or re-imported through REST. The
  * MCP `import_entities` tool allows 512 (`MCP_MAX_JSON_DEPTH`, `integration/McpBodyScan.kt`), so a document stored through it
- * may nest deeper than the REST routes accept back.
+ * may nest deeper than the REST routes accept back. The MCP `bulk_change_entities` tool's `value` is NOT such a gap: the shared
+ * `requireBulkShape` (`entities/EntityBulk.kt`) holds it to this REST depth (less the one wrapper level), for both surfaces.
  */
 const val API_MAX_JSON_DEPTH = 128
 

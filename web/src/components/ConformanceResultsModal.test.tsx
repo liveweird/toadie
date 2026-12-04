@@ -76,6 +76,27 @@ describe("ConformanceResultsModal", () => {
     expect(within(plain).queryByText("Discounted result ignored")).not.toBeInTheDocument();
   });
 
+  test("a discounted row shows its evidence host as plain text with no link; a counted row keeps the anchor", async () => {
+    setup(() =>
+      jsonResponse(
+        200,
+        pageOf([
+          conformanceRunnerResult({ id: 2, runId: "run-d", discounted: true, evidenceUrl: "https://evil.example.net/x?token=secret" }),
+          conformanceRunnerResult({ id: 1, runId: "run-h", discounted: false, evidenceUrl: "https://ci.example.com/runs/1" }),
+        ]),
+      ),
+    );
+    const table = await screen.findByRole("table", { name: "Result history ADR-0042" });
+    const [flagged, plain] = within(table).getAllByRole("row").slice(1);
+    expect(within(flagged).queryByRole("link")).not.toBeInTheDocument();
+    expect(within(flagged).getByText("Evidence (evil.example.net)")).toBeInTheDocument();
+    expect(flagged).not.toHaveTextContent("token=secret");
+    expect(within(plain).getByRole("link", { name: "Evidence (ci.example.com), opens in a new tab" })).toHaveAttribute(
+      "href",
+      "https://ci.example.com/runs/1",
+    );
+  });
+
   test("rows of a closed record and of a deleted twin are labelled", async () => {
     setup(() =>
       jsonResponse(

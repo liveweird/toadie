@@ -134,6 +134,43 @@ class ConformanceHistoryTest {
         }
 
     @Test
+    fun `a rename onto a deleted entity's identifier adopts that entity's history, as a re-creation does`() = testApplication {
+        runner.start(this)
+        val admin = seededClient("cf-hist-rename", UserRole.ADMIN)
+        val bp = unique("bp-cf-hrn")
+        val old = unique("ent-hrn-old")
+        val other = unique("ent-hrn-other")
+        val key = uniqueRuleKey()
+        val by = TestUsers.seed(uniqueEmail("cf-hist-rn-by"), "pw")
+        try {
+            admin.postJson("/api/v1/blueprints", runnerBlueprint(bp))
+            val deleted = admin.postJson("/api/v1/entities", runnerEntity(bp, old)).body<EntityResponse>().id
+            val survivor = admin.postJson("/api/v1/entities", runnerEntity(bp, other)).body<EntityResponse>().id
+            TestConformance.service().pushRule(key, conformanceRule(key, query = "MATCH (s:`$bp`) RETURN s", manualCadence = 30), by)
+            runner.cycle(key)
+            runner.now.set(runner.now.get() + 1_000)
+            val ofDeleted = admin.attest(deleted, key, "reviewed under the old identity")
+            runner.now.set(runner.now.get() + 1_000)
+            val ofSurvivor = admin.attest(survivor, key, "reviewed under its own identity")
+            assertEquals(HttpStatusCode.NoContent, admin.delete("/api/v1/entities/$deleted").status)
+
+            // Before the rename the survivor's history is its own only.
+            assertEquals(listOf(ofSurvivor), admin.history(survivor, key).items().map { it.getValue("id").jsonPrimitive.long })
+
+            // The rename is a PUT of another entity onto the deleted one's (case-folded) identifier: the identity is what history follows,
+            // so the deleted entity's review is adopted, labelled entityDeleted, as after a re-creation (the documented consequence).
+            assertEquals(HttpStatusCode.NoContent, admin.putJson("/api/v1/entities/$survivor", runnerEntity(bp, old.uppercase())).status)
+            val adopted = admin.history(survivor, key).items()
+            assertEquals(listOf(ofSurvivor, ofDeleted), adopted.map { it.getValue("id").jsonPrimitive.long })
+            assertEquals(listOf(JsonPrimitive(false), JsonPrimitive(true)), adopted.map { it["entityDeleted"] })
+        } finally {
+            TestConformance.purge(key)
+            TestEntities.remove(old, other, old.uppercase())
+            TestBlueprints.remove(bp)
+        }
+    }
+
+    @Test
     fun `a rule that is not active and an entity out of scope answer their closed records' attestations`() = testApplication {
         runner.start(this)
         val admin = seededClient("cf-hist-closed", UserRole.ADMIN)

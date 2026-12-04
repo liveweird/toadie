@@ -350,8 +350,10 @@ internal suspend fun EntityService.shownScope(
 suspend fun EntityService.errors(filter: EntityGraphFilter, callerId: UInt, conformanceEnabled: Boolean = false): EntityErrorsReport {
     // The ADMIN-marked check queries (2.46.0) are evaluated FIRST and on their own permit/reservation — never inside the report's
     // read below — and never fail the report (`EntityErrorChecks.kt`). No checks marked: one tiny read, no permit, no ledger.
-    val checks = loadErrorChecks()
-    val checkOutcomes = evaluateErrorChecks(checks)
+    val checkSet = loadErrorChecks()
+    val checks = checkSet.checks
+    // Shared between requests (SA-M2): one evaluation per (the checks' text versions, the ontology revision), single-flight.
+    val checkOutcomes = errorChecksCache.outcomes(checkSet) { evaluateErrorChecks(checks) }
     return readErrorReport(filter, callerId, conformanceEnabled = conformanceEnabled, checks = checks, checkOutcomes = checkOutcomes).first
 }
 

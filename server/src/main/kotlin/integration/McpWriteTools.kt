@@ -133,7 +133,9 @@ private fun Server.addBulkChangeEntities(context: McpToolContext) {
             "`dryRun` is REQUIRED: true predicts every row and stores nothing; false writes each row as an ordinary strict " +
             "entity update (its own history event and audit line), refusing one that changed since you read it when its " +
             "`updatedAt` is given (STALE). CLEAR may also remove a key the blueprint no longer declares (refused only for " +
-            "findings the entity did not already have). Run it with dryRun=true first.",
+            "findings the entity did not already have). Run it with dryRun=true first. A real run whose full per-row result would " +
+            "exceed the response size limit still succeeds and answers just `{bulkId, summary, truncated: true}` — read the rows " +
+            "back with get_entity_history or list the entities.",
         inputSchema = objectSchema(
             mapOf(
                 "blueprint" to stringProp("The blueprint identifier every target entity must belong to"),
@@ -151,9 +153,11 @@ private fun Server.addBulkChangeEntities(context: McpToolContext) {
         ),
         toolAnnotations = ToolAnnotations(readOnlyHint = false, destructiveHint = true, idempotentHint = false),
     ) { request ->
-        context.guarded("bulk_change_entities", write = true) {
+        val notes = McpCallNotes()
+        context.guarded("bulk_change_entities", write = true, notes) {
             val change = bulkChangeRequestOf(request)
             val dryRun = request.requireBool("dryRun")
+            notes.dryRun = dryRun
             val callerId = context.principal.writerId()
             val clientId = context.principal.clientId.toLong()
             val response = if (dryRun) {
@@ -163,6 +167,8 @@ private fun Server.addBulkChangeEntities(context: McpToolContext) {
                     auditBulkChangedEntity(callerId, commit, "clientId" to clientId)
                 }
             }
+            // A committed run must never read as a refusal: when the rows do not fit, `guarded` answers this instead.
+            if (!dryRun) notes.fallback = toolResult(bulkChangeTruncatedJson(response))
             toolResult(bulkChangeResultJson(response))
         }
     }
@@ -213,13 +219,22 @@ private fun bulkChangeRequestOf(request: CallToolRequest): EntityBulkChangeReque
 }
 
 /** `{bulkId?, results, summary}` — each row the REST [EntityBulkResult] (absent members omitted), the summary a count per status. */
-private fun bulkChangeResultJson(response: EntityBulkChangeResponse): JsonObject {
+private fun bulkChangeResultJson(response: EntityBulkChangeResponse): JsonObject = buildJsonObject {
+    response.bulkId?.let { put("bulkId", it) }
+    put("results", JsonArray(response.results.map { blueprintJson.encodeToJsonElement(EntityBulkResult.serializer(), it) }))
+    put("summary", bulkSummaryJson(response))
+}
+
+/** `{bulkId?, summary, truncated: true}` — the minimal success of a committed run whose rows exceed the response budget. */
+internal fun bulkChangeTruncatedJson(response: EntityBulkChangeResponse): JsonObject = buildJsonObject {
+    response.bulkId?.let { put("bulkId", it) }
+    put("summary", bulkSummaryJson(response))
+    put("truncated", true)
+}
+
+private fun bulkSummaryJson(response: EntityBulkChangeResponse): JsonObject {
     val counts = response.results.groupingBy { it.status }.eachCount()
-    return buildJsonObject {
-        response.bulkId?.let { put("bulkId", it) }
-        put("results", JsonArray(response.results.map { blueprintJson.encodeToJsonElement(EntityBulkResult.serializer(), it) }))
-        put("summary", buildJsonObject { EntityBulkStatus.entries.forEach { put(it.name, counts[it] ?: 0) } })
-    }
+    return buildJsonObject { EntityBulkStatus.entries.forEach { put(it.name, counts[it] ?: 0) } }
 }
 
 private fun Server.addDeleteEntity(context: McpToolContext) {
