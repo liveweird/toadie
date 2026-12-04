@@ -669,6 +669,9 @@ the same commit** — this list is the coverage map, the scenario file is the de
   nested block quotes read as plain text and the dialog stays responsive (typing, Cancel), while link tricks (a
   right-to-left override in a label, an autolink inside a link, a hard break and `<br>` in a label) give exactly
   one anchor per link, none nested, and host hints that are the real hosts in an isolated left-to-right `bdi`.
+  A third test (2.45.0): a rule pushed at revision 100 ignores a push at revision 5 (`applied: false`); the admin opens its page, **Reset revision**
+  confirms (`POST …/revision-reset` `200`, the waiting badge, the stored rule still at 100), the next push at revision 5 applies and a push at 4
+  does not (the floor is back), a reload drops the badge; the rule is withdrawn, the client revoked and the blueprint deleted in a `finally`.
 - [`conformance-runner.spec.ts`](scenarios/conformance-runner.md) — ADR conformance, automated rules (2.41.0): a throwaway
   blueprint with an in-scope entity, two in-scope twins sharing a repository and an out-of-scope one, a `rules` and a
   `report` integration client and one AUTOMATED rule; the runner's due work lists the three in-scope entities as UNKNOWN,

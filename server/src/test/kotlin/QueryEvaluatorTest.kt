@@ -360,6 +360,24 @@ class QueryEvaluatorTest {
     }
 
     @Test
+    fun `two entities differing only by capital sigma and final sigma stay two nodes and two edge targets`() = runBlocking {
+        // Entity identifiers are byte-exact in the evaluator (`.claude/docs/persistence.md` "Identity folding"): Kotlin's lowercase()
+        // would fold the capital sigma to the final one here and merge the two rows, which the database keeps apart.
+        val capital = row("service", "sigma-ΟΣ")
+        val final = row("service", "sigma-ος")
+        val pointer = row("service", "sigma-ptr", document = doc(relations = buildJsonObject { put("dependsOn", "sigma-ος") }))
+        val g = InMemoryQueryGraph(allRows + listOf(capital, final, pointer), blueprints, setOf("composition", "deployment"))
+
+        assertEquals(setOf(k("service", "sigma-ΟΣ")), run("MATCH (s:service {\$identifier: 'sigma-ΟΣ'}) RETURN s", g).keys())
+        assertEquals(setOf(k("service", "sigma-ος")), run("MATCH (s:service {\$identifier: 'sigma-ος'}) RETURN s", g).keys())
+        assertEquals(
+            setOf(k("service", "sigma-ptr"), k("service", "sigma-ος")),
+            run("MATCH (s:service)-[:dependsOn]->(t:service {\$identifier: 'sigma-ος'}) RETURN s, t", g).keys(),
+        )
+        assertTrue(run("MATCH (s:service)-[:dependsOn]->(t:service {\$identifier: 'sigma-ΟΣ'}) RETURN s, t", g).keys().isEmpty())
+    }
+
+    @Test
     fun `an ordinary inline property filters candidates`() = runBlocking {
         val result = run("MATCH (s:service {tier: '1'}) RETURN s")
         assertEquals(setOf(k("service", "checkout")), result.keys())

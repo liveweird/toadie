@@ -64,7 +64,9 @@ export default function ConformanceAttestModal({
   const rule = useQuery({
     queryKey: ["conformance", "rule", ruleKey],
     queryFn: () => getConformanceRule(ruleKey),
-    retry: false,
+    // The read is admitted through the server's read ledger (a busy ledger answers 429): the shared `shouldRetryQuery` retries
+    // exactly that, so no `retry: false` here. The stored document is large and the dialog is reopened per row: keep it five minutes.
+    staleTime: 5 * 60_000,
   });
   const history = useQuery({
     queryKey: ["entities", "conformance", entityId, "attestations", ruleKey, 1],

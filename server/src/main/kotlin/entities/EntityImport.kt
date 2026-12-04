@@ -89,6 +89,12 @@ data class EntityImportBlueprint(val id: UInt, val identifier: String, val defin
  * active blueprint definitions, and every active entity's identity (keyed exactly, the
  * `EntityService` snapshot convention — target resolution stays byte-exact even though the
  * unique index itself folds case) plus how many active rows each blueprint already holds.
+ *
+ * Identity folding (`.claude/docs/persistence.md` "Identity folding"): the case-insensitive match the unique index makes is PostgreSQL's
+ * `lower()`, never Kotlin's. [foldedByBlueprint] is keyed by the DATABASE's fold of each stored identifier
+ * ([storedFolds]); a request identifier resolves, in this order, byte-exact against a stored identifier, through the key the database
+ * folded for it ([requestFolds], pre-folded by [EntityService.importSnapshot]), and — for an ASCII-only string, where the fold is
+ * the same in every locale — through an ASCII fold. A non-ASCII string that was not pre-folded matches only byte-exactly.
  */
 class EntityImportSnapshot(
     val blueprints: List<EntityImportBlueprint>,
@@ -101,13 +107,19 @@ class EntityImportSnapshot(
     private val bytesById: Map<UInt, Long>,
     /** Per-row `updated_at` (by entity id) — the write-version token the conversion reports beside `existingId` (2.29.0). */
     private val updatedAtById: Map<UInt, Long> = emptyMap(),
+    /** Each stored identifier's key as the DATABASE folded it (by blueprint id); one absent here folds by ASCII when it is ASCII-only. */
+    storedFolds: Map<UInt, Map<String, String>> = emptyMap(),
+    /** The database's fold of the request identifiers the caller pre-folded (request spelling to key). */
+    private val requestFolds: Map<String, String> = emptyMap(),
 ) {
     private val blueprintsByIdentifier: Map<String, EntityImportBlueprint> = blueprints.associateBy { it.identifier }
     private val exactByBlueprint: Map<UInt, Map<String, UInt>> = identifiersByBlueprint.mapValues { it.value.toMap() }
-    private val foldedByBlueprint: Map<UInt, Map<String, UInt>> =
-        identifiersByBlueprint.mapValues { (_, pairs) -> pairs.associate { it.first.lowercase() to it.second } }
-    private val canonicalByBlueprint: Map<UInt, Map<String, String>> =
-        identifiersByBlueprint.mapValues { (_, pairs) -> pairs.associate { it.first.lowercase() to it.first } }
+    private val foldedByBlueprint: Map<UInt, Map<String, UInt>> = identifiersByBlueprint.mapValues { (blueprintId, pairs) ->
+        pairs.mapNotNull { (stored, id) -> storedKey(storedFolds[blueprintId]?.get(stored), stored)?.let { it to id } }.toMap()
+    }
+    private val canonicalByBlueprint: Map<UInt, Map<String, String>> = identifiersByBlueprint.mapValues { (blueprintId, pairs) ->
+        pairs.mapNotNull { (stored, _) -> storedKey(storedFolds[blueprintId]?.get(stored), stored)?.let { it to stored } }.toMap()
+    }
 
     fun blueprint(identifier: String): EntityImportBlueprint? = blueprintsByIdentifier[identifier]
 
@@ -116,9 +128,27 @@ class EntityImportSnapshot(
         blueprintsByIdentifier[targetBlueprint]?.let { exactByBlueprint[it.id]?.containsKey(entityId) } == true
     }
 
-    /** Case-insensitive within one blueprint — the partial-unique-index rule (`uq_entities_blueprint_identifier_active`). */
-    fun existingId(blueprint: String, identifier: String): UInt? =
-        blueprintsByIdentifier[blueprint]?.let { foldedByBlueprint[it.id]?.get(identifier.lowercase()) }
+    /**
+     * The key [identifier] folds to — the pre-folded database key, else the ASCII fold of an ASCII-only string, else null (a non-ASCII
+     * string nobody folded: it matches only byte-exactly). Two identifiers with the same non-null key are ONE entity.
+     */
+    private fun foldKey(identifier: String): String? = requestFolds[identifier] ?: asciiFold(identifier)
+
+    /**
+     * The identity the batch's duplicate check keys on: [foldKey], or the identifier itself when it has none — so two spellings
+     * the database keeps apart stay two, and two it folds together are one.
+     */
+    fun identityKey(identifier: String): String = foldKey(identifier) ?: identifier
+
+    private fun lookup(blueprint: String, identifier: String): Pair<UInt, UInt>? =
+        blueprintsByIdentifier[blueprint]?.let { bp ->
+            val key = foldKey(identifier)
+            val id = exactByBlueprint[bp.id]?.get(identifier) ?: key?.let { foldedByBlueprint[bp.id]?.get(it) }
+            id?.let { bp.id to it }
+        }
+
+    /** Byte-exact first, then the database's fold — the partial-unique-index rule (`uq_entities_blueprint_identifier_active`). */
+    fun existingId(blueprint: String, identifier: String): UInt? = lookup(blueprint, identifier)?.second
 
     /** The `updated_at` stamp of the active entity [existingId] names, null when there is none — the conversion's write-version token. */
     fun existingUpdatedAt(blueprint: String, identifier: String): Long? = existingId(blueprint, identifier)?.let { updatedAtById[it] }
@@ -130,13 +160,28 @@ class EntityImportSnapshot(
      * import's read of "does this Port entity exist".
      */
     fun canonicalIdentifier(blueprint: String, identifier: String): String? =
-        blueprintsByIdentifier[blueprint]?.let { canonicalByBlueprint[it.id]?.get(identifier.lowercase()) }
+        blueprintsByIdentifier[blueprint]?.let { bp ->
+            exactByBlueprint[bp.id]?.get(identifier)?.let { return identifier }
+            foldKey(identifier)?.let { canonicalByBlueprint[bp.id]?.get(it) }
+        }
 
     fun countFor(blueprintId: UInt): Long = countsByBlueprint[blueprintId] ?: 0L
 
     /** The stored byte size an UPDATED row's own current document+team already contributes to [documentBytes]. */
     fun bytesFor(id: UInt): Long = bytesById[id] ?: 0L
 }
+
+/** [fold] when the database supplied one, else the ASCII fold of an ASCII-only [stored] identifier, else null (byte-exact only). */
+private fun storedKey(fold: String?, stored: String): String? = fold ?: asciiFold(stored)
+
+/**
+ * The ASCII fold of an ASCII-only string — identical to PostgreSQL `lower()` in every locale — null for anything else. Deliberately
+ * not `lowercase()`: no Kotlin fold of a non-ASCII string may stand in for the database's ([EntityImportSnapshot]).
+ */
+private fun asciiFold(value: String): String? =
+    if (value.all { it.code < ASCII_LIMIT }) value.map { if (it in 'A'..'Z') it + ('a' - 'A') else it }.joinToString("") else null
+
+private const val ASCII_LIMIT = 128
 
 /** [planEntityImport]'s per-document outcome — the `blueprints/BlueprintImport.kt` shape, one level down. */
 sealed interface EntityPlanVerdict {
@@ -223,7 +268,7 @@ private fun classifyOne(
             verdicts[index] = rejected(index, sanitized.blueprint, sanitized.identifier, "Unknown blueprint")
             return null
         }
-    val key = sanitized.blueprint to sanitized.identifier.lowercase()
+    val key = sanitized.blueprint to snapshot.identityKey(sanitized.identifier)
     val firstSeen = seen[key]
     if (firstSeen != null) {
         verdicts[index] =
@@ -577,7 +622,7 @@ suspend fun EntityService.import(
     expected: Map<Int, Long> = emptyMap(),
     onCommitted: (ImportMutation) -> Unit,
 ): List<EntityImportRow> {
-    val plan = planEntityImport(documents, importSnapshot(), replaceExisting, workspaceDocumentBytes, expected)
+    val plan = planEntityImport(documents, importSnapshot(batchIdentifiers(documents)), replaceExisting, workspaceDocumentBytes, expected)
     // D3 (`.claude/docs/persistence.md` "V37"): a batch WITH a `sourceUrl` moves/re-stamps every
     // stored row; without one, `replaceExisting` keeps a row's existing reference untouched.
     val source: SourceWrite = sanitizedSourceUrl(sourceUrl) // re-checked service-side too
@@ -733,7 +778,7 @@ suspend fun EntityService.importCheck(
     replaceExisting: Boolean,
     expected: Map<Int, Long> = emptyMap(),
 ): List<EntityImportRow> {
-    val plan = planEntityImport(documents, importSnapshot(), replaceExisting, workspaceDocumentBytes, expected)
+    val plan = planEntityImport(documents, importSnapshot(batchIdentifiers(documents)), replaceExisting, workspaceDocumentBytes, expected)
     return plan.verdicts.mapIndexed { idx, verdict ->
         when (verdict) {
             is EntityPlanVerdict.Rejected -> verdict.row
@@ -745,5 +790,19 @@ suspend fun EntityService.importCheck(
                 id = verdict.existingId,
             )
         }
+    }
+}
+
+/**
+ * The identifiers a batch names, each as the planner will see it (decode, then [sanitizedEntityRequest]) and only those the identifier
+ * grammar accepts — the strings [EntityService.importSnapshot] pre-folds in the database. A document that fails to decode, sanitize or
+ * validate is rejected by the planner anyway and needs no key.
+ */
+private fun batchIdentifiers(documents: List<JsonObject>): List<String> = documents.mapNotNull { obj ->
+    try {
+        val request = decodeDocument<EntityRequest>(obj) ?: return@mapNotNull null
+        sanitizedEntityRequest(request).identifier.also { requireEntityIdentifier(it, "identifier") }
+    } catch (_: BadRequestException) {
+        null
     }
 }

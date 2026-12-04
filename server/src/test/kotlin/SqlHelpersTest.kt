@@ -56,20 +56,17 @@ class SqlHelpersTest {
         assertTrue(sql.contains("jsonb_typeof(CAST(team AS jsonb))"), sql)
         assertTrue(sql.contains("jsonb_build_array(CAST(team AS jsonb))"), sql)
         assertTrue(sql.contains("jsonb_array_elements_text("), sql)
-        assertTrue(sql.contains("LOWER("), sql)
+        assertTrue(sql.contains("LOWER(elem) = LOWER("), sql)
         // Bound as a parameter marker, never interpolated as a literal into the SQL text.
         assertFalse(sql.contains("'T1'") || sql.contains("'t1'"), sql)
-        assertEquals(listOf("t1"), queryBuilder.args.map { it.second })
+        assertEquals(listOf("T1"), queryBuilder.args.map { it.second })
     }
 
     @Test
-    fun `jsonStringOrArrayContainsFolded folds the bound value's case regardless of the input casing`() {
+    fun `jsonStringOrArrayContainsFolded binds the value raw, the database folds it`() {
+        // Kotlin's lowercase() differs from PostgreSQL's lower() for non-ASCII: the value must reach the database untouched.
         val mixed = QueryBuilder(prepared = true)
-        fakeColumn("team").jsonStringOrArrayContainsFolded("MiXeD-Case").toQueryBuilder(mixed)
-        assertEquals(listOf("mixed-case"), mixed.args.map { it.second })
-
-        val alreadyLower = QueryBuilder(prepared = true)
-        fakeColumn("team").jsonStringOrArrayContainsFolded("already-lower").toQueryBuilder(alreadyLower)
-        assertEquals(listOf("already-lower"), alreadyLower.args.map { it.second })
+        fakeColumn("team").jsonStringOrArrayContainsFolded("MiXeD-Case-\u03A3\u0130").toQueryBuilder(mixed)
+        assertEquals(listOf("MiXeD-Case-\u03A3\u0130"), mixed.args.map { it.second })
     }
 }

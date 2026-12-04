@@ -1,4 +1,4 @@
-# ADR conformance (Hammurabi rules, scope, records and manual attestation, 2.39.0, 2.40.0; hostile instructions, 2.43.0)
+# ADR conformance (Hammurabi rules, scope, records and manual attestation, 2.39.0, 2.40.0; hostile instructions, 2.43.0; revision reset, 2.45.0)
 
 - **Spec**: [tests/conformance.spec.ts](../tests/conformance.spec.ts)
 - **Actors**: the seed administrator (`admin@toadie.local`) and one throwaway integration client of
@@ -83,6 +83,33 @@ skips locally without `CONFORMANCE_ENABLED` and fails under `CI`.
      at the right edge of its OWN label (within 24 px) and on its centre line, so "Open the review form" is
      never painted beside `(hammurabi.example)`; typing a note works and **Cancel** closes the dialog.
 4. In a `finally` the journey withdraws both rules, revokes the client and deletes the entity and the blueprint.
+
+## Scenario: an administrator resets a rule stuck on a high revision and the next push applies
+
+The mirror is last-writer-wins on `revision`, so a rule once pushed at a far-too-high revision ignores every later
+push (2.45.0, V57). The journey uses its own throwaway blueprint `e2e-conf-reset-…`, one `rules`-scope integration
+client and ONE rule under a unique `ADR-<nine digits>` key; like the others it skips locally without
+`CONFORMANCE_ENABLED` and fails under `CI`.
+
+1. The admin signs in, probes `GET /api/v1/conformance/status`, creates the blueprint and the client, and the
+   key pushes the rule at revision 100, then again at revision 5.
+   - *Expected*: `200`; the first push `applied: true` at revision 100; the second `applied: false` and still
+     answering revision 100 (the rule is stuck).
+2. The admin opens the rule's page `/ontology/conformance/{key}`.
+   - *Expected*: the heading is the key; there is a **Reset revision** button and no "Revision reset — waiting
+     for the next push" badge.
+3. The admin clicks **Reset revision**, waits for the **Reset the revision of {key}** dialog and confirms (the `POST
+   /api/v1/conformance/rules/{key}/revision-reset` is registered before the click).
+   - *Expected*: the dialog names "stored at revision 100"; the `POST` is `200`; the dialog closes; the gray
+     "Revision reset — waiting for the next push" badge shows; the machine read of the rule still answers
+     revision 100 and the old name (the reset changes nothing stored).
+4. The key pushes revision 5 again with a new name, then revision 4.
+   - *Expected*: revision 5 is `applied: true` and the rule now reads revision 5 and the new name; revision 4 is
+     `applied: false` and still answers 5 (the floor is back).
+5. The admin reloads the page.
+   - *Expected*: the new name is shown and the waiting badge is gone.
+6. In a `finally` the journey withdraws the rule (`WITHDRAWN`, `deleted: true`, the next revision), revokes the
+   client and deletes the blueprint.
 
 ## Not covered here (and why)
 

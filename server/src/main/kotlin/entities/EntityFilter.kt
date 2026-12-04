@@ -6,6 +6,7 @@ import ch.nokillswit.infra.concurrency.ReadLedger
 import ch.nokillswit.infra.db.containsNormalized
 import ch.nokillswit.infra.db.currentOntologyRevision
 import ch.nokillswit.infra.db.jsonStringOrArrayContainsFolded
+import ch.nokillswit.infra.db.lowerByDatabase
 import ch.nokillswit.infra.db.ontologyRevisionExpression
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.applyPaging
@@ -75,12 +76,13 @@ internal fun EntityFilter.rowPredicate(): Op<Boolean>? =
 
 /**
  * `_team` self-match: `Entities.blueprintId eq <the _team blueprint>` AND
- * `LOWER(identifier) = LOWER(value)` — so a team-filtered graph keeps the team node.
+ * `LOWER(identifier) = LOWER(value)`, BOTH sides folded by PostgreSQL (`.claude/docs/persistence.md` "Identity folding")
+ * — so a team-filtered graph keeps the team node.
  */
 private fun teamSelfMatch(value: String, blueprintsByIdentifierFolded: Map<String, ActiveBlueprint>): Op<Boolean>? =
     blueprintsByIdentifierFolded[SYSTEM_TEAM_BLUEPRINT.lowercase()]?.let { teamBlueprint ->
         (Entities.blueprintId eq teamBlueprint.id) and
-            (LowerCase(Entities.identifier) eq stringParam(value.lowercase()))
+            (LowerCase(Entities.identifier) eq LowerCase(stringParam(value)))
     }
 
 /**
@@ -125,23 +127,30 @@ internal suspend fun EntityService.inheritedTeamMatches(
     reservation: ReadLedger.Reservation? = null,
 ): List<UInt> {
     val inherited = candidates.filter { isInherited(it.definition) }
-    if (inherited.isEmpty()) return emptyList()
+    if (inherited.isEmpty() || NUL in team) return emptyList()
     val inheritedById = inherited.associateBy { it.id }
     val definitionsByIdentifier = blueprintsByIdentifier.mapValues { it.value.definition }
     val rowLookup = rowLookupFor(inherited.map { it.definition }, blueprintsByIdentifier, reservation)
-    return Entities.selectAll()
+    val effectiveTeams = Entities.selectAll()
         .where { (Entities.blueprintId inList inherited.map { it.id }) and (Entities.markedAsDeleted eq false) }
         .map { row ->
             val definition = inheritedById.getValue(row[Entities.blueprintId].value).definition
             val document = blueprintJson.decodeFromString<EntityDocument>(row[Entities.document])
             val storedTeam = row[Entities.team]?.let { blueprintJson.decodeFromString<JsonElement>(it) }
             val effective = effectiveTeam(storedTeam, document, definition, definitionsByIdentifier, rowLookup)
-            row[Entities.id].value to effective
+            row[Entities.id].value to teamValues(effective).filter { NUL !in it }
         }
         .toList()
-        .filter { (_, effective) -> teamValueMatches(effective, team) }
-        .map { it.first }
+    // The comparison is the DATABASE's lower() (the stored half's own fold), never Kotlin's: ONE statement folds the filter and every
+    // distinct effective value, in this same transaction. A filter or value holding U+0000 matches nothing and is never sent.
+    val distinct = effectiveTeams.flatMap { it.second }.distinct()
+    val folded = lowerByDatabase(listOf(team) + distinct)
+    val filterKey = folded.first()
+    val keyByValue = distinct.zip(folded.drop(1)).toMap()
+    return effectiveTeams.filter { (_, values) -> values.any { keyByValue[it] == filterKey } }.map { it.first }
 }
+
+private const val NUL = '\u0000'
 
 /**
  * [EntityService.list]'s row+revision read, extracted purely to keep `EntityService.kt` under

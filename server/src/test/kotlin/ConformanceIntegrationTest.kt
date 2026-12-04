@@ -458,36 +458,41 @@ class ConformanceIntegrationTest {
         }
 
     @Test
-    fun `a full mirror is a 400 with the registry-full problem type, an update of a stored key still a 200`() = testApplication {
-        // One row of room over what the shared database already holds: the seed fits, the next NEW key does not.
-        configureApp(
-            "integration.enabled" to "true",
-            "conformance.enabled" to "true",
-            "conformance.maxRules" to (TestConformance.ruleCount() + 1).toString(),
-        )
-        startApplication()
-        TestRefTargets.ensure()
-        val (clientId, apiKey) = mintKey(IntegrationScope.RULES)
-        val client = jsonClient()
-        val seeded = uniqueRuleKey()
-        val refused = uniqueRuleKey()
-        try {
-            assertEquals(HttpStatusCode.OK, client.putRule(seeded, apiKey, ruleBody(seeded, 1)).status)
+    fun `a full mirror is a 400 with the registry-full problem type, an update of a stored key still a 200`() {
+        // The count below reads the shared database, so it must already be migrated: a first app start runs Flyway,
+        // otherwise a class run alone on a fresh container counts a table that does not exist yet.
+        testApplication { usePostgresTestcontainer() }
+        testApplication {
+            // One row of room over what the shared database already holds: the seed fits, the next NEW key does not.
+            configureApp(
+                "integration.enabled" to "true",
+                "conformance.enabled" to "true",
+                "conformance.maxRules" to (TestConformance.ruleCount() + 1).toString(),
+            )
+            startApplication()
+            TestRefTargets.ensure()
+            val (clientId, apiKey) = mintKey(IntegrationScope.RULES)
+            val client = jsonClient()
+            val seeded = uniqueRuleKey()
+            val refused = uniqueRuleKey()
+            try {
+                assertEquals(HttpStatusCode.OK, client.putRule(seeded, apiKey, ruleBody(seeded, 1)).status)
 
-            val full = client.putRule(refused, apiKey, ruleBody(refused, 1))
-            assertEquals(HttpStatusCode.BadRequest, full.status)
-            val problem = full.body<ProblemDetail>()
-            assertEquals("urn:toadie:conformance-registry-full", problem.type)
-            assertEquals(400, problem.status)
-            assertTrue("registry is full" in problem.detail.orEmpty(), problem.detail)
-            assertNull(TestConformance.ruleId(refused), "a refused push stores nothing")
+                val full = client.putRule(refused, apiKey, ruleBody(refused, 1))
+                assertEquals(HttpStatusCode.BadRequest, full.status)
+                val problem = full.body<ProblemDetail>()
+                assertEquals("urn:toadie:conformance-registry-full", problem.type)
+                assertEquals(400, problem.status)
+                assertTrue("registry is full" in problem.detail.orEmpty(), problem.detail)
+                assertNull(TestConformance.ruleId(refused), "a refused push stores nothing")
 
-            assertEquals(HttpStatusCode.OK, client.putRule(seeded, apiKey, ruleBody(seeded, 2)).status, "an update never adds a row")
-            val malformed = client.putRule(seeded, apiKey, "{")
-            assertEquals("about:blank", malformed.body<ProblemDetail>().type, "every other 400 keeps the default type")
-        } finally {
-            TestConformance.purge(seeded, refused)
-            TestIntegrationClients.service.revoke(clientId)
+                assertEquals(HttpStatusCode.OK, client.putRule(seeded, apiKey, ruleBody(seeded, 2)).status, "an update never adds a row")
+                val malformed = client.putRule(seeded, apiKey, "{")
+                assertEquals("about:blank", malformed.body<ProblemDetail>().type, "every other 400 keeps the default type")
+            } finally {
+                TestConformance.purge(seeded, refused)
+                TestIntegrationClients.service.revoke(clientId)
+            }
         }
     }
 

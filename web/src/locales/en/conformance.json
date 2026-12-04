@@ -185,5 +185,17 @@
       "failedStatus": "The review could not be recorded (status {{status}}).",
       "failed": "The review could not be recorded. Check your connection and try again."
     }
+  },
+  "reset": {
+    "action": "Reset revision",
+    "title": "Reset the revision of {{key}}",
+    "body": "{{key}} is stored at revision {{revision}}. Resetting lifts the revision floor of the rule and of its waiver set: the next push of ANY revision from Hammurabi applies, and the floor is back at that revision. Stop whatever pushed the high revision first. The stored rule stays as it is until that push.",
+    "confirm": "Reset revision",
+    "pending": "Revision reset — waiting for the next push",
+    "toast": "Revision reset",
+    "error": {
+      "notFound": "This rule no longer exists, or ADR conformance is switched off, so its revision cannot be reset.",
+      "failed": "The revision could not be reset. Check your connection and try again."
+    }
   }
 }

@@ -312,6 +312,86 @@ class EntityImportTest {
         }
     }
 
+    /**
+     * Pairs of identifier suffixes whose relation under the DATABASE's `lower()` is derived, never assumed: a capital sigma against
+     * the word-final and the ordinary lowercase one (Kotlin folds the first two together, PostgreSQL the first and third), a dotted
+     * capital I against the spellings a database may fold it to.
+     */
+    private suspend fun foldPairs(): List<Pair<String, String>> =
+        listOf("ΟΣ" to "ος", "ΟΣ" to "οσ", "İ" to "i", "İ" to "I", "I" to "i", "İ" to TestConformance.dbLower("İ"))
+
+    private suspend fun folded(a: String, b: String) = TestConformance.dbLower(a) == TestConformance.dbLower(b)
+
+    @Test
+    fun `identifiers fold by the database within one batch, and the dry-run answers the same rows`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = seededClient(identifier("ent-import-admin"), UserRole.ADMIN)
+        val bpId = identifier("bp-fold-batch")
+        val created = mutableListOf<String>()
+        try {
+            admin.createBlueprint(BlueprintRequest(identifier = bpId, title = "T", schema = BlueprintSchema()))
+            for ((a, b) in foldPairs()) {
+                val stem = identifier("ent-f")
+                val first = "$stem-$a"
+                val second = "$stem-$b"
+                created += listOf(first, second)
+                val expected = listOf(
+                    OntologyImportStatus.CREATED,
+                    if (folded(first, second)) OntologyImportStatus.CONFLICT else OntologyImportStatus.CREATED,
+                )
+                val request = EntityImportRequest(
+                    documents = listOf(first, second).map { doc(EntityRequest(blueprint = bpId, identifier = it, title = "T")) },
+                )
+                val check = admin.importCheck(request).body<EntityImportResponse>().results
+                assertEquals(expected, check.map { it.status }, "dry-run of ($a, $b)")
+                val real = admin.import(request).body<EntityImportResponse>().results
+                assertEquals(expected, real.map { it.status }, "import of ($a, $b)")
+            }
+        } finally {
+            TestEntities.remove(*created.toTypedArray())
+            TestBlueprints.remove(bpId)
+        }
+    }
+
+    @Test
+    fun `a stored spelling and an imported one are the same entity only where the database folds them together`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = seededClient(identifier("ent-import-admin"), UserRole.ADMIN)
+        val bpId = identifier("bp-fold-stored")
+        val touched = mutableListOf<String>()
+        try {
+            admin.createBlueprint(BlueprintRequest(identifier = bpId, title = "T", schema = BlueprintSchema()))
+            for ((a, b) in foldPairs()) {
+                val stem = identifier("ent-f")
+                val stored = "$stem-$a"
+                val imported = "$stem-$b"
+                touched += listOf(stored, imported)
+                val storedId = admin.createEntity(EntityRequest(blueprint = bpId, identifier = stored, title = "T")).id
+                val same = folded(stored, imported)
+                val document = doc(EntityRequest(blueprint = bpId, identifier = imported, title = "Replacement"))
+
+                val expected = if (same) OntologyImportStatus.EXISTS else OntologyImportStatus.CREATED
+                val plain = EntityImportRequest(documents = listOf(document))
+                val check = admin.importCheck(plain).body<EntityImportResponse>().results.single()
+                // The dry-run reports a would-be write as CREATED/UPDATED; an existing row is EXISTS in both.
+                assertEquals(expected, check.status, "dry-run of ($a, $b)")
+                val real = admin.import(plain).body<EntityImportResponse>().results.single()
+                assertEquals(expected, real.status, "import of ($a, $b)")
+                if (same) assertEquals(storedId, real.id, "EXISTS names the stored row")
+
+                // With replaceExisting the imported spelling is an UPDATE of its counterpart (checked as a dry-run only).
+                val replace = admin.importCheck(EntityImportRequest(documents = listOf(document), replaceExisting = true))
+                    .body<EntityImportResponse>().results.single()
+                // Either way a counterpart exists now (the stored row, or the one the import just created): an UPDATE of it.
+                assertEquals(OntologyImportStatus.UPDATED, replace.status, "replace dry-run of ($a, $b)")
+                assertEquals(if (same) storedId else real.id, replace.id)
+            }
+        } finally {
+            TestEntities.remove(*touched.toTypedArray())
+            TestBlueprints.remove(bpId)
+        }
+    }
+
     @Test
     fun `the dry-run predicts the same statuses as the real import without storing anything`() = testApplication {
         usePostgresTestcontainer()

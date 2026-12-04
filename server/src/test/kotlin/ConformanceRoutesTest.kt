@@ -10,6 +10,9 @@ import ch.nokillswit.conformance.ConformanceReconcilerKey
 import ch.nokillswit.conformance.ConformanceRulePush
 import ch.nokillswit.entities.EntityRequest
 import ch.nokillswit.entities.EntityResponse
+import ch.nokillswit.infra.concurrency.READ_BUDGET_BYTES
+import ch.nokillswit.infra.concurrency.ReadLedger
+import ch.nokillswit.infra.concurrency.ReadLedgerKey
 import ch.nokillswit.integration.IntegrationScope
 import ch.nokillswit.plugins.ProblemDetail
 import ch.nokillswit.users.UserRole
@@ -17,11 +20,13 @@ import io.ktor.client.call.body
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.request.post
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
+import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import kotlinx.serialization.json.Json
@@ -38,6 +43,9 @@ import kotlinx.serialization.json.put
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -265,6 +273,111 @@ class ConformanceRoutesTest {
             TestEntities.remove(*names.toTypedArray())
             TestBlueprints.remove(bp)
             TestIntegrationClients.service.revoke(minted.id)
+        }
+    }
+
+    @Test
+    fun `the rule document read is admitted through the read ledger on both surfaces - 429 when it has no room, 404 reserves nothing`() =
+        testApplication {
+            enabledApp(withIntegration = true)
+            val reader = seededClient("cf-routes-ledger", UserRole.USER)
+            val owner = TestUsers.seed(uniqueEmail("cf-routes-ledger-key"), "pw")
+            val minted = TestIntegrationClients.service.create("cf-ledger-${UUID.randomUUID()}", owner, IntegrationScope.RULES)
+            val machine = jsonClient()
+            val key = uniqueRuleKey()
+            val missing = uniqueRuleKey()
+            try {
+                push(key)
+                suspend fun machineGet(suffix: String) =
+                    machine.get("/integration/conformance/v1/rules/$suffix") {
+                        header(HttpHeaders.Authorization, "Bearer ${minted.apiKey}")
+                    }
+
+                // Service level: a ledger smaller than the reservation is the "too large" 400, a busy one the contention 429, and a
+                // missing key answers null having reserved nothing, whatever the ledger holds.
+                val tiny = ReadLedger(capacity = 1)
+                val tinyService = TestConformance.service(entities = TestEntities.tunedService(readLedger = tiny))
+                assertFailsWith<BadRequestException> { tinyService.readRuleBody(key) }
+                assertNull(tinyService.readRuleBody(missing))
+                assertEquals(0L, tiny.peak, "a missing key reserves nothing")
+                assertEquals(0L, tiny.inFlightBytes)
+
+                val ledger = checkNotNull(app.attributes[ReadLedgerKey])
+                val other = ledger.open().apply { reserve(READ_BUDGET_BYTES - 1) }
+                try {
+                    assertEquals(HttpStatusCode.TooManyRequests, reader.get("/api/v1/conformance/rules/$key").status)
+                    assertEquals(HttpStatusCode.TooManyRequests, machineGet(key).status)
+                    assertEquals(HttpStatusCode.NotFound, reader.get("/api/v1/conformance/rules/$missing").status)
+                    assertEquals(HttpStatusCode.NotFound, machineGet(missing).status)
+                    assertEquals(HttpStatusCode.BadRequest, machineGet("nope").status, "the key grammar is judged before the ledger")
+                } finally {
+                    other.close()
+                }
+                assertEquals(HttpStatusCode.OK, reader.get("/api/v1/conformance/rules/$key").status)
+                assertEquals(HttpStatusCode.OK, machineGet(key).status)
+                assertEquals(0L, ledger.inFlightBytes, "released once the text is built")
+                assertTrue(
+                    reader.get("/api/v1/conformance/rules/$key").headers[HttpHeaders.ContentType].orEmpty().startsWith("application/json"),
+                )
+            } finally {
+                TestConformance.purge(key)
+                TestIntegrationClients.service.revoke(minted.id)
+            }
+        }
+
+    @Test
+    fun `the revision reset is ADMIN only - 403 before the disabled 404, 400 for a bad key, 404 for an unknown one, audited once`() =
+        testApplication {
+            usePostgresTestcontainer()
+            val admin = seededClient("cf-routes-reset-adm", UserRole.ADMIN)
+            val user = seededClient("cf-routes-reset-usr", UserRole.USER)
+            val path = "/api/v1/conformance/rules/ADR-0001/revision-reset"
+            // Disabled deployment: a USER is the 403 first, an ADMIN the typed 404.
+            assertEquals(HttpStatusCode.Forbidden, user.get(path).status)
+            assertEquals(HttpStatusCode.Forbidden, user.post(path).status)
+            assertEquals(HttpStatusCode.NotFound, admin.get(path).status)
+            assertEquals("Conformance is not enabled", admin.post(path).body<ProblemDetail>().detail)
+            assertEquals(HttpStatusCode.Unauthorized, jsonClient().post(path).status)
+        }
+
+    @Test
+    fun `the revision reset answers its state, stamps the rule and emits conformance rule_revision_reset`() = testApplication {
+        enabledApp()
+        val admin = seededClient("cf-routes-reset", UserRole.ADMIN)
+        val user = seededClient("cf-routes-reset-u", UserRole.USER)
+        val key = uniqueRuleKey()
+        try {
+            push(key, conformanceRule(key, revision = 100))
+            val before = admin.get("/api/v1/conformance/rules/$key/revision-reset").json()
+            assertEquals(setOf("key", "revision", "waiversRevision", "resetAt"), before.keys)
+            assertEquals(JsonNull, before["resetAt"])
+            assertEquals(JsonPrimitive(100), before["revision"])
+
+            assertEquals(HttpStatusCode.Forbidden, user.post("/api/v1/conformance/rules/$key/revision-reset").status)
+            assertEquals(HttpStatusCode.BadRequest, admin.post("/api/v1/conformance/rules/nope/revision-reset").status)
+            assertEquals(HttpStatusCode.NotFound, admin.post("/api/v1/conformance/rules/${uniqueRuleKey()}/revision-reset").status)
+            assertEquals(HttpStatusCode.NotFound, admin.get("/api/v1/conformance/rules/${uniqueRuleKey()}/revision-reset").status)
+
+            withAuditCapture { capture ->
+                val done = admin.post("/api/v1/conformance/rules/$key/revision-reset")
+                assertEquals(HttpStatusCode.OK, done.status)
+                val body = done.json()
+                assertEquals(JsonPrimitive(key), body["key"])
+                assertEquals(JsonPrimitive(100), body["revision"])
+                assertTrue(body.getValue("resetAt").jsonPrimitive.content.toLong() > 0)
+
+                val event = assertNotNull(
+                    capture.awaitEvent { it.message == "conformance.rule_revision_reset" && it.hasKeyValue("key", key) },
+                )
+                assertTrue(event.hasKeyValue("revision", 100L))
+                assertTrue(event.keyValuePairs.any { it.key == "byUserId" })
+            }
+            val pending = admin.get("/api/v1/conformance/rules/$key/revision-reset").json()
+            assertTrue(pending.getValue("resetAt").jsonPrimitive.content.toLong() > 0)
+            val stored = admin.get("/api/v1/conformance/rules/$key").json()
+            assertEquals(JsonPrimitive(100), stored["revision"], "the 6.4 read keeps the revision")
+        } finally {
+            TestConformance.purge(key)
         }
     }
 

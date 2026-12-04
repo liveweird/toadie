@@ -10,9 +10,11 @@ import ch.nokillswit.blueprints.RelationDefinition
 import ch.nokillswit.blueprints.SYSTEM_TEAM_BLUEPRINT
 import ch.nokillswit.conformance.ConformanceEnforcement
 import ch.nokillswit.conformance.ConformanceMode
+import ch.nokillswit.conformance.ConformanceWaiverSet
 import ch.nokillswit.conformance.ConformanceRegistryFullException
 import ch.nokillswit.conformance.ManualEnforcement
 import ch.nokillswit.conformance.ScopePreviewRequest
+import ch.nokillswit.conformance.replaceWaivers
 import ch.nokillswit.entities.EntityImportRequest
 import ch.nokillswit.entities.EntityImportResponse
 import ch.nokillswit.entities.EntityRequest
@@ -117,6 +119,75 @@ class ConformanceServiceTest {
             assertEquals("Newer", stored.name)
             assertFalse(stored.deleted)
             assertNull(stored.lastReconciledAt)
+        } finally {
+            TestConformance.purge(key)
+        }
+    }
+
+    @Test
+    fun `an ADMIN reset lifts a rule stuck on a high revision - the next push of any revision applies once and the floor comes back`() =
+        testApplication {
+            usePostgresTestcontainer()
+            val service = TestConformance.service()
+            val by = TestUsers.seed(uniqueEmail("cf-reset"), "pw")
+            val key = uniqueRuleKey()
+            try {
+                assertTrue(service.pushRule(key, conformanceRule(key, revision = 100), by).applied)
+                assertEquals(100, service.replaceWaivers(key, ConformanceWaiverSet(100, emptyList())).revision)
+                assertFalse(service.pushRule(key, conformanceRule(key, revision = 5).copy(name = "Low"), by).applied, "stuck at 100")
+                assertFalse(service.replaceWaivers(key, ConformanceWaiverSet(5, emptyList())).applied, "the waiver set is stuck too")
+                assertNull(assertNotNull(service.revisionResetState(key)).resetAt, "no reset pending")
+
+                val reset = assertNotNull(service.resetRevisionFloors(key))
+                assertEquals(key, reset.key)
+                assertEquals(100, reset.revision)
+                assertEquals(100, reset.waiversRevision, "the waiver revision the reset cleared")
+                assertNotNull(reset.resetAt)
+                val pending = assertNotNull(service.revisionResetState(key))
+                assertEquals(reset.resetAt, pending.resetAt)
+                assertNull(pending.waiversRevision, "the waiver floor is gone")
+                val untouched = assertNotNull(service.readRule(key))
+                assertEquals(100, untouched.revision, "the 6.4 read keeps the stored revision until a push applies")
+                assertEquals("Rule $key", untouched.name, "the stored content stays")
+
+                val applied = service.pushRule(key, conformanceRule(key, revision = 5).copy(name = "After reset"), by)
+                assertTrue(applied.applied)
+                assertEquals(5, applied.revision)
+                assertEquals("After reset", assertNotNull(service.readRule(key)).name)
+                assertNull(assertNotNull(service.revisionResetState(key)).resetAt, "an applied push clears the marker")
+                val lower = service.pushRule(key, conformanceRule(key, revision = 4).copy(name = "Lower"), by)
+                assertFalse(lower.applied, "the floor is back at 5")
+                assertEquals(5, lower.revision)
+
+                val waivers = service.replaceWaivers(key, ConformanceWaiverSet(5, emptyList()))
+                assertTrue(waivers.applied, "a waiver set of any revision applies after the reset")
+                assertFalse(service.replaceWaivers(key, ConformanceWaiverSet(4, emptyList())).applied)
+            } finally {
+                TestConformance.purge(key)
+            }
+        }
+
+    @Test
+    fun `a reset of an unknown key is null, a deleted rule qualifies and a second one re-stamps`() = testApplication {
+        usePostgresTestcontainer()
+        var now = 1_000L
+        val service = TestConformance.service(clock = { now })
+        val by = TestUsers.seed(uniqueEmail("cf-reset-del"), "pw")
+        val key = uniqueRuleKey()
+        try {
+            assertNull(service.resetRevisionFloors(uniqueRuleKey()))
+            assertNull(service.revisionResetState(uniqueRuleKey()))
+
+            assertTrue(service.pushRule(key, conformanceRule(key, revision = 50, status = "WITHDRAWN", deleted = true), by).applied)
+            assertEquals(1_000L, assertNotNull(service.resetRevisionFloors(key)).resetAt)
+            now = 2_000L
+            val again = assertNotNull(service.resetRevisionFloors(key))
+            assertEquals(2_000L, again.resetAt)
+            assertNull(again.waiversRevision, "nothing left to clear")
+
+            // A stale in-flight push may apply once; the next HIGHER revision corrects it.
+            assertTrue(service.pushRule(key, conformanceRule(key, revision = 7, status = "WITHDRAWN", deleted = true), by).applied)
+            assertTrue(service.pushRule(key, conformanceRule(key, revision = 8, status = "WITHDRAWN", deleted = true), by).applied)
         } finally {
             TestConformance.purge(key)
         }

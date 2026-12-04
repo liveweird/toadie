@@ -4016,7 +4016,9 @@ paths:
       description: |
         Any authenticated user. Exactly what `getConformanceRule` of the machine surface answers (the same service call and schema): the
         stored rule document — `deleted` always present — plus `scopeHealth` and `lastReconciledAt`. A rule pushed as deleted is
-        still readable. `404` if the key was never pushed, or while conformance is not enabled.
+        still readable. `404` if the key was never pushed, or while conformance is not enabled. The stored document can be megabytes,
+        so the read is admitted through the server's read memory budget: `429` when other reads hold the room (retry shortly), `400` when
+        this one rule is larger than the whole budget.
       responses:
         '200':
           description: The stored rule
@@ -4026,6 +4028,57 @@ paths:
                 $ref: '#/components/schemas/ConformanceRule'
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/conformance/rules/{key}/revision-reset:
+    parameters:
+      - $ref: '#/components/parameters/ConformanceRuleKey'
+    get:
+      tags: [conformance]
+      operationId: getConformanceRuleRevisionReset
+      summary: Whether a rule's revision floors are waiting for a reset push
+      description: |
+        ADMIN only. `resetAt` is the instant of an ADMIN reset that has not met its next push yet (`null`: the floors are in force);
+        `revision` is the stored rule revision and `waiversRevision` the stored waiver-set revision (`null`: none, or reset). Order of
+        answers: `401`, `403` (not an admin), `404` while conformance is not enabled, `400` for a malformed path key, `404` for a key
+        that was never pushed.
+      responses:
+        '200':
+          description: The reset state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConformanceRevisionReset'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    post:
+      tags: [conformance]
+      operationId: resetConformanceRuleRevision
+      summary: Reset a rule's revision floors
+      description: |
+        ADMIN only. The rule mirror is last-writer-wins on `revision` and so is the waiver set: a push at or below the stored revision
+        changes nothing. A rule once pushed at a far-too-high revision therefore ignores every later push; this lifts BOTH floors so the
+        next rule push of any revision applies (and writes the floor back) and the next waiver-set push of any revision applies. The
+        stored rule, its records, overrides and waivers stay exactly as they are; the rule read keeps answering the stored revision until
+        that push. Stop the source of the high revision first: a stale in-flight push may apply once after the reset, and the next
+        higher revision then corrects it. Any stored rule qualifies, a deleted or closed one included. Repeating it re-stamps `resetAt`.
+        No request body is read. The answer is the state it left: `revision` (kept), `waiversRevision` (the one it cleared; `null`
+        when there was none) and `resetAt`. Same order of answers as the GET. Audited as `conformance.rule_revision_reset`.
+      responses:
+        '200':
+          description: The state after the reset
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConformanceRevisionReset'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
@@ -4185,7 +4238,8 @@ paths:
         Scope `rules`. The stored rule document — `deleted` always present, `false` included — plus
         `scopeHealth` and `lastReconciledAt`. A rule pushed as deleted is still readable (it is the
         mirror of Hammurabi's soft delete). `404` if the key was never pushed, or when the conformance
-        surface is not enabled.
+        surface is not enabled. The read is admitted through the server's read memory budget after the scope check and the admission
+        limit: `429` while other reads hold the room, `400` when this one rule is larger than the whole budget.
       security:
         - integrationKey: []
       responses:
@@ -8909,6 +8963,28 @@ components:
               title: { type: string }
               team: { type: string, nullable: true }
         evaluatedAt: { type: integer, format: int64, description: Epoch millis. }
+
+    ConformanceRevisionReset:
+      type: object
+      required: [key, revision, waiversRevision, resetAt]
+      properties:
+        key: { type: string }
+        revision:
+          type: integer
+          format: int64
+          description: The stored rule revision (a reset keeps it).
+        waiversRevision:
+          type: integer
+          format: int64
+          nullable: true
+          description: >-
+            The stored waiver-set revision. On the POST the one the reset cleared (`null` when no set was ever pushed), on the GET the
+            current one (`null` after a reset or when none was pushed).
+        resetAt:
+          type: integer
+          format: int64
+          nullable: true
+          description: Epoch millis of a reset still waiting for its next push; `null` when the floors are in force.
 
     ConformanceRecheckResponse:
       type: object

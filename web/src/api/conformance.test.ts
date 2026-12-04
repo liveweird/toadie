@@ -9,6 +9,8 @@ import {
   listEntityConformance,
   listEntityConformanceAttestations,
   requestEntityConformanceRecheck,
+  getConformanceRevisionReset,
+  resetConformanceRevision,
 } from "./conformance";
 import { jsonResponse } from "../test/http";
 
@@ -94,5 +96,22 @@ describe("conformance API", () => {
     expect(url).toBe("/api/v1/entities/5/conformance/ADR-0042%2F..%2Fx/recheck");
     expect(init.method).toBe("POST");
     expect(init.body).toBeUndefined();
+  });
+
+  test("the revision reset reads its state with a GET and resets with a body-less POST on the encoded key", async () => {
+    const state = { key: "ADR-1", revision: 100, waiversRevision: null, resetAt: 1700000000000 };
+    const fetchMock = vi.fn(() => Promise.resolve(jsonResponse(200, state)));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(getConformanceRevisionReset("ADR-0042/../x")).resolves.toEqual(state);
+    await expect(resetConformanceRevision("ADR-0042/../x")).resolves.toEqual(state);
+
+    const [readUrl, readInit] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(readUrl).toBe("/api/v1/conformance/rules/ADR-0042%2F..%2Fx/revision-reset");
+    expect(readInit.method ?? "GET").toBe("GET");
+    const [postUrl, postInit] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect(postUrl).toBe("/api/v1/conformance/rules/ADR-0042%2F..%2Fx/revision-reset");
+    expect(postInit.method).toBe("POST");
+    expect(postInit.body).toBeUndefined();
   });
 });

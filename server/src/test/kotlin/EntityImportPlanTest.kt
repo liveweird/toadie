@@ -51,10 +51,15 @@ class EntityImportPlanTest {
         documentBytes: Long = 0L,
         bytesById: Map<UInt, Long> = emptyMap(),
         updatedAtById: Map<UInt, Long> = emptyMap(),
+        storedFolds: Map<UInt, Map<String, String>> = emptyMap(),
+        requestFolds: Map<String, String> = emptyMap(),
     ): EntityImportSnapshot {
         val byBlueprint = existing.groupBy({ it.first }, { it.second to it.third })
         val counts = existing.groupingBy { it.first }.eachCount().mapValues { it.value.toLong() }
-        return EntityImportSnapshot(blueprints, byBlueprint, total, counts, documentBytes, bytesById, updatedAtById)
+        return EntityImportSnapshot(
+            blueprints, byBlueprint, total, counts, documentBytes, bytesById, updatedAtById,
+            storedFolds = storedFolds, requestFolds = requestFolds,
+        )
     }
 
     private fun request(blueprint: String, identifier: String, relations: JsonObject = JsonObject(emptyMap())) =
@@ -111,6 +116,53 @@ class EntityImportPlanTest {
         val plan = planEntityImport(listOf(doc(request("a", "x")), doc(request("b", "x"))), snapshot(listOf(a, b)), false)
         assertTrue(plan.verdicts[0] is EntityPlanVerdict.Store)
         assertTrue(plan.verdicts[1] is EntityPlanVerdict.Store)
+    }
+
+    @Test
+    fun `identity resolution is byte-exact first, then the database's pre-folded key, then an ASCII fold - never a Kotlin fold`() {
+        val a = blueprint("a", 1u, BlueprintDefinition())
+        // The database keeps "x-ΟΣ" and "x-ος" apart (it folds the capital to the ordinary sigma "x-οσ"), Kotlin would not.
+        val stored = snapshot(
+            listOf(a),
+            existing = listOf(Triple(1u, "x-ΟΣ", 10u), Triple(1u, "x-ος", 11u), Triple(1u, "Plain", 12u)),
+            storedFolds = mapOf(1u to mapOf("x-ΟΣ" to "x-οσ", "x-ος" to "x-ος", "Plain" to "plain")),
+            requestFolds = mapOf("x-οσ" to "x-οσ", "X-ΟΣ" to "x-οσ"),
+        )
+        // 1. byte-exact stored identifier, whatever the folds say
+        assertEquals(10u, stored.existingId("a", "x-ΟΣ"))
+        assertEquals(11u, stored.existingId("a", "x-ος"))
+        // 2. a pre-folded request key meets the stored fold
+        assertEquals(10u, stored.existingId("a", "x-οσ"))
+        assertEquals(10u, stored.existingId("a", "X-ΟΣ"))
+        assertEquals("x-ΟΣ", stored.canonicalIdentifier("a", "x-οσ"))
+        // 3. an ASCII-only string folds by ASCII, even when nobody pre-folded it
+        assertEquals(12u, stored.existingId("a", "pLAIN"))
+        assertEquals("Plain", stored.canonicalIdentifier("a", "PLAIN"))
+        // a non-ASCII string nobody folded matches byte-exactly only
+        assertEquals(null, stored.existingId("a", "X-ος"))
+        assertEquals(null, stored.canonicalIdentifier("a", "x-Οσ"))
+        // identity keys: the pre-folded key, the ASCII fold, else the string itself
+        assertEquals("x-οσ", stored.identityKey("X-ΟΣ"))
+        assertEquals("plain", stored.identityKey("PlAiN"))
+        assertEquals("y-ΟΣ", stored.identityKey("y-ΟΣ"))
+    }
+
+    @Test
+    fun `two spellings the database keeps apart are two documents, two it folds together are a CONFLICT`() {
+        val a = blueprint("a", 1u, BlueprintDefinition())
+        val documents = listOf(doc(request("a", "s-ΟΣ")), doc(request("a", "s-ος")), doc(request("a", "s-οσ")))
+        val folds = mapOf("s-ΟΣ" to "s-οσ", "s-ος" to "s-ος", "s-οσ" to "s-οσ")
+
+        val folded = planEntityImport(documents, snapshot(listOf(a), requestFolds = folds), false)
+        assertTrue(folded.verdicts[0] is EntityPlanVerdict.Store)
+        assertTrue(folded.verdicts[1] is EntityPlanVerdict.Store, "the final sigma is its own identity")
+        val dup = folded.verdicts[2] as EntityPlanVerdict.Rejected
+        assertEquals(OntologyImportStatus.CONFLICT, dup.row.status)
+        assertEquals("Duplicate of document 0", dup.row.message)
+
+        // No fold supplied for a non-ASCII string: only a byte-exact repeat is the same document.
+        val unfolded = planEntityImport(documents, snapshot(listOf(a)), false)
+        assertTrue(unfolded.verdicts.all { it is EntityPlanVerdict.Store })
     }
 
     @Test

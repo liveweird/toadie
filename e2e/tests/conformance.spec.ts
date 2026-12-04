@@ -1,5 +1,5 @@
 import type { APIRequestContext } from "@playwright/test";
-import { expect, login, readyFormDialog, test, uniqueText, waitForApi } from "./helpers";
+import { expect, login, readyDialog, readyFormDialog, test, uniqueText, waitForApi } from "./helpers";
 
 // ADR conformance, phase 1 "Applicability" (2.39.0) and phase 2 "Manual" (2.40.0): Hammurabi pushes rules through the machine
 // surface (`/integration/conformance/v1`, a `rules`-scope key); the reconciler turns each ACTIVE
@@ -441,6 +441,113 @@ test("hostile rule instructions render safely in the Attest dialog", async ({ pa
     if (entityId !== undefined) {
       const removed = await request.delete(`/api/v1/entities/${entityId}`, { headers: adminHeaders });
       expect([204, 404]).toContain(removed.status());
+    }
+    if (blueprintId !== undefined) {
+      const removed = await request.delete(`/api/v1/blueprints/${blueprintId}`, { headers: adminHeaders });
+      expect([204, 404]).toContain(removed.status());
+    }
+  }
+});
+
+test("an administrator resets a rule stuck on a high revision and the next push applies", async ({ page, request }) => {
+  await login(page);
+  const adminToken = await page.evaluate(() => localStorage.getItem("toadie.auth.token"));
+  expect(adminToken !== null, "the admin login must provide setup/cleanup authorization").toBe(true);
+  const adminHeaders = { Authorization: `Bearer ${adminToken}` };
+
+  const status = await request.get("/api/v1/conformance/status", { headers: adminHeaders });
+  const enabled = status.ok() && ((await status.json()) as { enabled: boolean }).enabled;
+  if (process.env.CI) expect(enabled, "CI must run the stack with CONFORMANCE_ENABLED=true").toBe(true);
+  test.skip(!enabled, "ADR conformance is not enabled on this stack (CONFORMANCE_ENABLED) — nothing is observable");
+
+  const blueprintIdentifier = uniqueText("e2e-conf-reset");
+  const key = uniqueAdrKey();
+  const rule = (revision: number, name: string): RuleDocument => ({
+    key,
+    adrId: 900_007,
+    revision,
+    name,
+    status: "ACTIVE",
+    url: "https://hammurabi.example.com/adrs/900007",
+    supersededBy: null,
+    scope: { query: `MATCH (s:\`${blueprintIdentifier}\`) RETURN s` },
+    enforcement: { mode: "MANUAL", automated: null, manual: { cadenceDays: 90, instructions: "Look at it." }, complyBy: null },
+    overrides: [],
+  });
+
+  let blueprintId: number | undefined;
+  let clientId: number | undefined;
+  let apiKey: string | undefined;
+  let lastRevision = 0;
+
+  /** A raw push: the answer's `applied` and the revision Toadie holds afterwards. */
+  const push = async (document: RuleDocument) => {
+    const response = await request.put(`${RULES_BASE}/${key}`, { headers: { Authorization: `Bearer ${apiKey}` }, data: document });
+    expect(response.status(), `pushing ${key} at revision ${document.revision}`).toBe(200);
+    return (await response.json()) as { applied: boolean; revision: number };
+  };
+  const storedRule = async () => {
+    const read = await request.get(`${RULES_BASE}/${key}`, { headers: { Authorization: `Bearer ${apiKey}` } });
+    expect(read.status()).toBe(200);
+    return (await read.json()) as { revision: number; name: string };
+  };
+
+  try {
+    const blueprint = await request.post("/api/v1/blueprints", {
+      headers: adminHeaders,
+      data: { identifier: blueprintIdentifier, title: "E2E Conformance reset", schema: { properties: {}, required: [] } },
+    });
+    expect(blueprint.status()).toBe(201);
+    blueprintId = ((await blueprint.json()) as { id: number }).id;
+    const client = await request.post("/api/v1/integration-clients", {
+      headers: adminHeaders,
+      data: { name: uniqueText("e2e-conf-reset"), scope: "rules" },
+    });
+    expect(client.status()).toBe(201);
+    const created = (await client.json()) as { client: { id: number }; apiKey: string };
+    clientId = created.client.id;
+    apiKey = created.apiKey;
+
+    // The rule is stuck: pushed once at revision 100, every lower revision after it is ignored.
+    expect(await push(rule(100, "Stuck rule"))).toMatchObject({ applied: true, revision: 100 });
+    lastRevision = 100;
+    expect(await push(rule(5, "Ignored"))).toMatchObject({ applied: false, revision: 100 });
+
+    // The admin resets it from the rule's page.
+    await page.goto(`/ontology/conformance/${key}`);
+    await expect(page.getByRole("heading", { level: 2, name: key })).toBeVisible();
+    await expect(page.getByText("Revision reset — waiting for the next push")).toHaveCount(0);
+    await page.getByRole("button", { name: "Reset revision", exact: true }).click();
+    const dialog = await readyDialog(page, `Reset the revision of ${key}`);
+    await expect(dialog).toContainText("stored at revision 100");
+    const reset = waitForApi(page, { method: "POST", path: `/api/v1/conformance/rules/${key}/revision-reset` });
+    await dialog.getByRole("button", { name: "Reset revision", exact: true }).click();
+    expect((await reset).status()).toBe(200);
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText("Revision reset — waiting for the next push")).toBeVisible();
+    // The stored rule is untouched until a push applies.
+    expect(await storedRule()).toMatchObject({ revision: 100, name: "Stuck rule" });
+
+    // The next push applies whatever its revision, and the floor is back at that revision.
+    expect(await push(rule(5, "After the reset"))).toMatchObject({ applied: true, revision: 5 });
+    lastRevision = 5;
+    expect(await storedRule()).toMatchObject({ revision: 5, name: "After the reset" });
+    expect(await push(rule(4, "Below the new floor"))).toMatchObject({ applied: false, revision: 5 });
+
+    await page.reload();
+    await expect(page.getByText("After the reset")).toBeVisible();
+    await expect(page.getByText("Revision reset — waiting for the next push")).toHaveCount(0);
+  } finally {
+    if (apiKey) {
+      const withdrawn = await request.put(`${RULES_BASE}/${key}`, {
+        headers: { Authorization: `Bearer ${apiKey}` },
+        data: { ...rule(lastRevision + 1, "Withdrawn"), status: "WITHDRAWN", deleted: true },
+      });
+      expect(withdrawn.status(), `withdrawing ${key}`).toBe(200);
+    }
+    if (clientId !== undefined) {
+      const revoked = await request.post(`/api/v1/integration-clients/${clientId}/revoke`, { headers: adminHeaders });
+      expect([204, 409]).toContain(revoked.status());
     }
     if (blueprintId !== undefined) {
       const removed = await request.delete(`/api/v1/blueprints/${blueprintId}`, { headers: adminHeaders });

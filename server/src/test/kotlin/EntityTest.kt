@@ -661,6 +661,89 @@ class EntityTest {
         }
     }
 
+    /**
+     * The `team` filter folds by the DATABASE's `lower()` on all three of its halves (the stored column, the `_team` self-match and an
+     * Inherited row's effective team), never by Kotlin: [spellings] that the database keeps apart are stored once each (a
+     * Direct entity, the `_team` entity of that name and an Inherited child of the Direct one), and every filter in [filters]
+     * must select exactly the rows whose own database fold equals the filter's. Expectations are derived from `dbLower`.
+     */
+    private suspend fun assertTeamFilterFoldsByDatabase(client: HttpClient, spellings: List<String>, filters: List<String>) {
+        val tag = unique("fold")
+        val pBp = unique("bp-fold-p")
+        val cBp = unique("bp-fold-c")
+        val stored = mutableListOf<String>()
+        val seen = mutableSetOf<String>()
+        for (spelling in spellings) if (seen.add(TestConformance.dbLower(spelling))) stored += spelling
+        val directIds = stored.indices.map { "d$it-$tag" }
+        val childIds = stored.indices.map { "c$it-$tag" }
+        suspend fun matching(blueprint: String, filter: String): Set<String> = client.get("/api/v1/entities") {
+            parameter("blueprint", blueprint)
+            parameter("team", filter)
+        }.body<EntityPageResponse>().items.map { it.identifier }.toSet()
+        try {
+            client.createBlueprint(simpleBlueprint(pBp))
+            client.createBlueprint(
+                BlueprintRequest(
+                    identifier = cBp,
+                    title = "T",
+                    schema = BlueprintSchema(),
+                    relations = mapOf("parent" to RelationDefinition(title = "Parent", target = pBp, required = false, many = false)),
+                    ownership = OwnershipDefinition(type = "Inherited", path = "parent"),
+                ),
+            )
+            stored.forEachIndexed { i, team ->
+                client.postJson("/api/v1/entities", teamEntity(team))
+                client.postJson(
+                    "/api/v1/entities",
+                    EntityRequest(blueprint = pBp, identifier = directIds[i], title = "T", team = JsonPrimitive(team)),
+                )
+                client.postJson(
+                    "/api/v1/entities",
+                    EntityRequest(
+                        blueprint = cBp, identifier = childIds[i], title = "T",
+                        relations = buildJsonObject { put("parent", directIds[i]) },
+                    ),
+                )
+            }
+            for (filter in filters) {
+                val key = TestConformance.dbLower(filter)
+                val hits = stored.indices.filter { TestConformance.dbLower(stored[it]) == key }
+                assertEquals(hits.map { directIds[it] }.toSet(), matching(pBp, filter), "stored team, filter $filter")
+                assertEquals(hits.map { stored[it] }.toSet(), matching(SYSTEM_TEAM_BLUEPRINT, filter), "_team self-match, filter $filter")
+                assertEquals(hits.map { childIds[it] }.toSet(), matching(cBp, filter), "Inherited team, filter $filter")
+            }
+        } finally {
+            TestEntities.remove(*(childIds + directIds + stored).toTypedArray())
+            TestBlueprints.remove(cBp, pBp)
+        }
+    }
+
+    @Test
+    fun `team filter folds by the database - a capital final sigma is not a lowercase final sigma`() = testApplication {
+        usePostgresTestcontainer()
+        val client = seededClient("ent-team-sigma", UserRole.ADMIN)
+        val stem = unique("sig")
+        val capital = "$stem-ΟΣ"
+        val final = "$stem-ος"
+        val ordinary = "$stem-οσ"
+        assertTrue(TestConformance.dbLower(capital) != TestConformance.dbLower(final), "the database folds the two apart")
+        assertEquals(TestConformance.dbLower(capital), TestConformance.dbLower(ordinary), "and folds the capital to the ordinary sigma")
+        assertTeamFilterFoldsByDatabase(client, listOf(capital, final), listOf(capital, final, ordinary))
+    }
+
+    @Test
+    fun `team filter folds by the database - a dotted capital I spelled as the database writes it`() = testApplication {
+        usePostgresTestcontainer()
+        val client = seededClient("ent-team-dotted", UserRole.ADMIN)
+        val stem = unique("dot")
+        val dotted = "$stem-İ"
+        assertTeamFilterFoldsByDatabase(
+            client,
+            listOf(dotted, "$stem-i", "$stem-I"),
+            listOf(TestConformance.dbLower(dotted), dotted, "$stem-i", "$stem-I"),
+        )
+    }
+
     private suspend fun HttpClient.identifierPage(identifier: String, blueprint: String? = null) =
         get("/api/v1/entities") {
             parameter("identifier", identifier)

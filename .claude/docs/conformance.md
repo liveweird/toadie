@@ -129,6 +129,18 @@ admission, so a stalled body never holds a permit past it); the service call has
 (`CONFORMANCE_REQUEST_TIMEOUT_MILLIS` = MCP's `MCP_REQUEST_TIMEOUT_MILLIS`, the same `408`). A `Content-Type` that is not
 `application/json`, or does not parse as a media type, is a `400` (GraphQL too); the header value is never logged.
 
+## Revision reset (V57, 2.45.0)
+
+The mirror is last-writer-wins on `revision`, and the waiver set on its own `revision`: a rule once pushed at a far-too-high revision (a typo, a counter reset at the source) ignores every later, correct push for ever, and so does a waiver set. The way out is an **ADMIN-only, audited action on the rule's Conformance page** (`/api/v1/conformance/rules/{key}/revision-reset`): `POST` resets, `GET` reads whether a reset is waiting. Order of answers (both): `401`, `403` (not an admin — before the disabled `404`, like every admin route), `404` while conformance is not enabled, `400` for a malformed path key, `404` for a key that was never pushed. Any stored rule qualifies, a deleted or closed one included.
+
+- **What it does** (`ConformanceService.resetRevisionFloors`, one `LOCK_CONFORMANCE_RULES` transaction, so it orders against a push): stamps `conformance_rules.revision_reset_at` with the clock and sets `waivers_revision` to NULL. Nothing else is touched: the stored rule, its records, overrides, waivers and results stay exactly as they were, and `GET /integration/conformance/v1/rules/{key}` keeps answering the STORED revision (the high one) until a push applies.
+- **The rule floor:** both floor checks of `pushRule` (the pre-lock stale answer and the one under the lock) hold only while `revision_reset_at` is NULL (`StoredRuleHead.holds`). The next push of ANY revision applies, and every applied push writes `revision_reset_at = NULL`: the floor is back, at the revision that push carried. A push that does not apply never clears the marker.
+- **The waiver floor:** `waivers_revision = NULL` already means "no set was ever pushed, so a first push of any revision applies" (V55, `WaiverHead.supersedes`), so `replaceWaivers` needs no change; the set pushed after a reset sets the new floor.
+- **Answers:** the POST answers `{key, revision (kept), waiversRevision (the one it CLEARED, null when there was none), resetAt}`; the GET `{key, revision, waiversRevision (current), resetAt}` with `resetAt` non-null exactly while a reset waits for its push. A second reset while one is pending re-stamps `resetAt`. Audited as `conformance.rule_revision_reset` (`byUserId`, `key`, `revision`, `waiversRevision`), once per POST that reached the service.
+- **Operating it:** stop the source of the high revision first (fix Hammurabi's counter), then reset, then let the next push land. A stale in-flight push that was already on the wire may apply ONCE after the reset; the next higher revision then corrects it. Nothing here deletes history.
+- **The page:** `ConformanceRule.tsx` shows a default-variant "Reset revision" button to admins only, behind a confirm dialog that names the stored revision, and a gray "Revision reset - waiting for the next push" badge while `resetAt` is set (`web/CLAUDE.md` "Conformance").
+- **Tests:** `ConformanceServiceTest` (stuck at 100, reset, push 5 applies and clears the marker, push 4 no longer applies; the waiver set likewise; unknown key; a deleted rule; a second reset), `ConformanceRoutesTest` (403/404/400, the audit event), `AnonymousAccessTest`, `MigrationChecksumTest`, the e2e journey in `conformance.spec.ts`.
+
 ## Reconciliation
 
 `ConformanceReconciler` (`conformance/ConformanceReconciler.kt`) keeps one OPEN record per entity in an ACTIVE rule's scope. It starts
@@ -278,8 +290,8 @@ Section 6.10's read half: `/api/v1`, any authenticated user (bare `call.caller()
   own `@Resource` in this package so `entities/` does not import it.
 - **Bounds:** unlike the integration routes the `/api/v1` twins take no admission permit and have no 30-second request deadline; they are bounded
   by the connection pool and the 45-second response deadline (`persistence.md` "Response deadline"), and each materializes scalar rows only: at most `maxScope` for a rule's summary and records, at most `maxRules` for an entity's
-  rows, one page plus its grouped counts for the rule list. **One honest exception:** `GET /api/v1/conformance/rules/{key}` decodes the stored rule document (the Attest dialog
-  reads it on every open), which can reach about 2.4 MiB (201 x 4000-character instructions) with no permit or ledger reservation — a `BACKLOG.md` item (cap the stored document, or serve a slim projection).
+  rows, one page plus its grouped counts for the rule list. The one rule-document read, `GET /api/v1/conformance/rules/{key}` (the Attest dialog reads it on every open; the stored document can reach 4 MiB), is admitted through the read ledger
+  like every whole-content read (`ConformanceService.readRuleBody`, 2.45.0): its size is read as a scalar first, 8x it is reserved, the response is encoded inside the reservation, and a full ledger is the usual `429` (`security.md` "Whole-workspace content reads are admitted through the one read ledger").
 - **Errors report:** the Port-world Errors report (`GET /api/v1/entities/errors`) gains `rules` and `checkedRules`: one report-only row per non-deleted rule
   whose `scopeHealth` is set (`ConformanceErrors.kt`, REST only, never narrowed by the filters), passed the flag by the route so a health left behind by a
   later-disabled feature is never reported. Non-compliance is NOT a row (decision D4).
@@ -527,7 +539,7 @@ The section "Conformance" of `web/CLAUDE.md` is the SPA's canonical home (the At
 described there, not here). In short: the SPA learns the
 flag from `GET /api/v1/conformance/status` (`hooks/useConformanceEnabled.ts`, hidden while loading and after an error) and shows, only while
 enabled, the Port-world **Conformance** nav leaf, the rules list `/ontology/conformance`, the rule drill-down `/ontology/conformance/:key`
-(summary plus the paged, status- and team-filterable records, each with a **Review** column), a **Rules** section in the entity editor and, since 2.44.0, on the read-only entity page (`/entities/<blueprint>/<identifier>`; above History, key
+(summary plus the paged, status- and team-filterable records, each with a **Review** column; since 2.45.0 an admin also gets a **Reset revision** button there, "Revision reset"), a **Rules** section in the entity editor and, since 2.44.0, on the read-only entity page (`/entities/<blueprint>/<identifier>`; above History, key
 `["entities","conformance",id]`) whose MANUAL rows carry an **Attest** button opening the Attest dialog (verdict, note, optional https evidence link, the
 earlier reviews of the entity; a refusal shows inline) and whose AUTOMATED rows show the runner's newest result (verdict chip, the freshness line, its message) with a
 **Request re-check** button (or "Re-check requested {time}" while one is pending; the `404`/`409`/`429` refusals show inline), `rules` rows on the Port Errors report and
@@ -627,7 +639,9 @@ frameworks". They are a count only, never a list, and get no record.
 - **Exception:** none. The index is entity content visible to a `report` key only through the due-work and results answers of "Due work" and "Reporting results". A result reported by repository applies the SAME
   `normalizeRepository` to the request value (bounded at 500 characters before the trim) that the index applied to the entity's, so lookup and index agree; a value that does not normalise is `INVALID`.
 
-## Tables (V52, V53, V54, V55)
+## Tables (V52, V53, V54, V55, V57)
+
+V57 (2.45.0, final) adds `conformance_rules.revision_reset_at` (BIGINT NULL: NULL = the revision floor is in force; set = an ADMIN reset waiting for its next push, "Revision reset").
 
 V55 (2.42.0, the whole of phase 4 in one file, final) adds `conformance_overrides` (a derived mirror of the rule documents' `overrides`, "Overrides"), the enforcement in force on `conformance_records`
 (`mode`, `check_id`, `freshness_days`, `cadence_days`, `overridden`, NULL only on a record that closed before V55, with `idx_conformance_records_due`) and the waiver tables (`conformance_waivers`, written by the waiver push, and `conformance_rules.waivers_revision` /

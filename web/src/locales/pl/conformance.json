@@ -193,5 +193,17 @@
       "failedStatus": "Nie udało się zapisać przeglądu (status {{status}}).",
       "failed": "Nie udało się zapisać przeglądu. Sprawdź połączenie i spróbuj ponownie."
     }
+  },
+  "reset": {
+    "action": "Zresetuj rewizję",
+    "title": "Zresetuj rewizję {{key}}",
+    "body": "{{key}} jest zapisana w rewizji {{revision}}. Reset zdejmuje dolny próg rewizji reguły i jej zestawu zwolnień: następne przekazanie z Hammurabi, DOWOLNEJ rewizji, zostanie zastosowane, a próg wróci na tę rewizję. Najpierw zatrzymaj to, co przekazało wysoką rewizję. Zapisana reguła zostaje bez zmian do tego przekazania.",
+    "confirm": "Zresetuj rewizję",
+    "pending": "Rewizja zresetowana — czeka na następne przekazanie",
+    "toast": "Rewizja zresetowana",
+    "error": {
+      "notFound": "Ta reguła już nie istnieje albo zgodność z ADR jest wyłączona, więc nie można zresetować jej rewizji.",
+      "failed": "Nie udało się zresetować rewizji. Sprawdź połączenie i spróbuj ponownie."
+    }
   }
 }

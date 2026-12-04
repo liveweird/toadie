@@ -3003,11 +3003,50 @@ export interface paths {
          * Get a stored rule
          * @description Any authenticated user. Exactly what `getConformanceRule` of the machine surface answers (the same service call and schema): the
          *     stored rule document — `deleted` always present — plus `scopeHealth` and `lastReconciledAt`. A rule pushed as deleted is
-         *     still readable. `404` if the key was never pushed, or while conformance is not enabled.
+         *     still readable. `404` if the key was never pushed, or while conformance is not enabled. The stored document can be megabytes,
+         *     so the read is admitted through the server's read memory budget: `429` when other reads hold the room (retry shortly), `400` when
+         *     this one rule is larger than the whole budget.
          */
         get: operations["getConformanceRuleForPeople"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/conformance/rules/{key}/revision-reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The rule's key — Hammurabi's ADR key. */
+                key: components["parameters"]["ConformanceRuleKey"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Whether a rule's revision floors are waiting for a reset push
+         * @description ADMIN only. `resetAt` is the instant of an ADMIN reset that has not met its next push yet (`null`: the floors are in force);
+         *     `revision` is the stored rule revision and `waiversRevision` the stored waiver-set revision (`null`: none, or reset). Order of
+         *     answers: `401`, `403` (not an admin), `404` while conformance is not enabled, `400` for a malformed path key, `404` for a key
+         *     that was never pushed.
+         */
+        get: operations["getConformanceRuleRevisionReset"];
+        put?: never;
+        /**
+         * Reset a rule's revision floors
+         * @description ADMIN only. The rule mirror is last-writer-wins on `revision` and so is the waiver set: a push at or below the stored revision
+         *     changes nothing. A rule once pushed at a far-too-high revision therefore ignores every later push; this lifts BOTH floors so the
+         *     next rule push of any revision applies (and writes the floor back) and the next waiver-set push of any revision applies. The
+         *     stored rule, its records, overrides and waivers stay exactly as they are; the rule read keeps answering the stored revision until
+         *     that push. Stop the source of the high revision first: a stale in-flight push may apply once after the reset, and the next
+         *     higher revision then corrects it. Any stored rule qualifies, a deleted or closed one included. Repeating it re-stamps `resetAt`.
+         *     No request body is read. The answer is the state it left: `revision` (kept), `waiversRevision` (the one it cleared; `null`
+         *     when there was none) and `resetAt`. Same order of answers as the GET. Audited as `conformance.rule_revision_reset`.
+         */
+        post: operations["resetConformanceRuleRevision"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3107,7 +3146,8 @@ export interface paths {
          * @description Scope `rules`. The stored rule document — `deleted` always present, `false` included — plus
          *     `scopeHealth` and `lastReconciledAt`. A rule pushed as deleted is still readable (it is the
          *     mirror of Hammurabi's soft delete). `404` if the key was never pushed, or when the conformance
-         *     surface is not enabled.
+         *     surface is not enabled. The read is admitted through the server's read memory budget after the scope check and the admission
+         *     limit: `429` while other reads hold the room, `400` when this one rule is larger than the whole budget.
          */
         get: operations["getConformanceRule"];
         /**
@@ -5788,6 +5828,24 @@ export interface components {
              * @description Epoch millis.
              */
             evaluatedAt: number;
+        };
+        ConformanceRevisionReset: {
+            key: string;
+            /**
+             * Format: int64
+             * @description The stored rule revision (a reset keeps it).
+             */
+            revision: number;
+            /**
+             * Format: int64
+             * @description The stored waiver-set revision. On the POST the one the reset cleared (`null` when no set was ever pushed), on the GET the current one (`null` after a reset or when none was pushed).
+             */
+            waiversRevision: number | null;
+            /**
+             * Format: int64
+             * @description Epoch millis of a reset still waiting for its next push; `null` when the floors are in force.
+             */
+            resetAt: number | null;
         };
         ConformanceRecheckResponse: {
             /**
@@ -9652,6 +9710,63 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    getConformanceRuleRevisionReset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The rule's key — Hammurabi's ADR key. */
+                key: components["parameters"]["ConformanceRuleKey"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The reset state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConformanceRevisionReset"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    resetConformanceRuleRevision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The rule's key — Hammurabi's ADR key. */
+                key: components["parameters"]["ConformanceRuleKey"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The state after the reset */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConformanceRevisionReset"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             500: components["responses"]["InternalServerError"];
         };

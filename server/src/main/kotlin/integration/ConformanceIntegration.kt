@@ -29,8 +29,11 @@ import ch.nokillswit.infra.paging.singleValue
 import ch.nokillswit.plugins.respondProblem
 import ch.nokillswit.infra.validation.JsonShapeVerdict
 import ch.nokillswit.infra.validation.scanJsonShape
+import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.TextContent
+import io.ktor.http.withCharset
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.call
 import io.ktor.server.plugins.BadRequestException
@@ -132,7 +135,16 @@ internal fun Route.conformanceIntegrationRoutes(
         val principal = call.authenticateIntegration(clients, limits) ?: return@get
         call.requireIntegrationScope(principal, CONFORMANCE_SURFACE, IntegrationScope.RULES)
         withAdmission(limits) {
-            call.respondWithin(requestTimeoutMillis) { service.readRule(call.pathKey()) ?: throw NotFoundException("Rule not found") }
+            // The ledger-budgeted body (`readRuleBody`): after the scope 403 and the admission 429 comes the ledger's own 429. The text is
+            // already encoded, so it is sent as JSON text rather than through `respond`.
+            val body = withTimeoutOrNull(requestTimeoutMillis) {
+                service.readRuleBody(call.pathKey()) ?: throw NotFoundException("Rule not found")
+            }
+            if (body == null) {
+                call.respondProblem(HttpStatusCode.RequestTimeout, "Integration request timed out")
+            } else {
+                call.respond(TextContent(body, JSON_UTF8, HttpStatusCode.OK))
+            }
         }
     }
     get("$CONFORMANCE_PATH/rules/{key}/summary") {
@@ -401,3 +413,6 @@ private suspend inline fun <reified T> ApplicationCall.receiveJsonBody(
     if (body == null) respondProblem(HttpStatusCode.RequestTimeout, "Integration request timed out")
     return body
 }
+
+/** What `ContentNegotiation { json() }` labels a JSON body: the label of a text answer that must equal `respond(value)`. */
+private val JSON_UTF8 = ContentType.Application.Json.withCharset(Charsets.UTF_8)
