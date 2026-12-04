@@ -21,6 +21,7 @@ import ch.nokillswit.entities.EntityRequest
 import ch.nokillswit.entityquery.MAX_CONCURRENT_ENTITY_QUERIES
 import ch.nokillswit.entityquery.QueryDiagnosticCodes
 import ch.nokillswit.infra.concurrency.ReadLedger
+import ch.nokillswit.infra.concurrency.ReadWaitSettings
 import ch.nokillswit.infra.importing.OntologyImportStatus
 import ch.nokillswit.users.UserRole
 import io.ktor.client.HttpClient
@@ -28,9 +29,12 @@ import io.ktor.client.call.body
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -387,6 +391,44 @@ class ConformanceServiceTest {
             assertTrue(service.pushRule(big, withInstructions(big, 1, 600), by).applied)
         } finally {
             TestConformance.purge(small, big)
+        }
+    }
+
+    @Test
+    fun `the scope preview waits for room within its two seconds, then answers 429 with Retry-After (T-CR-12)`() = testApplication {
+        usePostgresTestcontainer()
+        val client = seededClient("cf-wait", UserRole.ADMIN)
+        val bp = unique("bp-cf-wait")
+        val id = unique("ent-cf-wait")
+        val query = ScopePreviewRequest("MATCH (s:`$bp`) RETURN s")
+        try {
+            client.createBlueprint(frameworksBlueprint(bp))
+            client.createEntity(entity(bp, id, listOf("quarkus")))
+            val capacity = 8L * 1024 * 1024
+            val ledger = ReadLedger(capacity = capacity)
+            val waiting = TestEntities.tunedService(readLedger = ledger, readWaits = ReadWaitSettings(integrationMillis = 2_000))
+            val holder = ledger.open().apply { reserve(capacity - 1) }
+            coroutineScope {
+                val preview = async(Dispatchers.IO) { TestConformance.service(waiting).previewScope(query) }
+                withTimeout(10_000) { while (ledger.waited < 1) delay(5) }
+                holder.close()
+                assertEquals(1, preview.await().total, "answered on the room the holder released")
+            }
+            assertEquals(0L, ledger.refusals)
+            assertPermitsReturned(waiting)
+
+            // A wait that runs out is the usual 429, now carrying Retry-After.
+            val brief = TestEntities.tunedService(readLedger = ledger, readWaits = ReadWaitSettings(integrationMillis = 1))
+            ledger.open().use { held ->
+                held.reserve(capacity - 1)
+                val refused = assertFailsWith<TooManyRequestsException> { TestConformance.service(brief).previewScope(query) }
+                assertEquals(1, refused.retryAfterSeconds)
+            }
+            assertPermitsReturned(brief)
+            assertEquals(0L, ledger.inFlightBytes)
+        } finally {
+            TestEntities.remove(id)
+            TestBlueprints.remove(bp)
         }
     }
 
