@@ -497,7 +497,8 @@ class ConformanceWaiversTest {
 
                 // The people twins: the rule's records page and the entity's row carry the same status and waiver.
                 val twin = user.get("/api/v1/conformance/rules/$key/records?pageSize=100").jsonObject().getValue("items").jsonArray
-                    .map { it.jsonObject }.associateBy { it.getValue("entity").jsonObject.text("identifier") }
+                    // The people's rows add Toadie's own `discounted` marker (2.45.0): drop it, the twin is otherwise identical.
+                    .map { JsonObject(it.jsonObject - "discounted") }.associateBy { it.getValue("entity").jsonObject.text("identifier") }
                 assertEquals(rows, twin)
                 val entityRow = user.entityRow(waivedId, key)
                 assertEquals("EXEMPT", entityRow.text("status"))

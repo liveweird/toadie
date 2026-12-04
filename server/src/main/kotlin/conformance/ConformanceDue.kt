@@ -85,7 +85,8 @@ private class DueRow(
  * One read-only repeatable-read snapshot, small tuples only and never `entities.document` (the repository is the index's value, so
  * this is not a content read and takes no ledger reservation). Cost: the records are found by ONE partial index of V55
  * (`idx_conformance_records_due`, the check id), then two index-ordered top-1 probes per such record (the runner head's two partial
- * indexes, V54), then a top-N sort: a `report` key cannot lengthen it by writing results. The SQL
+ * indexes, V54), then a top-N sort: a `report` key cannot lengthen it by writing results (a DISCOUNTED key's newer rows are walked per
+ * record until an honest result arrives, bounded by that key's row budgets). The SQL
  * predicate "no PASS/FAIL, or `checked_at + freshness_days` days before now" is the status function's STALE test and is the same
  * instant arithmetic ([MILLIS_PER_DAY]); the reason is derived through [conformanceStatus], the one status function.
  */
@@ -117,11 +118,14 @@ suspend fun ConformanceService.due(checkId: String, limit: Int): ConformanceDueR
  * The due SQL text (`?` placeholders for the check id, today's UTC date, `now` and the limit only): internal so a test can EXPLAIN
  * exactly the shipped statement. `'RUNNER'`, `'PASS'`, `'FAIL'` and `'ERROR'` are LITERALS (a generic plan cannot prove a partial index's
  * predicate from a parameter), exactly as [newestRunnerHeadSql] has them. The two laterals are the runner head's: the newest PASS/FAIL,
- * and the newest ERROR (probed whatever the PASS/FAIL, since the ordering ranks by the newest attempt of any verdict).
+ * and the newest ERROR (probed whatever the PASS/FAIL, since the ordering ranks by the newest attempt of any verdict). Both skip the
+ * rows of a DISCOUNTED reporter ([DISCOUNTED_REPORTERS_SQL], V59), exactly as the head does: a record whose only PASS is discounted is
+ * due again.
  */
 internal fun dueSql(): String {
     val decisive = "'${ConformanceVerdict.PASS.name}', '${ConformanceVerdict.FAIL.name}'"
     val error = ConformanceVerdict.ERROR.name
+    val counted = "AND y.reporter_id NOT IN ($DISCOUNTED_REPORTERS_SQL)"
     return """
         SELECT u.key, e.id, b.identifier, e.identifier, p.repository,
                d.verdict, d.checked_at, x.checked_at, r.entered_at, u.comply_by, r.freshness_days, w.until
@@ -136,6 +140,7 @@ internal fun dueSql(): String {
             SELECT y.verdict, y.checked_at
             FROM conformance_results y
             WHERE y.record_id = r.id AND y.check_id = r.check_id AND y.source = '$SOURCE_RUNNER' AND y.verdict IN ($decisive)
+              $counted
             ORDER BY y.checked_at DESC, y.id DESC
             LIMIT 1
         ) d ON TRUE
@@ -143,6 +148,7 @@ internal fun dueSql(): String {
             SELECT y.checked_at
             FROM conformance_results y
             WHERE y.record_id = r.id AND y.check_id = r.check_id AND y.source = '$SOURCE_RUNNER' AND y.verdict = '$error'
+              $counted
             ORDER BY y.checked_at DESC, y.id DESC
             LIMIT 1
         ) x ON TRUE

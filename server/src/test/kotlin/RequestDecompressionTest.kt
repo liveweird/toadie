@@ -151,7 +151,7 @@ class RequestDecompressionTest {
         startApplication()
         TestRefTargets.ensure()
         val owner = TestUsers.seed(uniqueEmail("int-gzip-scope"), "pw")
-        val (_, reportKey) = TestIntegrationClients.service.create("Wrong scope probe", owner, IntegrationScope.REPORT)
+        val (_, reportKey) = TestIntegrationClients.service.create("Wrong scope probe", owner, IntegrationScope.REPORT, listOf("probe"))
         val client = createClient { }
         withAuditCapture { capture ->
             for (path in listOf("/integration/mcp", "/integration/graphql")) {

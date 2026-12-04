@@ -63,6 +63,15 @@ class ConformanceDueTest {
         assertTrue(!Regex("Seq Scan on conformance_waivers").containsMatchIn(plan), plan)
     }
 
+    /**
+     * V59: both probes keep their `Limit` over an index scan and skip a discounted reporter's rows with a filter on one hashed
+     * uncorrelated subquery.
+     */
+    private fun assertDiscountFilterRidesTheProbe(plan: String) {
+        assertEquals(2, Regex("""NOT \(ANY \(reporter_id = \(hashed SubPlan \d+\)\.col1\)\)""").findAll(plan).count(), plan)
+        assertEquals(2, Regex("""Limit {2}\(cost""").findAll(plan.substringAfter("Subquery Scan on d")).count(), plan)
+    }
+
     private class RollBackAfterPlan : RuntimeException()
 
     private fun usesIndex(plan: String, index: String) =
@@ -311,7 +320,8 @@ class ConformanceDueTest {
     /**
      * The shipped due statement's plan over ONE record carrying 20000 results of the rule's check, one in fifty of them a
      * [rareVerdict] and the rest [skewedVerdict] (statistics refreshed): a flood of one verdict must never lengthen the probe of the
-     * other, so the probe for the RARE verdict must be an index-ordered top-1 over its own partial index (V54) whatever the skew.
+     * other, so the probe for the RARE verdict must be an index-ordered top-1 over its own partial index (V54) whatever the skew. The
+     * newest 1000 of those rows belong to a DISCOUNTED key (V59), so the `NOT IN` filter of both probes has rows to skip.
      */
     private suspend fun ApplicationTestBuilder.duePlanUnder(skewedVerdict: String, rareVerdict: String): String {
         val admin = seededClient("cf-due-plan", UserRole.ADMIN)
@@ -320,6 +330,7 @@ class ConformanceDueTest {
         val names = List(2) { unique("ent-cf-dp$it") }
         val key = uniqueRuleKey()
         val check = unique("check")
+        val (discountedId, _, discounted) = mintDiscountedKey()
         try {
             admin.postJson("/api/v1/blueprints", runnerBlueprint(bp))
             val ids = names.map { admin.create(bp, it) }
@@ -332,13 +343,14 @@ class ConformanceDueTest {
                     """
                     INSERT INTO conformance_results
                         (record_id, source, verdict, checked_at, note, reporter_id, reporter_name, created_at, check_id, run_id)
-                    SELECT $busy, 'RUNNER', CASE WHEN g % 50 = 0 THEN '$rareVerdict' ELSE '$skewedVerdict' END, 1000 + g, 'x', $reporter,
-                           'ci', 1000 + g, '$check', 'plan-' || g
+                    SELECT $busy, 'RUNNER', CASE WHEN g % 50 = 0 THEN '$rareVerdict' ELSE '$skewedVerdict' END, 1000 + g, 'x',
+                           CASE WHEN g > 19000 THEN $discounted ELSE $reporter END, 'ci', 1000 + g, '$check', 'plan-' || g
                     FROM generate_series(1, 20000) AS g
                     """.trimIndent(),
                 )
                 tx.exec("ANALYZE conformance_results")
                 tx.exec("ANALYZE conformance_records")
+                tx.exec("ANALYZE integration_clients")
             }
             // The statement's own four placeholders (check id, today's date, now, limit) bound to literals: the values do not change the
             // plan's shape.
@@ -397,6 +409,7 @@ class ConformanceDueTest {
             }
             return plan
         } finally {
+            TestIntegrationClients.service.revoke(discountedId)
             TestConformance.purge(key)
             TestEntities.remove(*names.toTypedArray())
             TestBlueprints.remove(bp)
@@ -412,6 +425,7 @@ class ConformanceDueTest {
         assertTrue(!Regex("Seq Scan on conformance_results").containsMatchIn(plan), plan)
         assertDrivenByTheDueIndex(plan)
         assertWaiversJoinedByTheirIndex(plan)
+        assertDiscountFilterRidesTheProbe(plan)
     }
 
     @Test
@@ -423,5 +437,6 @@ class ConformanceDueTest {
         assertTrue(!Regex("Seq Scan on conformance_results").containsMatchIn(plan), plan)
         assertDrivenByTheDueIndex(plan)
         assertWaiversJoinedByTheirIndex(plan)
+        assertDiscountFilterRidesTheProbe(plan)
     }
 }

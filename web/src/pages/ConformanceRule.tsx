@@ -380,6 +380,7 @@ function ConformanceRuleView({ ruleKey: key }: { ruleKey: string }) {
                           status={record.status}
                           mode={record.mode}
                           freshUntil={record.freshUntil}
+                          discounted={record.discounted === true}
                         />
                         {record.waiver !== null && <ConformanceWaiverNote waiver={record.waiver} />}
                       </Stack>

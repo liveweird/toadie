@@ -173,9 +173,9 @@ paths:
       summary: Revoke an integration client's key
       description: |
         ADMIN only. Terminal: the key stops authenticating immediately and can never be
-        re-enabled (create a new client instead) — keys are immutable, so there is no
-        PUT or DELETE on this resource; revocation IS the removal (the row stays listed
-        as the audit trail). Repeating the action on an already-revoked client is `409`.
+        re-enabled (create a new client instead) — keys are immutable (a `report` key's check ids and results
+        discount are separate resources, not the key), so there is no DELETE on this resource; revocation IS the
+        removal (the row stays listed as the audit trail). Repeating the action on an already-revoked client is `409`.
       responses:
         '204':
           description: Revoked
@@ -189,6 +189,89 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
           description: Client is already revoked
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetail' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/integration-clients/{id}/check-ids:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    put:
+      tags: [integration-clients]
+      operationId: setIntegrationClientCheckIds
+      summary: Replace a report key's check ids
+      description: |
+        ADMIN only. Replaces the whole list of check ids a LIVE `report` key may fetch work for and report on (1-50 distinct ids of the
+        push grammar `^[a-z0-9][a-z0-9._-]{0,63}$`, stored sorted). Binding a key created before 2.45.0 (`checkIds` null, UNRESTRICTED) is
+        this same call. Only the bound list is editable: the key and its scope stay immutable. Order of answers: `401`, `403`, `400`, `404`,
+        `409` (the client is not a `report` key, or is revoked). An unchanged list is a `200` that writes and audits nothing; a real change is
+        audited as `integration_client.check_ids_changed`. The new list applies to the key's next request.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IntegrationClientCheckIdsRequest'
+      responses:
+        '200':
+          description: The client with its new list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntegrationClientResponse'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: Caller is not ADMIN
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetail' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The client is not a `report` key, or is revoked
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetail' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/integration-clients/{id}/results-discount:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    put:
+      tags: [integration-clients]
+      operationId: setIntegrationClientResultsDiscount
+      summary: Discount or count a report key's results
+      description: |
+        ADMIN only. `discounted: true` makes every record head and the due work list ignore the result rows this `report` key reported
+        (rows are never updated or deleted, so `false` counts them again): its rows are still stored and answered `ACCEPTED`, but a record
+        whose only PASS or FAIL came from it is UNKNOWN and due again, and a PASS or FAIL of it never clears a re-check request. Valid on a
+        live or a revoked key. Order of answers: `401`, `403`, `400`, `404`, `409` (the client is not a `report` key). A call that changes
+        nothing is a `200` that audits nothing; a real change is audited as `integration_client.results_discounted` or
+        `integration_client.results_counted`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IntegrationClientResultsDiscountRequest'
+      responses:
+        '200':
+          description: The client with its new flag
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntegrationClientResponse'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: Caller is not ADMIN
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetail' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The client is not a `report` key
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/ProblemDetail' }
@@ -4112,9 +4195,9 @@ paths:
       operationId: listConformanceRuleRecordsForPeople
       summary: A rule's current records
       description: |
-        Any authenticated user. Exactly what `listConformanceRuleRecords` of the machine surface answers (the same service call and
-        schemas): one page of the rule's CURRENT records, worst status first, then by identifier; there is no `sort` parameter (any
-        value is a `400`). `404` if the key was never pushed, or while conformance is not enabled.
+        Any authenticated user. What `listConformanceRuleRecords` of the machine surface answers (the same statuses, rows and order),
+        plus Toadie's own `discounted` marker on each row: one page of the rule's CURRENT records, worst status first, then by identifier;
+        there is no `sort` parameter (any value is a `400`). `404` if the key was never pushed, or while conformance is not enabled.
       parameters:
         - name: status
           in: query
@@ -4134,7 +4217,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ConformanceRecordPage'
+                $ref: '#/components/schemas/ConformanceRuleRecordPage'
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -4409,8 +4492,11 @@ paths:
         last reconciliation (canonical form `https://host/path`: lower-cased scheme and host, `http`, `ssh://` and `git@host:path` addresses folded to
         `https`, no credentials, query or fragment, no trailing `/` or `.git`), or `null` when it has none.
         Polling is the only way Toadie "triggers" a check; it never calls a runner. A pure read: never audited. A `report` key can learn,
-        for any check id, the due entities' ids, identities and repository addresses with their rule keys. The key's scope is checked
-        after authentication and before the parameters, so a key of another scope gets `403` whatever it sends.
+        for any check id, the due entities' ids, identities and repository addresses with their rule keys, unless it is BOUND (2.45.0): a
+        key bound to check ids gets `403` for any `checkId` outside its list (even a malformed one), audited as `integration.check_denied`
+        with no value; a key created before 2.45.0 is unrestricted until an administrator binds it. A result row of a DISCOUNTED key is
+        ignored here: a record whose only PASS or FAIL came from it is due again. The key's scope is checked after authentication and
+        before the parameters, so a key of another scope gets `403` whatever it sends; the check-id `403` follows, before the `400`s.
       security:
         - integrationKey: []
       parameters:
@@ -4470,9 +4556,12 @@ paths:
         Limits: the 2 MiB body cap (`413`), the integration's five-second body deadline and thirty-second service deadline (`408`), the
         per-key request allowance, and per-key ROW budgets (`conformance.resultRowsPerMinute`, 1200 by default, and `conformance.resultRowsPerDay`, 20000 by
         default over a 24-hour window, both per process): a batch over the remainder of EITHER is refused whole with `429` and `Retry-After`
-        (hours, for a full day), before any database work, spending none of either budget. Order of answers: `401`, the
+        (hours, for a full day), before any database work, spending none of either budget. A key BOUND to check ids (2.45.0) refuses the whole batch with
+        `403` when ANY row names a string `checkId` outside its list (audited as `integration.check_denied` with a count, never a value; nothing is stored and
+        no row budget is spent); a row without a string `checkId` stays that row's `INVALID`. A DISCOUNTED key's rows are stored and answered `ACCEPTED`
+        like any other, but no record head counts them and they never clear a re-check request. Order of answers: `401`, the
         per-key `429`, `403`, the runner-slot `429` (a `report` key may have ONE runner request in flight, `Retry-After` 5), the admission `429`, the body
-        `408`/`413`/`400` (a body nested deeper than 8 levels or holding more than 10,000 JSON values is a `400` before it is parsed), the row-budget `429`,
+        `408`/`413`/`400` (a body nested deeper than 8 levels or holding more than 10,000 JSON values is a `400` before it is parsed), the check-id `403`, the request-level `400`, the row-budget `429`,
         `408`, `200`. Audited once per batch as `conformance.results_reported` (counts only: never the run id, a URL or a message; also when the
         service deadline fires, then with `completed: false`).
       security:
@@ -4881,6 +4970,35 @@ components:
             (`/integration/conformance/v1`, Hammurabi's key); `report` grants only a conformance runner's two routes
             (`GET …/due` and `POST …/results`, 2.41.0), one key per runner.
             Immutable — rotate by creating a new client.
+        checkIds:
+          type: array
+          minItems: 1
+          maxItems: 50
+          uniqueItems: true
+          items: { type: string, pattern: '^[a-z0-9][a-z0-9._-]{0,63}$', maxLength: 64 }
+          description: >
+            REQUIRED for scope `report` (2.45.0): the check ids the key may fetch work for and report on, 1-50 distinct ids of the
+            push grammar. A `400` for any other scope. Edited later through `PUT …/check-ids`.
+
+    IntegrationClientCheckIdsRequest:
+      type: object
+      required: [checkIds]
+      properties:
+        checkIds:
+          type: array
+          minItems: 1
+          maxItems: 50
+          uniqueItems: true
+          items: { type: string, pattern: '^[a-z0-9][a-z0-9._-]{0,63}$', maxLength: 64 }
+          description: The whole new list (1-50 distinct check ids of the push grammar).
+
+    IntegrationClientResultsDiscountRequest:
+      type: object
+      required: [discounted]
+      properties:
+        discounted:
+          type: boolean
+          description: true = ignore this key's results; false = count them again.
 
     IntegrationClientResponse:
       type: object
@@ -4905,6 +5023,20 @@ components:
           description: >
             `read` grants the GraphQL API and the MCP read tools; `write` additionally grants
             the MCP entity write tools; `rules` and `report` grant only their own conformance routes. Immutable.
+        checkIds:
+          type: array
+          nullable: true
+          items: { type: string }
+          description: >
+            A `report` key's check ids, sorted. Null on every other scope, and on a `report` key created before 2.45.0 (UNRESTRICTED:
+            it may name any check id until an administrator binds it).
+        resultsDiscountedAt:
+          type: integer
+          format: int64
+          nullable: true
+          description: >
+            Epoch millis an administrator discounted this `report` key's results (every record head and the due work list ignore them);
+            null = counted, and always null on any other scope.
 
     IntegrationClientCreateResponse:
       type: object
@@ -8264,7 +8396,7 @@ components:
 
     EntityConformanceRow:
       type: object
-      required: [key, name, url, status, mode, overridden, latest, dueOn, freshUntil, message, recheckRequestedAt, waiver]
+      required: [key, name, url, status, mode, overridden, latest, dueOn, freshUntil, message, recheckRequestedAt, waiver, discounted]
       properties:
         key: { type: string, description: The rule's key. }
         name: { type: string }
@@ -8314,6 +8446,12 @@ components:
           description: >-
             The waiver in force (6.7's): non-null exactly when `status` is `EXEMPT`, which also has `dueOn` and `freshUntil` null (the
             row's `mode` and `latest` stay the underlying ones).
+        discounted:
+          type: boolean
+          nullable: true
+          description: >-
+            Toadie's own member: `true` on an AUTOMATED row whose newest PASS or FAIL runner result came from a DISCOUNTED `report` key and
+            is ignored by the status (so `latest` is an older honest result, or null); null otherwise.
 
     EntityConformancePage:
       type: object
@@ -9256,6 +9394,74 @@ components:
         items:
           type: array
           items: { $ref: '#/components/schemas/ConformanceRecord' }
+        page: { type: integer, minimum: 1 }
+        pageSize: { type: integer, minimum: 1, maximum: 100 }
+        total:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Row count after filters, before pagination.
+
+    ConformanceRuleRecord:
+      type: object
+      required: [entity, status, mode, enteredAt, latest, freshUntil, dueOn, waiver, discounted]
+      properties:
+        entity:
+          type: object
+          required: [id, blueprint, identifier, title, team]
+          properties:
+            id: { type: integer, format: int64 }
+            blueprint: { type: string }
+            identifier: { type: string }
+            title: { type: string }
+            team: { type: string, nullable: true, description: The entity's PRIMARY team (the first effective value); null = unowned. }
+        status: { $ref: '#/components/schemas/ConformanceRecordStatus' }
+        mode:
+          type: string
+          enum: [AUTOMATED, MANUAL]
+          description: >-
+            The mode in force for this record's entity (the rule's, or the entity's override's).
+        enteredAt: { type: integer, format: int64, description: Epoch millis the entity entered the rule's scope. }
+        latest:
+          allOf: [{ $ref: '#/components/schemas/ConformanceLatest' }]
+          nullable: true
+          description: The newest result of the record's mode (an attestation, or the runner's); null until one exists.
+        freshUntil:
+          type: integer
+          format: int64
+          nullable: true
+          description: >-
+            Epoch millis an AUTOMATED row's newest PASS or FAIL stops being fresh: its `checkedAt` plus the freshness window in force (the rule's `freshnessDays`, or its
+            override's) in days, an instant (not a UTC date like `dueOn`). The row is STALE once it is in the past. Null until a PASS or FAIL exists, and for a
+            MANUAL row.
+        dueOn:
+          type: string
+          nullable: true
+          pattern: '^\d{4}-\d{2}-\d{2}$'
+          description: >-
+            A MANUAL row's next review, a UTC date (`YYYY-MM-DD`): the first review is due on the later of `complyBy` and
+            the day the entity entered scope plus the cadence in force (the rule's, or its override's), every later one the newest attestation's day plus the
+            cadence; the row is STALE from the day after. Null for an AUTOMATED row.
+        waiver:
+          allOf: [{ $ref: '#/components/schemas/ConformanceWaiver' }]
+          nullable: true
+          description: >-
+            The waiver in force: non-null exactly when `status` is `EXEMPT` (T-CR-6). An `EXEMPT` row has `freshUntil` and `dueOn` null,
+            while `mode` and `latest` stay the underlying ones.
+        discounted:
+          type: boolean
+          nullable: true
+          description: >-
+            Toadie's own member (6.7's row has none): `true` when this AUTOMATED record's newest PASS or FAIL runner result came from a
+            DISCOUNTED `report` key and is ignored by the status (so `latest` is an older honest result, or null); null otherwise.
+
+    ConformanceRuleRecordPage:
+      type: object
+      required: [items, page, pageSize, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ConformanceRuleRecord' }
         page: { type: integer, minimum: 1 }
         pageSize: { type: integer, minimum: 1, maximum: 100 }
         total:

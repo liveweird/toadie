@@ -8,6 +8,7 @@ import ch.nokillswit.conformance.ConformanceOverrides
 import ch.nokillswit.conformance.ConformanceOverridesKey
 import ch.nokillswit.conformance.ConformanceReconcilerKey
 import ch.nokillswit.entities.EntityRequest
+import ch.nokillswit.integration.IntegrationClientService
 import ch.nokillswit.integration.IntegrationScope
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
@@ -31,6 +32,9 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
+import org.jetbrains.exposed.v1.r2dbc.update
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
@@ -113,11 +117,40 @@ internal fun JsonObject.text(member: String): String = getValue(member).jsonPrim
 
 internal fun JsonObject.statusOf(): String = text("status")
 
-/** A key of [scope] with its own service account, named [name] (the reporter's name snapshot of a `report` key). */
-internal suspend fun mintScopedKey(scope: IntegrationScope, name: String = "ci-${UUID.randomUUID()}"): Triple<UInt, String, String> {
+/**
+ * A key of [scope] with its own service account, named [name] (the reporter's name snapshot of a `report` key). A `report` key is minted
+ * UNBOUND (`check_ids` NULL, the state of a key created before V58) unless [checkIds] binds it: the service refuses to create an unbound
+ * one, so it is created bound and the column is then cleared, which keeps the meaning of every older runner test.
+ */
+internal suspend fun mintScopedKey(
+    scope: IntegrationScope,
+    name: String = "ci-${UUID.randomUUID()}",
+    checkIds: List<String>? = null,
+): Triple<UInt, String, String> {
     val owner = TestUsers.seed(uniqueEmail("cf-run-owner"), "pw")
-    val created = TestIntegrationClients.service.create(name, owner, scope)
+    val unbound = scope == IntegrationScope.REPORT && checkIds == null
+    val created = TestIntegrationClients.service.create(name, owner, scope, if (unbound) listOf("unbound-placeholder") else checkIds)
+    if (unbound) clearCheckIds(created.id)
     return Triple(created.id, created.apiKey, name)
+}
+
+/**
+ * A `report` key whose results an administrator DISCOUNTED (V59): (client id, api key, the key's service-account user id: its
+ * reporter id).
+ */
+internal suspend fun mintDiscountedKey(): Triple<UInt, String, UInt> {
+    val (id, apiKey, _) = mintScopedKey(IntegrationScope.REPORT)
+    val change = TestIntegrationClients.service.setResultsDiscount(id, true)
+    return Triple(id, apiKey, checkNotNull(change.serviceUserId))
+}
+
+/** NULLs a `report` client's `check_ids` on the shared test database: the pre-V58 "unrestricted" state. */
+internal suspend fun clearCheckIds(clientId: UInt) {
+    suspendTransaction(TestIntegrationClients.service.database) {
+        IntegrationClientService.IntegrationClients.update({ IntegrationClientService.IntegrationClients.id eq clientId }) {
+            it[checkIds] = null
+        }
+    }
 }
 
 internal fun jsonString(value: String): JsonElement = JsonPrimitive(value)

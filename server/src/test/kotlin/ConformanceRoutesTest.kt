@@ -30,6 +30,7 @@ import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -244,7 +245,27 @@ class ConformanceRoutesTest {
                 assertEquals(expected, theirs.status, "machine $suffix")
                 assertEquals(expected, ours.status, "people $suffix")
                 if (expected == HttpStatusCode.OK) {
-                    assertEquals(Json.parseToJsonElement(theirs.bodyAsText()), Json.parseToJsonElement(ours.bodyAsText()), suffix)
+                    // The people's records add Toadie's own `discounted` marker (2.45.0, V59): an explicit null here, dropped for the
+                    // comparison.
+                    val people = Json.parseToJsonElement(ours.bodyAsText()).let { body ->
+                        if (!suffix.contains("/records")) {
+                            body
+                        } else {
+                            JsonObject(
+                                body.jsonObject + ("items" to JsonArray(
+                                    body.jsonObject.getValue("items").jsonArray.map { item ->
+                                        assertEquals(
+                                            JsonNull,
+                                            item.jsonObject["discounted"],
+                                            "the member is always present, null unless discounted",
+                                        )
+                                        JsonObject(item.jsonObject - "discounted")
+                                    },
+                                )),
+                            )
+                        }
+                    }
+                    assertEquals(Json.parseToJsonElement(theirs.bodyAsText()), people, suffix)
                 } else {
                     assertEquals(theirs.body<ProblemDetail>().detail, ours.body<ProblemDetail>().detail, suffix)
                 }
@@ -415,7 +436,7 @@ class ConformanceRoutesTest {
             rows.forEach {
                 val members = setOf(
                     "key", "name", "url", "status", "mode", "overridden", "latest", "dueOn", "freshUntil", "message", "recheckRequestedAt",
-                    "waiver",
+                    "waiver", "discounted",
                 )
                 assertEquals(members, it.keys)
                 assertEquals(JsonNull, it["waiver"], "no waiver names this entity")

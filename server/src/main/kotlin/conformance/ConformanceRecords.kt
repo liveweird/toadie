@@ -50,6 +50,24 @@ data class ConformanceRecordRow(
     val waiver: ConformanceWaiver?,
 )
 
+/**
+ * One row of `GET /api/v1/conformance/rules/{key}/records` (the PEOPLE's route, 2.45.0): [ConformanceRecordRow] plus Toadie's own
+ * `discounted` — `true` when the record's newest PASS/FAIL runner result came from a DISCOUNTED `report` key (V59) and is ignored by the
+ * status, otherwise null. The machine route (6.7) keeps [ConformanceRecordRow]: a discount is never part of Hammurabi's contract.
+ */
+@Serializable
+data class ConformanceRuleRecordRow(
+    val entity: ConformanceRecordEntity,
+    val status: String,
+    val mode: String,
+    val enteredAt: Long,
+    val latest: ConformanceLatest?,
+    val freshUntil: Long?,
+    val dueOn: String?,
+    val waiver: ConformanceWaiver?,
+    val discounted: Boolean?,
+)
+
 /** One team's line of the summary: the records it owns by status, zero counts omitted. */
 @Serializable
 data class ConformanceTeamSummary(val team: String?, val total: Int, val byStatus: Map<String, Int>)
@@ -99,6 +117,10 @@ internal class CurrentRecord(
     /** The row id of the waiver naming this entity, when one was ever pushed (in force or not: only an EXEMPT [status] serves it). */
     val waiverRowId: Long? = null,
 ) {
+    /** The newest PASS/FAIL runner result of an AUTOMATED record came from a DISCOUNTED key (V59; set only by the marker shape). */
+    var discounted: Boolean = false
+        internal set
+
     val primaryTeam: String? get() = team.firstOrNull()
     val status: ConformanceStatus get() = standing.status
     val dueOn: LocalDate? get() = standing.dueOn
@@ -133,6 +155,7 @@ fun parseStatusFilter(raw: String?): ConformanceStatus? {
  */
 private suspend fun ConformanceService.currentView(
     key: String,
+    withDiscountMarker: Boolean = false,
     detailsFor: ((List<CurrentRecord>) -> List<CurrentRecord>)? = null,
 ): RuleView? {
     requireRuleKey(key, "path key")
@@ -163,8 +186,11 @@ private suspend fun ConformanceService.currentView(
                 .toList()
             // Each record is judged by ITS mode in force (V55), so a rule can hold both kinds: one head read per mode that is present.
             val modes = rows.mapTo(HashSet()) { ConformanceMode.valueOf(checkNotNull(it[stored.mode])) }
-            val heads = (if (ConformanceMode.MANUAL in modes) latestHeadsOfOpenRecords(ruleId) else emptyMap()) +
-                (if (ConformanceMode.AUTOMATED in modes) latestRunnerHeadsOfOpenRecords(ruleId) else emptyMap())
+            // The people's records page reads the runner heads WITH the discount marker (V59); no other reader learns of a discount.
+            val automated = ConformanceMode.AUTOMATED in modes
+            val marked = if (automated && withDiscountMarker) markedRunnerHeadsOfOpenRecords(ruleId) else null
+            val runnerHeads = marked?.heads ?: if (automated) latestRunnerHeadsOfOpenRecords(ruleId) else emptyMap()
+            val heads = (if (ConformanceMode.MANUAL in modes) latestHeadsOfOpenRecords(ruleId) else emptyMap()) + runnerHeads
             rows.map {
                 val head = heads[it[stored.id].value]
                 val mode = ConformanceMode.valueOf(checkNotNull(it[stored.mode]))
@@ -189,7 +215,9 @@ private suspend fun ConformanceService.currentView(
                     standing = standing,
                     latest = head,
                     waiverRowId = it.getOrNull(waivers.id)?.value,
-                )
+                ).also { record ->
+                    record.discounted = mode == ConformanceMode.AUTOMATED && marked != null && record.recordId in marked.discounted
+                }
             }
         } else {
             emptyList()
@@ -268,7 +296,7 @@ suspend fun ConformanceService.records(
         .filter { (status == null || it.status == status) && (team == null || it.primaryTeam.equals(team, ignoreCase = true)) }
         .sortedWith(SEVERITY_THEN_IDENTIFIER)
     fun pageOf(records: List<CurrentRecord>) = inMemoryPage(matching(records), paging.page, paging.pageSize)
-    val view = currentView(key) { pageOf(it).first } ?: return null
+    val view = currentView(key, detailsFor = { pageOf(it).first }) ?: return null
     val (items, total) = pageOf(view.records)
     return PageResponse(
         items = items.map {
@@ -281,6 +309,43 @@ suspend fun ConformanceService.records(
                 freshUntil = it.freshUntil,
                 dueOn = it.dueOn?.toString(),
                 waiver = if (it.status == ConformanceStatus.EXEMPT) it.waiverRowId?.let(view.waivers::get) else null,
+            )
+        },
+        page = paging.page,
+        pageSize = paging.pageSize,
+        total = total,
+    )
+}
+
+/**
+ * [records] for the PEOPLE's route (`GET /api/v1/conformance/rules/{key}/records`): the same rows, statuses and order, read with the
+ * discount marker (V59), so a record whose newest runner PASS/FAIL came from a discounted key says so
+ * ([ConformanceRuleRecordRow.discounted]).
+ */
+suspend fun ConformanceService.recordsForPeople(
+    key: String,
+    status: ConformanceStatus?,
+    team: String?,
+    paging: PageRequest,
+): PageResponse<ConformanceRuleRecordRow>? {
+    fun matching(records: List<CurrentRecord>) = records
+        .filter { (status == null || it.status == status) && (team == null || it.primaryTeam.equals(team, ignoreCase = true)) }
+        .sortedWith(SEVERITY_THEN_IDENTIFIER)
+    fun pageOf(records: List<CurrentRecord>) = inMemoryPage(matching(records), paging.page, paging.pageSize)
+    val view = currentView(key, withDiscountMarker = true) { pageOf(it).first } ?: return null
+    val (items, total) = pageOf(view.records)
+    return PageResponse(
+        items = items.map {
+            ConformanceRuleRecordRow(
+                entity = ConformanceRecordEntity(it.entityId, it.blueprint, it.identifier, it.title, it.primaryTeam),
+                status = it.status.name,
+                mode = it.mode.name,
+                enteredAt = it.enteredAt,
+                latest = view.details[it.recordId],
+                freshUntil = it.freshUntil,
+                dueOn = it.dueOn?.toString(),
+                waiver = if (it.status == ConformanceStatus.EXEMPT) it.waiverRowId?.let(view.waivers::get) else null,
+                discounted = if (it.discounted) true else null,
             )
         },
         page = paging.page,

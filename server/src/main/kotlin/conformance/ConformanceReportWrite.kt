@@ -82,12 +82,15 @@ private class BatchFacts(
  * takes it. The reporter is the key's service account ([reporterId]) and [reporterName] the client's name, snapshotted into each row.
  * Status precedence (the contract's table): INVALID, UNKNOWN_RULE, RULE_NOT_ACTIVE, UNKNOWN_ENTITY, AMBIGUOUS_ENTITY, NOT_IN_SCOPE,
  * MODE_MISMATCH, DUPLICATE, ACCEPTED. DUPLICATE is per `(reporter, runId, record)` (T-CR-5, the unique index of V54); two rows of one batch
- * naming one record: the first that would be accepted is, the later is a DUPLICATE.
+ * naming one record: the first that would be accepted is, the later is a DUPLICATE. A [discounted] reporter (V59) is judged and stored
+ * exactly like any other (the same statements, the same `ACCEPTED`): only the clearing of a re-check request is skipped, because the
+ * record heads ignore its rows.
  */
 suspend fun ConformanceService.reportResults(
     request: ConformanceResultsRequest,
     reporterId: UInt,
     reporterName: String,
+    discounted: Boolean = false,
 ): ConformanceResultsResponse {
     requireResultsRequest(request)
     val now = clock()
@@ -96,7 +99,9 @@ suspend fun ConformanceService.reportResults(
     val judged: Map<Int, Judgement> = if (valid.isEmpty()) {
         emptyMap()
     } else {
-        lockingTransaction(database, LOCK_CONFORMANCE_RULES) { judgeAndStore(valid, request.runId, reporterId, reporterName, clock()) }
+        lockingTransaction(database, LOCK_CONFORMANCE_RULES) {
+            judgeAndStore(valid, request.runId, reporterId, reporterName, clock(), discounted)
+        }
     }
     return ConformanceResultsResponse(
         checks.mapIndexed { index, check ->
@@ -116,13 +121,14 @@ private suspend fun judgeAndStore(
     reporterId: UInt,
     reporterName: String,
     createdAt: Long,
+    discounted: Boolean,
 ): Map<Int, Judgement> {
     val facts = loadFacts(rows.map { it.second }, reporterId, runId)
     val claimed = HashSet<UInt>()
     val judgements = rows.associate { (index, row) -> index to judge(row, facts, claimed) }
     val accepted = rows.filter { judgements.getValue(it.first).status == ResultRowStatus.ACCEPTED }
         .map { (index, row) -> row to checkNotNull(judgements.getValue(index).recordId) }
-    store(accepted, runId, reporterId, reporterName, createdAt)
+    store(accepted, runId, reporterId, reporterName, createdAt, discounted)
     return judgements
 }
 
@@ -282,9 +288,17 @@ private suspend fun recordsWithRun(reporterId: UInt, runId: String, recordIds: S
 /**
  * Inserts the accepted rows as multi-row statements (`insertRows`, never `ON CONFLICT DO NOTHING`: under the lock a conflict cannot
  * happen, and if one did it must fail loudly rather than report ACCEPTED for a row that was not stored), then clears the pending
- * re-check flag of every record that got a PASS or FAIL checked at or after it (an `ERROR` never clears it).
+ * re-check flag of every record that got a PASS or FAIL checked at or after it (an `ERROR` never clears it, and neither does any row of a
+ * [discounted] key: V59).
  */
-private suspend fun store(accepted: List<Pair<ValidRow, UInt>>, runId: String, reporterId: UInt, reporterName: String, createdAt: Long) {
+private suspend fun store(
+    accepted: List<Pair<ValidRow, UInt>>,
+    runId: String,
+    reporterId: UInt,
+    reporterName: String,
+    createdAt: Long,
+    discounted: Boolean,
+) {
     if (accepted.isEmpty()) return
     val results = ConformanceService.Results
     results.insertRows(accepted) { (row, recordId) ->
@@ -300,7 +314,8 @@ private suspend fun store(accepted: List<Pair<ValidRow, UInt>>, runId: String, r
         this[results.checkId] = row.checkId
         this[results.runId] = runId
     }
-    clearRechecks(accepted.filter { it.first.verdict != ConformanceVerdict.ERROR })
+    // A DISCOUNTED key's rows are stored (the record heads skip them) but never answer a person's re-check request: that stays pending.
+    if (!discounted) clearRechecks(accepted.filter { it.first.verdict != ConformanceVerdict.ERROR })
 }
 
 private suspend fun clearRechecks(decisive: List<Pair<ValidRow, UInt>>) {

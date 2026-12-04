@@ -160,6 +160,27 @@ internal fun ApplicationCall.requireIntegrationScope(
     throw ForbiddenException("This key's scope does not allow the $surface surface")
 }
 
+/**
+ * The check-id gate of a bound `report` key (2.45.0, V58): an UNBOUND principal (`checkIds == null`: a key created before V58, or any
+ * other scope) passes; a bound one is refused (`403`, fixed text) when ANY of [named] lies outside its set, audited as
+ * `integration.check_denied` with the route and the COUNT of refused values (never the values, which are request data). Runs after the
+ * scope gate and, on `due`, before the parameter validation (403 precedes 400); on `results`, after the body is read and before any
+ * row is judged, so one unbound row refuses the whole batch with nothing stored and no row budget spent.
+ */
+internal fun ApplicationCall.requireBoundCheckIds(principal: IntegrationClientPrincipal, route: String, named: Collection<String>) {
+    val bound = principal.checkIds ?: return
+    val denied = named.count { it !in bound }
+    if (denied == 0) return
+    audit(
+        "integration.check_denied",
+        "clientId" to principal.clientId.toLong(),
+        "clientName" to principal.name,
+        "route" to route,
+        "denied" to denied,
+    )
+    throw ForbiddenException("This key is not bound to the named check id")
+}
+
 /** Authentication and the per-client allowance under the five-second deadline, BEFORE any
  * admission permit is taken: an unauthenticated flood must never touch the shared semaphore.
  * Answers the 408 itself and returns null when the deadline passes. */

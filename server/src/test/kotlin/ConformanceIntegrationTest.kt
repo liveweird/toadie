@@ -66,9 +66,8 @@ class ConformanceIntegrationTest {
     private fun unique(prefix: String) = "$prefix-${UUID.randomUUID().toString().substring(0, 8)}"
 
     private suspend fun mintKey(scope: IntegrationScope): Pair<UInt, String> {
-        val owner = TestUsers.seed(uniqueEmail("cf-http"), "pw")
-        val created = TestIntegrationClients.service.create("cf-${scope.name.lowercase()}-${UUID.randomUUID()}", owner, scope)
-        return created.id to created.apiKey
+        val (id, apiKey) = mintScopedKey(scope, "cf-${scope.name.lowercase()}-${UUID.randomUUID()}")
+        return id to apiKey
     }
 
     private suspend fun HttpClient.putRule(key: String, apiKey: String?, body: String): HttpResponse =

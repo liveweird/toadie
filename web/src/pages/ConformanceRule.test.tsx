@@ -191,6 +191,26 @@ describe("ConformanceRule page", () => {
       expect(within(manual).getByText("Manual review")).toBeInTheDocument();
     });
 
+    test("a record whose newest runner result was discounted carries the badge", async () => {
+      renderRule([
+        {
+          match: "/api/v1/conformance/rules/ADR-0042/records",
+          respond: {
+            status: 200,
+            body: pageOf([
+              conformanceRecord({ entity: { id: 5, identifier: "checkout" }, mode: "AUTOMATED", discounted: true }),
+              conformanceRecord({ entity: { id: 6, identifier: "billing-api", blueprint: "api" }, mode: "AUTOMATED" }),
+            ]),
+          },
+        },
+      ]);
+      const table = await screen.findByRole("table", { name: "Entities in scope" });
+      const flagged = (await within(table).findByRole("link", { name: "checkout" })).closest("tr")!;
+      expect(within(flagged).getByText("Discounted result ignored")).toBeInTheDocument();
+      const plain = within(table).getByRole("link", { name: "billing-api" }).closest("tr")!;
+      expect(within(plain).queryByText("Discounted result ignored")).not.toBeInTheDocument();
+    });
+
     test("an exempt record shows its waiver note and no due text", async () => {
       renderRule([
         {

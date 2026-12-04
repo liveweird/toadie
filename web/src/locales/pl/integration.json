@@ -8,6 +8,13 @@
   "scopeRules": "Reguły",
   "scopeReport": "Raport",
   "scopeHint": "Odczyt: GraphQL i narzędzia MCP tylko do odczytu. Zapis: dodatkowo tworzenie, zastępowanie i usuwanie encji przez MCP. Reguły: wyłącznie powierzchnia zgodności z ADR, dla Hammurabiego. Raport: wyłącznie punkty końcowe zadań i wyników automatycznych sprawdzeń zgodności — jeden klucz na każde narzędzie sprawdzające.",
+  "checkIds": "Identyfikatory sprawdzeń",
+  "checkIdsHint": "Identyfikatory sprawdzeń, dla których ten klucz może pobierać zadania i zgłaszać wyniki — od 1 do 50, małe litery, cyfry, kropki, podkreślenia i myślniki. Po każdym naciśnij Enter lub przecinek.",
+  "checkIdsRequired": "Podaj co najmniej jeden identyfikator sprawdzenia dla klucza Raport.",
+  "checkIdInvalid": "Identyfikator sprawdzenia zaczyna się od małej litery lub cyfry i ma najwyżej 64 znaki spośród a-z, 0-9, kropek, podkreśleń i myślników.",
+  "checkIdsTooMany": "Klucz Raport może wskazywać najwyżej 50 identyfikatorów sprawdzeń.",
+  "unrestricted": "Bez ograniczeń",
+  "unrestrictedHint": "Utworzony, zanim pojawiły się identyfikatory sprawdzeń: ten klucz nadal może wskazać dowolny identyfikator. Powiąż go przez Edytuj identyfikatory sprawdzeń.",
   "addClient": "Dodaj klienta",
   "copyKey": "Kopiuj klucz API",
   "keyPanelTitle": "Klucz API dla „{{name}}” — wyświetlany tylko raz",
@@ -19,7 +26,8 @@
     "status": "Status",
     "scope": "Zakres",
     "createdBy": "Utworzony przez",
-    "lastUsed": "Ostatnio użyty"
+    "lastUsed": "Ostatnio użyty",
+    "checkIds": "Identyfikatory sprawdzeń"
   },
   "status": {
     "active": "Aktywny",
@@ -30,8 +38,24 @@
   "revokeTitle": "Unieważnić ten klucz API?",
   "revokeMessage": "Klucz API klienta „{{name}}” natychmiast przestanie działać. Tej operacji nie można cofnąć.",
   "revokeFailed": "Nie udało się unieważnić klucza API",
+  "editCheckIds": "Edytuj identyfikatory sprawdzeń",
+  "editCheckIdsAria": "Edytuj identyfikatory sprawdzeń klienta {{name}}",
+  "editCheckIdsTitle": "Identyfikatory sprawdzeń tego klucza",
+  "discountResults": "Wyłącz wyniki z oceny",
+  "discountResultsAria": "Wyłącz z oceny wyniki klienta {{name}}",
+  "countResults": "Znów licz wyniki",
+  "countResultsAria": "Znów licz wyniki klienta {{name}}",
+  "discountTitle": "Wyłączyć wyniki tego klucza z oceny?",
+  "discountMessage": "Statusy zgodności i zadania dla narzędzia sprawdzającego będą pomijać każdy wynik zgłoszony przez „{{name}}”. Wyniki pozostają zapisane, a ich ponowne uwzględnienie je przywraca.",
+  "countTitle": "Znów uwzględniać wyniki tego klucza?",
+  "countMessage": "Wyniki zgłoszone przez „{{name}}” znów będą decydować o statusach zgodności, jak przed wyłączeniem z oceny.",
+  "resultsDiscounted": "Wyniki wyłączone z oceny",
+  "revokeAlsoDiscount": "Wyłącz też z oceny wyniki zgłoszone przez ten klucz",
   "toast": {
-    "revoked": "Klucz API został unieważniony"
+    "revoked": "Klucz API został unieważniony",
+    "saved": "Zapisano identyfikatory sprawdzeń",
+    "discounted": "Wyniki wyłączone z oceny",
+    "counted": "Wyniki znów uwzględniane"
   },
   "error": {
     "permission": "Nie masz uprawnień do zarządzania klientami integracyjnymi.",
@@ -41,6 +65,10 @@
     "createFailedStatus": "Nie udało się utworzyć klienta ({{status}})",
     "createFailed": "Nie udało się utworzyć klienta. Sprawdź połączenie i spróbuj ponownie.",
     "revokeFailedStatus": "Nie udało się unieważnić klucza API ({{status}})",
-    "revokeFailed": "Nie udało się unieważnić klucza API. Sprawdź połączenie i spróbuj ponownie."
+    "revokeFailed": "Nie udało się unieważnić klucza API. Sprawdź połączenie i spróbuj ponownie.",
+    "invalidCheckIds": "Podaj od 1 do 50 różnych identyfikatorów sprawdzeń w dozwolonej postaci.",
+    "notEditable": "Edytować można tylko aktywny klucz Raport.",
+    "saveFailedStatus": "Nie udało się zapisać ({{status}})",
+    "saveFailed": "Nie udało się zapisać. Sprawdź połączenie i spróbuj ponownie."
   }
 }

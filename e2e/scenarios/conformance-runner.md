@@ -22,7 +22,8 @@
    - *Expected*: in CI it must be `{enabled: true}`; locally a disabled stack skips the test.
 2. Through the API the admin creates the blueprint, the four entities (before the push, so the
    reconcile cycle also refreshes the repository index) and the two integration clients.
-   - *Expected*: `201` for each; the clients carry the scopes `rules` and `report`.
+   - *Expected*: `201` for each; the clients carry the scopes `rules` and `report`; the report client is
+     created bound to the rule's check id (a `report` key must name 1-50 check ids since 2.45.0) and echoes it.
 3. With the rules key the journey pushes one ACTIVE AUTOMATED rule (freshness window 7 days, no
    `complyBy`) and polls its `GET` (bounded, every two seconds) until `lastReconciledAt` is set.
    - *Expected*: `200` and `applied: true`; the reconciler has run over the rule.
@@ -57,6 +58,30 @@
 11. In a `finally` (so a failed assertion leaves nothing behind) the journey pushes the rule again as
     `WITHDRAWN` with `deleted: true` at the next revision, revokes both clients, then deletes the four
     entities and the blueprint.
+
+## Scenario: an administrator discounts a runner key's results and the record becomes due again
+
+- **Owns**: one throwaway blueprint `e2e-disc-…` with one entity, one **Rules** and one **Report**
+  (bound to the rule's check id) integration client and one AUTOMATED rule, all removed in a `finally`.
+  Skips locally without `CONFORMANCE_ENABLED`; fails under `CI`.
+
+1. Through the API the admin creates the blueprint, the entity (with its repository address) and the two
+   clients; the rules key pushes an ACTIVE AUTOMATED rule scoping every entity of the blueprint. The
+   journey polls (bounded) until the rule is reconciled and the due work carries the entity's address.
+2. `report.sh` reports a PASS for the entity by repository.
+   - *Expected*: exit 0, `ACCEPTED`; the entity leaves the due work; its **Rules** row reads
+     **Compliant** with no discount badge.
+3. The admin opens **Integration clients**, finds the report key (its **Check ids** column shows the
+   bound id) and chooses **Discount the results of …** from the row menu, then confirms.
+   - *Expected*: the `PUT …/results-discount` answers `200`; the row's status shows **Results
+     discounted**.
+4. The journey reads the due work again and the admin reloads the entity editor.
+   - *Expected*: the entity is due again with the reason `UNKNOWN`; its Rules row reads **Unknown**
+     with the **Discounted result ignored** badge.
+5. The admin chooses **Count the results of … again** and confirms.
+   - *Expected*: `200`; the entity leaves the due work, and its Rules row reads **Compliant** with the
+     badge gone (the result was never deleted, only ignored).
+6. A `finally` withdraws the rule, revokes both clients and deletes the entity and the blueprint.
 
 ## Not covered here (and why)
 

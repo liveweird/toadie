@@ -113,6 +113,8 @@
   "review": {
     "never": "Not reviewed yet",
     "notChecked": "Not checked yet",
+    "discounted": "Discounted result ignored",
+    "discountedHint": "The newest result for this record came from a runner key an administrator discounted, so it is ignored; the record is judged by an older result, or not at all.",
     "verdict": {
       "PASS": "Passed",
       "FAIL": "Failed",

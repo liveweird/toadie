@@ -11,6 +11,8 @@ import ch.nokillswit.conformance.ConformanceVerdict
 import ch.nokillswit.conformance.latestHeadsOf
 import ch.nokillswit.conformance.latestHeadsOfOpenRecords
 import ch.nokillswit.conformance.latestRunnerHeadsOf
+import ch.nokillswit.conformance.markedRunnerHeadsOf
+import ch.nokillswit.conformance.markedRunnerHeadsOfOpenRecords
 import ch.nokillswit.conformance.latestRunnerHeadsOfOpenRecords
 import ch.nokillswit.conformance.newestAttestationSql
 import ch.nokillswit.conformance.newestRunnerHeadSql
@@ -282,4 +284,132 @@ class ConformanceLatestHeadTest {
                 TestBlueprints.remove(bp)
             }
         }
+    @Test
+    fun `a discounted key's runner rows are skipped by the head, and only the marker shape flags the record they were the head of`() =
+        testApplication {
+            usePostgresTestcontainer()
+            val admin = seededClient("cf-disc", UserRole.ADMIN)
+            val honest = TestUsers.seed(uniqueEmail("cf-disc-rep"), "pw")
+            val (discountedId, _, discounted) = mintDiscountedKey()
+            val bp = unique("bp-cf-disc")
+            val names = List(5) { unique("ent-cf-dc$it") }
+            val key = uniqueRuleKey()
+            val check = "check-" + UUID.randomUUID().toString().substring(0, 8)
+            try {
+                admin.postJson("/api/v1/blueprints", blueprint(bp))
+                val ids = names.map { admin.postJson("/api/v1/entities", entity(bp, it)).body<EntityResponse>().id }
+                TestConformance.service().pushRule(key, conformanceRule(key, query = "MATCH (s:`$bp`) RETURN s", checkId = check), honest)
+                ids.forEach { TestConformance.openRecord(key, it) }
+                val records = ids.map { TestConformance.openRecordId(key, it) }
+                val newerDiscounted = records[0]
+                val onlyDiscounted = records[1]
+                val olderDiscounted = records[2]
+                val errors = records[3]
+                val onlyError = records[4]
+                // newerDiscounted: an honest PASS, then a NEWER discounted FAIL: the honest one is the head, and the marker says so.
+                val honestPass = TestConformance.runnerResult(newerDiscounted, honest, "PASS", 1_000, check)
+                TestConformance.runnerResult(newerDiscounted, discounted, "FAIL", 2_000, check)
+                // onlyDiscounted: nothing but a discounted PASS: no head at all, yet flagged.
+                TestConformance.runnerResult(onlyDiscounted, discounted, "PASS", 3_000, check)
+                // olderDiscounted: an honest FAIL newer than a discounted PASS: the newest PASS/FAIL is honest, so no flag.
+                val honestFail = TestConformance.runnerResult(olderDiscounted, honest, "FAIL", 5_000, check)
+                TestConformance.runnerResult(olderDiscounted, discounted, "PASS", 4_000, check)
+                // errors: a newer discounted ERROR over an honest one: the honest ERROR is the head; no flag (an ERROR is never a verdict).
+                val honestError = TestConformance.runnerResult(errors, honest, "ERROR", 6_000, check)
+                TestConformance.runnerResult(errors, discounted, "ERROR", 7_000, check)
+                // onlyError: a discounted ERROR alone is skipped without a flag.
+                TestConformance.runnerResult(onlyError, discounted, "ERROR", 8_000, check)
+                val ruleId = TestConformance.ruleId(key)!!
+
+                suspend fun plain() = suspendTransaction(sharedDatabaseForTests()) { latestRunnerHeadsOfOpenRecords(ruleId) }
+                suspend fun marked() = suspendTransaction(sharedDatabaseForTests()) { markedRunnerHeadsOfOpenRecords(ruleId) }
+                val heads = plain()
+                assertEquals(setOf(newerDiscounted, olderDiscounted, errors), heads.keys)
+                assertEquals(honestPass, heads.getValue(newerDiscounted).resultId)
+                assertEquals(honestFail, heads.getValue(olderDiscounted).resultId)
+                assertEquals(honestError, heads.getValue(errors).resultId)
+                assertEquals(ConformanceVerdict.ERROR, heads.getValue(errors).verdict)
+                val withMarker = marked()
+                assertEquals(
+                    heads.mapValues { it.value.resultId },
+                    withMarker.heads.mapValues { it.value.resultId },
+                    "the marker shape's heads are the plain ones",
+                )
+                assertEquals(setOf(newerDiscounted, onlyDiscounted), withMarker.discounted)
+                // The id-list read of an entity's Rules section is the same selection.
+                val byIds = suspendTransaction(sharedDatabaseForTests()) { markedRunnerHeadsOf(records) }
+                assertEquals(withMarker.discounted, byIds.discounted)
+                assertEquals(heads.keys, byIds.heads.keys)
+                assertEquals(emptyMap(), suspendTransaction(sharedDatabaseForTests()) { markedRunnerHeadsOf(emptyList()) }.heads)
+
+                // Counting the key again restores every row: nothing was deleted, and nothing is flagged.
+                TestIntegrationClients.service.setResultsDiscount(discountedId, false)
+                assertEquals(records.toSet(), plain().keys)
+                assertEquals(ConformanceVerdict.FAIL, plain().getValue(newerDiscounted).verdict)
+                assertEquals(emptySet(), marked().discounted)
+            } finally {
+                TestIntegrationClients.service.revoke(discountedId)
+                TestConformance.purge(key)
+                TestEntities.remove(*names.toTypedArray())
+                TestBlueprints.remove(bp)
+            }
+        }
+
+    @Test
+    fun `the discount filter and the marker shape keep the runner head's plan index-ordered under a limit`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = seededClient("cf-dplan", UserRole.ADMIN)
+        val honest = TestUsers.seed(uniqueEmail("cf-dplan-rep"), "pw")
+        val (discountedId, _, discounted) = mintDiscountedKey()
+        val bp = unique("bp-cf-dplan")
+        val names = List(2) { unique("ent-cf-dp$it") }
+        val key = uniqueRuleKey()
+        val check = "check-" + UUID.randomUUID().toString().substring(0, 8)
+        try {
+            admin.postJson("/api/v1/blueprints", blueprint(bp))
+            val ids = names.map { admin.postJson("/api/v1/entities", entity(bp, it)).body<EntityResponse>().id }
+            TestConformance.service().pushRule(key, conformanceRule(key, query = "MATCH (s:`$bp`) RETURN s", checkId = check), honest)
+            ids.forEach { TestConformance.openRecord(key, it) }
+            val busy = TestConformance.openRecordId(key, ids[0])
+            val ruleId = TestConformance.ruleId(key)!!
+            // Skewed data as the plain-head plan test has it, plus a discounted key's newer rows, so the filter has rows to skip.
+            suspendTransaction(sharedDatabaseForTests()) {
+                val tx = TransactionManager.current()
+                tx.exec(
+                    """
+                    INSERT INTO conformance_results
+                        (record_id, source, verdict, checked_at, note, reporter_id, reporter_name, created_at, check_id, run_id)
+                    SELECT $busy, 'RUNNER', CASE WHEN g % 50 = 0 THEN 'PASS' ELSE 'ERROR' END,
+                           1000 + g, 'x', CASE WHEN g > 19000 THEN $discounted ELSE $honest END, 'ci', 1000 + g, '$check', 'plan-' || g
+                    FROM generate_series(1, 20000) AS g
+                    """.trimIndent(),
+                )
+                tx.exec("ANALYZE conformance_results")
+                tx.exec("ANALYZE conformance_records")
+                tx.exec("ANALYZE integration_clients")
+            }
+            for (withMarker in listOf(false, true)) {
+                val sql = newestRunnerHeadSql(OPEN_AUTOMATED_RECORDS, withMarker).replace("?", ruleId.toString())
+                assertTrue('?' !in sql, "the only placeholder is the rule id")
+                val plan = suspendTransaction(sharedDatabaseForTests()) {
+                    val tx = TransactionManager.current()
+                    tx.exec("SET LOCAL enable_seqscan = off")
+                    tx.exec("EXPLAIN $sql", explicitStatementType = StatementType.SELECT) { it.get(0, String::class.java).orEmpty() }
+                        ?.toList().orEmpty().filterNotNull().joinToString("\n")
+                }
+                assertTrue("Index Scan using idx_conformance_results_runner_decisive on conformance_results" in plan, plan)
+                assertTrue("Index Scan using idx_conformance_results_runner_error on conformance_results" in plan, plan)
+                assertTrue("Limit" in plan, plan)
+                assertFalse(Regex("Seq Scan on conformance_results").containsMatchIn(plan), plan)
+                assertFalse(Regex("\\bSort\\b").containsMatchIn(plan), plan)
+                // The discount rides the index scan as a filter on the reporter, against ONE uncorrelated subquery.
+                assertTrue("reporter_id" in plan && "NOT" in plan, plan)
+            }
+        } finally {
+            TestIntegrationClients.service.revoke(discountedId)
+            TestConformance.purge(key)
+            TestEntities.remove(*names.toTypedArray())
+            TestBlueprints.remove(bp)
+        }
+    }
 }

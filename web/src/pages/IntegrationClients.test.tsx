@@ -56,6 +56,44 @@ const CLIENTS = [
   },
 ];
 
+/** Three Report keys: bound, unrestricted (created before 2.45.0), and a revoked discounted one. */
+const REPORT_KEYS = [
+  {
+    id: 31,
+    name: "runner-bound",
+    createdAt: 1_700_000_000_000,
+    createdByName: "Ada Admin",
+    lastUsedAt: null,
+    revoked: false,
+    scope: "report" as const,
+    checkIds: ["archunit-di", "sonar-gate"],
+    resultsDiscountedAt: null,
+  },
+  {
+    id: 32,
+    name: "runner-legacy",
+    createdAt: 1_600_000_000_000,
+    createdByName: "Ada Admin",
+    lastUsedAt: null,
+    revoked: false,
+    scope: "report" as const,
+    checkIds: null,
+    resultsDiscountedAt: null,
+  },
+  {
+    id: 33,
+    name: "runner-retired",
+    createdAt: 1_500_000_000_000,
+    createdByName: "Ada Admin",
+    lastUsedAt: null,
+    revoked: true,
+    revokedAt: 1_600_000_000_000,
+    scope: "report" as const,
+    checkIds: ["archunit-di"],
+    resultsDiscountedAt: 1_650_000_000_000,
+  },
+];
+
 const CREATED = {
   client: {
     id: 3,
@@ -87,10 +125,17 @@ describe("IntegrationClients page", () => {
     localStorage.clear();
   });
 
-  function serve({ createStatus = 201, revokeStatus = 204, conformance = false } = {}) {
+  function serve({ createStatus = 201, revokeStatus = 204, conformance = false, putStatus = 200, items = CLIENTS as unknown[] } = {}) {
     fetchMock.mockImplementation((url: string, init?: RequestInit) => {
       const method = init?.method ?? "GET";
       if (url === "/api/v1/conformance/status") return Promise.resolve(jsonResponse(200, { enabled: conformance }));
+      if (method === "PUT") {
+        return Promise.resolve(
+          putStatus === 200
+            ? jsonResponse(200, REPORT_KEYS[0])
+            : jsonResponse(putStatus, { title: "Failed", status: putStatus }),
+        );
+      }
       if (method === "POST" && url.endsWith("/revoke")) {
         return Promise.resolve(
           revokeStatus === 204
@@ -106,9 +151,16 @@ describe("IntegrationClients page", () => {
         );
       }
       return Promise.resolve(
-        jsonResponse(200, { items: CLIENTS, page: 1, pageSize: 20, total: CLIENTS.length }),
+        jsonResponse(200, { items, page: 1, pageSize: 20, total: items.length }),
       );
     });
+  }
+
+  /** The recorded calls with this method (`PUT` by default), as `[url, parsed body]`. */
+  function callsWith(method: string): Array<[string, unknown]> {
+    return fetchMock.mock.calls
+      .filter(([, init]) => (init as RequestInit | undefined)?.method === method)
+      .map(([url, init]) => [url as string, JSON.parse(((init as RequestInit).body as string | undefined) ?? "null")]);
   }
 
   test("non-admins are redirected without fetching", async () => {
@@ -208,7 +260,6 @@ describe("IntegrationClients page", () => {
 
   test.each([
     ["Rules", "rules", "hammurabi"],
-    ["Report", "report", "runner"],
   ])("the create form offers Rules and Report while conformance is enabled, and a %s key posts its scope", async (label, scope, name) => {
     serve({ conformance: true });
     const user = userEvent.setup();
@@ -469,5 +520,143 @@ describe("IntegrationClients page", () => {
     const dialog = await screen.findByRole("dialog", { name: "Revoke this API key?" });
     await user.click(within(dialog).getByRole("button", { name: "Revoke" }));
     expect(await within(dialog).findByText("This API key has already been revoked.")).toBeInTheDocument();
+  });
+
+  test("a Report key is created with its check ids: the field appears for Report only and the button waits for a valid list", async () => {
+    serve({ conformance: true });
+    const user = userEvent.setup();
+    renderWithProviders(<IntegrationClients />);
+    await screen.findByText("warehouse-sync");
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/v1/conformance/status", expect.anything()));
+    expect(screen.queryByLabelText("Check ids", { selector: "input" })).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText("Client name"), "runner");
+    await user.click(screen.getByLabelText("Scope", { selector: "input" }));
+    await user.click(await screen.findByRole("option", { name: "Report" }));
+    const field = await screen.findByLabelText("Check ids", { selector: "input" });
+    expect(screen.getByRole("button", { name: "Add client" })).toBeDisabled();
+
+    // An invalid id is flagged and keeps the button off; a valid list enables it.
+    await user.type(field, "BadId,");
+    expect(await screen.findByText(/Check ids start with a lowercase letter or digit/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add client" })).toBeDisabled();
+    await user.type(field, "{Backspace}");
+    await user.type(field, "archunit-di,sonar-gate,");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add client" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Add client" }));
+
+    await screen.findByText("API key for “bi-export” — shown only once");
+    const [[, body]] = callsWith("POST");
+    expect(body).toEqual({ name: "runner", scope: "report", checkIds: ["archunit-di", "sonar-gate"] });
+  });
+
+  test("the Check ids column shows a bound key's ids, flags an unrestricted Report key, and the Status column flags a discounted one", async () => {
+    serve({ items: REPORT_KEYS });
+    renderWithProviders(<IntegrationClients />);
+
+    const bound = (await screen.findByText("runner-bound")).closest("tr")!;
+    expect(within(bound).getByText("archunit-di")).toBeInTheDocument();
+    expect(within(bound).getByText("sonar-gate")).toBeInTheDocument();
+    expect(within(bound).queryByText("Unrestricted")).not.toBeInTheDocument();
+    const legacy = screen.getByText("runner-legacy").closest("tr")!;
+    const badge = within(legacy).getByText("Unrestricted");
+    expect(badge.closest("[title]")).toHaveAttribute("title", expect.stringContaining("Created before check ids existed"));
+    const retired = screen.getByText("runner-retired").closest("tr")!;
+    expect(within(retired).getByText("Revoked")).toBeInTheDocument();
+    expect(within(retired).getByText("Results discounted")).toBeInTheDocument();
+    expect(within(bound).queryByText("Results discounted")).not.toBeInTheDocument();
+    // A non-Report key has no check ids: a dash, never "Unrestricted".
+    expect(screen.queryAllByText("Unrestricted")).toHaveLength(1);
+  });
+
+  test("Edit check ids is offered on live Report keys only, PUTs the whole list and toasts", async () => {
+    serve({ items: [...REPORT_KEYS, CLIENTS[0]] });
+    const toast = vi.spyOn(notifications, "show").mockReturnValue("toast");
+    const user = userEvent.setup();
+    renderWithProviders(<IntegrationClients />);
+    await screen.findByText("runner-bound");
+
+    await user.click(screen.getByRole("button", { name: "Operations for warehouse-sync" }));
+    expect(screen.queryByRole("menuitem", { name: /Edit check ids/ })).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Operations for runner-retired" }));
+    expect(screen.queryByRole("menuitem", { name: /Edit check ids/ })).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    await user.click(screen.getByRole("button", { name: "Operations for runner-legacy" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Edit check ids of runner-legacy" }));
+    const dialog = await screen.findByRole("dialog", { name: "Check ids of this key" });
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+    await user.type(within(dialog).getByLabelText("Check ids", { selector: "input" }), "only-this,");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(callsWith("PUT")).toHaveLength(1));
+    expect(callsWith("PUT")[0]).toEqual(["/api/v1/integration-clients/32/check-ids", { checkIds: ["only-this"] }]);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Check ids of this key" })).not.toBeInTheDocument());
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ message: "Check ids saved" }));
+  });
+
+  test("a refused check-ids save shows its sentence inline and keeps the dialog open", async () => {
+    serve({ items: REPORT_KEYS, putStatus: 409 });
+    const user = userEvent.setup();
+    renderWithProviders(<IntegrationClients />);
+    await screen.findByText("runner-bound");
+    await user.click(screen.getByRole("button", { name: "Operations for runner-bound" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Edit check ids of runner-bound" }));
+    const dialog = await screen.findByRole("dialog", { name: "Check ids of this key" });
+    expect(within(dialog).getByText("archunit-di")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(dialog).findByText("Only a live Report key can be edited.")).toBeInTheDocument();
+  });
+
+  test.each([
+    ["runner-bound", "Discount the results of runner-bound", "Discount this key's results?", "Discount results", true],
+    ["runner-retired", "Count the results of runner-retired again", "Count this key's results again?", "Count results again", false],
+  ])("%s: the discount action confirms, then PUTs the flag (a revoked key too)", async (name, itemName, title, confirm, discounted) => {
+    serve({ items: REPORT_KEYS });
+    const user = userEvent.setup();
+    renderWithProviders(<IntegrationClients />);
+    await screen.findByText(name);
+    await user.click(screen.getByRole("button", { name: `Operations for ${name}` }));
+    await user.click(await screen.findByRole("menuitem", { name: itemName }));
+    const dialog = await screen.findByRole("dialog", { name: title });
+    expect(callsWith("PUT")).toHaveLength(0);
+    await user.click(within(dialog).getByRole("button", { name: confirm }));
+    await waitFor(() => expect(callsWith("PUT")).toHaveLength(1));
+    expect(callsWith("PUT")[0]).toEqual([expect.stringMatching(/\/integration-clients\/\d+\/results-discount$/), { discounted }]);
+  });
+
+  test("revoking a Report key can discount its results first, and the checkbox is offered for Report keys only", async () => {
+    serve({ items: [...REPORT_KEYS, CLIENTS[0]] });
+    const user = userEvent.setup();
+    renderWithProviders(<IntegrationClients />);
+    await screen.findByText("runner-bound");
+
+    // A Read key: no checkbox.
+    await user.click(screen.getByRole("button", { name: "Operations for warehouse-sync" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Revoke API key for warehouse-sync" }));
+    let dialog = await screen.findByRole("dialog", { name: "Revoke this API key?" });
+    expect(within(dialog).queryByRole("checkbox")).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    // A Report key: unchecked by default; plain revoke sends no discount.
+    await user.click(screen.getByRole("button", { name: "Operations for runner-legacy" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Revoke API key for runner-legacy" }));
+    dialog = await screen.findByRole("dialog", { name: "Revoke this API key?" });
+    expect(within(dialog).getByRole("checkbox", { name: "Also discount the results this key reported" })).not.toBeChecked();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    // Checked: the discount PUT comes first, the revoke POST second.
+    await user.click(screen.getByRole("button", { name: "Operations for runner-bound" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Revoke API key for runner-bound" }));
+    dialog = await screen.findByRole("dialog", { name: "Revoke this API key?" });
+    await user.click(within(dialog).getByRole("checkbox", { name: "Also discount the results this key reported" }));
+    await user.click(within(dialog).getByRole("button", { name: "Revoke" }));
+    await waitFor(() => expect(callsWith("POST").some(([url]) => url.endsWith("/31/revoke"))).toBe(true));
+    expect(callsWith("PUT")).toEqual([["/api/v1/integration-clients/31/results-discount", { discounted: true }]]);
+    const order = fetchMock.mock.calls
+      .map(([url, init]) => `${(init as RequestInit | undefined)?.method ?? "GET"} ${url as string}`)
+      .filter((call) => call.includes("/31/"));
+    expect(order).toEqual(["PUT /api/v1/integration-clients/31/results-discount", "POST /api/v1/integration-clients/31/revoke"]);
   });
 });

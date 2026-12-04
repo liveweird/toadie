@@ -28,3 +28,24 @@
      `401`.
 5. Cleanup deletes the disposable user. A `finally` cleanup also revokes the client and deletes
    the user if an earlier assertion fails; already-revoked/missing responses are accepted.
+
+## Scenario: an administrator binds a report key to its check ids and an unbound check id is refused
+
+- **Owns**: one uniquely named **Report** integration client, revoked in a `finally`. Skips locally
+  when the stack runs without `CONFORMANCE_ENABLED` (the Report scope is not offered); fails under `CI`.
+
+1. The administrator opens **Integration clients**, types a client name and chooses the **Report**
+   scope.
+   - *Expected*: a **Check ids** field appears and **Add client** stays disabled until it holds a valid
+     id.
+2. The administrator enters one check id (Enter) and adds the client.
+   - *Expected*: `201`; the created client carries `checkIds` equal to that one id.
+3. With the new key the journey reads `GET /integration/conformance/v1/due` for the bound id and then for
+   an id the key does not name.
+   - *Expected*: `200` for the bound id; `403` for the other (the check-id gate answers before anything
+     is read).
+4. The administrator reloads, finds the client's row (the **Check ids** column shows the bound id) and
+   uses **Edit check ids** to add a second id.
+   - *Expected*: the `PUT …/check-ids` answers `200`, the dialog closes and the row shows both ids; the
+     key may now fetch work for the second id (`200`) and still not for the stranger id (`403`).
+5. A `finally` revokes the client; an already-revoked response is accepted.

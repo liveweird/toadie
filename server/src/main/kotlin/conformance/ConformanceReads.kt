@@ -64,6 +64,11 @@ data class EntityConformanceRow(
     val message: String?,
     val recheckRequestedAt: Long?,
     val waiver: ConformanceWaiver?,
+    /**
+     * `true` on an AUTOMATED row whose newest PASS/FAIL runner result came from a DISCOUNTED key (V59) and is ignored; otherwise null.
+     * Present-only-when-true (the `deleted` of [ConformanceRuleBrief]'s idiom), so the MCP tool's rows keep their shape.
+     */
+    val discounted: Boolean? = null,
 )
 
 /**
@@ -207,7 +212,9 @@ suspend fun ConformanceService.entityRecords(entityId: UInt, paging: PageRequest
             .toList()
         val active = open.filter { it.rule.status == ACTIVE_STATUS }
         fun recordIdsOf(mode: ConformanceMode) = active.filter { it.rule.mode == mode }.map { it.recordId }
-        val heads = latestHeadsOf(recordIdsOf(ConformanceMode.MANUAL)) + latestRunnerHeadsOf(recordIdsOf(ConformanceMode.AUTOMATED))
+        // The people's view reads the runner heads WITH the discount marker (a head of a discounted key's result is never there).
+        val runner = markedRunnerHeadsOf(recordIdsOf(ConformanceMode.AUTOMATED))
+        val heads = latestHeadsOf(recordIdsOf(ConformanceMode.MANUAL)) + runner.heads
         val derived = open
             .map { row ->
                 val head = heads[row.recordId]
@@ -237,6 +244,7 @@ suspend fun ConformanceService.entityRecords(entityId: UInt, paging: PageRequest
                     message = if (automated) heads[row.recordId]?.let { messages[it.resultId] } else null,
                     recheckRequestedAt = if (automated) row.recheckRequestedAt else null,
                     waiver = if (standing.status == ConformanceStatus.EXEMPT) row.waiver?.first?.let(waivers::get) else null,
+                    discounted = if (automated && row.recordId in runner.discounted) true else null,
                 )
             },
             total,

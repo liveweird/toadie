@@ -13,7 +13,8 @@ export type ConformanceRuleListPage = components["schemas"]["ConformanceRuleList
 export type ConformanceRuleListItem = components["schemas"]["ConformanceRuleListItem"];
 export type ConformanceRule = components["schemas"]["ConformanceRule"];
 export type ConformanceRuleSummary = components["schemas"]["ConformanceRuleSummary"];
-export type ConformanceRecordPage = components["schemas"]["ConformanceRecordPage"];
+// The people's records route answers Toadie's own row (the machine 6.7 row plus `discounted`, 2.45.0).
+export type ConformanceRecordPage = components["schemas"]["ConformanceRuleRecordPage"];
 export type ConformanceRecord = ConformanceRecordPage["items"][number];
 export type EntityConformancePage = components["schemas"]["EntityConformancePage"];
 export type EntityConformanceRow = EntityConformancePage["items"][number];

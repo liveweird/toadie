@@ -17,6 +17,9 @@ import { formatDateTime, relativeTimeAgo } from "../utils/relativeTime";
  * `ERROR` is orange: the check could not run), the runner's client name as the reporter, the freshness line
  * ("Fresh until" / "Stale since", chosen by the status) and the runner's plain-text `message` — or "Not checked
  * yet" while there is none. Without `mode` a result-less, due-less row is a dash (the pre-2.41.0 shape).
+ *
+ * `discounted` (2.45.0) says the record's newest PASS/FAIL runner result came from a DISCOUNTED report key and is ignored by the
+ * status: a gray badge whose `title` explains it, shown beside whatever else the cell holds (an older honest result, or "Not checked yet").
  */
 export default function ConformanceReviewCell({
   latest,
@@ -26,6 +29,7 @@ export default function ConformanceReviewCell({
   mode,
   freshUntil = null,
   message = null,
+  discounted = false,
 }: {
   latest: ConformanceLatest | null;
   dueOn?: string | null;
@@ -38,13 +42,15 @@ export default function ConformanceReviewCell({
   freshUntil?: number | null;
   /** The runner's own message of `latest` — plain text, only the entity's Rules section passes it. */
   message?: string | null;
+  /** The newest runner PASS/FAIL came from a discounted key and is ignored (the people's views only). */
+  discounted?: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const due = status !== undefined ? reviewDue(status, dueOn, t) : null;
   const fresh =
     status !== undefined ? freshnessLine(status, freshUntil, t, (instant) => formatDateTime(instant, i18n.language)) : null;
   const automated = mode === "AUTOMATED";
-  if (latest === null && dueOn === null && !automated) {
+  if (latest === null && dueOn === null && !automated && !discounted) {
     return (
       <Text size="sm" c="dimmed">
         —
@@ -91,6 +97,11 @@ export default function ConformanceReviewCell({
             </Text>
           )}
         </>
+      )}
+      {discounted && (
+        <Badge variant="light" color="gray" size="sm" tt="none" title={t("conformance.review.discountedHint")}>
+          {t("conformance.review.discounted")}
+        </Badge>
       )}
       {message !== null && message !== "" && (
         <Text size="sm" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>

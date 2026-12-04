@@ -47,11 +47,16 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /** The machine conformance surface (`conformance/v1`, 2.39.0): the one surface a `rules` key may call. */
 private const val CONFORMANCE_SURFACE = "conformance"
 private const val MILLIS_PER_SECOND = 1_000L
 private const val CONFORMANCE_PATH = "/integration/conformance/v1"
+private const val DUE_ROUTE = "due"
+private const val RESULTS_ROUTE = "results"
 
 /**
  * One deadline over a conformance route's service call, inside admission (the body read has its own, [EXECUTION_TIMEOUT_MILLIS]); a miss is
@@ -211,8 +216,10 @@ private fun Route.conformanceWaiverRoute(
 }
 
 /**
- * The runner's two routes (2.41.0, the `report` scope): `GET …/due` (6.8) and `POST …/results` (6.9). Order of answers: 401, the per-key
- * 429, 403, the parameter 400 (due) or the admission 429, the body 408/413/400 (results), the result-row budget 429, the service 408, 200.
+ * The runner's two routes (2.41.0, the `report` scope): `GET …/due` (6.8) and `POST …/results` (6.9). A bound key (2.45.0, V58) adds the
+ * check-id 403. Order of answers: `due` 401, the per-key 429, 403 scope, 403 check id, the parameter 400, the runner-slot 429, the
+ * admission 429, the service 408, 200; `results` 401, the per-key 429, 403 scope, the runner-slot and admission 429, the Content-Encoding
+ * 400, the body 408/413/400, 403 check id, the request-level 400, the result-row budget 429, the service 408, 200.
  */
 private fun Route.conformanceRunnerRoutes(
     clients: IntegrationClientService,
@@ -224,6 +231,9 @@ private fun Route.conformanceRunnerRoutes(
         val principal = call.authenticateIntegration(clients, limits) ?: return@get
         call.requireIntegrationScope(principal, CONFORMANCE_SURFACE, IntegrationScope.REPORT)
         val parameters = call.request.queryParameters
+        // A bound key naming a check id outside its set is refused BEFORE the parameter validation
+        // (403 precedes 400, even for a malformed id).
+        call.requireBoundCheckIds(principal, DUE_ROUTE, parameters.getAll("checkId").orEmpty())
         val checkId = requireDueCheckId(parameters.singleValue("checkId"))
         val limit = parseDueLimit(parameters.singleValue("limit"))
         call.withRunnerSlot(limits, principal) {
@@ -260,12 +270,16 @@ private suspend fun RoutingContext.reportResults(
         )
         return
     }
+    // A bound key whose batch names ANY check id outside its set is refused whole (403), before a row is judged or any budget is spent.
+    call.requireBoundCheckIds(principal, RESULTS_ROUTE, request.results.mapNotNull(::rowCheckId))
     requireResultsRequest(request)
     // The whole batch or nothing, before any database work: a refused batch spends none of the budget.
     call.requireResultRowAllowance(limits, principal, request.results.size)
     var response: ConformanceResultsResponse? = null
     try {
-        response = withTimeoutOrNull(requestTimeoutMillis) { service.reportResults(request, principal.writerId(), principal.name) }
+        response = withTimeoutOrNull(requestTimeoutMillis) {
+            service.reportResults(request, principal.writerId(), principal.name, principal.resultsDiscounted)
+        }
     } finally {
         // In `finally`, like `integration.mcp_call`: a deadline or a disconnect that cancels the call around the commit still leaves the
         // event, `completed=false` and without counts (the rows may be stored). Counts only: never a run id, a URL, a message or an entity.
@@ -277,6 +291,10 @@ private suspend fun RoutingContext.reportResults(
         call.respond(response)
     }
 }
+
+/** The row's `checkId` when it is a JSON object with a string member of that name; any other row is judged (`INVALID`) per row. */
+private fun rowCheckId(row: JsonElement): String? =
+    ((row as? JsonObject)?.get("checkId") as? JsonPrimitive)?.takeIf { it.isString }?.content
 
 private fun auditResultsReported(principal: IntegrationClientPrincipal, rows: Int, response: ConformanceResultsResponse?) {
     val statuses = response?.results?.groupingBy { it.status }?.eachCount()

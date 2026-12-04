@@ -160,7 +160,8 @@ fun Application.configureConformanceRoutes() {
                 )
                 call.respond(HttpStatusCode.OK, service.listRules(paging))
             }
-            // The next three answer what their integration counterparts answer: the same service calls, the same schemas.
+            // The next three answer what their integration counterparts answer (the records page adds only `discounted`, 2.45.0):
+            // the same service calls.
             get<ConformanceRoute.Rules.Key> { route ->
                 call.caller()
                 call.requireEnabled()
@@ -180,7 +181,8 @@ fun Application.configureConformanceRoutes() {
                 val parameters = call.request.queryParameters
                 val status = parseStatusFilter(parameters.singleValue("status"))
                 val team = parameters.optionalString("team")
-                call.respond(HttpStatusCode.OK, service.records(route.parent.key, status, team, paging).orNotFound("Rule"))
+                // The people's rows add Toadie's own `discounted` marker (2.45.0, V59); the machine route's stay 6.7's exactly.
+                call.respond(HttpStatusCode.OK, service.recordsForPeople(route.parent.key, status, team, paging).orNotFound("Rule"))
             }
             // The ADMIN reset of a rule's revision floors (V57). Order of answers: 401, 403 (not an admin), the disabled 404, 400 (the path
             // key), 404 (unknown key). The GET is the pending state the page's badge reads; the POST audits and answers it.

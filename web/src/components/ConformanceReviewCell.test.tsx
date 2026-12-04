@@ -21,6 +21,18 @@ describe("ConformanceReviewCell", () => {
     expect(screen.getByText("—")).toBeInTheDocument();
   });
 
+  test("a discounted result adds a gray badge that explains itself, on top of whatever else the cell holds", () => {
+    renderWithProviders(<ConformanceReviewCell latest={null} dueOn={null} status="UNKNOWN" mode="AUTOMATED" discounted />);
+    const badge = screen.getByText("Discounted result ignored");
+    expect(badge.closest("[title]")).toHaveAttribute("title", expect.stringContaining("discounted"));
+    expect(screen.getByText("Not checked yet")).toBeInTheDocument();
+  });
+
+  test("without the discounted flag no badge is drawn", () => {
+    renderWithProviders(<ConformanceReviewCell latest={null} dueOn={null} status="UNKNOWN" mode="AUTOMATED" />);
+    expect(screen.queryByText("Discounted result ignored")).not.toBeInTheDocument();
+  });
+
   test("a never-reviewed MANUAL row says so and when the first review is due", () => {
     renderWithProviders(<ConformanceReviewCell latest={null} dueOn="2026-03-20" status="UNKNOWN" />);
     expect(screen.getByText("Not reviewed yet")).toBeInTheDocument();

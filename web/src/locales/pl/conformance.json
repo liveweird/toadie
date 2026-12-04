@@ -115,6 +115,8 @@
   "review": {
     "never": "Jeszcze nie przeglądano",
     "notChecked": "Jeszcze nie sprawdzano",
+    "discounted": "Wynik wyłączony z oceny",
+    "discountedHint": "Najnowszy wynik tego rekordu pochodzi z klucza narzędzia sprawdzającego, który administrator wyłączył z oceny, więc jest pomijany; rekord oceniany jest po starszym wyniku lub wcale.",
     "verdict": {
       "PASS": "Zaliczono",
       "FAIL": "Nie zaliczono",

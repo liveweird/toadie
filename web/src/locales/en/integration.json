@@ -8,6 +8,13 @@
   "scopeRules": "Rules",
   "scopeReport": "Report",
   "scopeHint": "Read: GraphQL and the MCP read tools. Write: additionally create, replace and delete entities over MCP. Rules: only the ADR conformance surface, for Hammurabi. Report: only the conformance runner's due-work and result endpoints — one key per runner.",
+  "checkIds": "Check ids",
+  "checkIdsHint": "The check ids this key may fetch work for and report on — 1 to 50, lowercase letters, digits, dots, underscores and hyphens. Press Enter or comma after each.",
+  "checkIdsRequired": "Enter at least one check id for a Report key.",
+  "checkIdInvalid": "Check ids start with a lowercase letter or digit and hold at most 64 of a-z, 0-9, dots, underscores and hyphens.",
+  "checkIdsTooMany": "A Report key names at most 50 check ids.",
+  "unrestricted": "Unrestricted",
+  "unrestrictedHint": "Created before check ids existed: this key may still name any check id. Bind it with Edit check ids.",
   "addClient": "Add client",
   "copyKey": "Copy API key",
   "keyPanelTitle": "API key for “{{name}}” — shown only once",
@@ -19,7 +26,8 @@
     "status": "Status",
     "scope": "Scope",
     "createdBy": "Created by",
-    "lastUsed": "Last used"
+    "lastUsed": "Last used",
+    "checkIds": "Check ids"
   },
   "status": {
     "active": "Active",
@@ -30,8 +38,24 @@
   "revokeTitle": "Revoke this API key?",
   "revokeMessage": "The API key for “{{name}}” will stop working immediately. This cannot be undone.",
   "revokeFailed": "Failed to revoke API key",
+  "editCheckIds": "Edit check ids",
+  "editCheckIdsAria": "Edit check ids of {{name}}",
+  "editCheckIdsTitle": "Check ids of this key",
+  "discountResults": "Discount results",
+  "discountResultsAria": "Discount the results of {{name}}",
+  "countResults": "Count results again",
+  "countResultsAria": "Count the results of {{name}} again",
+  "discountTitle": "Discount this key's results?",
+  "discountMessage": "Compliance statuses and the runner's due work will ignore every result reported by “{{name}}”. The results stay stored, and counting them again restores them.",
+  "countTitle": "Count this key's results again?",
+  "countMessage": "Results reported by “{{name}}” will decide compliance statuses again, as they did before they were discounted.",
+  "resultsDiscounted": "Results discounted",
+  "revokeAlsoDiscount": "Also discount the results this key reported",
   "toast": {
-    "revoked": "API key revoked"
+    "revoked": "API key revoked",
+    "saved": "Check ids saved",
+    "discounted": "Results discounted",
+    "counted": "Results counted again"
   },
   "error": {
     "permission": "You do not have permission to manage integration clients.",
@@ -41,6 +65,10 @@
     "createFailedStatus": "Client creation failed ({{status}})",
     "createFailed": "Client creation failed. Check your connection and try again.",
     "revokeFailedStatus": "API key revocation failed ({{status}})",
-    "revokeFailed": "API key revocation failed. Check your connection and try again."
+    "revokeFailed": "API key revocation failed. Check your connection and try again.",
+    "invalidCheckIds": "Enter 1 to 50 distinct check ids in the allowed form.",
+    "notEditable": "Only a live Report key can be edited.",
+    "saveFailedStatus": "Saving failed ({{status}})",
+    "saveFailed": "Saving failed. Check your connection and try again."
   }
 }

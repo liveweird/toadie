@@ -67,9 +67,8 @@ class ConformanceRecordsRoutesTest {
     }
 
     private suspend fun mintKey(scope: IntegrationScope): Pair<UInt, String> {
-        val owner = TestUsers.seed(uniqueEmail("cf-rec"), "pw")
-        val created = TestIntegrationClients.service.create("cf-rec-${scope.name.lowercase()}-${UUID.randomUUID()}", owner, scope)
-        return created.id to created.apiKey
+        val (id, apiKey) = mintScopedKey(scope, "cf-rec-${scope.name.lowercase()}-${UUID.randomUUID()}")
+        return id to apiKey
     }
 
     private suspend fun HttpClient.putRule(
