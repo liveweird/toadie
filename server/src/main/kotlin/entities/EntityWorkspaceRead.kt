@@ -84,6 +84,47 @@ internal data class RawEntityColumns(
 )
 
 /**
+ * One workspace row as every whole-workspace reader sees it (2.49.0: one surface for two implementations) — a [LoadedRow] read by
+ * [loadReadSet] for this request alone, or a `LeasedRow` (`EntitySharedRead.kt`) wrapping a row of the shared generation. [skeleton]
+ * is the relations + team decode, [full] additionally `properties` (charged to the reader's reservation and memoized on the reader's
+ * own row object), [peekFull] a one-shot scan of `properties` that is neither charged nor kept. [view] is the [EntityRowView] every
+ * computed-property/aggregation/query lookup touches.
+ */
+internal sealed interface WorkspaceRow {
+    val id: UInt
+    val blueprintId: UInt
+    val blueprint: String
+    val identifier: String
+    val title: String
+    val icon: String?
+    val createdAt: Long
+    val updatedAt: Long
+
+    /** The `source_url` column, for [SOURCE_MISSING] (`EntityErrors.kt`) — a bare column read, no sync/baseline state. */
+    val sourceUrl: String?
+
+    /** Whether this row matched the CALLER's own predicate (as opposed to being loaded only as a validation/lookup target). */
+    val shown: Boolean
+
+    fun skeleton(): IndexedRow
+
+    fun full(): IndexedRow
+
+    fun peekFull(): IndexedRow
+
+    val view: EntityRowView
+}
+
+/**
+ * The two lookups every whole-workspace builder resolves references through (2.49.0): an [EntitySnapshot] over a [loadReadSet] row set,
+ * or the shared generation (`SharedWorkspace.kt`) — so both paths feed the same pure builders.
+ */
+internal interface WorkspaceLookups {
+    val targetExists: TargetExists
+    val rowLookup: RowLookup
+}
+
+/**
  * One row loaded by [loadReadSet] — RAW only inside its own transaction, no decode
  * (`.claude/docs/persistence.md` "Entity read memory budget"). [skeleton] decodes `relations` +
  * `team` and charges [reservation] exactly once (memoized); [full] additionally decodes
@@ -93,27 +134,25 @@ internal data class RawEntityColumns(
  * ONE thing in this whole read path that can still throw [ReadBudgetExceeded] after the
  * transaction that loaded the row has already closed (the query-evaluation path).
  */
-internal class WorkspaceRow(
+internal class LoadedRow(
     private val raw: RawEntityColumns,
-    /** Whether this row matched the CALLER's own predicate (as opposed to being loaded only as a validation/lookup target). */
-    val shown: Boolean,
+    override val shown: Boolean,
     private val reservation: ReadLedger.Reservation?,
-) {
-    val id: UInt get() = raw.id
-    val blueprintId: UInt get() = raw.blueprintId
-    val blueprint: String get() = raw.blueprint
-    val identifier: String get() = raw.identifier
-    val title: String get() = raw.title
-    val icon: String? get() = raw.icon
-    val createdAt: Long get() = raw.createdAt
-    val updatedAt: Long get() = raw.updatedAt
-    /** The `source_url` column, for [SOURCE_MISSING] (`EntityErrors.kt`) — a bare column read, no sync/baseline state. */
-    val sourceUrl: String? get() = raw.sourceUrl
+) : WorkspaceRow {
+    override val id: UInt get() = raw.id
+    override val blueprintId: UInt get() = raw.blueprintId
+    override val blueprint: String get() = raw.blueprint
+    override val identifier: String get() = raw.identifier
+    override val title: String get() = raw.title
+    override val icon: String? get() = raw.icon
+    override val createdAt: Long get() = raw.createdAt
+    override val updatedAt: Long get() = raw.updatedAt
+    override val sourceUrl: String? get() = raw.sourceUrl
 
     private var skeletonRow: IndexedRow? = null
     private var fullRow: IndexedRow? = null
 
-    fun skeleton(): IndexedRow {
+    override fun skeleton(): IndexedRow {
         skeletonRow?.let { return it }
         val relations = partialDocumentJson.decodeFromString<DocumentRelationsOnly>(raw.documentRaw).relations
         val team = raw.teamRaw?.let { blueprintJson.decodeFromString<JsonElement>(it) }
@@ -124,7 +163,7 @@ internal class WorkspaceRow(
         return row
     }
 
-    fun full(): IndexedRow {
+    override fun full(): IndexedRow {
         fullRow?.let { return it }
         val base = skeleton()
         val properties = partialDocumentJson.decodeFromString<DocumentPropertiesOnly>(raw.documentRaw).properties
@@ -142,17 +181,18 @@ internal class WorkspaceRow(
      * has counted them, so a scan never grows the retained workspace. [skeleton] is still memoized and charged
      * (relations and team are what every reader keeps).
      */
-    fun peekFull(): IndexedRow {
+    override fun peekFull(): IndexedRow {
         fullRow?.let { return it }
         val base = skeleton()
         val properties = partialDocumentJson.decodeFromString<DocumentPropertiesOnly>(raw.documentRaw).properties
         return base.copy(document = EntityDocument(properties, base.document.relations))
     }
 
-    val view: EntityRowView = WorkspaceRowView(this)
+    override val view: EntityRowView = WorkspaceRowView(this)
 }
 
-private class WorkspaceRowView(private val owner: WorkspaceRow) : EntityRowView {
+/** The [EntityRowView] of any [WorkspaceRow]: `properties` through [WorkspaceRow.full] (charged by the row's own reader). */
+internal class WorkspaceRowView(private val owner: WorkspaceRow) : EntityRowView {
     override val blueprint get() = owner.blueprint
     override val identifier get() = owner.identifier
     override val title get() = owner.title
@@ -168,7 +208,7 @@ private fun ResultRow.toWorkspaceRow(
     blueprintsById: Map<UInt, ReadActiveBlueprint>,
     shownIds: Set<UInt>,
     reservation: ReadLedger.Reservation?,
-): WorkspaceRow {
+): LoadedRow {
     val blueprint = blueprintsById.getValue(this[ReadEntities.blueprintId].value)
     val id = this[ReadEntities.id].value
     val raw = RawEntityColumns(
@@ -184,7 +224,7 @@ private fun ResultRow.toWorkspaceRow(
         updatedAt = this[ReadEntities.updatedAt],
         sourceUrl = this[ReadEntities.sourceUrl],
     )
-    return WorkspaceRow(raw, shown = id in shownIds, reservation = reservation)
+    return LoadedRow(raw, shown = id in shownIds, reservation = reservation)
 }
 
 /**
@@ -203,13 +243,13 @@ internal class EntitySnapshot(
     rows: List<WorkspaceRow>,
     blueprintsByIdentifier: Map<String, ReadActiveBlueprint>,
     private val blueprintsById: Map<UInt, ReadActiveBlueprint>,
-) : EntityIndex {
+) : EntityIndex, WorkspaceLookups {
     private data class Key(val blueprintId: UInt, val identifier: String)
 
     private val rowsByKey: Map<Key, WorkspaceRow> = rows.associateBy { Key(it.blueprintId, it.identifier) }
     private val idByIdentifier: Map<String, UInt> = blueprintsByIdentifier.mapValues { it.value.id }
 
-    val targetExists: TargetExists = { targetBlueprint, entityId ->
+    override val targetExists: TargetExists = { targetBlueprint, entityId ->
         val id = idByIdentifier[targetBlueprint]
         id != null && Key(id, entityId) in rowsByKey
     }

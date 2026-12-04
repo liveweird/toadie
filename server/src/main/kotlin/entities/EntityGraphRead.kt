@@ -1,6 +1,7 @@
 package ch.nokillswit.entities
 
 import ch.nokillswit.authz.TooManyRequestsException
+import ch.nokillswit.blueprints.BlueprintDefinition
 import ch.nokillswit.blueprints.blueprintJson
 import ch.nokillswit.entityquery.QueryConformanceReads
 import ch.nokillswit.entityquery.EntityQueryInvalidException
@@ -287,28 +288,7 @@ private suspend fun EntityService.materializeGraph(
     val readSet = loadReadSet(scope.predicate, targets, blueprintsByIdentifier, reservation, admission)
     val shownRows = readSet.rows.filter { it.shown }
 
-    // One pass per shown row: the skeleton (relations + stored team, retained and charged) supplies the graph source and the effective
-    // team — a relations-only document is all the ownership walk reads — while the properties are decoded in passing, only to count the
-    // findings, and dropped (`peekFull`).
-    val findingsByRowId = HashMap<UInt, Int>(shownRows.size)
-    val sources = shownRows.map { workspaceRow ->
-        val definition = blueprintsById.getValue(workspaceRow.blueprintId).definition
-        val skeleton = workspaceRow.skeleton()
-        findingsByRowId[workspaceRow.id] = entityFindings(
-            workspaceRow.peekFull().document, definition, readSet.snapshot.targetExists, skeleton.team,
-        ).size
-        EntityGraphSource(
-            id = workspaceRow.id,
-            blueprintId = workspaceRow.blueprintId,
-            identifier = workspaceRow.identifier,
-            title = workspaceRow.title,
-            icon = workspaceRow.icon,
-            relations = skeleton.document.relations,
-            team = teamValues(
-                effectiveTeam(skeleton.team, skeleton.document, definition, definitionsByIdentifier, readSet.snapshot.rowLookup),
-            ),
-        )
-    }
+    val (sources, findingsByRowId) = graphSources(shownRows, readSet.snapshot, blueprintsById, definitionsByIdentifier)
 
     val graphBlueprintsById = blueprintsById.mapValues {
         GraphBlueprint(it.value.identifier, it.value.title, it.value.definition, it.value.hierarchyRelations, it.value.tiers)
@@ -322,6 +302,38 @@ private suspend fun EntityService.materializeGraph(
             GraphQueryPlan(it.query, it.slots, readSet.rows, graphBlueprintsByIdentifier, it.hierarchies, it.textLength, conformance)
         },
     )
+}
+
+/**
+ * The graph sources of [rows] (each SHOWN row, in the order given) and each one's findings count, by row id — the ONE per-row pass both
+ * the read-set path and the shared workspace (2.49.0) run, so the two answer the same graph by construction. The skeleton (relations +
+ * stored team) supplies the source and the effective team — a relations-only document is all the ownership walk reads — while the
+ * properties are decoded in passing ([WorkspaceRow.peekFull]), only to count the findings, and dropped.
+ */
+internal fun graphSources(
+    rows: List<WorkspaceRow>,
+    lookups: WorkspaceLookups,
+    blueprintsById: Map<UInt, EntityService.ActiveBlueprint>,
+    definitionsByIdentifier: Map<String, BlueprintDefinition>,
+): Pair<List<EntityGraphSource>, Map<UInt, Int>> {
+    val findingsByRowId = HashMap<UInt, Int>(rows.size)
+    val sources = rows.map { workspaceRow ->
+        val definition = blueprintsById.getValue(workspaceRow.blueprintId).definition
+        val skeleton = workspaceRow.skeleton()
+        findingsByRowId[workspaceRow.id] = entityFindings(
+            workspaceRow.peekFull().document, definition, lookups.targetExists, skeleton.team,
+        ).size
+        EntityGraphSource(
+            id = workspaceRow.id,
+            blueprintId = workspaceRow.blueprintId,
+            identifier = workspaceRow.identifier,
+            title = workspaceRow.title,
+            icon = workspaceRow.icon,
+            relations = skeleton.document.relations,
+            team = teamValues(effectiveTeam(skeleton.team, skeleton.document, definition, definitionsByIdentifier, lookups.rowLookup)),
+        )
+    }
+    return sources to findingsByRowId
 }
 
 /**

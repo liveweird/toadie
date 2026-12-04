@@ -1,7 +1,7 @@
 package ch.nokillswit
 
 import ch.nokillswit.entities.RawEntityColumns
-import ch.nokillswit.entities.WorkspaceRow
+import ch.nokillswit.entities.LoadedRow
 import ch.nokillswit.infra.concurrency.ReadLedger
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -23,7 +23,7 @@ class WorkspaceRowTest {
         const val PREPAID = 100_000L
     }
 
-    private fun row(reservation: ReadLedger.Reservation?): WorkspaceRow = WorkspaceRow(
+    private fun row(reservation: ReadLedger.Reservation?): LoadedRow = LoadedRow(
         RawEntityColumns(
             id = 1u,
             blueprintId = 1u,

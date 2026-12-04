@@ -126,7 +126,7 @@ internal class LoadedWorkspace(
  * One generation: a [LoadedWorkspace] with every lookup a whole-workspace read derives from it, built once, never a second database
  * read. Its bytes are [hold]'s; it is read only under a [SharedLease].
  */
-internal class SharedGeneration(loaded: LoadedWorkspace, val hold: ReadLedger.SharedHold, val builtAtNanos: Long) {
+internal class SharedGeneration(loaded: LoadedWorkspace, val hold: ReadLedger.SharedHold, val builtAtNanos: Long) : WorkspaceLookups {
     val revision: Long = loaded.revision
     val ticket: Long = loaded.ticket
 
@@ -149,9 +149,9 @@ internal class SharedGeneration(loaded: LoadedWorkspace, val hold: ReadLedger.Sh
         rows.forEachIndexed { position, row -> index.getOrPut(row.blueprint) { HashMap() }[row.identifier] = position }
     }
 
-    val targetExists: TargetExists = { targetBlueprint, entityId -> index[targetBlueprint]?.containsKey(entityId) == true }
+    override val targetExists: TargetExists = { targetBlueprint, entityId -> index[targetBlueprint]?.containsKey(entityId) == true }
 
-    val rowLookup: RowLookup = { blueprint, identifier -> index[blueprint]?.get(identifier)?.let { rows[it].owned } }
+    override val rowLookup: RowLookup = { blueprint, identifier -> index[blueprint]?.get(identifier)?.let { rows[it].owned } }
 
     /** The widest stored team: bounds the ownership edges one row can contribute (an Inherited team is some row's stored one). */
     val teamWidth: Int = rows.maxOfOrNull { teamValues(it.skeleton.team).size } ?: 0

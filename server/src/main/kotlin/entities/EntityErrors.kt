@@ -238,7 +238,8 @@ internal data class EntityErrorSubjects(
 )
 
 /**
- * Builds the entity-row subjects (every SHOWN [ReadSet] row: relations/team from [WorkspaceRow.skeleton], properties decoded in
+ * Builds the entity-row subjects (every SHOWN row of [rows], resolved through [lookups] — a [ReadSet]'s snapshot or, since 2.49.0,
+ * the shared generation — in the order given: relations/team from [WorkspaceRow.skeleton], properties decoded in
  * passing by [WorkspaceRow.peekFull] for the findings and never retained)
  * and the blueprint-row candidates (the filter-narrowed set [EntityService.errors] already
  * resolved) — the `entities/EntityWorkspaceRead.kt` idiom: a plain function taking its inputs as
@@ -247,18 +248,19 @@ internal data class EntityErrorSubjects(
  * transaction anyway (the `materializeGraph` posture) since the rows it decodes were loaded there.
  */
 internal fun materializeEntityErrorSubjects(
-    readSet: ReadSet,
+    rows: List<WorkspaceRow>,
+    lookups: WorkspaceLookups,
     candidates: List<ErrorsActiveBlueprint>,
     blueprintsById: Map<UInt, ErrorsActiveBlueprint>,
     definitionsByIdentifier: Map<String, BlueprintDefinition>,
     budget: OntologyReadBudget? = null,
     reservation: ReadLedger.Reservation? = null,
 ): Pair<List<EntityErrorEntitySubject>, List<EntityErrorBlueprintCandidate>> {
-    val entities = readSet.rows.filter { it.shown }.map { row ->
+    val entities = rows.filter { it.shown }.map { row ->
         val blueprint = blueprintsById.getValue(row.blueprintId)
         val skeleton = row.skeleton()
         val effective =
-            effectiveTeam(skeleton.team, skeleton.document, blueprint.definition, definitionsByIdentifier, readSet.snapshot.rowLookup)
+            effectiveTeam(skeleton.team, skeleton.document, blueprint.definition, definitionsByIdentifier, lookups.rowLookup)
         EntityErrorEntitySubject(
             id = row.id,
             blueprintId = row.blueprintId,
@@ -267,7 +269,7 @@ internal fun materializeEntityErrorSubjects(
             identifier = row.identifier,
             title = row.title,
             team = teamValues(effective),
-            findings = entityFindings(row.peekFull().document, blueprint.definition, readSet.snapshot.targetExists, skeleton.team)
+            findings = entityFindings(row.peekFull().document, blueprint.definition, lookups.targetExists, skeleton.team)
                 .also {
                     budget?.retainFindings(it)
                     // The findings are what the report RETAINS per subject, so the ledger is charged as each one is built — an entity
@@ -500,7 +502,9 @@ private suspend fun EntityService.buildErrorReport(
         val (entitySubjects, blueprintCandidates) = if (scope != null) {
             val targets = narrowTargets(scope.candidates.map { it.definition }, definitionsByIdentifier, computed = false)
             val readSet = loadReadSet(scope.predicate, targets, blueprintsByIdentifier, reservation, ERRORS_ADMISSION)
-            materializeEntityErrorSubjects(readSet, scope.candidates, blueprintsById, definitionsByIdentifier, budget, reservation)
+            materializeEntityErrorSubjects(
+                readSet.rows, readSet.snapshot, scope.candidates, blueprintsById, definitionsByIdentifier, budget, reservation,
+            )
         } else {
             emptyList<EntityErrorEntitySubject>() to emptyList()
         }
@@ -510,18 +514,49 @@ private suspend fun EntityService.buildErrorReport(
             },
             loadActiveHierarchies(),
         )
-        val savedQueries = callerId?.let { loadVisibleSavedQueries(it) }.orEmpty()
-        // Conversion mappings ride the REST report only: machine clients get the ontology-only shape.
-        val mappings = if (callerId == null) emptyList() else loadStoredMappings()
-        val registry = if (callerId == null) null else CatalogRegistryReader(Json).loadSnapshot()
-        // Conformance rule health: REST only, and only while the feature is on (a stale code from a disabled one stays unreported).
-        val ruleHealth = if (callerId == null || !conformanceEnabled) null else loadStoredRuleHealth()
-        EntityErrorSubjects(
-            entitySubjects, blueprintCandidates, definitionsByIdentifier, savedQueries, querySchema, mappings, registry,
-            ruleHealth?.rows.orEmpty(), ruleHealth?.checked ?: 0, checks, checkOutcomes,
-        ) to revision
+        val inputs = loadErrorInputs(callerId, conformanceEnabled)
+        inputs.subjects(entitySubjects, blueprintCandidates, definitionsByIdentifier, querySchema, checks, checkOutcomes) to revision
     }
     return entityErrorsReport(subjects, budget, jq::calculationVerdict) to revision
+}
+
+/**
+ * The parts of the REST Errors report the V39 ontology revision does NOT cover (2.49.0: the shared workspace never holds them), read
+ * per request: the caller's visible saved queries, the stored conversion mappings with the registry snapshot they are judged against,
+ * and — only while conformance is enabled — the rule scope health. All empty for the ontology-only report ([callerId] null). Plain
+ * suspend reads, callable inside any transaction.
+ */
+internal class ErrorInputs(
+    val savedQueries: List<SavedQueryCandidate> = emptyList(),
+    val mappings: List<StoredMapping> = emptyList(),
+    val registry: RegistrySnapshot? = null,
+    val rules: List<RuleErrorRow> = emptyList(),
+    val checkedRules: Int = 0,
+) {
+    /** These inputs with the entity and blueprint subjects one read built: what [entityErrorsReport] takes. */
+    fun subjects(
+        entities: List<EntityErrorEntitySubject>,
+        blueprintCandidates: List<EntityErrorBlueprintCandidate>,
+        definitionsByIdentifier: Map<String, BlueprintDefinition>,
+        querySchema: QuerySchema?,
+        checks: List<ErrorCheck>,
+        checkOutcomes: Map<UInt, ErrorCheckOutcome>,
+    ): EntityErrorSubjects = EntityErrorSubjects(
+        entities, blueprintCandidates, definitionsByIdentifier, savedQueries, querySchema, mappings, registry, rules, checkedRules,
+        checks, checkOutcomes,
+    )
+}
+
+/** Reads [ErrorInputs] inside the caller's transaction (see there). */
+internal suspend fun EntityService.loadErrorInputs(callerId: UInt?, conformanceEnabled: Boolean): ErrorInputs {
+    if (callerId == null) return ErrorInputs()
+    val savedQueries = loadVisibleSavedQueries(callerId)
+    // Conversion mappings ride the REST report only: machine clients get the ontology-only shape.
+    val mappings = loadStoredMappings()
+    val registry = CatalogRegistryReader(Json).loadSnapshot()
+    // Conformance rule health: REST only, and only while the feature is on (a stale code from a disabled one stays unreported).
+    val ruleHealth = if (conformanceEnabled) loadStoredRuleHealth() else null
+    return ErrorInputs(savedQueries, mappings, registry, ruleHealth?.rows.orEmpty(), ruleHealth?.checked ?: 0)
 }
 
 // ---------------------------------------------------------------------------------------------
