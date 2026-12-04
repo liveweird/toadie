@@ -146,7 +146,7 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
 - [new] **The cached unfiltered graph body is gzipped per request.** The Compression plugin
   compresses the ~7.3 MiB body (10,000 entities) on every response; keep a gzip variant beside it.
 
-- [new] **"Show everything" fails from ~970 entities.** dagre 3.1.4 spreads one value per rank
+- [next] **"Show everything" fails from ~970 entities.** dagre 3.1.4 spreads one value per rank
   into `Math.max(...)`; with blueprint clusters and `$team` edges the internal graph passes the
   ~63.5k arguments a Chromium worker accepts (64,560 at 992 nodes), so the layout throws
   `RangeError` and the canvas shows `layout-failed` (every rung from 2,500; 7.8 s at 998). Lay out
@@ -161,7 +161,7 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
   whole-workspace reads (`catalog/CatalogFileService.kt`) keep refusing at once when the ledger is
   full; once the entity reads wait (2.48.0), give the catalog reads the same bounded wait.
 
-- [new] **Load relation pickers lazily in the entity editor.** The editor pages every relation
+- [next] **Load relation pickers lazily in the entity editor.** The editor pages every relation
   target's pool up front: 51 list requests and 5.6 MiB before the pickers are ready (3.5 s) at
   10,000 entities. Load options on open, with a server-side search.
 
@@ -173,7 +173,7 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
   went from 34 ms (998 entities) to 174 ms (9,941), 707 ms at 20 in flight, and B7 all-100 to 2.8 s
   at 20 in flight. Load only the rows a page or a GET needs (relation targets by id).
 
-- [new] **The Entity graph always opens on the large-graph gate from 5,000 entities.** Root
+- [next] **The Entity graph always opens on the large-graph gate from 5,000 entities.** Root
   blueprints with no parent (users, orphans) stay at the top level after folding, so the folded
   canvas passes 300 nodes (86 at 1,000, 206 at 2,500, gate from 5,000). Fold flat roots under a
   per-blueprint group node.
@@ -194,7 +194,7 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
 
 ## Housekeeping
 
-- [new] **Make the PostgreSQL plan-shape tests deterministic.** `ConformanceLatestHeadTest`,
+- [next] **Make the PostgreSQL plan-shape tests deterministic.** `ConformanceLatestHeadTest`,
   `ConformanceQueryFactsPlanTest` and `ConformanceDueTest` assert which index the planner picks over
   the shared suite database; other tests write to the same tables, so the choice varies and four of
   them flaked on 2026-12-04 (PR #247 and #248 push runs, green on re-run). Give each its own schema
