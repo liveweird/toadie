@@ -4,8 +4,10 @@ import { operationSignal } from '../graphql-smoke/support.mjs'
 const BATCH = 200 // the import endpoints' document cap
 const HEADERS = { 'Content-Type': 'application/json', 'X-Forwarded-Proto': 'https' }
 
+/** One POST with the server's own 429 courtesy (wait and resend); `ms` times the attempt that was answered. */
 async function post(baseUrl, path, token, body) {
   for (let attempt = 0; ; attempt += 1) {
+    const started = performance.now()
     const response = await fetch(`${baseUrl}${path}`, {
       method: 'POST',
       headers: { ...HEADERS, Authorization: `Bearer ${token}` },
@@ -13,39 +15,63 @@ async function post(baseUrl, path, token, body) {
       signal: operationSignal(120_000),
     })
     const text = await response.text()
+    const ms = performance.now() - started
     // A 429 is the server asking for a moment, not a refusal of the batch: wait and resend.
     if (response.status === 429 && attempt < 8) {
       await sleep(1_000 * (attempt + 1))
       continue
     }
     if (response.status !== 200) throw new Error(`${path} returned ${response.status}: ${text.slice(0, 300)}`)
-    return JSON.parse(text)
+    return { json: JSON.parse(text), ms, retries: attempt }
   }
 }
 
 // The server's cap refusals are INVALID rows worded "... is full (N entities)".
 const isCapRefusal = (row) => row.status === 'INVALID' && /\bfull\b/i.test(row.message ?? '')
+const ACCEPTED = ['CREATED', 'CREATED_WITH_FINDINGS', 'EXISTS']
 
 /**
  * Posts `documents` in batches of 200 to an import endpoint and tallies the per-row statuses.
  * Stops at the first batch containing a cap refusal and says so; other failures are counted and
  * the first few sampled, never fatal (the probe measures whatever workspace did land).
+ *
+ * Optional, for the ontology ladder: `sourceUrl` (batch-level source reference), `replaceExisting`,
+ * `check` (the planner-only `/import/check` dry-run), `expected` (the status each document is meant
+ * to get, aligned with `documents`; a deliberately invalid row that gets its expected verdict is
+ * tallied in `deliberate`, never in `failures`) and `onBatch({ index, documents, ms, retries,
+ * statuses })`, called after each answered batch.
  */
-export async function importDocuments({ baseUrl, token, path, field, documents }) {
+export async function importDocuments({
+  baseUrl, token, path, field, documents, sourceUrl, replaceExisting, check = false, expected, onBatch = () => {},
+}) {
   const counts = {}
+  const deliberate = {}
   const failures = []
+  let unexpected = 0
   let refused
+  let batches = 0
   for (let index = 0; index < documents.length && !refused; index += BATCH) {
-    const report = await post(baseUrl, path, token, { [field]: documents.slice(index, index + BATCH) })
+    const slice = documents.slice(index, index + BATCH)
+    const body = { [field]: slice }
+    if (sourceUrl) body.sourceUrl = sourceUrl
+    if (replaceExisting) body.replaceExisting = true
+    const { json: report, ms, retries } = await post(baseUrl, check ? `${path}/check` : path, token, body)
+    const statuses = {}
     for (const row of report.results ?? []) {
+      statuses[row.status] = (statuses[row.status] ?? 0) + 1
       counts[row.status] = (counts[row.status] ?? 0) + 1
+      const want = expected?.[index + row.index]
       if (isCapRefusal(row)) refused ??= row.message
-      else if (!['CREATED', 'CREATED_WITH_FINDINGS', 'EXISTS'].includes(row.status) && failures.length < 3) {
-        failures.push(`${row.status}: ${String(row.message ?? '').slice(0, 160)}`)
+      else if (want !== undefined && want !== 'CREATED' && row.status === want) deliberate[want] = (deliberate[want] ?? 0) + 1
+      else if (want !== undefined ? row.status !== want : !ACCEPTED.includes(row.status)) {
+        if (failures.length < 3) failures.push(`${row.status}${want ? ` (wanted ${want})` : ''}: ${String(row.message ?? '').slice(0, 160)}`)
+        unexpected += 1
       }
     }
+    onBatch({ index: batches, documents: slice.length, ms, retries, statuses })
+    batches += 1
   }
-  return { counts, failures, refused }
+  return { counts, failures, refused, deliberate, unexpected }
 }
 
 /** The server's own active count for a list endpoint (`GET <path>?pageSize=1` -> `total`). */

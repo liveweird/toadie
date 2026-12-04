@@ -141,6 +141,58 @@ Run configurations back to back, one probe at a time, and repeat one to see the 
 `npm run test:smoke` covers the pure replication and report modules; the live run is manual and
 adds no Playwright scenario.
 
+### Ontology ladder (`probe:ontology`)
+
+```bash
+cd e2e
+npm run probe:ontology -- --print-plan --rungs 1000,2500,5000,7500,10000   # no Docker: rung table, bytes, digest
+export DOCKER_HOST=unix://$HOME/.orbstack/run/docker.sock                  # OrbStack
+npm run probe:ontology -- --rungs 1000 --phases ''                         # the S2 smoke: import + drift only
+```
+
+The capacity question for the Port ontology ("how many blueprints, entities and relations can it
+hold, and where does it hurt?") is answered by a second entry point beside `probe:capacity`. It
+grows **one** owned stack through the rungs with a seeded, realistic organisation instead of
+replicating the sample uniformly. The generator (`org.mjs`, `org-plan.mjs`, `org-support.mjs`,
+`random.mjs`) reads the fifteen sample blueprints at run time and builds services, systems,
+domains, products, a three-level team tree, users, environments, clusters, resources, datasets,
+libraries, APIs, workloads and both adoption kinds, with heavy-tailed `consumes_apis` and
+`depends_on`, domain locality, preferential attachment, a few mutual dependencies, regulatory
+flags that follow the domain, and three payload profiles (`--profile lean|typical|rich`, about
+330 / 520 / 1,150 bytes per entity). Every ratio lives in one overridable file (`--shape file.json`,
+merged over `DEFAULT_SHAPE` in `org-plan.mjs`; an unknown key is refused). The same seed gives the
+same documents byte for byte (the digest is printed and written to the manifest); a rung is a prefix
+of the ladder, so every rung is a valid smaller organisation, and the caps (2,000 per blueprint,
+10,000 total less 50 slots kept for the write probes) hold on every rung.
+
+What one rung does (S2; the measuring phases are modules in `phase-*.mjs`, stubs until their step):
+dry-run the wave's first batch with `/import/check`, import the wave through the real API in batches
+of at most 200 (timed per batch; about 0.5% deliberately invalid rows, which must be refused with
+their expected `INVALID`/`CONFLICT` and are counted apart from failures; `--sources` stamps
+hand-maintained blueprints with a batch `sourceUrl` under `git.example.com`, which is never fetched),
+re-import one batch twice for the `EXISTS` and `UPDATED` paths, switch the **drift** on (four
+blueprint PUTs: `service.oncall_schedule`, `api.definition_url` and `dataset.contract_url` become
+required, `resource.technology_status` loses `grey-zone`, which leaves a known 3-7% of those
+entities stale; they are PUT back before the next wave), restart the app for a cold JVM, snapshot W
+(the workspace bytes the server budgets, read in the probe's own PostgreSQL) and the java
+`VmRSS`/`VmHWM`, and check the stale count through the list's `findings` against the generator's.
+
+Artefacts: append-only `events.jsonl` plus `manifest.json` under `--out`, default
+`capacity-results/<id>/` (git-ignored), flushed after every record so a failed run keeps what it
+measured. They list environment KEYS only, never values, tokens or passwords.
+
+Safety is the same as the first probe and stricter in the entry point: the run creates and removes
+only its own `toadie-cap-<time>-<random>` Compose project, image tag and volume (a name that does not
+match that pattern is refused before any docker command), publishes only a loopback port Docker
+chooses, takes no URL, project, namespace or volume option, keeps the compose file's 512 MiB limit
+(asserted at start and recorded), and prints/records the long-lived `toadie` and `toadie-check`
+containers' start times before and after (read-only `docker inspect`) so an untouched stack is
+visible. `--cpus N` adds a CPU limit to the owned app only. `--use-image REF` tags an already built
+local image of this checkout (for example the one `docker compose build` produced) as the run's own
+tag instead of building; removing the run removes that tag only. One probe at a time, and no Gradle or
+e2e run beside it. The live run is manual; `npm run test:smoke` covers the generator, the planner,
+the override file, the import options and the argument rules, and adds no Playwright scenario.
+
 ## Parallel execution
 
 The suite runs on **4 workers by default** (`E2E_WORKERS` overrides; `E2E_WORKERS=1` restores

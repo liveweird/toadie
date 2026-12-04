@@ -45,11 +45,17 @@ export function appEnvironmentLines(appEnv = {}) {
     .join('')
 }
 
-export async function startCompose({ root, temp, id, image, cleanup, appEnv = {} }) {
-  const names = composeNames(id)
-  const override = join(temp, 'compose.override.yaml')
-  const password = 'changeme'
-  await writePrivate(override, `services:
+/**
+ * The private override file of an owned Compose project: its own container names, its own image, a
+ * loopback-only app port picked by Docker, no published database or mail ports. `cpus` (optional,
+ * a positive number) adds one `cpus:` limit under `app:`; absent it, the compose file's own limits
+ * apply untouched.
+ */
+export function composeOverride({ names, image, appEnv = {}, cpus }) {
+  if (cpus !== undefined && !(typeof cpus === 'number' && cpus > 0 && cpus <= 64)) {
+    throw new Error('cpus must be a number between 0 and 64')
+  }
+  return `services:
   postgres:
     container_name: ${names.postgres}
     ports: !override []
@@ -59,11 +65,18 @@ export async function startCompose({ root, temp, id, image, cleanup, appEnv = {}
   app:
     container_name: ${names.app}
     image: ${image}
-    environment:
+${cpus === undefined ? '' : `    cpus: ${cpus}\n`}    environment:
       MAIL_APP_URL: http://localhost
 ${appEnvironmentLines(appEnv)}    ports: !override
       - "127.0.0.1::8081"
-`)
+`
+}
+
+export async function startCompose({ root, temp, id, image, cleanup, appEnv = {}, cpus }) {
+  const names = composeNames(id)
+  const override = join(temp, 'compose.override.yaml')
+  const password = 'changeme'
+  await writePrivate(override, composeOverride({ names, image, appEnv, cpus }))
   const compose = ['compose', '--project-name', names.project, '-f', 'docker-compose.yaml', '-f', override]
   const env = composeEnvironment()
   cleanup.add(() => command('docker', [...compose, 'down', '--volumes', '--remove-orphans', '--timeout', '15'], {

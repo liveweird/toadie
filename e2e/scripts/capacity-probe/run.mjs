@@ -1,29 +1,22 @@
 #!/usr/bin/env node
-import { randomBytes } from 'node:crypto'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import YAML from 'yaml'
 import { login } from '../graphql-smoke/api-check.mjs'
-import {
-  buildImage, composeNames, loadSamples, removeImage, startCompose,
-} from '../graphql-smoke/orchestration.mjs'
-import {
-  cleanupStack, privateTempDir, removeTemp, repositoryRoot, setCommandSignal,
-} from '../graphql-smoke/support.mjs'
+import { loadSamples } from '../graphql-smoke/orchestration.mjs'
 import { activeTotal, importDocuments } from './load.mjs'
 import { appLogMemoryErrors, appMemory, containerState, measureEndpoints } from './measure.mjs'
 import { renderReport } from './report.mjs'
 import {
   catalogReplicator, entityReplicator, GROUP, planCatalogReplicas, planEntityReplicas,
 } from './replicate.mjs'
+import {
+  errorMessage, FORBIDDEN_APP_ENV, isMain, parseAppEnv, probeId, withOwnedStack,
+} from './stack.mjs'
+
+export { FORBIDDEN_APP_ENV, probeId }
 
 const DEFAULT_CONCURRENCY = [1, 2, 3, 5, 10]
-
-// Variables that make the probe's app talk to something other than its own disposable Postgres and
-// Mailpit: the database, SMTP, mail-link and telemetry-exporter settings of the base compose app service
-// (docker-compose.yaml), plus any other name that reads as a host or URL.
-const FORBIDDEN_APP_ENV = /^(POSTGRES_|SMTP_|MAIL_|OTEL_EXPORTER_)|(_URL|_URI|_HOST|_HOSTS|_ENDPOINT)$/
 
 export function usage() {
   return `Usage: npm run probe:capacity -- --entities N --files N [--concurrency 1,2,3,5,10] [--keep]
@@ -56,20 +49,10 @@ export function parseArgs(argv) {
     else if (option === '--concurrency' && value !== undefined) {
       options.concurrency = argv[++index].split(',').map((item) => count(option, item, 1))
     } else if (option === '--app-env' && value !== undefined) {
-      const [, key, setting] = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s.exec(argv[++index]) ?? []
-      if (key === undefined) throw new Error(`--app-env needs KEY=VALUE (KEY a shell-style name)\n\n${usage()}`)
-      if (FORBIDDEN_APP_ENV.test(key)) {
-        throw new Error(`--app-env ${key} is refused: the probe's app may only use its own disposable database and mail catcher\n\n${usage()}`)
-      }
-      if (key in options.appEnv) throw new Error(`--app-env ${key} was given twice\n\n${usage()}`)
-      options.appEnv[key] = setting
+      parseAppEnv(options.appEnv, argv[++index], usage)
     } else throw new Error(`Unknown or incomplete option: ${option}\n\n${usage()}`)
   }
   return options
-}
-
-export function probeId(now = Date.now(), random = randomBytes(4).toString('hex')) {
-  return `toadie-cap-${now.toString(36)}-${random}`
 }
 
 const numbered = (directory) => readdirSync(directory).filter((file) => /^\d\d-.*\.json$/.test(file)).sort()
@@ -124,40 +107,9 @@ async function main() {
     console.log(usage())
     return
   }
-  const root = repositoryRoot(import.meta.url)
-  const temp = await privateTempDir()
-  const cleanup = cleanupStack()
-  cleanup.add(() => removeTemp(temp))
-  const id = probeId()
-  const names = composeNames(id)
-  const abortController = new AbortController()
-  setCommandSignal(abortController.signal)
-  let interrupted = false
-  const onSignal = (signal) => {
-    if (interrupted) return
-    interrupted = true
-    process.exitCode = signal === 'SIGINT' ? 130 : 143
-    abortController.abort(new Error(`Interrupted by ${signal}`))
-  }
-  process.once('SIGINT', onSignal)
-  process.once('SIGTERM', onSignal)
-
-  // The project, its volume and the image are removed on any failure; --keep spares them only
-  // after a fully successful run, so a half-started stack is never left behind.
-  const stack = cleanupStack()
-  let succeeded = false
-  cleanup.add(async () => {
-    if (!(options.keep && succeeded)) await stack.run()
-  })
-  let primaryFailure
-  try {
-    console.log(`Owned capacity probe resources: Compose project ${id}; image ${names.image}`)
-    stack.add(() => removeImage(names.image))
-    console.log('Stage: building image')
-    await buildImage({ root, image: names.image })
-    const deployment = await startCompose({ root, temp, id, image: names.image, cleanup: stack, appEnv: options.appEnv })
+  await withOwnedStack({ appEnv: options.appEnv, keep: options.keep }, async ({ root, temp, names, deployment }) => {
     const [baseUrl] = await deployment.targets()
-    console.log('Stage: deployment ready; loading the sample blueprints')
+    console.log('Stage: loading the sample blueprints')
     await loadSamples({
       root, temp, baseUrl, password: deployment.password, areas: ['blueprints'], extraEnv: { TOADIE_SOURCE_BASE: '' },
     })
@@ -191,32 +143,10 @@ async function main() {
         memoryErrors: memoryErrors.count,
       },
     })}`)
-    succeeded = true
-    if (options.keep) {
-      console.log(`Kept ${id} (--keep). Remove it with:\n  docker compose -p ${id} down -v --remove-orphans\n  docker image rm ${names.image}`)
-    }
-  } catch (error) {
-    primaryFailure = error
-    throw error
-  } finally {
-    process.removeListener('SIGINT', onSignal)
-    process.removeListener('SIGTERM', onSignal)
-    console.log(options.keep && succeeded ? 'Stage: cleaning temporary files only' : `Stage: cleaning owned run ${id}`)
-    try {
-      await cleanup.run()
-    } catch (cleanupFailure) {
-      if (!primaryFailure) throw cleanupFailure
-      console.error(`Cleanup for owned run ${id} also failed: ${errorMessage(cleanupFailure)}`)
-    }
-  }
+  })
 }
 
-function errorMessage(error) {
-  if (error instanceof AggregateError) return error.errors.map((cause) => cause.message).join('; ')
-  return error.message
-}
-
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isMain(import.meta.url)) {
   main().catch((error) => {
     console.error(errorMessage(error))
     if (!process.exitCode) process.exitCode = 1
