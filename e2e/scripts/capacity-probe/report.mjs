@@ -30,6 +30,52 @@ export function summarize(samples) {
   }
 }
 
+/** Samples needed before a p99 means anything (plan 3.4). */
+export const P99_MIN_SAMPLES = 200
+
+const isSuccess = (status) => typeof status === 'number' && status >= 200 && status < 300
+const rounded = (value) => (value === undefined ? undefined : Math.round(value * 10) / 10)
+
+/**
+ * One back-end cell (`runCell`'s `{ concurrency, samples, elapsedMs }`) in two views: what the first attempt
+ * of each request saw (percentiles of first-try successes, the first-try status histogram and `429` share)
+ * and what the user ends up with after the SPA's retries (failures, p95 of the time to success including the
+ * waits). p99 only with 200 or more samples. `bytes` is the median decoded body of the answered successes.
+ */
+export function summarizeCell({ samples, elapsedMs, concurrency }) {
+  const n = samples.length
+  const firstOk = samples.filter((sample) => isSuccess(sample.firstStatus))
+  const finalOk = samples.filter((sample) => isSuccess(sample.status))
+  const firstMs = firstOk.map((sample) => sample.ms)
+  const bodies = finalOk.map((sample) => sample.bytes)
+  const encodings = [...new Set(finalOk.map((sample) => sample.encoding).filter(Boolean))]
+  const failed = samples.filter((sample) => !isSuccess(sample.status))
+  return {
+    concurrency,
+    n,
+    firstTry: {
+      statuses: statusHistogram(samples.map((sample) => ({ status: sample.firstStatus }))),
+      ok: firstOk.length,
+      share429: n ? samples.filter((sample) => sample.firstStatus === 429).length / n : 0,
+      p50: rounded(percentile(firstMs, 0.5)),
+      p95: rounded(percentile(firstMs, 0.95)),
+      p99: n >= P99_MIN_SAMPLES ? rounded(percentile(firstMs, 0.99)) : undefined,
+    },
+    afterRetry: {
+      statuses: statusHistogram(samples),
+      failures: failed.length,
+      failureShare: n ? failed.length / n : 0,
+      retried: samples.filter((sample) => sample.retries > 0).length,
+      timeToSuccessP95: rounded(percentile(finalOk.map((sample) => sample.totalMs), 0.95)),
+    },
+    requestsPerSecond: elapsedMs > 0 ? rounded((n / elapsedMs) * 1000) : undefined,
+    bytes: bodies.length ? percentile(bodies, 0.5) : undefined,
+    maxBytes: bodies.length ? Math.max(...bodies) : undefined,
+    encoding: encodings.join(',') || 'identity',
+    failureStatuses: [...new Set(failed.map((sample) => sample.status))],
+  }
+}
+
 /** Extracts VmRSS / VmHWM (kB) from the text of /proc/<pid>/status. */
 export function parseVmStatus(text) {
   const read = (key) => {

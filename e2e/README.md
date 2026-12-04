@@ -165,7 +165,7 @@ same documents byte for byte (the digest is printed and written to the manifest)
 of the ladder, so every rung is a valid smaller organisation, and the caps (2,000 per blueprint,
 10,000 total less 50 slots kept for the write probes) hold on every rung.
 
-What one rung does (S2; the measuring phases are modules in `phase-*.mjs`, stubs until their step):
+What one rung does (the measuring phases are modules in `phase-*.mjs`; `backend`, `writes` and `query` are described below, `browser` arrives with its step):
 dry-run the wave's first batch with `/import/check`, import the wave through the real API in batches
 of at most 200 (timed per batch; about 0.5% deliberately invalid rows, which must be refused with
 their expected `INVALID`/`CONFLICT` and are counted apart from failures; `--sources` stamps
@@ -176,6 +176,66 @@ required, `resource.technology_status` loses `grey-zone`, which leaves a known 3
 entities stale; they are PUT back before the next wave), restart the app for a cold JVM, snapshot W
 (the workspace bytes the server budgets, read in the probe's own PostgreSQL) and the java
 `VmRSS`/`VmHWM`, and check the stale count through the list's `findings` against the generator's.
+
+**Back-end phase and writes (S3).** `--phases backend` runs the latency matrix B1-B16 of the capacity
+plan against the rung's workspace (`scenarios.mjs`: list pages, `q`, `team` and sort variants, the
+identity lookup, single GETs of the aggregation, jq and mirror hubs, history, the entity graph, the
+Errors report, the Port to Backstage conversion export, the bulk-change and import dry runs, and two
+full paged extractions) plus the harness floor `/readyz` (B0). One cell is one request shape at K = 1,
+5 and 20 requests in flight in a closed loop: three unrecorded warm-ups, then 6 s or 400 samples,
+whichever comes first, at least 20 samples, a hard stop at 60 s (`runCell` in `measure.mjs`). A `429` is
+retried as the SPA retries it (after 1 s and 2 s), so every cell keeps two views: what the first attempt
+saw (p50 / p95 / p99 of first-try successes, the first-try status histogram and `429` share; p99 only
+from 200 samples) and what the user ends up with (failures after the retries, p95 of the time to
+success including the waits), plus requests per second, the median decoded body and the
+`content-encoding` (`summarizeCell` in `report.mjs`). `--quick` keeps the scenarios flagged `core` at
+K = 1 and 5 in 2-second cells; a scenario with no anchor at the rung is recorded as skipped with its reason.
+
+Server-side signals run for the length of the phase (`signals.mjs`): the ADMIN telemetry reader
+(`/current` after every B group and at the phase edges, `/history` for the memory, pressure, requests
+and JVM groups at the end, paced under the 30-a-minute allowance and reading the newest live process
+after the restart; a full run waits one 60 s sample interval so the last bucket exists, a quick run does
+not), a `docker stats` stream of the app and PostgreSQL containers (mean and peak CPU % and memory per
+scenario), a 1 Hz count of the app's PostgreSQL connections by state (the pool-wait evidence: there is no
+server-side pool-wait timer, so look for a plateau at the pool size), java `VmRSS`/`VmHWM` after every
+scenario, PostgreSQL's W, the sync-baseline bytes and the eight largest tables, and per-phase log counts
+(out-of-memory, pool acquire timeout, statement timeout, response deadline; counted inside a shell pipe,
+no log line ever reaches an artefact). Artefact lines: `backend-start`, `backend-skipped`,
+`backend-cell` (summary plus the raw samples as `[firstStatus, status, firstMs, totalMs, bytes]`),
+`backend-scenario`, `backend-group`, `backend-history`, `backend-end`.
+
+`--phases writes` is B17 (create, update and delete 20 `library` entities at K = 1 and 5, each operation
+its own cell, everything deleted again), B18 (a real bulk change of 200 workloads while five virtual
+users read a service list page and one service, reads inside and outside the bulk window summarised
+apart) and the known-answer checks, reported and never fatal: the Errors report's stale count against
+the generator's, the hub aggregations against the truth (a mismatch above 1,000 exposes the silent
+fan-out cap), and the share of service rows missing `stack`/`risk` at K = 20 against K = 1 (jq saturation).
+The writes leave 200 workloads with an `updatedAt` newer than the generator's, so run them last (the
+default phase order).
+
+**Query phase** (`--phases query`, `phase-query.mjs`, texts in `queries.mjs`, the closed loop in `query-cell.mjs`).
+Per rung it sends every query text through `POST /api/v1/entities/query/check` first (a text refused for any reason aborts the
+phase with its diagnostic codes, except Q19, the unanchored 1..10-hop pattern, which is dropped and reported), then measures
+`GET /api/v1/entities/graph?query=` for twenty templates: the canvas Expand/Ancestors/Descendants/Owned-by shapes on the
+generated anchors (copied from `web/src/utils/queryTemplates.ts`, never imported), the sample saved queries
+(`sample-data/port/commerce-payments/queries/*.json`, read at run time), a string predicate, an `EXISTS` form, the four
+`NOT EXISTS` bookkeeping checks, Q19 and `MATCH (n) RETURN n` (Q20, the fixed cost of the query path). A cell is K virtual
+users in a closed loop (K = 1, 5, 20; core templates only K = 1, 5) for 6 s or 400 samples, at least 20, hard stop 60 s, with
+the SPA's 429 policy (two retries after 1 s and 2 s); `--quick` runs core templates in 2-second cells. Each cell records the
+first-try and after-retry outcome histograms, p50/p95/p99 of first-try successes (p99 only from 200 samples), the budget hit
+rate (`DEADLINE_EXCEEDED`), the near-budget share (1.5 s or more), the shown nodes and the payload. The check endpoint is
+measured on its own: every template, a 32-pattern 2,000-character query and a misspelled label.
+
+**Conformance** (`--conformance on [--rules N]`, `conformance.mjs`) starts the stack with `CONFORMANCE_ENABLED=true`, mints a
+`rules` key and a `report` key bound to the pack's check ids on the probe's own stack (in memory only, never printed, revoked at
+the end) and pushes the pack through `/integration/conformance/v1/rules/{key}` BEFORE the first wave is imported, so every
+import wakes the reconciler. The pack is 24 mixed rules (by blueprint, flag, lifecycle, owning team, relation pattern, `EXISTS`;
+automated and manual) including two deliberately broad ones (`MATCH (n) RETURN n` and the five-blueprint rule; if the label-less
+scope were refused the first becomes the alternation of every label); `--rules N` above 24 adds service-wide automated rules at
+the LAST rung (the stress pack: about 100,000 records at 90 rules). After each restart the run waits for the first reconcile
+cycle (read from the people's rules list) and posts runner results for due work (2,000 rows a rung, 400 with `--quick`, about
+15% FAIL, paced under the key's row window) so `$violations` is not empty. With conformance on, the query suite adds Q21 and Q22
+(`$rules` / `$violations` of the first rule).
 
 Artefacts: append-only `events.jsonl` plus `manifest.json` under `--out`, default
 `capacity-results/<id>/` (git-ignored), flushed after every record so a failed run keeps what it

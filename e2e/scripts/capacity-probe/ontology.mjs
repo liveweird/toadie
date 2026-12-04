@@ -9,6 +9,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { isAbsolute, join, resolve } from 'node:path'
 import { loadSamples } from '../graphql-smoke/orchestration.mjs'
 import { command, repositoryRoot } from '../graphql-smoke/support.mjs'
+import { startConformance } from './conformance.mjs'
 import { activeTotal, importDocuments } from './load.mjs'
 import { appLogMemoryErrors, appMemory, containerState } from './measure.mjs'
 import {
@@ -341,7 +342,7 @@ async function reimportPaths({ session, wave, baseUrl, record, log, rung }) {
 }
 
 async function runRung({
-  rung, org, options, session, stack, record, log, baseUrl, setBaseUrl, driftState, phases, fillerEntities,
+  rung, org, options, session, stack, record, log, baseUrl, setBaseUrl, driftState, phases, fillerEntities, conformance,
 }) {
   const wave = org.waves[rung.index]
   const truth = org.truth.rungs[rung.index]
@@ -360,6 +361,7 @@ async function runRung({
   setBaseUrl(restarted)
   session.forget()
   log('  app restarted (cold JVM)')
+  if (conformance) await conformance.afterRestart({ rung, last: rung.index === org.waves.length - 1 })
 
   const before = { database: await databaseSnapshot(stack.names.postgres), process: await appMemory(stack.names.app) }
   record('snapshot', { rung: rung.requested, when: 'before-phases', ...before })
@@ -373,7 +375,7 @@ async function runRung({
   }
 
   const context = {
-    session, stack, org, rung, options, record, log, baseUrl, names: stack.names, quick: options.quick, truth, setBaseUrl,
+    session, stack, org, rung, options, record, log, baseUrl, names: stack.names, quick: options.quick, truth, setBaseUrl, conformance,
   }
   for (const phase of phases) await phase.run(context)
 
@@ -433,18 +435,23 @@ export async function main(argv = process.argv.slice(2)) {
 
     log('Stage: setup (dictionary, blueprints, saved queries, conversion mapping)')
     await setup({ session, options, prepared, stack, record, log, baseUrl })
+    // Rules are ACTIVE before the first wave is imported, the way an organisation that already uses conformance grows.
+    const conformance = options.conformance
+      ? await startConformance({ session, options, prepared, record, log, baseUrl, quick: options.quick })
+      : undefined
     const driftState = {}
     const results = []
     for (const rung of prepared.plan.rungs) {
       const result = await runRung({
         rung, org: prepared.org, options, session, stack, record, log, baseUrl, setBaseUrl, driftState, phases,
-        fillerEntities: prepared.fillers.entities.length,
+        fillerEntities: prepared.fillers.entities.length, conformance,
       })
       results.push(result)
       if (result.importSummary.unexpected > 0) failures.push(`rung ${rung.requested}: ${result.importSummary.unexpected} unexpected import rows`)
       store.writeManifest({ ...manifest, status: 'running', completedRungs: results.length })
     }
     await applyDrift({ session, org: prepared.org, options, state: driftState, on: false, record, log })
+    await conformance?.finish()
     const endStarts = await longLivedStarts()
     const unchanged = JSON.stringify(endStarts) === JSON.stringify(stack.startsBefore)
     record('long-lived-stacks', { before: stack.startsBefore, after: endStarts, unchanged })
