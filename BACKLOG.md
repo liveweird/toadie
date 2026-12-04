@@ -118,6 +118,63 @@ promotes it. A finished item is removed, not ticked.
   With only the rule floor stuck, a stale waiver push still in Hammurabi's retry queue can re-apply a
   revoked waiver once. Let the POST name `rule`, `waivers` or both, and consider cancelling a pending reset.
 
+## Capacity (2026-12-04 load test)
+
+Measured with the capacity probe (`e2e/README.md`, "Capacity probe") on owned stacks at 512 MiB,
+up to the 10,000-entity cap: typical payloads (~517 B per entity), rich (~1.1 KB), conformance
+on, 2 CPUs, and sources none and all. Each item quotes the probe figure that confirmed it.
+
+- [new] **The read line sits below the write cap.** A whole-workspace read reserves 8 x W of the
+  64 MiB ledger, so any W above 8 MiB is refused (`WORKSPACE_TOO_LARGE`) even for one user, while
+  writes are admitted up to 16 MiB. With rich payloads W crossed 8 MiB at ~7,300 entities (8.24 MiB
+  at 7,488, 10.98 MiB at 9,941): from there the Entity graph, every query, the Errors report and the
+  catalog export are refused for everyone, though the data saved fine. Align the two (a smaller
+  per-read factor, a bigger ledger, or a write cap at the read line) and measure the heap again.
+
+- [new] **Heavy reads are refused instead of waiting.** The read ledger and the four
+  `MAX_CONCURRENT_ENTITY_QUERIES` slots answer an immediate `429` when full. With typical data at
+  10,000 entities, five concurrent Entity graph or Errors reads got a first-try `429` 45% of the
+  time and 30% still failed after the SPA's retries; queries were refused from five in flight at
+  any size (1,000 entities included). Queue briefly before refusing, or serve whole-workspace reads
+  and queries from one shared snapshot per ontology revision.
+
+- [new] **"Show everything" fails from ~970 entities.** dagre 3.1.4 spreads one value per rank
+  into `Math.max(...)`; with blueprint clusters and `$team` edges the internal graph passes the
+  ~63.5k arguments a Chromium worker accepts (64,560 at 992 nodes), so the layout throws
+  `RangeError` and the canvas shows `layout-failed` (every rung from 2,500; 7.8 s at 998). Lay out
+  without clusters, keep `$team` edges out of the layout, and fall back to a clear "too large" message.
+
+- [new] **Load relation pickers lazily in the entity editor.** The editor pages every relation
+  target's pool up front: 51 list requests and 5.6 MiB before the pickers are ready (3.5 s) at
+  10,000 entities. Load options on open, with a server-side search.
+
+- [new] **Import gets slower per document as the workspace grows.** 9.3 ms per document at ~500
+  entities, 57 ms at ~8,700 (6.2x; services 7.2x), 17 documents/s at 10,000, about six minutes
+  for a full load. Profile the planner and the per-document re-reads; batch the existence checks.
+
+- [new] **List and single-GET cost grows with the blueprint, not the page.** B1 service K=1 p95
+  went from 34 ms (998 entities) to 174 ms (9,941), 707 ms at 20 in flight, and B7 all-100 to 2.8 s
+  at 20 in flight. Load only the rows a page or a GET needs (relation targets by id).
+
+- [new] **The Entity graph always opens on the large-graph gate from 5,000 entities.** Root
+  blueprints with no parent (users, orphans) stay at the top level after folding, so the folded
+  canvas passes 300 nodes (86 at 1,000, 206 at 2,500, gate from 5,000). Fold flat roots under a
+  per-blueprint group node.
+
+- [new] **The Inherited team filter costs up to 6x a plain list.** B4 workload-by-squad against B1
+  workload at the same rung. Precompute effective teams per ontology revision, or index them.
+
+- [new] **Memory headroom at 10,000 entities.** VmHWM peaked at 456–471 MiB of 512 (89–92%) from
+  5,000 entities, heap 214 of 256 MiB; no OOM kill. Revisit the container limit or the per-read
+  reservations together with the read-line item above.
+
+- [new] **The jq pool queued under rich payloads.** `jq.queued` peaked at 4 at 1,000 rich
+  entities (R2), with no value missing; the typical runs never queued. Watch it in telemetry before
+  sizing the pool or caching a calculation per entity revision.
+
+- [new] **Reproduce the one HTTP 500 from B6 hub-service.** At 2,500 entities and 20 in flight one
+  hub-service GET answered 500 with nothing in the app log. Re-run B6 at that rung and capture it.
+
 ## Housekeeping
 
 - [new] **Bound r2dbc-postgresql's prepared-statement cache (`preparedStatementCacheQueries`, default
