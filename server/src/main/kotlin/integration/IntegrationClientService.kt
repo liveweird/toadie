@@ -2,6 +2,7 @@ package ch.nokillswit.integration
 
 import ch.nokillswit.conformance.LOCK_CONFORMANCE_RULES
 import ch.nokillswit.conformance.restampRechecksClearedBy
+import ch.nokillswit.conformance.withdrawRechecksStampedBy
 import ch.nokillswit.infra.db.lockingTransaction
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.applyPaging
@@ -252,10 +253,18 @@ class IntegrationClientService(val database: R2dbcDatabase) {
                     ResultsDiscountChange(ClientEditOutcome.UNCHANGED, serviceUserId)
                 else -> {
                     val now = System.currentTimeMillis()
+                    val discountedAt = row[IntegrationClients.resultsDiscountedAt]
                     IntegrationClients.update({ IntegrationClients.id eq id }) {
                         it[resultsDiscountedAt] = if (discounted) now else null
                     }
-                    if (discounted && serviceUserId != null) restampRechecksClearedBy(serviceUserId, now)
+                    // The discount stamps at its own instant, so counting again can withdraw exactly those requests.
+                    if (serviceUserId != null) {
+                        if (discounted) {
+                            restampRechecksClearedBy(serviceUserId, now)
+                        } else if (discountedAt != null) {
+                            withdrawRechecksStampedBy(serviceUserId, discountedAt)
+                        }
+                    }
                     ResultsDiscountChange(ClientEditOutcome.CHANGED, serviceUserId)
                 }
             }

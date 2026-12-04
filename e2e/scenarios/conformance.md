@@ -70,12 +70,15 @@ skips locally without `CONFORMANCE_ENABLED` and fails under `CI`.
      the tag-shaped words intact, a run of `>` characters, no `blockquote` element; typing a note works;
      **Cancel** closes the dialog.
 3. The admin clicks **Attest** on the second rule, whose instructions hold a link whose label ends in a
-   right-to-left override (U+202E) over the address `https://moc.elpmaxe.ibarummah.evil.example/adr/7`, a
+   right-to-left override over the address `https://moc.elpmaxe.ibarummah.evil.example/adr/7`, a
    link whose label contains an autolink (`https://hammurabi.example/adr/7`) over `https://evil.example/login`,
    a link whose label has a hard break and a `<br>`, and a line of two links
    (`Docs` over `https://hammurabi.example/docs`, `Open the review form` over `https://evil.example/review`)
-   wrapped in right-to-left marks (U+200F), which makes the paragraph right-to-left.
-   - *Expected*: exactly five anchors and none nested; no `<br>` in the region; the five host hints read,
+   wrapped in right-to-left marks. Since 2.45.0 a push carrying a raw bidirectional control is a `400`
+   (T-CR-11), so the override and the marks arrive as Markdown character references (`&#x202E;`, `&#8236;`,
+   `&rlm;`), which the Markdown parser decodes.
+   - *Expected*: the region's text holds none of the 14 bidirectional controls (the renderer strips the decoded
+     ones); exactly five anchors and none nested; no `<br>` in the region; the five host hints read,
      in order, `(moc.elpmaxe.ibarummah.evil.example)`, `(evil.example)`, `(third.example)`, `(hammurabi.example)`
      and `(evil.example)` — the real hosts, each in a left-to-right `bdi` whose computed `unicode-bidi` is
      `isolate`; every anchor is `dir="ltr"`, opens a new tab (`target="_blank"`, `rel` with `noopener`) and its

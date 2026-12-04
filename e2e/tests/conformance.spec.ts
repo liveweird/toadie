@@ -305,11 +305,13 @@ test("hostile rule instructions render safely in the Attest dialog", async ({ pa
   // Two rules, because a document deeper than the renderer's cap is shown as plain text WHOLE: the first pushes the
   // nesting bomb (1200 levels of block quote crash React's commit when rendered as Markdown), the second the link tricks.
   const deepInstructions = `Rotate the <service-name>-tls secret.\n\n${">".repeat(1200)}a`;
-  const RLO = "\u202e";
-  const RLM = "\u200f";
+  // Raw bidirectional controls are refused on the push since 2.45.0 (T-CR-11), so the tricks arrive as Markdown character
+  // references, which the parser decodes and the renderer strips: none of the controls may reach the page.
+  const RLO = "&#x202E;";
+  const RLM = "&rlm;";
   const linksInstructions = [
     "Rotate the <service-name>-tls secret.",
-    `[Open the ADR${RLO}](https://moc.elpmaxe.ibarummah.evil.example/adr/7)\u202c`,
+    `[Open the ADR${RLO}](https://moc.elpmaxe.ibarummah.evil.example/adr/7)&#8236;`,
     "[Open the ADR <https://hammurabi.example/adr/7>](https://evil.example/login)",
     "[Line one  \nline two<br>three](https://third.example/x)",
     // A right-to-left mark around two links makes the paragraph right-to-left: each host hint must still follow its OWN label.
@@ -397,6 +399,9 @@ test("hostile rule instructions render safely in the Attest dialog", async ({ pa
     const linksDialog = await readyFormDialog(page, `Attest ${linksKey}`);
     const linksRegion = linksDialog.getByRole("region", { name: "Review instructions" });
     await expect(linksRegion).toContainText("Rotate the <service-name>-tls secret.");
+    expect(await linksRegion.innerText(), "no decoded bidirectional control reaches the page").not.toMatch(
+      /[\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/,
+    );
     const anchors = linksRegion.locator("a");
     await expect(anchors).toHaveCount(5);
     await expect(linksRegion.locator("a a")).toHaveCount(0);

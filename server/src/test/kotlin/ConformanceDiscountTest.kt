@@ -190,8 +190,16 @@ class ConformanceDiscountTest {
                 assertEquals(listOf(names[0]), due.map { it.getValue("entity").jsonObject.text("identifier") })
                 assertEquals(listOf("RECHECK"), due.map { it.text("reason") })
 
-                // Clearing the discount restores the PASS to the head; the request stays (nothing re-clears it behind the person's back).
+                // Counting the key again restores the PASS to the head and withdraws exactly the request the discount made.
                 assertEquals(HttpStatusCode.OK, admin.discount(discountedId, false).status)
+                ids.indices.forEach { assertEquals(JsonNull, pending(it), "record $it: no request is left behind") }
+                assertEquals(emptyList(), client.getDue(honestKey, "?checkId=$check").items())
+
+                // A person's request made while the key is discounted is theirs: counting the key again keeps it.
+                assertEquals(HttpStatusCode.OK, admin.discount(discountedId, true).status)
+                TestConformance.setRecheck(records[0], runner.now.get() + 1_000)
+                assertEquals(HttpStatusCode.OK, admin.discount(discountedId, false).status)
+                assertTrue(pending(0) != JsonNull, "the person's request survives counting the key again")
                 assertEquals(5, TestConformance.resultRows(key).size, "no row was ever deleted")
             } finally {
                 TestConformance.purge(key)

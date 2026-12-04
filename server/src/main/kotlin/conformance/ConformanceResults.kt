@@ -202,16 +202,33 @@ internal suspend fun restampRechecksClearedBy(reporterId: UInt, now: Long) {
     val sql = """
         UPDATE conformance_records r SET recheck_requested_at = ?
         WHERE r.left_at IS NULL AND r.mode = '${ConformanceMode.AUTOMATED.name}' AND r.recheck_requested_at IS NULL
-          AND (
-            SELECT y.reporter_id FROM conformance_results y
-            WHERE y.record_id = r.id AND y.check_id = r.check_id AND y.source = '$SOURCE_RUNNER'
-              AND y.verdict IN ('${ConformanceVerdict.PASS.name}', '${ConformanceVerdict.FAIL.name}')
-            ORDER BY y.checked_at DESC, y.id DESC
-            LIMIT 1
-          ) = ?
+          AND ($NEWEST_DECISIVE_REPORTER_SQL) = ?
     """.trimIndent()
     TransactionManager.current().exec(sql, listOf(LongColumnType() to now, IntegerColumnType() to reporterId.toInt()))
 }
+
+/**
+ * Counting a key again (V59) withdraws exactly the requests [restampRechecksClearedBy] stamped when it was discounted: an OPEN
+ * AUTOMATED record whose request still carries the discount's instant [stampedAt] and whose newest PASS/FAIL runner result is still
+ * [reporterId]'s. Its PASS/FAIL counts again, and it had answered that request. A person's request made after the discount carries
+ * a later instant and stays, and so does every record another key has answered since. Same lock as the stamp.
+ */
+internal suspend fun withdrawRechecksStampedBy(reporterId: UInt, stampedAt: Long) {
+    val sql = """
+        UPDATE conformance_records r SET recheck_requested_at = NULL
+        WHERE r.left_at IS NULL AND r.mode = '${ConformanceMode.AUTOMATED.name}' AND r.recheck_requested_at = ?
+          AND ($NEWEST_DECISIVE_REPORTER_SQL) = ?
+    """.trimIndent()
+    TransactionManager.current().exec(sql, listOf(LongColumnType() to stampedAt, IntegerColumnType() to reporterId.toInt()))
+}
+
+/** The reporter of a record `r`'s newest PASS/FAIL runner result of its check id in force, ignoring any discount. */
+private const val NEWEST_DECISIVE_REPORTER_SQL = """
+            SELECT y.reporter_id FROM conformance_results y
+            WHERE y.record_id = r.id AND y.check_id = r.check_id AND y.source = '$SOURCE_RUNNER'
+              AND y.verdict IN ('PASS', 'FAIL')
+            ORDER BY y.checked_at DESC, y.id DESC
+            LIMIT 1"""
 
 /**
  * The runner heads of a people's view (V59): the same [heads] the plain read gives, plus the ids of the records whose newest PASS/FAIL

@@ -1,4 +1,15 @@
-import { createUserViaUi, deleteUserRow, expect, login, readyDialog, readyFormDialog, test, uniqueText, waitForApi } from "./helpers";
+import {
+  createUserViaUi,
+  deleteUserRow,
+  expect,
+  lastIntegrationClientsPage,
+  login,
+  readyDialog,
+  readyFormDialog,
+  test,
+  uniqueText,
+  waitForApi,
+} from "./helpers";
 
 test("admin creates a client, its key reads GraphQL, non-admin access is hidden, and revoke rejects the key", async ({ page, request }) => {
   let clientId: number | null = null;
@@ -54,8 +65,7 @@ test("admin creates a client, its key reads GraphQL, non-admin access is hidden,
     await expect(page.getByText(/ total$/)).toBeVisible();
     await expect(page.getByText(createdBody.apiKey, { exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Show password" })).toHaveCount(0);
-    const lastPage = page.getByRole("button", { name: "Last page" });
-    if (await lastPage.isEnabled()) await lastPage.click();
+    await lastIntegrationClientsPage(page);
     const row = page.getByRole("row").filter({ hasText: clientName });
     await expect(row.getByText("Write", { exact: true })).toBeVisible();
     await row.getByRole("button", { name: `Operations for ${clientName}` }).click();
@@ -138,8 +148,7 @@ test("an administrator binds a report key to its check ids and an unbound check 
 
     // The list shows the bound id; Edit check ids adds a second one and the key may then fetch it too.
     await page.reload();
-    const lastPage = page.getByRole("button", { name: "Last page" });
-    if (await lastPage.isEnabled()) await lastPage.click();
+    await lastIntegrationClientsPage(page);
     const row = page.getByRole("row").filter({ hasText: clientName });
     await expect(row.getByText(boundId, { exact: true })).toBeVisible();
     await row.getByRole("button", { name: `Operations for ${clientName}` }).click();

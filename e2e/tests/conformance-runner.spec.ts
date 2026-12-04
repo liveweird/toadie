@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { APIRequestContext } from "@playwright/test";
-import { expect, login, readyDialog, test, uniqueText, waitForApi } from "./helpers";
+import { expect, lastIntegrationClientsPage, login, readyDialog, test, uniqueText, waitForApi } from "./helpers";
 
 // ADR conformance, phase 3 "Automated" (2.41.0): a CI runner holding a `report`-scope key fetches its due work
 // (`GET /integration/conformance/v1/due`) and reports PASS/FAIL/ERROR results (`POST .../results`); freshness drives the
@@ -436,8 +436,7 @@ test("an administrator discounts a runner key's results and the record becomes d
 
     // 2. The administrator discounts the key's results from the Integration clients page.
     await page.goto("/integration-clients");
-    const lastPage = page.getByRole("button", { name: "Last page" });
-    if (await lastPage.isEnabled()) await lastPage.click();
+    await lastIntegrationClientsPage(page);
     const clientRow = page.getByRole("row").filter({ hasText: reportClientName });
     await expect(clientRow.getByText(checkId, { exact: true })).toBeVisible();
     await clientRow.getByRole("button", { name: `Operations for ${reportClientName}` }).click();
@@ -459,7 +458,7 @@ test("an administrator discounts a runner key's results and the record becomes d
 
     // 4. Counting the results again restores the PASS: Compliant, off the due work, no badge.
     await page.goto("/integration-clients");
-    if (await lastPage.isEnabled()) await lastPage.click();
+    await lastIntegrationClientsPage(page);
     await clientRow.getByRole("button", { name: `Operations for ${reportClientName}` }).click();
     await page.getByRole("menuitem", { name: `Count the results of ${reportClientName} again` }).click();
     const countDialog = await readyDialog(page, "Count this key's results again?");
