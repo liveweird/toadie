@@ -49,11 +49,20 @@ class ReadWait(waitMillis: Long, val lane: ReadWaitLane = ReadWaitLane.USER) {
  *
  * [read] must be safe to run more than once (a read: it opens its own transaction each time), and must hold no database connection
  * when it throws — the wait happens between attempts, outside any transaction.
+ *
+ * Since 2.49.0 each attempt's reservation is opened [beside] the [ReadLedger.SharedHold] the read leases (a read too large to ever
+ * fit beside it is its own request, never a wait), and [countOwnRequest] false rethrows an own-request refusal UNCOUNTED: the caller
+ * falls back to a read whose own verdict is the one counted.
  */
-suspend fun <T> ReadLedger.withWaitingReservation(wait: ReadWait, read: suspend (ReadLedger.Reservation) -> T): T {
+suspend fun <T> ReadLedger.withWaitingReservation(
+    wait: ReadWait,
+    beside: ReadLedger.SharedHold? = null,
+    countOwnRequest: Boolean = true,
+    read: suspend (ReadLedger.Reservation) -> T,
+): T {
     var room = 0L
     while (true) {
-        when (val outcome = open(countRefusals = false).use { attempt(it, room, wait, read) }) {
+        when (val outcome = open(countRefusals = false, beside = beside).use { attempt(it, room, wait, countOwnRequest, read) }) {
             is Attempt.Done -> return outcome.value
             is Attempt.Retry -> room = outcome.room
         }
@@ -72,6 +81,7 @@ private suspend fun <T> ReadLedger.attempt(
     reservation: ReadLedger.Reservation,
     room: Long,
     wait: ReadWait,
+    countOwnRequest: Boolean,
     read: suspend (ReadLedger.Reservation) -> T,
 ): Attempt<T> {
     if (room > 0 && !reservation.awaitRoom(room, wait.remainingMillis, wait.lane)) {
@@ -81,7 +91,11 @@ private suspend fun <T> ReadLedger.attempt(
     return try {
         Attempt.Done(read(reservation))
     } catch (cause: ReadBudgetExceeded) {
-        if (cause.ownRequest || wait.remainingMillis <= 0) {
+        if (cause.ownRequest) {
+            if (countOwnRequest) countRefusal()
+            throw cause
+        }
+        if (wait.remainingMillis <= 0) {
             countRefusal()
             throw cause
         }

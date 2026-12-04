@@ -230,6 +230,54 @@ class ReadLedgerWaitTest {
     }
 
     @Test
+    fun `a waiting read beside a hold retries on the granted room`() = runBlocking<Unit> {
+        val ledger = ReadLedger(capacity = 100)
+        val built = ledger.open().also { it.reserve(40) }
+        built.charge(40)
+        val hold = built.settleShared {} // leased by the read below for its whole life
+        val sibling = ledger.open().also { it.reserve(40) }
+        var attempts = 0
+        val read = async {
+            ledger.withWaitingReservation(ReadWait(long), beside = hold) { reservation ->
+                attempts++
+                reservation.reserve(30) // 40 + 40 + 30 > 100, but 40 + 30 fits beside the hold: contention, so it waits
+                "done"
+            }
+        }
+        awaitQueued(ledger, 1) { ledger.waited.toInt() }
+        assertEquals(1, attempts)
+        sibling.close()
+        assertEquals("done", read.await())
+        assertEquals(2, attempts)
+        assertTrue(hold.isActive, "a leased hold is never evicted for the read beside it")
+        assertEquals(0L, ledger.refusals)
+        assertEquals(40L, ledger.inFlightBytes)
+        hold.retire()
+        hold.release()
+        assertEquals(0L, ledger.inFlightBytes)
+    }
+
+    @Test
+    fun `an uncounted own-request refusal beside a hold leaves the refusal counter alone`() = runBlocking<Unit> {
+        val ledger = ReadLedger(capacity = 100)
+        val built = ledger.open().also { it.reserve(60) }
+        built.charge(60)
+        val hold = built.settleShared {}
+        val error = assertFailsWith<ReadBudgetExceeded> {
+            ledger.withWaitingReservation(ReadWait(long), beside = hold, countOwnRequest = false) { it.reserve(50) }
+        }
+        assertTrue(error.ownRequest, "50 can never fit beside the 60 it reads")
+        assertEquals(0L, ledger.refusals, "the caller's fallback counts its own verdict")
+        assertEquals(0L, ledger.waited, "an own request never waits")
+        // The same refusal counted (the default) is one refusal.
+        assertFailsWith<ReadBudgetExceeded> { ledger.withWaitingReservation(ReadWait(long), beside = hold) { it.reserve(50) } }
+        assertEquals(1L, ledger.refusals)
+        hold.retire()
+        hold.release()
+        assertEquals(0L, ledger.inFlightBytes)
+    }
+
+    @Test
     fun `a waiting read whose time runs out is refused for contention and counted once`() = runBlocking<Unit> {
         val ledger = ReadLedger(capacity = 100)
         ledger.open().use { holder ->
