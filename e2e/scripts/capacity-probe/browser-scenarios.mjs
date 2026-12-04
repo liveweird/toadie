@@ -160,8 +160,11 @@ const graphActions = [
       const { page, now } = tools
       const button = page.getByRole('button', { name: /zoom out/i })
       if ((await button.count()) === 0) return { skipped: 'no canvas to zoom' }
+      // React Flow disables Zoom out at minZoom, which fitView reaches on a wide graph; a click would
+      // then wait out the action timeout.
+      if (!(await button.first().isEnabled())) return { skipped: 'already at the minimum zoom' }
       const from = now()
-      await button.click()
+      await button.first().click()
       await frames(page)
       return { ms: now() - from }
     },
