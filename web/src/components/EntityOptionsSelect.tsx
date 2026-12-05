@@ -1,8 +1,12 @@
-import { MultiSelect, Select } from "@mantine/core";
+import { MultiSelect, Select, type OptionsFilter } from "@mantine/core";
 import type { GetInputPropsReturnType } from "@mantine/form";
-import type { ReactNode } from "react";
-import { useEntityOptions } from "../hooks/useEntityOptions";
-import { foldedOptionsFilter } from "../utils/text";
+import { useMemo, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import { useEntityOptionSearch } from "../hooks/useEntityOptionSearch";
+import type { Entity } from "../api/entities";
+
+/** Joins an option's identifier and title in its label (`identifier — title`). */
+const LABEL_SEPARATOR = " — ";
 
 type FindingProps = { error?: ReactNode; classNames?: { input: string; error: string } };
 
@@ -12,9 +16,9 @@ type SharedProps = {
   label: ReactNode;
   description?: ReactNode;
   required?: boolean;
-  /** Shown (in `description`) when the target pool fails to load. */
+  /** Shown (in `description`) when the target search fails to load. */
   failedHint: string;
-  /** Shown (in `description`) when the target pool loaded but is empty. */
+  /** Shown (in `description`) when the opened, unsearched target list is empty. */
   emptyHint: string;
   /** A soft finding's props (`utils/entityFieldFindings.ts`), spread LAST so it wins over
    *  `inputProps.error` — the plan's "finding props last" rule. Absent for fields that carry
@@ -26,66 +30,97 @@ export type EntityOptionsSelectProps =
   | (SharedProps & { mode: "single"; inputProps: GetInputPropsReturnType; clearable?: boolean })
   | (SharedProps & { mode: "multi"; inputProps: GetInputPropsReturnType });
 
+const labelOf = (e: Pick<Entity, "identifier" | "title">) => `${e.identifier}${LABEL_SEPARATOR}${e.title}`;
+
+/** The server already matched the rows it returned (identifier OR title, a different rule than
+ *  the label-contains match), so the client never re-filters them — it only keeps the
+ *  dropdown to the current result set, leaving the always-present selected values out of a
+ *  search they do not match. */
+const resultsOnly =
+  (resultIds: ReadonlySet<string>): OptionsFilter =>
+  ({ options }) =>
+    options.filter((o) => "value" in o && resultIds.has(o.value));
+
 /**
- * The target-pool Select/MultiSelect shared by every entity-reference picker: relation fields
- * (`EntityRelationField`), the team ownership picker (`EntityTeamField`), and `format:
- * team|user` properties (`EntityPropertyField`'s `ReferencePropertyField`). Options are every
- * active entity of `target` (`useEntityOptions`, labelled `identifier — title`); a stale
- * stored value the pool doesn't currently carry is appended so it keeps displaying/can still
- * be deselected (the registry-Select idiom used throughout the app). A failed/empty pool is
- * advisory only — shown as a `description` hint, never a blocker: the field keeps rendering
- * its current value either way.
+ * The server-searched Select/MultiSelect shared by every entity-reference picker: relation
+ * fields (`EntityRelationField`), the team ownership picker (`EntityTeamField`), and `format:
+ * team|user` properties (`EntityPropertyField`'s `ReferencePropertyField`). Since 2.50.0 it is
+ * LAZY: nothing is requested until the dropdown is first opened, then
+ * `useEntityOptionSearch` loads the first 50 entities of `target` (labelled `identifier —
+ * title`) and re-asks the server as the user types — see `web/CLAUDE.md` "Entity reference
+ * pickers". The current value(s) are ALWAYS in `data`, so they keep displaying and can be
+ * deselected whether or not a search returned them (the registry-Select idiom used throughout
+ * the app); a value whose label no loaded result has carried yet shows its bare identifier.
+ * A failed/empty/truncated search is advisory only — shown as a `description` hint, never a
+ * blocker.
  *
  * `inputProps` is `form.getInputProps(...)`'s return value, spread first so `onBlur`/`onFocus`
  * (validate-on-blur) keep working; single mode then overrides `value`/`onChange` to bridge
- * Mantine's `string | null` Select contract onto the form's plain-string field, exactly as the
- * extracted `EntityRelationField` did before this split.
+ * Mantine's `string | null` Select contract onto the form's plain-string field. Mantine's
+ * single Select writes the picked option's LABEL back into its search box, so a search text
+ * that is the current value's label (or identifier) is the empty query, never sent as `q`.
  */
 export default function EntityOptionsSelect(props: EntityOptionsSelectProps) {
+  const { t } = useTranslation();
   const { target, label, description, required, failedHint, emptyHint, findingProps, inputProps } = props;
-  const { options, loading, error } = useEntityOptions(target);
-  const optionIds = options.map((e) => e.identifier);
-  const labelFor = (identifier: string) => {
-    const match = options.find((e) => e.identifier === identifier);
-    return match ? `${match.identifier} — ${match.title}` : identifier;
-  };
+  const [opened, setOpened] = useState(false);
+  const [searchText, setSearchText] = useState("");
 
-  let hint: string | undefined;
-  if (error) hint = failedHint;
-  else if (!loading && optionIds.length === 0) hint = emptyHint;
+  const value: string[] = useMemo(() => {
+    if (props.mode === "multi") return Array.isArray(inputProps.value) ? (inputProps.value as string[]) : [];
+    const single = typeof inputProps.value === "string" ? inputProps.value.trim() : "";
+    return single ? [single] : [];
+  }, [props.mode, inputProps.value]);
 
-  if (props.mode === "multi") {
-    const value: string[] = Array.isArray(inputProps.value) ? (inputProps.value as string[]) : [];
-    const stale = value.filter((v) => !optionIds.includes(v));
-    const data = [...optionIds, ...stale].map((v) => ({ value: v, label: labelFor(v) }));
-    return (
-      <MultiSelect
-        label={label}
-        description={description ?? hint}
-        required={required}
-        searchable
-        filter={foldedOptionsFilter}
-        data={data}
-        {...inputProps}
-        {...findingProps}
-      />
-    );
+  // Single mode: the box holds the selection's label — that is "no search", not a query.
+  const query = useMemo(() => {
+    const typed = searchText.split(LABEL_SEPARATOR)[0].trim();
+    return props.mode === "single" && value.includes(typed) ? "" : typed;
+  }, [searchText, props.mode, value]);
+
+  const { items, total, loading, error, unfiltered } = useEntityOptionSearch(target, query, opened);
+  const [seen, setSeen] = useState<{ from: readonly Entity[]; labels: Record<string, string> }>({ from: items, labels: {} });
+  const loaded = useMemo(() => new Map(items.map((e) => [e.identifier, labelOf(e)])), [items]);
+
+  // Labels outlive the result that carried them: a picked value keeps `identifier — title`
+  // after the next search replaces the rows, with no request of its own to resolve it. Folded in
+  // DURING render (React's derive-state-from-props pattern), keyed on the rows' identity.
+  if (seen.from !== items) {
+    const labels = { ...seen.labels };
+    for (const e of items) labels[e.identifier] = labelOf(e);
+    setSeen({ from: items, labels });
   }
 
-  const current = typeof inputProps.value === "string" ? inputProps.value.trim() : "";
-  const stale = current && !optionIds.includes(current) ? [current] : [];
-  const data = [...optionIds, ...stale].map((v) => ({ value: v, label: labelFor(v) }));
+  const resultIds = useMemo(() => new Set(items.map((e) => e.identifier)), [items]);
+  const selectedOnly = value.filter((v) => !resultIds.has(v));
+  const data = [...items.map((e) => e.identifier), ...selectedOnly].map((v) => ({ value: v, label: loaded.get(v) ?? seen.labels[v] ?? v }));
+
+  let hint: string | undefined;
+  if (opened && error) hint = failedHint;
+  else if (opened && !loading && unfiltered && total === 0) hint = emptyHint;
+  else if (opened && total > items.length) hint = t("entities.field.optionsTruncated", { shown: items.length, total });
+  const described = description && hint ? <>{description}<br />{hint}</> : (description ?? hint);
+
+  const shared = {
+    label,
+    description: described,
+    required,
+    searchable: true,
+    data,
+    filter: resultsOnly(resultIds),
+    onDropdownOpen: () => setOpened(true),
+    onSearchChange: setSearchText,
+  };
+
+  if (props.mode === "multi") {
+    return <MultiSelect {...shared} {...inputProps} {...findingProps} />;
+  }
   return (
     <Select
-      label={label}
-      description={description ?? hint}
-      required={required}
-      searchable
+      {...shared}
       clearable={props.clearable ?? !required}
-      filter={foldedOptionsFilter}
-      data={data}
       {...inputProps}
-      value={current || null}
+      value={value[0] ?? null}
       onChange={(v) => inputProps.onChange(v ?? "")}
       {...findingProps}
     />

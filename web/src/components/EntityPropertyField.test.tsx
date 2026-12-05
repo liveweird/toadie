@@ -249,23 +249,27 @@ describe("EntityPropertyField", () => {
 
   test("a failed _team pool on a scalar team property shows the team hint", async () => {
     mockFetch.mockResolvedValue(jsonResponse(500, { title: "boom", status: 500 }));
+    const user = userEvent.setup();
     renderWithProviders(
       <Harness
         initial={draft()}
         definition={{ type: "string", title: "Squad", format: "team" } as PropertyDefinitionWire}
       />,
     );
+    await user.click(screen.getByRole("combobox", { name: "Squad" }));
     expect(await screen.findByText("Could not load the teams")).toBeInTheDocument();
   });
 
   test("a failed _user pool on a scalar user property shows the user hint", async () => {
     mockFetch.mockResolvedValue(jsonResponse(500, { title: "boom", status: 500 }));
+    const user = userEvent.setup();
     renderWithProviders(
       <Harness
         initial={draft()}
         definition={{ type: "string", title: "Lead", format: "user" } as PropertyDefinitionWire}
       />,
     );
+    await user.click(screen.getByRole("combobox", { name: "Lead" }));
     expect(await screen.findByText("Could not load the users")).toBeInTheDocument();
   });
 

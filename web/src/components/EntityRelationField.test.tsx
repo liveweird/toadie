@@ -76,18 +76,20 @@ describe("EntityRelationField", () => {
     expect(await screen.findByRole("combobox", { name: "Depends on" })).toBeInTheDocument();
   });
 
-  test("an empty target pool shows the no-targets hint", async () => {
+  test("an empty target blueprint shows the no-targets hint", async () => {
     serveEntities(mockFetch, []);
+    const user = userEvent.setup();
     renderWithProviders(
       <Harness
         initial={{ id: "system", single: "", many: [] }}
         definition={{ title: "System", target: "system", required: false, many: false } as RelationDefinitionWire}
       />,
     );
+    await user.click(await screen.findByRole("combobox", { name: "System" }));
     expect(await screen.findByText("No entities of the target blueprint yet")).toBeInTheDocument();
   });
 
-  test("a stored value outside the loaded pool is appended so it keeps displaying", async () => {
+  test("a stored value outside the loaded results is appended so it keeps displaying", async () => {
     serveEntities(mockFetch, [{ id: 1, identifier: "commerce", title: "Commerce" }]);
     renderWithProviders(
       <Harness

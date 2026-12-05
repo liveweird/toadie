@@ -556,3 +556,114 @@ test("an entity is created from a blueprint, a relation blocks its deletion, and
     }
   }
 });
+
+// Lazy relation pickers (2.50.0): a throwaway target blueprint with two entities and a
+// dependent blueprint whose single `parent` relation (plus Direct ownership, so a Team picker
+// too) targets it, all seeded via the API -> the dependent's New-entity editor opens WITHOUT a
+// single list request for the picker targets (the target blueprint and `_team`) -> opening the
+// Parent picker asks for the target's first page, typing the unique identifier of one entity
+// asks the server again with `q=` and lists only that entity (the other is not offered) ->
+// picking it shows `identifier — title` -> cleanup (entities, then blueprints, dependent first).
+// Same ownership as the journey above: only its own `e2e-ent-lazy-*` blueprints/entities.
+test("the entity editor opens without loading picker targets and a relation picker searches the server as you type", async ({
+  page,
+}) => {
+  await login(page);
+  const adminToken = await page.evaluate(() => localStorage.getItem("toadie.auth.token"));
+  expect(adminToken !== null, "the admin login must provide setup/cleanup authorization").toBe(true);
+  const authHeaders = { Authorization: `Bearer ${adminToken}` };
+
+  const targetIdentifier = uniqueText("e2e-ent-lazy");
+  const depIdentifier = uniqueText("e2e-ent-lazy-dep");
+  const needleIdentifier = uniqueText("e2e-ent-lazy-needle");
+  const needleTitle = "E2E Lazy Needle";
+  const hayIdentifier = uniqueText("e2e-ent-lazy-hay");
+  const hayTitle = "E2E Lazy Hay";
+
+  let targetBlueprintId: number | undefined;
+  let depBlueprintId: number | undefined;
+  const entityIds: number[] = [];
+
+  try {
+    const targetResp = await page.request.post("/api/v1/blueprints", {
+      headers: authHeaders,
+      data: { identifier: targetIdentifier, title: "E2E Lazy Target", schema: { properties: {}, required: [] } },
+    });
+    expect(targetResp.status()).toBe(201);
+    targetBlueprintId = (await targetResp.json()).id;
+
+    const depResp = await page.request.post("/api/v1/blueprints", {
+      headers: authHeaders,
+      data: {
+        identifier: depIdentifier,
+        title: "E2E Lazy Dependent",
+        schema: { properties: {}, required: [] },
+        relations: { parent: { title: "Parent", target: targetIdentifier, required: false, many: false } },
+      },
+    });
+    expect(depResp.status()).toBe(201);
+    depBlueprintId = (await depResp.json()).id;
+
+    for (const [identifier, title] of [
+      [needleIdentifier, needleTitle],
+      [hayIdentifier, hayTitle],
+    ]) {
+      const entityResp = await page.request.post("/api/v1/entities", {
+        headers: authHeaders,
+        data: { blueprint: targetIdentifier, identifier, title, properties: {}, relations: {} },
+      });
+      expect(entityResp.status()).toBe(201);
+      entityIds.push((await entityResp.json()).id);
+    }
+
+    // Record every picker-target list request from before the editor opens.
+    const pickerListRequests: string[] = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      const blueprint = url.searchParams.get("blueprint");
+      if (url.pathname === "/api/v1/entities" && (blueprint === targetIdentifier || blueprint === "_team")) {
+        pickerListRequests.push(request.url());
+      }
+    });
+
+    await page.goto(`/entities/new?blueprint=${encodeURIComponent(depIdentifier)}`);
+    await expect(page.getByRole("textbox", { name: "Identifier" })).toBeVisible();
+    const parentSelect = page.getByRole("group", { name: "Relations" }).getByRole("combobox", { name: "Parent" });
+    await expect(parentSelect).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "Team", exact: true })).toBeVisible();
+    expect(pickerListRequests, "the editor must not pool picker targets on open").toEqual([]);
+
+    // Opening the picker loads the target's first page ...
+    const firstPage = page.waitForRequest(
+      (r) => r.url().includes(`blueprint=${targetIdentifier}`) && !r.url().includes("q="),
+    );
+    await parentSelect.click();
+    expect(new URL((await firstPage).url()).searchParams.get("pageSize")).toBe("50");
+    await expect(page.getByRole("option", { name: `${hayIdentifier} — ${hayTitle}`, exact: true })).toBeVisible();
+
+    // ... and typing searches the server (debounced), offering only the match.
+    const searchRequest = page.waitForRequest((r) => new URL(r.url()).searchParams.get("q") === needleIdentifier);
+    await parentSelect.fill(needleIdentifier);
+    await searchRequest;
+    const needleOptionLabel = `${needleIdentifier} — ${needleTitle}`;
+    await expect(page.getByRole("option", { name: needleOptionLabel, exact: true })).toBeVisible();
+    await expect(page.getByRole("option", { name: `${hayIdentifier} — ${hayTitle}`, exact: true })).toHaveCount(0);
+    await page.getByRole("option", { name: needleOptionLabel, exact: true }).click();
+    await expect(parentSelect).toHaveValue(needleOptionLabel);
+    // The Team picker was never opened, so it never asked for `_team`.
+    expect(pickerListRequests.some((url) => url.includes("blueprint=_team"))).toBe(false);
+  } finally {
+    for (const id of entityIds) {
+      const deleted = await page.request.delete(`/api/v1/entities/${id}`, { headers: authHeaders });
+      expect(deleted.status(), "cleanup: delete the lazy-picker target entities").toBe(204);
+    }
+    if (depBlueprintId) {
+      const deletedDep = await page.request.delete(`/api/v1/blueprints/${depBlueprintId}`, { headers: authHeaders });
+      expect(deletedDep.status(), "cleanup: delete the dependent blueprint first").toBe(204);
+    }
+    if (targetBlueprintId) {
+      const deletedTarget = await page.request.delete(`/api/v1/blueprints/${targetBlueprintId}`, { headers: authHeaders });
+      expect(deletedTarget.status()).toBe(204);
+    }
+  }
+});

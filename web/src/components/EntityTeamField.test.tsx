@@ -66,9 +66,13 @@ describe("EntityTeamField", () => {
     localStorage.clear();
   });
 
-  test("Direct ownership renders a MultiSelect over _team, labelled by ownership.title", async () => {
+  test("Direct ownership renders a MultiSelect over _team, labelled by ownership.title, fetched only once opened", async () => {
+    const user = userEvent.setup();
     renderWithProviders(<Harness blueprint={directBlueprint("Owned by")} />);
-    expect(await screen.findByRole("combobox", { name: "Owned by" })).toBeInTheDocument();
+    const select = await screen.findByRole("combobox", { name: "Owned by" });
+    expect(mockFetch).not.toHaveBeenCalled();
+    await user.click(select);
+    expect(await screen.findByRole("option", { name: "platform — Platform" })).toBeInTheDocument();
     expect(mockFetch).toHaveBeenCalledWith(expect.stringContaining("blueprint=_team"), expect.anything());
   });
 

@@ -369,7 +369,8 @@ from Lettuce, that any new or edited spec must satisfy:
   `blueprints` owns its two throwaway `e2e-bp-*` blueprints and its user;
   `blueprint-sync` owns one throwaway `e2e-bpsync-*` blueprint and one throwaway blueprint with the
   reserved identifier `e2e-bpsync-source` (the success journey's fixture identifier);
-  `entities` owns its two throwaway `e2e-ent-bp-*` blueprints, their `e2e-ent-*` entities, and
+  `entities` owns its two throwaway `e2e-ent-bp-*` blueprints (plus the `e2e-ent-lazy-*` pair of its
+  2.50.0 lazy-picker journey), their `e2e-ent-*` entities, and
   one throwaway `e2e-ent-team-*` `_team` entity (together with `blueprints`, one of the
   blueprint registry's four in-run writers — see the dedicated bullet below); its Phase 5
   (v1.27.0) computed-property PUTs mutate only its own two throwaway blueprints; `finally`
@@ -673,8 +674,12 @@ the same commit** — this list is the coverage map, the scenario file is the de
   mirrored value with the Mirror badge → the target entity's editor shows the calculation and
   aggregation count, its JSON preview strips all three computed ids, and its save still
   succeeds → cleanup (the target blueprint's computed properties removed first to break the
-  aggregation-created delete cycle, then entities, then blueprints); the blueprint registry's
-  other in-run writer, alongside `blueprints.spec.ts`.
+  aggregation-created delete cycle, then entities, then blueprints); a second journey (2.50.0)
+  opens a dependent blueprint's New entity editor over a throwaway target with two entities and
+  proves no list request for the picker targets (the target blueprint, `_team`) goes out on open,
+  that opening the relation picker loads the target's first page (`pageSize=50`) and that typing
+  searches the server (`q=`), offering only the match; the blueprint registry's other in-run
+  writer, alongside `blueprints.spec.ts`.
 - [`entity-graph.spec.ts`](scenarios/entity-graph.md) — the Entity graph (Port migration phase
   3; + Phase 4 ownership edges, v1.26.0; parallel hierarchies, v1.32.0): two throwaway
   blueprints (a parent with a `peer` many self-relation, a child whose single `parent`
