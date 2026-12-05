@@ -88,14 +88,18 @@ class ConformanceLatestHeadSqlPlanTest {
                 val ruleId = TestConformance.ruleId(key)!!
                 val plan = explainOverSeededData(
                     analyze = listOf("conformance_results", "conformance_records"),
-                    // Skewed data: many errors on one record, a handful of decisive results.
+                    // Skewed data: one record holding 20000 runner results, 96% of them of a PREVIOUS check id (an amended rule keeps
+                    // its old results), and a few PASS and ERROR results of the current one. Both probes are for a RARE kind of row, so
+                    // each must reach it through its own partial index and never walk the record's results. (A flood of current-check
+                    // ERRORs makes the planner fairly prefer the plain record index for the ERROR probe, whose first row is then the
+                    // answer.)
                     seed = {
                         exec(
                             """
                             INSERT INTO conformance_results
                                 (record_id, source, verdict, checked_at, note, reporter_id, reporter_name, created_at, check_id, run_id)
                             SELECT $busy, 'RUNNER', CASE WHEN g % 50 = 0 THEN 'PASS' ELSE 'ERROR' END, 1000 + g, 'x', $reporter, 'ci',
-                                   1000 + g, '$check', 'plan-' || g
+                                   1000 + g, CASE WHEN g % 50 < 2 THEN '$check' ELSE 'old-$check' END, 'plan-' || g
                             FROM generate_series(1, 20000) AS g
                             """.trimIndent(),
                         )
@@ -137,7 +141,8 @@ class ConformanceLatestHeadSqlPlanTest {
             ids.forEach { TestConformance.openRecord(key, it) }
             val busy = TestConformance.openRecordId(key, ids[0])
             val ruleId = TestConformance.ruleId(key)!!
-            // Skewed data as the plain-head plan test has it, plus a discounted key's newer rows, so the filter has rows to skip.
+            // Skewed data as the plain-head plan test has it (96% of the rows of a previous check id), plus a discounted key's newer
+            // rows, so the filter has rows to skip.
             val plans = explainOverSeededData(
                 analyze = listOf("conformance_results", "conformance_records", "integration_clients"),
                 seed = {
@@ -146,7 +151,8 @@ class ConformanceLatestHeadSqlPlanTest {
                         INSERT INTO conformance_results
                             (record_id, source, verdict, checked_at, note, reporter_id, reporter_name, created_at, check_id, run_id)
                         SELECT $busy, 'RUNNER', CASE WHEN g % 50 = 0 THEN 'PASS' ELSE 'ERROR' END,
-                               1000 + g, 'x', CASE WHEN g > 19000 THEN $discounted ELSE $honest END, 'ci', 1000 + g, '$check', 'plan-' || g
+                               1000 + g, 'x', CASE WHEN g > 19000 THEN $discounted ELSE $honest END, 'ci', 1000 + g,
+                               CASE WHEN g % 50 < 2 THEN '$check' ELSE 'old-$check' END, 'plan-' || g
                         FROM generate_series(1, 20000) AS g
                         """.trimIndent(),
                     )

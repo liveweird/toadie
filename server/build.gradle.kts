@@ -167,6 +167,7 @@ val checkGraphqlCompatibility = tasks.register<JavaExec>("checkGraphqlCompatibil
 
 tasks.named("check") {
     dependsOn(tasks.named("koverVerify"))
+    dependsOn(planTest)
     dependsOn(checkGraphqlCompatibility)
 }
 
@@ -252,6 +253,27 @@ dependencies {
 // OpenApiConformance.kt). `-Dopenapi.conformance=warn|off` relaxes it for drift triage.
 tasks.withType<Test> {
     systemProperty("openapi.conformance", System.getProperty("openapi.conformance", "fail"))
+}
+
+// The PostgreSQL plan-shape tests (`*SqlPlanTest`, `.claude/docs/testing.md` "SQL plan-shape tests") run in their OWN task: one JVM
+// (and so one PostgreSQL container, `PostgresTestSupport`) per class, started with autovacuum off, so no other class's rows and no
+// background ANALYZE can move the statistics a plan is read from. The class-name suffix is the whole selector - `PlanTestSourcePinTest`
+// keeps every `EXPLAIN` in such a class. Same classpath and JVM configuration as `test` (the `withType<Test>` block above applies to
+// both); Kover instruments every Test task, so this task's coverage joins `:server:koverXmlReport` and the `koverVerify` floor.
+val planTest = tasks.register<Test>("planTest") {
+    group = "verification"
+    description = "Runs the PostgreSQL plan-shape tests (*SqlPlanTest), one JVM and one autovacuum-free PostgreSQL per class"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    include("**/*SqlPlanTest.class")
+    forkEvery = 1
+    systemProperty("toadie.test.postgres.autovacuum", "off")
+    // Each JVM would overwrite the coverage report the main `test` task wrote (last JVM wins): the plan tests are not its subject.
+    systemProperty("openapi.coverage.report", "off")
+    shouldRunAfter(tasks.named("test"))
+}
+tasks.named<Test>("test") {
+    exclude("**/*SqlPlanTest.class")
 }
 
 // Fails the build when a dependency FAMILY that must move as one resolves to several versions on

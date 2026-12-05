@@ -127,7 +127,8 @@ val OpenApiConformance = createClientPlugin("OpenApiConformance") {
 /**
  * Records the (method, path-template, status) triples the suite exercised and writes
  * `build/reports/openapi-conformance/coverage.md` at JVM exit — a report, not a gate.
- * Single test JVM today (Gradle default forks); with parallel forks the last one wins.
+ * Single test JVM today (Gradle default forks); with parallel forks the last one wins, which is why the `planTest` task (one JVM per
+ * plan class, fixtures only) sets `openapi.coverage.report=off`.
  */
 object OpenApiCoverage {
     private data class Template(val path: String, val regex: Regex, val paramCount: Int)
@@ -155,7 +156,7 @@ object OpenApiCoverage {
     }
 
     private fun writeReport() {
-        if (exercised.isEmpty()) return
+        if (exercised.isEmpty() || System.getProperty("openapi.coverage.report") == "off") return
         val lines = mutableListOf("# OpenAPI conformance coverage", "")
         var operations = 0
         var operationsHit = 0
