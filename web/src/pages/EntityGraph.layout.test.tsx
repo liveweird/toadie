@@ -418,20 +418,225 @@ describe("EntityGraph layout", () => {
       expect(screen.queryByText("Top level")).not.toBeInTheDocument();
       const request = vi.mocked(layoutPositions).mock.calls.at(-1)?.[0];
       expect(request?.options).toEqual({ ranker: "tight-tree", disableOptimalOrderHeuristic: true });
+      // Above the gate only the hierarchy tree reaches dagre: one cluster (no frames), all 299 hierarchy edges.
+      expect(new Set(request?.nodes.map((n) => n.cluster)).size).toBe(1);
+      expect(request?.edges).toHaveLength(299);
+      expect(screen.getAllByTestId(/^edge:/)).toHaveLength(299);
       // Only a canvas that needed the gate mounts just what is in view.
       expect(screen.getByTestId("flow")).toHaveAttribute("data-virtualized", "true");
       expect(screen.getByTestId("flow")).toHaveAttribute("data-drawn-nodes", "301");
     });
 
-    test("a graph without a hierarchy keeps the panel and offers only Show everything", async () => {
-      const flat = bigGraph(301);
-      mockGraph(mockFetch, { nodes: flat.nodes, edges: [] });
+    test("a flat graph whose blueprints each hold one node has nothing to group: the panel, and only Show everything", async () => {
+      // 301 nodes, no hierarchy, every one of a different blueprint: no group would hold two.
+      mockGraph(mockFetch, {
+        nodes: Array.from({ length: 301 }, (_, i) => ({
+          id: `bp${i}|n`, entityId: i + 1, blueprint: `bp${i}`, blueprintTitle: `Bp${i}`, identifier: "n", title: "N", findings: 0,
+        })),
+        edges: [],
+      });
       renderPage();
 
       await panel();
       expect(screen.queryByRole("button", { name: "Show top level" })).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Show everything" })).toBeInTheDocument();
       expect(vi.mocked(layoutPositions)).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("group roots for flat entities (2.51.0)", () => {
+    const BPS = ["team", "service", "user", "app"].map((identifier, i) =>
+      blueprintResponse({ id: i + 1, identifier, title: identifier[0].toUpperCase() + identifier.slice(1) }),
+    );
+    const entity = (blueprint: string, identifier: string, entityId: number) => ({
+      id: `${blueprint}|${identifier}`,
+      entityId,
+      blueprint,
+      blueprintTitle: blueprint[0].toUpperCase() + blueprint.slice(1),
+      identifier,
+      title: identifier,
+      findings: 0,
+    });
+    /** One team with three services under it, plus 150 flat users and 160 flat apps (314 nodes). */
+    function flatWorkspace() {
+      const services = ["s0", "s1", "s2"].map((id, i) => entity("service", id, 10 + i));
+      const users = Array.from({ length: 150 }, (_, i) => entity("user", `u${i}`, 100 + i));
+      const apps = Array.from({ length: 160 }, (_, i) => entity("app", `a${i}`, 300 + i));
+      return {
+        nodes: [entity("team", "alpha", 1), ...services, ...users, ...apps],
+        edges: [
+          ...services.map((s) => ({ sourceId: s.id, targetId: "team|alpha", relation: "team", hierarchies: ["composition"] })),
+          // A relation and an ownership edge of flat users: not hierarchy, still drawn.
+          { sourceId: "user|u0", targetId: "team|alpha", relation: "owner", hierarchies: [] },
+          { sourceId: "user|u1", targetId: "team|alpha", relation: "$team", hierarchies: [], ownership: true },
+        ],
+      };
+    }
+    const open = () => mockGraph(mockFetch, flatWorkspace(), 200, undefined, undefined, [], BPS);
+    const flow = () => screen.getByTestId("flow");
+    const panel = () => screen.findByRole("region", { name: "Large graph" });
+
+    test("opens on the top level: the team and one group per blueprint, no panel, nothing saved", async () => {
+      open();
+      renderPage();
+
+      await waitFor(() => expect(flow()).toHaveAttribute("data-drawn-nodes", "3"));
+      expect(screen.queryByRole("region", { name: "Large graph" })).not.toBeInTheDocument();
+      expect(screen.getByText("Top level")).toBeInTheDocument();
+      expect(screen.getByTestId("node:group:user")).toHaveAttribute("data-node-type", "entityGroup");
+      expect(screen.getByTestId("node:group:app")).toHaveAttribute("data-node-type", "entityGroup");
+      expect(screen.getByTestId("node:team|alpha")).toHaveAttribute("data-node-type", "entity");
+      // dagre never saw the 314 nodes, and the groups are not written to the layout document.
+      expect(vi.mocked(layoutPositions).mock.calls.every(([request]) => request.nodes.length === 3)).toBe(true);
+      expect(layoutPuts(mockFetch)).toEqual([]);
+      // The flat users' relation is redrawn onto their group (a folded, dashed edge).
+      expect(screen.getByTestId("edge:group:user->team|alpha:owner")).toHaveAttribute("data-dash", "6 4");
+    });
+
+    test("a group is not draggable, not a link and has no context menu", async () => {
+      open();
+      const user = userEvent.setup();
+      renderPage();
+
+      await waitFor(() => expect(flow()).toHaveAttribute("data-drawn-nodes", "3"));
+      expect(screen.getByTestId("node:group:user")).toHaveAttribute("data-node-draggable", "false");
+      await user.click(screen.getByRole("button", { name: /^group:user/ }));
+      await user.click(screen.getByTestId("context:group:user"));
+      expect(screen.queryByTestId("probe")).not.toBeInTheDocument();
+      expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+
+      // A real entity still opens its page.
+      await user.click(screen.getByRole("button", { name: /^alpha/ }));
+      expect(await screen.findByTestId("probe")).toHaveTextContent("/entities/team/alpha");
+    });
+
+    test("a Manual-mode drag never persists a group's position", async () => {
+      mockGraph(mockFetch, flatWorkspace(), 200, { mode: "manual", positions: {} }, undefined, [], BPS);
+      const user = userEvent.setup();
+      renderPage();
+
+      await waitFor(() => expect(flow()).toHaveAttribute("data-drawn-nodes", "3"));
+      await user.click(await screen.findByTestId("drag:group:user"));
+      await user.click(screen.getByTestId("drag:team|alpha"));
+      await waitFor(() => expect(layoutPuts(mockFetch).length).toBeGreaterThan(0));
+      for (const put of layoutPuts(mockFetch) as { positions: Record<string, unknown>; collapsed?: string[] }[]) {
+        expect(Object.keys(put.positions)).not.toContain("group:user");
+        expect(put.collapsed ?? []).not.toContain("group:user");
+      }
+    });
+
+    test("expanding a group edits the overlay locally and draws its members", async () => {
+      open();
+      const user = userEvent.setup();
+      renderPage();
+
+      await waitFor(() => expect(flow()).toHaveAttribute("data-drawn-nodes", "3"));
+      await user.click(screen.getByRole("button", { name: "Expand group:user, 150 hidden" }));
+      await waitFor(() => expect(flow()).toHaveAttribute("data-drawn-nodes", "153"));
+      expect(screen.getByRole("button", { name: /^u0 \[user\]/ })).toBeInTheDocument();
+      expect(layoutPuts(mockFetch)).toEqual([]);
+
+      // Expanding the second one pushes the canvas over the limit: the panel, and a way back.
+      await user.click(screen.getByRole("button", { name: "Expand group:app, 160 hidden" }));
+      expect(await panel()).toHaveTextContent("Nodes: 313");
+      await user.click(screen.getByRole("button", { name: "Show top level" }));
+      await waitFor(() => expect(flow()).toHaveAttribute("data-drawn-nodes", "3"));
+    });
+
+    test("entities of a blueprint named like a group id stay ordinary nodes: clickable, draggable, entity-typed", async () => {
+      // A blueprint identifier may contain `:` — `group:squad` gives node ids `group:squad|alice`.
+      mockGraph(mockFetch, {
+        nodes: [{ ...entity("group:squad", "alice", 1), id: "group:squad|alice" }],
+        edges: [],
+      }, 200, undefined, undefined, [], BPS);
+      const user = userEvent.setup();
+      renderPage();
+
+      const node = await screen.findByTestId("node:group:squad|alice");
+      expect(node).toHaveAttribute("data-node-type", "entity");
+      expect(node).not.toHaveAttribute("data-node-draggable", "false");
+      await user.click(screen.getByRole("button", { name: /^alice/ }));
+      expect(await screen.findByTestId("probe")).toBeInTheDocument();
+    });
+
+    test("a group left on screen after the overlay resets cannot be toggled, and never reaches the saved fold", async () => {
+      FakeWorker.reset();
+      vi.stubGlobal("Worker", FakeWorker);
+      open();
+      const full = mockFetch.getMockImplementation() as unknown as (url: string, init?: RequestInit) => Promise<Response>;
+      // A search narrows the graph to the team alone (under the limit: the overlay resets).
+      mockFetch.mockImplementation((url: string, init?: RequestInit) =>
+        url.startsWith("/api/v1/entities/graph") && url.includes("q=alpha")
+          ? Promise.resolve(jsonResponse(200, { nodes: [entity("team", "alpha", 1)], edges: [] }))
+          : full(url, init),
+      );
+      const user = userEvent.setup();
+      renderPage();
+
+      await waitFor(() => {
+        act(() => FakeWorker.instances.forEach((w) => w.answerPending()));
+        expect(flow()).toHaveAttribute("data-drawn-nodes", "3");
+      });
+      expect(screen.getByRole("button", { name: "Expand group:user, 150 hidden" })).toBeEnabled();
+
+      await user.click(screen.getByRole("button", { name: /^Filters/ }));
+      await user.type(screen.getByRole("textbox", { name: "Search" }), "alpha");
+      // The new layout (one node, no overlay) is never answered: the old canvas stays on screen.
+      await waitFor(() => expect(screen.queryByText("Top level")).not.toBeInTheDocument());
+      const toggle = screen.getByRole("button", { name: "Expand group:user, 150 hidden" });
+      expect(toggle).toBeDisabled();
+      await user.click(toggle);
+      expect(layoutPuts(mockFetch)).toEqual([]);
+    });
+
+    test("Show everything lays out the hierarchy tree only: one cluster, hierarchy edges, no frames, every edge drawn", async () => {
+      open();
+      const user = userEvent.setup();
+      renderPage();
+
+      await waitFor(() => expect(flow()).toHaveAttribute("data-drawn-nodes", "3"));
+      await user.click(screen.getByRole("button", { name: "Leave the top-level view" }));
+      await user.click(await screen.findByRole("button", { name: "Show everything" }));
+
+      await waitFor(() => expect(flow()).toHaveAttribute("data-drawn-nodes", "314"));
+      const request = vi.mocked(layoutPositions).mock.calls.at(-1)?.[0];
+      expect(request?.nodes).toHaveLength(314);
+      expect(new Set(request?.nodes.map((n) => n.cluster)).size).toBe(1);
+      expect(request?.edges).toEqual(
+        ["s0", "s1", "s2"].map((id) => ({ sourceId: `service|${id}`, targetId: "team|alpha" })),
+      );
+      // Every relation and ownership edge is still drawn, though dagre never saw them.
+      expect(screen.getByTestId("edge:user|u0->team|alpha:owner")).toBeInTheDocument();
+      expect(screen.getByTestId("edge:user|u1->team|alpha:$team")).toBeInTheDocument();
+      expect(screen.getAllByTestId(/^edge:/)).toHaveLength(5);
+      // No blueprint frames: the layout was not clustered (the stub renders a frame as its label).
+      expect(screen.queryByText("Service")).not.toBeInTheDocument();
+      expect(screen.queryByText("User")).not.toBeInTheDocument();
+      // The real nodes only, none of the groups.
+      expect(screen.queryByTestId("node:group:user")).not.toBeInTheDocument();
+    });
+
+    test("a Show everything layout that still throws says the graph is too large: same title, no Retry, a way back", async () => {
+      open();
+      const user = userEvent.setup();
+      renderPage();
+
+      await waitFor(() => expect(flow()).toHaveAttribute("data-drawn-nodes", "3"));
+      await user.click(screen.getByRole("button", { name: "Leave the top-level view" }));
+      vi.mocked(layoutPositions).mockImplementationOnce(() => {
+        throw new RangeError("Maximum call stack size exceeded");
+      });
+      await user.click(await screen.findByRole("button", { name: "Show everything" }));
+
+      // The title the capacity probe matches stays; the Retry the generic failure offers does not.
+      expect(await screen.findByText("The graph layout did not finish")).toBeInTheDocument();
+      expect(screen.getByText(/too large to lay out/)).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+      expect(screen.queryByTestId("flow")).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Show top level" }));
+      await waitFor(() => expect(flow()).toHaveAttribute("data-drawn-nodes", "3"));
+      expect(screen.getByText("Top level")).toBeInTheDocument();
     });
   });
 

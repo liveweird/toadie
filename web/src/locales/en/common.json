@@ -86,6 +86,7 @@
     "failedTitle": "The graph layout did not finish",
     "timedOut": "Laying out the graph took too long. Narrow the filters or try again.",
     "error": "The graph layout failed. Narrow the filters or try again.",
+    "tooLarge": "This graph is too large to lay out with every entity. Show the top level, or narrow the selection with the filters and the visibility pills first.",
     "retry": "Try again",
     "large": {
       "title": "Large graph",

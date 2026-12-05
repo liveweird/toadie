@@ -423,3 +423,100 @@ test("a large entity graph opens folded to its top level and shows everything on
     }
   }
 });
+
+// Group roots for flat entities (2.51.0): one throwaway blueprint and 320 entities of it, NONE
+// with a hierarchy parent (`seedEntityChain` with `chainLength: 1` makes every entity a root), so
+// the plain top level would still draw all 320 and the canvas used to open on the "Large graph"
+// panel. It must now open on the top-level view showing ONE group node for the blueprint, with no
+// panel; the group is not a link, expanding it re-gates (321 nodes), Show top level returns, and
+// Show everything lays the 320 out as the hierarchy tree (no edges, one column) instead of failing.
+// The seed admin's own layout document is only READ: a PUT of it fails the journey. Owns only its
+// `e2e-eg-*` blueprint and entities.
+test("a flat entity graph opens folded under one group per blueprint", async ({ page }) => {
+  test.slow();
+  await login(page);
+  const adminToken = await page.evaluate(() => localStorage.getItem("toadie.auth.token"));
+  expect(adminToken !== null, "the admin login must provide setup/cleanup authorization").toBe(true);
+  const authHeaders = { Authorization: `Bearer ${adminToken}` };
+
+  const run = uniqueText("e2e-eg");
+  const blueprint = `${run}-bp-flat`;
+  const blueprintTitle = "E2E EG Flat Blueprint";
+  const total = 320;
+  const storedIds: number[] = [];
+  let blueprintId: number | undefined;
+  const layoutWrites: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PUT" && request.url().includes("entity-graph-layout")) {
+      layoutWrites.push(request.url());
+    }
+  });
+
+  try {
+    const blueprintResp = await page.request.post("/api/v1/blueprints", {
+      headers: authHeaders,
+      data: {
+        identifier: blueprint,
+        title: blueprintTitle,
+        schema: { properties: {}, required: [] },
+        relations: { parent: { title: "Parent", target: blueprint, required: false, many: false } },
+        hierarchyRelations: { composition: "parent" },
+      },
+    });
+    expect(blueprintResp.status()).toBe(201);
+    blueprintId = (await blueprintResp.json()).id;
+    await seedEntityChain(page.request, adminToken!, blueprint, run, total, { chainLength: 1, created: storedIds });
+
+    // 1. 320 flat nodes are over the gate's 300 and no tree can fold them: the canvas opens on the
+    // top-level view, one group node under a "Top level" badge, instead of the panel.
+    await page.goto("/entity-graph");
+    await expect(page.getByRole("heading", { name: "Entity graph" })).toBeVisible();
+    await openFilters(page);
+    await page.getByRole("textbox", { name: "Search" }).fill(run);
+    const gate = page.getByRole("region", { name: "Large graph" });
+    const wrapper = page.getByTestId("rf__wrapper");
+    await expect(wrapper).toHaveAttribute("data-drawn-nodes", "1", { timeout: 60_000 });
+    await expect(page.locator(".react-flow__node")).toHaveCount(1);
+    await expect(page.getByText("Top level", { exact: true })).toBeVisible();
+    await expect(gate).toHaveCount(0);
+    await expect(page.getByText(/nothing to render/i)).toHaveCount(0);
+    const group = page.getByRole("group", { name: `${blueprintTitle} group, ${total} entities` });
+    await expect(group).toBeVisible();
+    await expect(group).toContainText(blueprintTitle);
+    await expect(group).toContainText(`${total} entities`);
+    await expect(page.getByRole("button", { name: `Expand ${blueprintTitle} group, ${total} hidden` })).toBeVisible();
+    await expectNoAccessibilityViolations(page);
+
+    // 2. A group is not an entity: clicking its face goes nowhere.
+    await group.click();
+    await expect(page).toHaveURL(/\/entity-graph$/);
+
+    // 3. Expanding it draws the members and the group (321 nodes), which is over the gate again.
+    await page.getByRole("button", { name: `Expand ${blueprintTitle} group, ${total} hidden` }).click();
+    await expect(gate).toBeVisible();
+    await expect(gate).toContainText(`Nodes: ${total + 1}`);
+    await gate.getByRole("button", { name: "Show top level" }).click();
+    await expect(wrapper).toHaveAttribute("data-drawn-nodes", "1", { timeout: 60_000 });
+
+    // 4. Show everything (through the badge, then the panel) lays the real 320 nodes out — no
+    // groups, no failure — and draws all of them.
+    await page.getByRole("button", { name: "Leave the top-level view" }).click();
+    await expect(gate).toContainText(`Nodes: ${total}`);
+    await gate.getByRole("button", { name: "Show everything" }).click();
+    await expect(wrapper).toHaveAttribute("data-drawn-nodes", String(total), { timeout: 60_000 });
+    await expect(page.getByText("The graph layout did not finish")).toHaveCount(0);
+    await expect(page.locator(".react-flow__node").first()).toBeVisible();
+
+    // Nothing the gate or the groups did reached the per-user layout document.
+    expect(layoutWrites).toEqual([]);
+  } finally {
+    for (const id of [...storedIds].reverse()) {
+      const deleted = await page.request.delete(`/api/v1/entities/${id}`, { headers: authHeaders });
+      expect(deleted.status(), "cleanup: delete every entity before its blueprint").toBe(204);
+    }
+    if (blueprintId) {
+      const deleted = await page.request.delete(`/api/v1/blueprints/${blueprintId}`, { headers: authHeaders });
+      expect(deleted.status()).toBe(204);
+    }
+  }
+});

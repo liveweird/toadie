@@ -36,5 +36,16 @@
   },
   "empty": "Nie ma czego renderować — żadna encja nie pasuje.",
   "expandAll": "Rozwiń wszystko",
-  "nodeMenuAria": "Akcje dla {{name}}"
+  "nodeMenuAria": "Akcje dla {{name}}",
+  "group": {
+    "name": "Grupa {{title}}",
+    "aria_one": "Grupa {{title}}, {{count}} encja",
+    "aria_few": "Grupa {{title}}, {{count}} encje",
+    "aria_many": "Grupa {{title}}, {{count}} encji",
+    "aria_other": "Grupa {{title}}, {{count}} encji",
+    "count_one": "{{count}} encja",
+    "count_few": "{{count}} encje",
+    "count_many": "{{count}} encji",
+    "count_other": "{{count}} encji"
+  }
 }

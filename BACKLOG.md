@@ -146,12 +146,6 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
 - [new] **The cached unfiltered graph body is gzipped per request.** The Compression plugin
   compresses the ~7.3 MiB body (10,000 entities) on every response; keep a gzip variant beside it.
 
-- [next] **"Show everything" fails from ~970 entities.** dagre 3.1.4 spreads one value per rank
-  into `Math.max(...)`; with blueprint clusters and `$team` edges the internal graph passes the
-  ~63.5k arguments a Chromium worker accepts (64,560 at 992 nodes), so the layout throws
-  `RangeError` and the canvas shows `layout-failed` (every rung from 2,500; 7.8 s at 998). Lay out
-  without clusters, keep `$team` edges out of the layout, and fall back to a clear "too large" message.
-
 - [new] **Stream the conversion export entity by entity.** Since 2.47.0 the Entity graph, the Errors
   report and property-free queries are admitted at 3x the workspace, but the conversion export keeps
   every exported row's properties and stays at 8x: it is refused above ~8 MiB of exported rows
@@ -169,10 +163,16 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
   went from 34 ms (998 entities) to 174 ms (9,941), 707 ms at 20 in flight, and B7 all-100 to 2.8 s
   at 20 in flight. Load only the rows a page or a GET needs (relation targets by id).
 
-- [next] **The Entity graph always opens on the large-graph gate from 5,000 entities.** Root
-  blueprints with no parent (users, orphans) stay at the top level after folding, so the folded
-  canvas passes 300 nodes (86 at 1,000, 206 at 2,500, gate from 5,000). Fold flat roots under a
-  per-blueprint group node.
+- [new] **The Graph page's "Show everything" keeps its full compound layout.** 2.51.0 lays the
+  Entity graph's Show everything out as the hierarchy tree alone (one cluster, hierarchy edges) and
+  shows a "too large to lay out" message if even that fails; the Backstage Graph page still sends
+  dagre its namespace clusters and every edge, and only gets the generic failure Alert. Apply the
+  same tree-only layout (containment edges, one cluster) and message there.
+
+- [new] **A workspace with no `hierarchyRelations` lays "Show everything" out as one column.** The
+  tree-only layout (2.51.0) sends dagre only the selected hierarchy's edges; with none, every entity
+  is a root and the canvas is a single tall column. Fall back to a cheap grid/blueprint-banded
+  placement, or to a bounded subset of relation edges.
 
 - [new] **The Inherited team filter costs up to 6x a plain list.** B4 workload-by-squad against B1
   workload at the same rung. Precompute effective teams per ontology revision, or index them.

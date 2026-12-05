@@ -18,7 +18,8 @@
   throwaway `e2e-eg-*-bp-large` blueprint (a single self-`parent` relation flagged as the
   `composition` entry of its `hierarchyRelations`) and its 320 chained `e2e-eg-*` entities,
   and runs as the seed admin, whose own layout document it only READS (a PUT of it fails the
-  journey).
+  journey). The flat-entity journey (third scenario, 2.51.0) owns one more `e2e-eg-*-bp-flat`
+  blueprint of the same shape and 320 root `e2e-eg-*` entities, under the same admin read-only rule.
 
 ## Scenario: the entity graph filters by blueprint, folds hierarchy, and persists a manual layout
 
@@ -100,6 +101,37 @@
    - *Expected (whole journey)*: no `PUT` of `entity-graph-layout` was ever sent — the gate's
      choices, the default overlay included, are transient view state, never persisted.
 5. Cleanup (API): every entity newest first (a referrer before its target), then the blueprint.
+
+## Scenario: a flat entity graph opens folded under one group per blueprint
+
+1. The admin signs in and seeds one throwaway blueprint via the API (a single self-`parent`
+   relation flagged as the `composition` entry of its `hierarchyRelations`), then imports 320
+   entities of it through `POST /api/v1/entities/import` in two batches of at most 200 — every
+   one a root: none names a `parent`.
+   - *Expected*: the blueprint creation succeeds (`201`) and every import row is `CREATED`.
+2. They open **Entity graph**, expand the filter panel and set the search filter to the run's
+   own marker.
+   - *Expected*: 320 flat nodes are over the large-graph gate's 300 and no tree can fold them,
+     so (2.51.0) the canvas opens on the top-level view by itself with ONE synthetic group
+     node: the canvas wrapper reports one drawn node, a "Top level" badge is shown, and neither
+     the "Large graph" panel nor the empty state appears. The group is a `group` named "E2E EG
+     Flat Blueprint group, 320 entities", shows the blueprint's title and "320 entities", and
+     carries the fold pill "Expand E2E EG Flat Blueprint group, 320 hidden"; an axe scan of
+     `<main>` (as above) reports zero violations over exactly that state.
+3. They click the group's face.
+   - *Expected*: nothing happens — the page stays on `/entity-graph` (a group is not a link).
+4. They click the group's fold pill.
+   - *Expected*: the group and its 320 members would be 321 nodes, over the limit again, so the
+     "Large graph" panel names "Nodes: 321". Clicking **Show top level** in it returns to the one
+     group node.
+5. They clear the "Top level" badge and click **Show everything**.
+   - *Expected*: the panel names the real selection ("Nodes: 320", no group node); Show
+     everything lays all 320 out as the hierarchy tree (no hierarchy edges exist, so one column;
+     the canvas wrapper reports 320 drawn nodes) and "The graph layout did not finish" never
+     appears.
+   - *Expected (whole journey)*: no `PUT` of `entity-graph-layout` was ever sent — the groups and
+     the gate's choices are transient view state, never persisted.
+6. Cleanup (API): every entity newest first, then the blueprint.
 
 ## Not covered here (and why)
 

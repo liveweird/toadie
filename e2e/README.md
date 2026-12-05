@@ -378,7 +378,7 @@ from Lettuce, that any new or edited spec must satisfy:
   blocks deletion like a relation target), and the dependent's mirror goes with the dependent;
   `entity-graph` owns its two throwaway `e2e-eg-*` blueprints and entities (plus, for its
   large-graph journey, a third `e2e-eg-*` blueprint and 320 chained entities imported in two
-  batches), one throwaway
+  batches, and for its flat-entity journey a fourth with 320 root entities), one throwaway
   `e2e-eg-*`-marked `_team` entity, plus its throwaway user's `entity-graph-layout` document
   (see its own bullet below, alongside `graph-persistence`/`graph`); `entity-links` owns one
   throwaway self-related `e2e-elink-*` blueprint and its two entities (the first spec to use the
@@ -699,7 +699,12 @@ the same commit** — this list is the coverage map, the scenario file is the de
   collapsed fold pills, axe-scanned in place), with no "Large graph" panel — clearing the badge brings the panel back, Show everything lays all 320
   out through the layout worker (the canvas reports 320 drawn nodes) while mounting only the
   nodes in view (`onlyRenderVisibleElements`), and no `entity-graph-layout` PUT is ever sent
-  → cleanup.
+  → cleanup. A third journey (2.51.0) seeds 320 FLAT entities of one more throwaway blueprint
+  (`seedEntityChain` with `chainLength: 1`) and opens the canvas as the seed admin: no tree can
+  fold them, so it opens on the top-level view with one group node (named "<blueprint> group,
+  320 entities", axe-scanned in place, not a link), expanding it re-gates at 321 nodes and Show
+  top level returns, Show everything lays the real 320 out without the layout-failed Alert, and
+  no `entity-graph-layout` PUT is ever sent → cleanup.
 - [`entity-hierarchy.spec.ts`](scenarios/entity-hierarchy.md) — the Entity hierarchy (Port
   migration phase 3; + Phase 4 ownership, v1.26.0; parallel hierarchies, v1.32.0): the same
   throwaway blueprint pair with one parent, two children, one orphan child Direct-owned by a

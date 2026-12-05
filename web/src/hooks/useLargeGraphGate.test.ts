@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 import type { HierarchyNode } from "../utils/hierarchy";
 import { LARGE_GRAPH_NODES } from "../utils/graphLayout";
+import { groupNodeId, type GroupSpec } from "../utils/graphGroups";
 import { useLargeGraphGate } from "./useLargeGraphGate";
 
 type N = { id: string };
@@ -228,5 +229,94 @@ describe("useLargeGraphGate", () => {
     const { result } = mount(flat);
     expect(result.current.gate).toBe("large");
     expect(result.current.canShowTopLevel).toBe(false);
+  });
+
+  describe("with groups for flat roots (2.51.0)", () => {
+    type G = { id: string; bp: string };
+    const GROUPS: GroupSpec<G> = {
+      keyOf: (n) => n.bp,
+      make: (key) => ({ id: groupNodeId(key), bp: key }),
+    };
+    /** One team with `serviceCount` services, plus `users` flat users and `apps` flat apps. */
+    function flatWorkspace(users: number, apps: number, serviceCount = 5) {
+      const team: G = { id: "team", bp: "team" };
+      const services: G[] = Array.from({ length: serviceCount }, (_, i) => ({ id: `s${i}`, bp: "service" }));
+      const flat: G[] = [
+        ...Array.from({ length: users }, (_, i) => ({ id: `u${i}`, bp: "user" })),
+        ...Array.from({ length: apps }, (_, i) => ({ id: `a${i}`, bp: "app" })),
+      ];
+      const forest: HierarchyNode<G>[] = [
+        { node: team, children: services.map((node) => ({ node, children: [] })) },
+        ...flat.map((node) => ({ node, children: [] })),
+      ];
+      return { graph: { nodes: [team, ...services, ...flat], edges: [] }, forest };
+    }
+    function mountGrouped(fixture: ReturnType<typeof flatWorkspace>, groups: GroupSpec<G> | null = GROUPS) {
+      return renderHook(() => useLargeGraphGate(fixture.graph, fixture.forest, NO_COLLAPSED, true, groups ?? undefined));
+    }
+
+    test("opens folded when the groups make the top level fit; without groups it is the panel", () => {
+      const fixture = flatWorkspace(400, 100);
+      expect(mountGrouped(fixture, null).result.current).toMatchObject({ gate: "large", overlay: null });
+
+      const { result } = mountGrouped(fixture);
+      expect(result.current.gate).toBe("layout");
+      expect(result.current.overlay).toEqual(new Set(["team", "group:user", "group:app"]));
+      expect(result.current.folded?.nodes.map((n) => n.id).sort()).toEqual(["group:app", "group:user", "team"]);
+      expect(result.current.folded?.info.get("group:user")?.descendants).toBe(400);
+      expect(result.current.canShowTopLevel).toBe(false);
+    });
+
+    test("nothing changes below the limit, or while the plain top level already fits", () => {
+      // 206 drawn nodes: not gated, no overlay, no group.
+      const small = mountGrouped(flatWorkspace(100, 100)).result.current;
+      expect(small).toMatchObject({ gate: "layout", overlay: null });
+      expect(small.folded?.nodes.some((n) => n.id.startsWith("group:"))).toBe(false);
+
+      // 451 drawn nodes, but the plain top level is the team plus 50 users: it fits as it is.
+      const fits = mountGrouped(flatWorkspace(50, 0, 400)).result.current;
+      expect(fits.overlay).toEqual(new Set(["team"]));
+      expect(fits.folded?.nodes).toHaveLength(51);
+      expect(fits.folded?.nodes.some((n) => n.id.startsWith("group:"))).toBe(false);
+    });
+
+    test("expanding a group edits the overlay; a group over the limit re-gates and Show top level returns", () => {
+      const { result } = mountGrouped(flatWorkspace(400, 5));
+      expect(result.current.gate).toBe("layout");
+
+      act(() => result.current.toggle("group:app"));
+      expect(result.current.overlay).toEqual(new Set(["team", "group:user"]));
+      expect(result.current.folded?.nodes.filter((n) => /^a\d/.test(n.id))).toHaveLength(5);
+      expect(result.current.gate).toBe("layout");
+
+      act(() => result.current.toggle("group:user"));
+      // The collapsed team, both (now expanded) group nodes and their 405 members.
+      expect(result.current.folded?.nodes).toHaveLength(1 + 2 + 405);
+      expect(result.current.gate).toBe("large");
+      expect(result.current.canShowTopLevel).toBe(true);
+
+      act(() => result.current.showTopLevel());
+      expect(result.current.overlay).toEqual(new Set(["team", "group:user", "group:app"]));
+      expect(result.current.gate).toBe("layout");
+    });
+
+    test("Show everything draws the real nodes, groups left out; leaving it returns to the panel", () => {
+      const { result } = mountGrouped(flatWorkspace(400, 100));
+      act(() => result.current.showEverything());
+      expect(result.current).toMatchObject({ gate: "layout", showAll: true, overlay: null });
+      expect(result.current.folded?.nodes).toHaveLength(506);
+      expect(result.current.folded?.nodes.some((n) => n.id.startsWith("group:"))).toBe(false);
+
+      act(() => result.current.leaveShowAll());
+      expect(result.current).toMatchObject({ gate: "large", showAll: false, overlay: null });
+      expect(result.current.folded?.nodes).toHaveLength(506);
+    });
+
+    test("groups that still leave the top level over the limit keep the panel", () => {
+      // 301 distinct single-node blueprints: nothing qualifies for a group.
+      const nodes: G[] = Array.from({ length: LARGE_GRAPH_NODES + 1 }, (_, i) => ({ id: `n${i}`, bp: `bp${i}` }));
+      const { result } = mountGrouped({ graph: { nodes, edges: [] }, forest: nodes.map((node) => ({ node, children: [] })) });
+      expect(result.current).toMatchObject({ gate: "large", overlay: null });
+    });
   });
 });

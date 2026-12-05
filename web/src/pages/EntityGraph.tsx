@@ -32,6 +32,7 @@ import { getEntityGraph, type EntityGraph, type EntityGraphNode as EntityGraphNo
 import CaptionedChipGroup from "../components/CaptionedChipGroup";
 import ClusterFrames from "../components/ClusterFrames";
 import EntityGraphNode from "../components/EntityGraphNode";
+import EntityGroupNode from "../components/EntityGroupNode";
 import BulkChangeButton from "../components/BulkChangeButton";
 import EntityGraphToolbar from "../components/EntityGraphToolbar";
 import EntityNodeContextMenu, { type EntityNodeContextMenuTarget } from "../components/EntityNodeContextMenu";
@@ -47,6 +48,7 @@ import {
   FOLDED_EDGE_STYLE,
   GRAPH_MIN_ZOOM,
   isVirtualized,
+  LARGE_GRAPH_NODES,
   layoutOptions,
   materializeLayout,
   STATUS_STYLE,
@@ -65,7 +67,10 @@ import {
   OWNERSHIP_EDGE_STYLE,
   relationsOf,
   toFoldable,
+  toTreeLayoutRequest,
 } from "../utils/entityGraph";
+import type { FoldedGraph } from "../utils/graphFold";
+import { groupNodeId, isGroupId, type GroupSpec } from "../utils/graphGroups";
 import { singleVisibleBlueprint } from "../utils/entityBulk";
 import { useEntityGraphFilterState } from "../hooks/useEntityGraphFilterState";
 import { useEntityQuery } from "../hooks/useEntityQuery";
@@ -86,12 +91,28 @@ import { useLargeGraphGate } from "../hooks/useLargeGraphGate";
 import { useStableIdSet } from "../hooks/useStableIdSet";
 import { useSessionUserId } from "../auth";
 
-const NODE_TYPES = { entity: EntityGraphNode };
+const NODE_TYPES = { entity: EntityGraphNode, entityGroup: EntityGroupNode };
 
 /** One cluster per blueprint identifier, rendered as `entity` nodes. */
 const ENTITY_CLUSTER: ClusterAccessor<EntityGraphNodeApi> = {
   keyOf: (n) => n.blueprint,
   nodeType: "entity",
+};
+
+/** The top-level view's group roots (2.51.0): one synthetic node per blueprint whose flat roots the
+ *  plain top level cannot fold (`utils/graphGroups.ts`). It wears the blueprint's title; the page
+ *  never navigates from, drags or saves it. */
+const ENTITY_GROUPS: GroupSpec<EntityGraphNodeApi> = {
+  keyOf: (n) => n.blueprint,
+  make: (key, members) => ({
+    id: groupNodeId(key),
+    entityId: 0,
+    blueprint: key,
+    blueprintTitle: members[0]?.blueprintTitle ?? key,
+    identifier: groupNodeId(key),
+    title: members[0]?.blueprintTitle ?? key,
+    findings: 0,
+  }),
 };
 
 const LEGEND: { key: "entity" | "collapsed"; style: React.CSSProperties }[] = [
@@ -109,6 +130,97 @@ function toggleCollapsed(current: { collapsed: string[] }, id: string) {
   return current.collapsed.includes(id)
     ? current.collapsed.filter((entry) => entry !== id)
     : [...current.collapsed, id];
+}
+
+/**
+ * Hierarchy edges draw solid and thicker, labelled by relation id — folding can still dash one
+ * that stands in for a hidden relation, so the fold's own style wins when both apply. Ownership
+ * ($team) edges draw dotted gray — the fold's own dash still wins when an ownership edge is ALSO
+ * a stand-in for a hidden relation (`e.style` spread last).
+ */
+function styleEdges(edges: Edge[], selectedHierarchyEdges: ReadonlySet<string>): Edge[] {
+  return edges
+    .map((e) =>
+      selectedHierarchyEdges.has(entityGraphEdgeKey({
+        sourceId: e.source,
+        targetId: e.target,
+        relation: (e.data as { field?: string } | undefined)?.field ?? "",
+      })) && !e.style
+        ? { ...e, style: { strokeWidth: 2 } }
+        : e,
+    )
+    .map((e) =>
+      (e.data as { field?: string } | undefined)?.field === OWNERSHIP_RELATION
+        ? { ...e, style: { ...OWNERSHIP_EDGE_STYLE, ...(e.style ?? {}) } }
+        : e,
+    );
+}
+
+/** The blueprint frames behind [nodes], labelled by blueprint title. A tree-only layout was not
+ *  clustered, so a frame would claim a grouping it never made: none then. */
+function blueprintFrames(
+  nodes: readonly LaidOutNode<EntityGraphNodeApi>[],
+  titleByBlueprint: ReadonlyMap<string, string>,
+  treeOnly: boolean,
+) {
+  if (treeOnly) return [];
+  return clusterFrames(nodes, ENTITY_CLUSTER.keyOf).map((f) => ({ ...f, label: titleByBlueprint.get(f.key) ?? f.label }));
+}
+
+/** A failed layout. Even the TREE alone failing ("Show everything" above the gate) would fail
+ *  identically on a retry, so that case says the graph is too large and offers the way back. */
+function LayoutFailure({
+  timedOut,
+  treeOnly,
+  onRetry,
+  onShowTopLevel,
+}: {
+  timedOut: boolean;
+  treeOnly: boolean;
+  onRetry: () => void;
+  onShowTopLevel: () => void;
+}) {
+  return !timedOut && treeOnly ? (
+    <GraphLayoutGate kind="tooLarge" onShowTopLevel={onShowTopLevel} />
+  ) : (
+    <GraphLayoutGate kind="failed" timedOut={timedOut} onRetry={onRetry} />
+  );
+}
+
+/** A synthetic group root is no entity: it wears its own face and is never dragged. */
+function withGroupFace(n: LaidOutNode<EntityGraphNodeApi>, overlayActive: boolean): LaidOutNode<EntityGraphNodeApi> {
+  if (!isGroupId(n.id)) return n;
+  // A group's toggle edits the transient overlay only: with the overlay gone (a stale canvas kept
+  // on screen while a newer layout computes) it must not act.
+  const fold = n.data.fold && { ...n.data.fold, disabled: !overlayActive };
+  return { ...n, type: "entityGroup", draggable: false, data: fold ? { ...n.data, fold } : n.data };
+}
+
+/**
+ * The layout job of one folded graph (dagre runs on exactly its `request`; tier dots, hierarchy
+ * emphasis, ownership dashes and the fold toggles are decoration applied later).
+ */
+function structuralJob(
+  folded: FoldedGraph<EntityGraphNodeApi>,
+  graph: EntityGraph,
+  hierarchyId: string,
+  showAll: boolean,
+) {
+  // Carried with the job so a result is always decorated against the hierarchy it was
+  // laid out for, even while a newer layout is pending.
+  const selectedHierarchyEdges = hierarchyEdgeKeys(graph, hierarchyId);
+  const options = layoutOptions(folded.nodes.length, showAll);
+  // "Show everything" above the gate lays out the selected hierarchy's TREE only (one cluster, no
+  // frames, hierarchy edges alone); every edge is still drawn from `folded` by `materializeLayout`.
+  const treeOnly = showAll && folded.nodes.length > LARGE_GRAPH_NODES;
+  return {
+    folded,
+    selectedHierarchyEdges,
+    treeOnly,
+    request: treeOnly
+      ? toTreeLayoutRequest(folded, selectedHierarchyEdges, options)
+      : toLayoutRequest(folded, ENTITY_CLUSTER, options),
+  };
 }
 
 /**
@@ -217,6 +329,7 @@ export default function EntityGraph() {
     // The saved fold is final once the layout document loaded or failed to: opening the default
     // top-level overlay earlier would flash it for a graph the saved fold brings under the limit.
     layout.phase !== "loading",
+    ENTITY_GROUPS,
   );
   const overlayActive = gate.overlay !== null;
   const toggleOverlay = gate.toggle;
@@ -230,6 +343,8 @@ export default function EntityGraph() {
         toggleOverlay(id);
         return;
       }
+      // A group exists only in the overlay: never write one into the saved `collapsed` list.
+      if (isGroupId(id)) return;
       updateLayout((current) => ({ ...current, collapsed: toggleCollapsed(current, id) }));
     };
   }, [updateLayout, overlayActive, toggleOverlay]);
@@ -237,18 +352,7 @@ export default function EntityGraph() {
   // STRUCTURAL inputs only: dagre runs on exactly this memo's `request`. Tier dots, hierarchy
   // emphasis, ownership dashes and the fold toggles are decoration, applied below.
   const structural = useMemo(
-    () =>
-      gate.folded && graph ? {
-        folded: gate.folded,
-        // Carried with the job so a result is always decorated against the hierarchy it was
-        // laid out for, even while a newer layout is pending.
-        selectedHierarchyEdges: hierarchyEdgeKeys(graph, hierarchyId),
-        request: toLayoutRequest(
-          gate.folded,
-          ENTITY_CLUSTER,
-          layoutOptions(gate.folded.nodes.length, gate.showAll),
-        ),
-      } : null,
+    () => (gate.folded && graph ? structuralJob(gate.folded, graph, hierarchyId, gate.showAll) : null),
     [gate.folded, gate.showAll, graph, hierarchyId],
   );
   // dagre runs in a worker; the previous result stays on screen while a newer layout computes.
@@ -258,42 +362,26 @@ export default function EntityGraph() {
 
   const baseLayout = useMemo(() => {
     if (!laid) {
-      return { nodes: [] as LaidOutNode<EntityGraphNodeApi>[], edges: [] as Edge[], anyCollapsed: false };
+      return { nodes: [] as LaidOutNode<EntityGraphNodeApi>[], edges: [] as Edge[], anyCollapsed: false, treeOnly: false };
     }
     // The folded graph the positions were computed FOR (not the newest one, which may be pending).
-    const { folded, selectedHierarchyEdges } = laid.source;
+    const { folded, selectedHierarchyEdges, treeOnly } = laid.source;
     const laidOut = materializeLayout(folded, ENTITY_CLUSTER, laid.positions);
-    // Hierarchy edges draw solid and thicker, labelled by relation id — folding can still dash
-    // one that stands in for a hidden relation, so the fold's own style wins when both apply.
-    const edges = laidOut.edges
-      .map((e) =>
-        selectedHierarchyEdges.has(entityGraphEdgeKey({
-          sourceId: e.source,
-          targetId: e.target,
-          relation: (e.data as { field?: string } | undefined)?.field ?? "",
-        })) && !e.style
-          ? { ...e, style: { strokeWidth: 2 } }
-          : e,
-      )
-      // Ownership ($team) edges draw dotted gray — the fold's own dash still wins when an
-      // ownership edge is ALSO a stand-in for a hidden relation (e.style spread last).
-      .map((e) =>
-        (e.data as { field?: string } | undefined)?.field === OWNERSHIP_RELATION
-          ? { ...e, style: { ...OWNERSHIP_EDGE_STYLE, ...(e.style ?? {}) } }
-          : e,
-      );
-    const nodes = laidOut.nodes.map((n) => {
-      const info = folded.info.get(n.id);
-      const tiered = { ...n.data, tier: tierOf(n.data.apiNode.blueprint) };
-      return {
-        ...n,
-        data: info
-          ? { ...tiered, fold: { ...info, disabled: !overlayActive && !layoutReady, onToggle: () => toggleRef.current(n.id) } }
-          : tiered,
-      };
-    });
+    const edges = styleEdges(laidOut.edges, selectedHierarchyEdges);
+    const nodes = laidOut.nodes
+      .map((n) => {
+        const info = folded.info.get(n.id);
+        const tiered = { ...n.data, tier: tierOf(n.data.apiNode.blueprint) };
+        return {
+          ...n,
+          data: info
+            ? { ...tiered, fold: { ...info, disabled: !overlayActive && !layoutReady, onToggle: () => toggleRef.current(n.id) } }
+            : tiered,
+        };
+      })
+      .map((n) => withGroupFace(n, overlayActive));
     const anyCollapsed = [...folded.info.values()].some((info) => info.collapsed);
-    return { nodes, edges, anyCollapsed };
+    return { nodes, edges, anyCollapsed, treeOnly };
   }, [laid, layoutReady, overlayActive, tierOf]);
 
   const [nodes, setNodes] = useNodesState<LaidOutNode<EntityGraphNodeApi>>([]);
@@ -321,12 +409,8 @@ export default function EntityGraph() {
   }, [rfInstance, structureKey]);
 
   const frames = useMemo(
-    () =>
-      clusterFrames(nodes, ENTITY_CLUSTER.keyOf).map((f) => ({
-        ...f,
-        label: titleByBlueprint.get(f.key) ?? f.label,
-      })),
-    [nodes, titleByBlueprint],
+    () => blueprintFrames(nodes, titleByBlueprint, baseLayout.treeOnly),
+    [nodes, titleByBlueprint, baseLayout.treeOnly],
   );
 
   function onNodesChange(changes: NodeChange<LaidOutNode<EntityGraphNodeApi>>[]) {
@@ -335,7 +419,8 @@ export default function EntityGraph() {
     const endedPositions: GraphPositions = {};
     let dragEnded = false;
     for (const change of changes) {
-      if (change.type !== "position") continue;
+      // Group roots are synthetic: never part of the persisted positions.
+      if (change.type !== "position" || isGroupId(change.id)) continue;
       if (change.position) endedPositions[change.id] = { x: change.position.x, y: change.position.y };
       if (change.dragging === false) dragEnded = true;
     }
@@ -358,13 +443,15 @@ export default function EntityGraph() {
   }
 
   function onNodeClick(_event: React.MouseEvent, node: LaidOutNode<EntityGraphNodeApi>) {
-    if (draggedRef.current) return;
+    if (draggedRef.current || isGroupId(node.id)) return;
     navigate(entityViewPath(node.data.apiNode.blueprint, node.data.apiNode.identifier));
   }
 
   const [menuTarget, setMenuTarget] = useState<EntityNodeContextMenuTarget | null>(null);
   function onNodeContextMenu(event: React.MouseEvent, node: LaidOutNode<EntityGraphNodeApi>) {
     event.preventDefault();
+    // A group root is no entity: no menu, no query actions.
+    if (isGroupId(node.id)) return;
     const apiNode = node.data.apiNode;
     setMenuTarget({
       node: { blueprint: apiNode.blueprint, identifier: apiNode.identifier },
@@ -566,7 +653,12 @@ export default function EntityGraph() {
           onShowAll={gate.showEverything}
         />
       ) : autoLayout.status === "timeout" || autoLayout.status === "error" ? (
-        <GraphLayoutGate kind="failed" timedOut={autoLayout.status === "timeout"} onRetry={autoLayout.retry} />
+        <LayoutFailure
+          timedOut={autoLayout.status === "timeout"}
+          treeOnly={structural?.treeOnly ?? false}
+          onRetry={autoLayout.retry}
+          onShowTopLevel={gate.canShowTopLevel ? gate.showTopLevel : gate.leaveShowAll}
+        />
       ) : autoLayout.status === "pending" && !laid ? (
         <GraphLayoutGate kind="computing" />
       ) : !isLoading && !isError && baseLayout.nodes.length === 0 ? (
