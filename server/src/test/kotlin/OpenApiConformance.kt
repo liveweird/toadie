@@ -14,7 +14,9 @@ import io.swagger.v3.oas.models.OpenAPI
 import io.swagger.v3.parser.OpenAPIV3Parser
 import io.swagger.v3.parser.core.models.ParseOptions
 import java.nio.file.Files
+import java.nio.channels.FileChannel
 import java.nio.file.Paths
+import java.nio.file.StandardOpenOption
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -127,7 +129,9 @@ val OpenApiConformance = createClientPlugin("OpenApiConformance") {
 /**
  * Records the (method, path-template, status) triples the suite exercised and writes
  * `build/reports/openapi-conformance/coverage.md` at JVM exit — a report, not a gate.
- * Single test JVM today (Gradle default forks); with parallel forks the last one wins.
+ * Each JVM (parallel forks of `test`) writes its raw hits to `raw/<task>/<worker>.txt` and re-renders the report from the UNION of every
+ * raw file under a file lock, so the last JVM to exit leaves the full picture; the `planTest` task (one JVM per plan class, fixtures
+ * only) sets `openapi.coverage.report=off` and writes nothing.
  */
 object OpenApiCoverage {
     private data class Template(val path: String, val regex: Regex, val paramCount: Int)
@@ -154,8 +158,39 @@ object OpenApiCoverage {
         Runtime.getRuntime().addShutdownHook(Thread { writeReport() })
     }
 
+    /** This JVM's raw hits, one `METHOD<TAB>STATUS<TAB>TEMPLATE` line each, in `raw/<task>/<worker>.txt` (a directory per Test task). */
+    private fun writeRawHits(rawRoot: java.nio.file.Path) {
+        val task = System.getProperty("openapi.coverage.task", "test")
+        val worker = System.getProperty("org.gradle.test.worker") ?: ProcessHandle.current().pid().toString()
+        val file = rawRoot.resolve(task).resolve("$worker.txt")
+        Files.createDirectories(file.parent)
+        Files.write(file, exercised.map { (method, template, status) -> "$method\t$status\t$template" })
+    }
+
+    /** The union of every JVM's raw hits (all tasks) under [rawRoot]: parallel forks exit separately, so no JVM sees them all. */
+    private fun readAllRawHits(rawRoot: java.nio.file.Path): Set<Triple<String, String, Int>> = Files.walk(rawRoot).use { paths ->
+        paths.filter { it.fileName.toString().endsWith(".txt") }.toList().flatMap { Files.readAllLines(it) }.mapNotNull { line ->
+            val parts = line.split('\t', limit = 3)
+            if (parts.size == 3) Triple(parts[0], parts[2], parts[1].toInt()) else null
+        }.toSet()
+    }
+
     private fun writeReport() {
-        if (exercised.isEmpty()) return
+        if (exercised.isEmpty() || System.getProperty("openapi.coverage.report") == "off") return
+        val reportDir = Paths.get("build/reports/openapi-conformance")
+        val rawRoot = reportDir.resolve("raw")
+        Files.createDirectories(rawRoot)
+        // Each Test task clears only its own raw directory at start (server/build.gradle.kts); the report is re-rendered from the
+        // union of all raw files, serialized by a lock so two forks exiting together cannot interleave a render with a raw write.
+        FileChannel.open(rawRoot.resolve(".lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
+            channel.lock().use {
+                writeRawHits(rawRoot)
+                renderReport(readAllRawHits(rawRoot), reportDir.resolve("coverage.md"))
+            }
+        }
+    }
+
+    private fun renderReport(allHits: Set<Triple<String, String, Int>>, target: java.nio.file.Path) {
         val lines = mutableListOf("# OpenAPI conformance coverage", "")
         var operations = 0
         var operationsHit = 0
@@ -165,7 +200,7 @@ object OpenApiCoverage {
             item.readOperationsMap().forEach { (method, operation) ->
                 operations++
                 val declared = operation.responses.keys
-                val hits = exercised.filter { it.first == method.name && it.second == path }.map { it.third }
+                val hits = allHits.filter { it.first == method.name && it.second == path }.map { it.third }
                 if (hits.isNotEmpty()) operationsHit++
                 lines += "### ${method.name} $path — ${operation.operationId ?: "(no operationId)"}"
                 declared.forEach { statusKey ->
@@ -179,7 +214,7 @@ object OpenApiCoverage {
                 lines += ""
             }
         }
-        val unresolved = exercised.filter { it.second.startsWith("(no template") }
+        val unresolved = allHits.filter { it.second.startsWith("(no template") }
         if (unresolved.isNotEmpty()) {
             lines += "## Requests matching no spec path"
             unresolved.sortedBy { it.second }.forEach { lines += "- ${it.first} ${it.second} -> ${it.third}" }
@@ -187,8 +222,6 @@ object OpenApiCoverage {
         }
         lines.add(2, "")
         lines.add(2, "$operationsHit of $operations operations exercised; $pairsHit of $pairs declared (operation, status) pairs.")
-        val target = Paths.get("build/reports/openapi-conformance/coverage.md")
-        Files.createDirectories(target.parent)
         Files.write(target, lines)
     }
 }

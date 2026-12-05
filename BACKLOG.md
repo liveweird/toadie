@@ -200,23 +200,6 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
 
 ## Housekeeping
 
-- [next] **Make the PostgreSQL plan-shape tests deterministic, and run the server suite in parallel
-  forks.** `ConformanceLatestHeadTest`, `ConformanceQueryFactsPlanTest` and `ConformanceDueTest` assert
-  which index the planner picks over the shared suite database; other tests write to the same tables,
-  so the choice varies and four of them flaked on 2026-12-04 (PR #247 and #248 push runs, green on
-  re-run; #250's push run failed `ConformanceDueTest` twice and the test was narrowed in `a0ed044`).
-  Give each its own schema or tables, pin statistics (`ANALYZE` after seeding, fixed
-  `default_statistics_target`), or assert the absence of a sequential scan only.
-  The same isolation unlocks the CI time: the Backend job grew from 8.6 min (2026-11-28) to 19.5 min
-  (2026-12-04), all of it in `:server:test` (5.8 to 14.4 min; 2,768 tests summing 14.8 min on the
-  runner against 6.9 min locally), because every class runs in sequence in ONE JVM against ONE
-  PostgreSQL container on a 4-vCPU runner. Set `maxParallelForks = 2` in `server/build.gradle.kts` so
-  each fork starts its own container (expected 14 to about 8 min), after checking that no class needs
-  another fork's data and that the suites which assume no concurrent writer in their database
-  (the 2.49.0 shared-workspace suites, `.claude/docs/testing.md`) still hold within one fork; keep the
-  coverage floors and the Kover report whole across forks. E2E (4 Playwright workers by file, 5.1 min
-  of tests, flat since October) runs beside the Backend job and is not on the critical path.
-
 - [new] **Bound r2dbc-postgresql's prepared-statement cache (`preparedStatementCacheQueries`, default
   unbounded).** Every request-shaped SQL text stays cached as a named prepared statement per pooled
   connection for its whole life (30 minutes), so the quantization rule (`infra/db/MultiRowInsert.kt`,

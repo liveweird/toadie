@@ -1,6 +1,5 @@
 package ch.nokillswit
 
-import ch.nokillswit.conformance.dueSql
 import ch.nokillswit.entities.EntityResponse
 import ch.nokillswit.integration.IntegrationScope
 import ch.nokillswit.users.UserRole
@@ -12,17 +11,12 @@ import io.ktor.client.request.header
 import io.ktor.client.statement.HttpResponse
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
-import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
-import kotlinx.coroutines.flow.toList
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import org.jetbrains.exposed.v1.core.statements.StatementType
-import org.jetbrains.exposed.v1.r2dbc.transactions.TransactionManager
-import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -46,39 +40,6 @@ class ConformanceDueTest {
         postJson("/api/v1/entities", runnerEntity(bp, id, repository)).body<EntityResponse>().id
 
     private suspend fun HttpResponse.items(): List<JsonObject> = jsonObject().getValue("items").jsonArray.map { it.jsonObject }
-
-    /** V55: the records are found by `idx_conformance_records_due` (the check id), never by a scan of every record. */
-    private fun assertDrivenByTheDueIndex(plan: String) {
-        assertTrue(
-            Regex("Index (Only )?Scan using idx_conformance_records_due on conformance_records").containsMatchIn(plan) ||
-                Regex("Bitmap Index Scan on idx_conformance_records_due").containsMatchIn(plan),
-            plan,
-        )
-        assertTrue(!Regex("Seq Scan on conformance_records").containsMatchIn(plan), plan)
-    }
-
-    /** V55: the waiver of a record is found through the unique identity index, never by a scan of every waiver. */
-    private fun assertWaiversJoinedByTheirIndex(plan: String) {
-        assertTrue(Regex("Index (Only )?Scan using uq_conformance_waivers_entity on conformance_waivers").containsMatchIn(plan), plan)
-        assertTrue(!Regex("Seq Scan on conformance_waivers").containsMatchIn(plan), plan)
-    }
-
-    /**
-     * V59: both probes keep their `Limit` over an index scan and skip a discounted reporter's rows with a filter on one hashed
-     * uncorrelated subquery.
-     */
-    private fun assertDiscountFilterRidesTheProbe(plan: String) {
-        assertEquals(2, Regex("""NOT \(ANY \(reporter_id = \(hashed SubPlan \d+\)\.col1\)\)""").findAll(plan).count(), plan)
-        // Each probe is a `Limit` directly over an index scan of the results; whether the planner keeps a `Subquery Scan on d` above them
-        // (or flattens it into the outer join) varies with the runner and the statistics, and is not the invariant.
-        val probes = Regex("""Limit {2}\(cost[^\n]*\n\s*->  Index Scan using idx_conformance_results_\w+ on conformance_results""")
-        assertEquals(2, probes.findAll(plan).count(), plan)
-    }
-
-    private class RollBackAfterPlan : RuntimeException()
-
-    private fun usesIndex(plan: String, index: String) =
-        Regex("Index (Only )?Scan using $index on conformance_results").containsMatchIn(plan)
 
     private fun repositoryOf(label: String, repository: String): String? = when (label) {
         "no-repo" -> null
@@ -318,128 +279,5 @@ class ConformanceDueTest {
             TestIntegrationClients.service.revoke(reportId)
             TestIntegrationClients.service.revoke(rulesId)
         }
-    }
-
-    /**
-     * The shipped due statement's plan over ONE record carrying 20000 results of the rule's check, one in fifty of them a
-     * [rareVerdict] and the rest [skewedVerdict] (statistics refreshed): a flood of one verdict must never lengthen the probe of the
-     * other, so the probe for the RARE verdict must be an index-ordered top-1 over its own partial index (V54) whatever the skew. The
-     * newest 1000 of those rows belong to a DISCOUNTED key (V59), so the `NOT IN` filter of both probes has rows to skip.
-     */
-    private suspend fun ApplicationTestBuilder.duePlanUnder(skewedVerdict: String, rareVerdict: String): String {
-        val admin = seededClient("cf-due-plan", UserRole.ADMIN)
-        val reporter = TestUsers.seed(uniqueEmail("cf-due-plan-rep"), "pw")
-        val bp = unique("bp-cf-dplan")
-        val names = List(2) { unique("ent-cf-dp$it") }
-        val key = uniqueRuleKey()
-        val check = unique("check")
-        val (discountedId, _, discounted) = mintDiscountedKey()
-        try {
-            admin.postJson("/api/v1/blueprints", runnerBlueprint(bp))
-            val ids = names.map { admin.create(bp, it) }
-            TestConformance.service().pushRule(key, conformanceRule(key, query = "MATCH (s:`$bp`) RETURN s", checkId = check), reporter)
-            ids.forEach { TestConformance.openRecord(key, it) }
-            val busy = TestConformance.openRecordId(key, ids[0])
-            suspendTransaction(sharedDatabaseForTests()) {
-                val tx = TransactionManager.current()
-                tx.exec(
-                    """
-                    INSERT INTO conformance_results
-                        (record_id, source, verdict, checked_at, note, reporter_id, reporter_name, created_at, check_id, run_id)
-                    SELECT $busy, 'RUNNER', CASE WHEN g % 50 = 0 THEN '$rareVerdict' ELSE '$skewedVerdict' END, 1000 + g, 'x',
-                           CASE WHEN g > 19000 THEN $discounted ELSE $reporter END, 'ci', 1000 + g, '$check', 'plan-' || g
-                    FROM generate_series(1, 20000) AS g
-                    """.trimIndent(),
-                )
-                tx.exec("ANALYZE conformance_results")
-                tx.exec("ANALYZE conformance_records")
-                tx.exec("ANALYZE integration_clients")
-            }
-            // The statement's own four placeholders (check id, today's date, now, limit) bound to literals: the values do not change the
-            // plan's shape.
-            val literals = ArrayDeque(listOf("'$check'", "'2026-12-01'", "1795900000000", "100"))
-            val sql = dueSql().map { if (it == '?') literals.removeFirst() else it.toString() }.joinToString("")
-            // Skewed, ANALYSED record data as a real deployment has it (V55's index is partial and tiny on a toy table, where the planner
-            // may prefer any index): 1000 other rules' open AUTOMATED records, each under a check id of its own, are written INSIDE this
-            // transaction, which is rolled back after the EXPLAIN, so nothing outlives the test.
-            var plan = ""
-            try {
-                suspendTransaction(sharedDatabaseForTests()) {
-                    val tx = TransactionManager.current()
-                    tx.exec(
-                        """
-                        INSERT INTO conformance_rules
-                            (key, adr_id, revision, name, status, url, scope_query, mode, document, pushed_by, created_at, updated_at,
-                             check_id, freshness_days)
-                        SELECT 'skew-rule-' || g, g, 1, 'skew', 'ACTIVE', 'https://hammurabi.example.com/adrs/1', 'MATCH (s) RETURN s',
-                               'AUTOMATED', '{}', $reporter, 1, 1, 'skew-' || g, 7
-                        FROM generate_series(1, 1000) AS g
-                        """.trimIndent(),
-                    )
-                    tx.exec(
-                        """
-                        INSERT INTO conformance_records (rule_id, entity_id, entered_at, mode, check_id, freshness_days)
-                        SELECT u.id, e.id, 1, 'AUTOMATED', u.check_id, 7
-                        FROM conformance_rules u CROSS JOIN (SELECT id FROM entities ORDER BY id LIMIT 3) e
-                        WHERE u.key LIKE 'skew-rule-%'
-                        """.trimIndent(),
-                    )
-                    // Waivers of those same records, so the due statement's LEFT JOIN to `conformance_waivers` meets real rows: the join is
-                    // answered by the unique index of V55 (`rule_id`, `blueprint_key`, `identifier_key`), one probe per record.
-                    tx.exec(
-                        """
-                        INSERT INTO conformance_waivers
-                            (rule_id, waiver_id, blueprint, identifier, blueprint_key, identifier_key, until, reason, approved_by, url)
-                        SELECT r.rule_id, 1, b.identifier, e.identifier, lower(b.identifier), lower(e.identifier), '2027-01-01', 'x', 'x',
-                               'https://hammurabi.example.com/w/1'
-                        FROM conformance_records r
-                        JOIN conformance_rules u ON u.id = r.rule_id AND u.key LIKE 'skew-rule-%'
-                        JOIN entities e ON e.id = r.entity_id
-                        JOIN blueprints b ON b.id = e.blueprint_id
-                        """.trimIndent(),
-                    )
-                    tx.exec("ANALYZE conformance_results")
-                    tx.exec("ANALYZE conformance_rules")
-                    tx.exec("ANALYZE conformance_records")
-                    tx.exec("ANALYZE conformance_waivers")
-                    tx.exec("SET LOCAL enable_seqscan = off")
-                    plan = tx.exec("EXPLAIN $sql", explicitStatementType = StatementType.SELECT) { it.get(0, String::class.java).orEmpty() }
-                        ?.toList().orEmpty().filterNotNull().joinToString("\n")
-                    throw RollBackAfterPlan()
-                }
-            } catch (_: RollBackAfterPlan) {
-                // Expected: the EXPLAIN is read, the data goes.
-            }
-            return plan
-        } finally {
-            TestIntegrationClients.service.revoke(discountedId)
-            TestConformance.purge(key)
-            TestEntities.remove(*names.toTypedArray())
-            TestBlueprints.remove(bp)
-        }
-    }
-
-    @Test
-    fun `under a flood of ERRORs the due statement probes the decisive partial index and never scans every result`() = testApplication {
-        usePostgresTestcontainer()
-        val plan = duePlanUnder(skewedVerdict = "ERROR", rareVerdict = "PASS")
-        assertTrue(usesIndex(plan, "idx_conformance_results_runner_decisive"), plan)
-        assertTrue("Limit" in plan, plan)
-        assertTrue(!Regex("Seq Scan on conformance_results").containsMatchIn(plan), plan)
-        assertDrivenByTheDueIndex(plan)
-        assertWaiversJoinedByTheirIndex(plan)
-        assertDiscountFilterRidesTheProbe(plan)
-    }
-
-    @Test
-    fun `under a flood of PASSes the due statement probes the error partial index and never scans every result`() = testApplication {
-        usePostgresTestcontainer()
-        val plan = duePlanUnder(skewedVerdict = "PASS", rareVerdict = "ERROR")
-        assertTrue(usesIndex(plan, "idx_conformance_results_runner_error"), plan)
-        assertTrue("Limit" in plan, plan)
-        assertTrue(!Regex("Seq Scan on conformance_results").containsMatchIn(plan), plan)
-        assertDrivenByTheDueIndex(plan)
-        assertWaiversJoinedByTheirIndex(plan)
-        assertDiscountFilterRidesTheProbe(plan)
     }
 }

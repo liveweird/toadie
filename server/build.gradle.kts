@@ -167,6 +167,7 @@ val checkGraphqlCompatibility = tasks.register<JavaExec>("checkGraphqlCompatibil
 
 tasks.named("check") {
     dependsOn(tasks.named("koverVerify"))
+    dependsOn("planTest")
     dependsOn(checkGraphqlCompatibility)
 }
 
@@ -252,6 +253,39 @@ dependencies {
 // OpenApiConformance.kt). `-Dopenapi.conformance=warn|off` relaxes it for drift triage.
 tasks.withType<Test> {
     systemProperty("openapi.conformance", System.getProperty("openapi.conformance", "fail"))
+    // The coverage report (`OpenApiCoverage`) is re-rendered from the raw hits of every JVM of every Test task; each task clears only
+    // its own raw directory when it starts, so a rerun never keeps another run's hits.
+    systemProperty("openapi.coverage.task", name)
+    val rawHits = layout.buildDirectory.dir("reports/openapi-conformance/raw/$name")
+    doFirst { delete(rawHits) }
+}
+
+// Parallel test JVMs: every fork owns its own PostgreSQL container (`PostgresTestSupport` is a per-JVM singleton), every port is
+// ephemeral and every temp file is created fresh, so classes never share state across forks (`.claude/docs/testing.md` "Parallel test
+// forks"). `-PtestForks=1` restores one JVM; a flake that only appears under forks is bisected with it first.
+val testForks = providers.gradleProperty("testForks").map { it.toInt() }.orElse(2)
+
+// The PostgreSQL plan-shape tests (`*SqlPlanTest`, `.claude/docs/testing.md` "SQL plan-shape tests") run in their OWN task: one JVM
+// (and so one PostgreSQL container, `PostgresTestSupport`) per class, started with autovacuum off, so no other class's rows and no
+// background ANALYZE can move the statistics a plan is read from. The class-name suffix is the whole selector - `PlanTestSourcePinTest`
+// keeps every `EXPLAIN` in such a class. Same classpath and JVM configuration as `test` (the `withType<Test>` block above applies to
+// both); Kover instruments every Test task, so this task's coverage joins `:server:koverXmlReport` and the `koverVerify` floor.
+val planTest = tasks.register<Test>("planTest") {
+    group = "verification"
+    description = "Runs the PostgreSQL plan-shape tests (*SqlPlanTest), one JVM and one autovacuum-free PostgreSQL per class"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    include("**/*SqlPlanTest.class")
+    forkEvery = 1
+    maxParallelForks = 1
+    systemProperty("toadie.test.postgres.autovacuum", "off")
+    // The plan tests are not the subject of the coverage report: their JVMs write no raw hits (`OpenApiCoverage`).
+    systemProperty("openapi.coverage.report", "off")
+    shouldRunAfter(tasks.named("test"))
+}
+tasks.named<Test>("test") {
+    exclude("**/*SqlPlanTest.class")
+    maxParallelForks = testForks.get().coerceAtLeast(1)
 }
 
 // Fails the build when a dependency FAMILY that must move as one resolves to several versions on

@@ -69,8 +69,9 @@ import kotlin.test.assertTrue
  * and entity identifiers (`storefront`, `commerce`, …) are plain, but the shared Testcontainers
  * database is fine: this test removes every entity it created, restores the system blueprints'
  * base shape, then removes every non-system blueprint identifier in `finally` (the plan's order);
- * [SampleBlueprintsTest] loads the same blueprint set but runs in the same single-fork sequence
- * and cleans up the same way.
+ * [SampleBlueprintsTest] loads the same blueprint set and cleans up the same way. Both classes of
+ * one test JVM run one after the other against that JVM's own container; with parallel forks
+ * (`-PtestForks`) the classes in another fork have a container of their own, never this one.
  */
 class SampleEntitiesTest {
 

@@ -4,9 +4,6 @@ import ch.nokillswit.blueprints.BlueprintRequest
 import ch.nokillswit.blueprints.BlueprintSchema
 import ch.nokillswit.blueprints.OwnershipDefinition
 import ch.nokillswit.blueprints.PropertyDefinition
-import ch.nokillswit.conformance.ATTESTATION_VERDICTS
-import ch.nokillswit.conformance.OPEN_AUTOMATED_RECORDS
-import ch.nokillswit.conformance.OPEN_MANUAL_RECORDS
 import ch.nokillswit.conformance.ConformanceVerdict
 import ch.nokillswit.conformance.latestHeadsOf
 import ch.nokillswit.conformance.latestHeadsOfOpenRecords
@@ -14,31 +11,24 @@ import ch.nokillswit.conformance.latestRunnerHeadsOf
 import ch.nokillswit.conformance.markedRunnerHeadsOf
 import ch.nokillswit.conformance.markedRunnerHeadsOfOpenRecords
 import ch.nokillswit.conformance.latestRunnerHeadsOfOpenRecords
-import ch.nokillswit.conformance.newestAttestationSql
-import ch.nokillswit.conformance.newestRunnerHeadSql
 import ch.nokillswit.entities.EntityRequest
 import ch.nokillswit.entities.EntityResponse
 import ch.nokillswit.users.UserRole
 import io.ktor.client.call.body
 import io.ktor.server.testing.testApplication
-import kotlinx.coroutines.flow.toList
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import org.jetbrains.exposed.v1.core.statements.StatementType
 import org.jetbrains.exposed.v1.r2dbc.transactions.TransactionManager
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 
 /**
  * The newest-result reads cost O(records), not O(results): a record with thousands of results is still one index probe (the attestation
  * head since 2.40.0, the runner's since 2.41.0). Each head is proven correct over 5000 bulk-inserted rows plus the traps (a newer row
- * of the other source, a newer unknown verdict, a same-millisecond tie, another check id, a flood of newer ERROR results), and the shipped
- * statements' plans are pinned to a `Limit` over an index scan under the lateral (sequential scans disabled for the probe, so the pin is
- * about the plan SHAPE the query allows, never the planner's cost mood on a small test table).
+ * of the other source, a newer unknown verdict, a same-millisecond tie, another check id, a flood of newer ERROR results). The shipped
+ * statements' PLANS are pinned in `ConformanceLatestHeadSqlPlanTest`.
  */
 class ConformanceLatestHeadTest {
     private fun unique(prefix: String) = "$prefix-${UUID.randomUUID().toString().substring(0, 8)}"
@@ -114,25 +104,6 @@ class ConformanceLatestHeadTest {
             TestEntities.remove(*names.toTypedArray())
             TestBlueprints.remove(bp)
         }
-    }
-
-    @Test
-    fun `the shipped statement plans a Limit over an index scan under the lateral, never a scan of every result`() = testApplication {
-        usePostgresTestcontainer()
-        // The statement's own placeholders, bound to literals for EXPLAIN (the values do not change the plan's shape).
-        val literals = ArrayDeque(listOf("'ATTESTATION'") + ATTESTATION_VERDICTS.map { "'$it'" } + "1")
-        val sql = newestAttestationSql(OPEN_MANUAL_RECORDS)
-            .map { if (it == '?') literals.removeFirst() else it.toString() }
-            .joinToString("")
-        val plan = suspendTransaction(sharedDatabaseForTests()) {
-            val tx = TransactionManager.current()
-            tx.exec("SET LOCAL enable_seqscan = off")
-            tx.exec("EXPLAIN $sql", explicitStatementType = StatementType.SELECT) { row -> row.get(0, String::class.java).orEmpty() }
-                ?.toList().orEmpty().filterNotNull().joinToString("\n")
-        }
-        assertTrue("Limit" in plan, plan)
-        assertTrue("Index Scan using idx_conformance_results_record on conformance_results" in plan, plan)
-        assertFalse(Regex("Seq Scan on conformance_results").containsMatchIn(plan), plan)
     }
 
     private fun blueprint(id: String) = BlueprintRequest(
@@ -232,59 +203,6 @@ class ConformanceLatestHeadTest {
         }
 
     @Test
-    fun `the runner head's plan probes both partial indexes under the laterals, with no sort and no scan of every result`() =
-        testApplication {
-            usePostgresTestcontainer()
-            val admin = seededClient("cf-rplan", UserRole.ADMIN)
-            val reporter = TestUsers.seed(uniqueEmail("cf-rplan-rep"), "pw")
-            val bp = unique("bp-cf-rplan")
-            val names = List(2) { unique("ent-cf-rp$it") }
-            val key = uniqueRuleKey()
-            val check = "check-" + UUID.randomUUID().toString().substring(0, 8)
-            try {
-                admin.postJson("/api/v1/blueprints", blueprint(bp))
-                val ids = names.map { admin.postJson("/api/v1/entities", entity(bp, it)).body<EntityResponse>().id }
-                TestConformance.service().pushRule(key, conformanceRule(key, query = "MATCH (s:`$bp`) RETURN s", checkId = check), reporter)
-                ids.forEach { TestConformance.openRecord(key, it) }
-                val busy = TestConformance.openRecordId(key, ids[0])
-                val ruleId = TestConformance.ruleId(key)!!
-                // Skewed data: many errors on one record, a handful of decisive results, then fresh statistics.
-                suspendTransaction(sharedDatabaseForTests()) {
-                    val tx = TransactionManager.current()
-                    tx.exec(
-                        """
-                        INSERT INTO conformance_results
-                            (record_id, source, verdict, checked_at, note, reporter_id, reporter_name, created_at, check_id, run_id)
-                        SELECT $busy, 'RUNNER', CASE WHEN g % 50 = 0 THEN 'PASS' ELSE 'ERROR' END, 1000 + g, 'x', $reporter, 'ci', 1000 + g,
-                               '$check', 'plan-' || g
-                        FROM generate_series(1, 20000) AS g
-                        """.trimIndent(),
-                    )
-                    tx.exec("ANALYZE conformance_results")
-                    tx.exec("ANALYZE conformance_records")
-                }
-                // The SHIPPED open-records predicate (its one placeholder is the rule id): the plan pinned is the statement the reads run.
-                val sql = newestRunnerHeadSql(OPEN_AUTOMATED_RECORDS).replace("?", ruleId.toString())
-                assertTrue('?' !in sql, "the only placeholder is the rule id")
-                val plan = suspendTransaction(sharedDatabaseForTests()) {
-                    val tx = TransactionManager.current()
-                    tx.exec("SET LOCAL enable_seqscan = off")
-                    tx.exec("EXPLAIN $sql", explicitStatementType = StatementType.SELECT) { it.get(0, String::class.java).orEmpty() }
-                        ?.toList().orEmpty().filterNotNull().joinToString("\n")
-                }
-                assertTrue("Index Scan using idx_conformance_results_runner_decisive on conformance_results" in plan, plan)
-                assertTrue("Index Scan using idx_conformance_results_runner_error on conformance_results" in plan, plan)
-                assertFalse(Regex("Seq Scan on conformance_results").containsMatchIn(plan), plan)
-                assertFalse(Regex("\\bSort\\b").containsMatchIn(plan), plan)
-                // V55: the probes compare with the RECORD's own check id (`y.check_id = r.check_id`), not with a joined rule's.
-                assertTrue(Regex("check_id\\)::text = \\(r\\.check_id\\)::text").containsMatchIn(plan), plan)
-            } finally {
-                TestConformance.purge(key)
-                TestEntities.remove(*names.toTypedArray())
-                TestBlueprints.remove(bp)
-            }
-        }
-    @Test
     fun `a discounted key's runner rows are skipped by the head, and only the marker shape flags the record they were the head of`() =
         testApplication {
             usePostgresTestcontainer()
@@ -354,62 +272,4 @@ class ConformanceLatestHeadTest {
                 TestBlueprints.remove(bp)
             }
         }
-
-    @Test
-    fun `the discount filter and the marker shape keep the runner head's plan index-ordered under a limit`() = testApplication {
-        usePostgresTestcontainer()
-        val admin = seededClient("cf-dplan", UserRole.ADMIN)
-        val honest = TestUsers.seed(uniqueEmail("cf-dplan-rep"), "pw")
-        val (discountedId, _, discounted) = mintDiscountedKey()
-        val bp = unique("bp-cf-dplan")
-        val names = List(2) { unique("ent-cf-dp$it") }
-        val key = uniqueRuleKey()
-        val check = "check-" + UUID.randomUUID().toString().substring(0, 8)
-        try {
-            admin.postJson("/api/v1/blueprints", blueprint(bp))
-            val ids = names.map { admin.postJson("/api/v1/entities", entity(bp, it)).body<EntityResponse>().id }
-            TestConformance.service().pushRule(key, conformanceRule(key, query = "MATCH (s:`$bp`) RETURN s", checkId = check), honest)
-            ids.forEach { TestConformance.openRecord(key, it) }
-            val busy = TestConformance.openRecordId(key, ids[0])
-            val ruleId = TestConformance.ruleId(key)!!
-            // Skewed data as the plain-head plan test has it, plus a discounted key's newer rows, so the filter has rows to skip.
-            suspendTransaction(sharedDatabaseForTests()) {
-                val tx = TransactionManager.current()
-                tx.exec(
-                    """
-                    INSERT INTO conformance_results
-                        (record_id, source, verdict, checked_at, note, reporter_id, reporter_name, created_at, check_id, run_id)
-                    SELECT $busy, 'RUNNER', CASE WHEN g % 50 = 0 THEN 'PASS' ELSE 'ERROR' END,
-                           1000 + g, 'x', CASE WHEN g > 19000 THEN $discounted ELSE $honest END, 'ci', 1000 + g, '$check', 'plan-' || g
-                    FROM generate_series(1, 20000) AS g
-                    """.trimIndent(),
-                )
-                tx.exec("ANALYZE conformance_results")
-                tx.exec("ANALYZE conformance_records")
-                tx.exec("ANALYZE integration_clients")
-            }
-            for (withMarker in listOf(false, true)) {
-                val sql = newestRunnerHeadSql(OPEN_AUTOMATED_RECORDS, withMarker).replace("?", ruleId.toString())
-                assertTrue('?' !in sql, "the only placeholder is the rule id")
-                val plan = suspendTransaction(sharedDatabaseForTests()) {
-                    val tx = TransactionManager.current()
-                    tx.exec("SET LOCAL enable_seqscan = off")
-                    tx.exec("EXPLAIN $sql", explicitStatementType = StatementType.SELECT) { it.get(0, String::class.java).orEmpty() }
-                        ?.toList().orEmpty().filterNotNull().joinToString("\n")
-                }
-                assertTrue("Index Scan using idx_conformance_results_runner_decisive on conformance_results" in plan, plan)
-                assertTrue("Index Scan using idx_conformance_results_runner_error on conformance_results" in plan, plan)
-                assertTrue("Limit" in plan, plan)
-                assertFalse(Regex("Seq Scan on conformance_results").containsMatchIn(plan), plan)
-                assertFalse(Regex("\\bSort\\b").containsMatchIn(plan), plan)
-                // The discount rides the index scan as a filter on the reporter, against ONE uncorrelated subquery.
-                assertTrue("reporter_id" in plan && "NOT" in plan, plan)
-            }
-        } finally {
-            TestIntegrationClients.service.revoke(discountedId)
-            TestConformance.purge(key)
-            TestEntities.remove(*names.toTypedArray())
-            TestBlueprints.remove(bp)
-        }
-    }
 }
