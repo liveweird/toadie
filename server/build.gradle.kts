@@ -253,7 +253,17 @@ dependencies {
 // OpenApiConformance.kt). `-Dopenapi.conformance=warn|off` relaxes it for drift triage.
 tasks.withType<Test> {
     systemProperty("openapi.conformance", System.getProperty("openapi.conformance", "fail"))
+    // The coverage report (`OpenApiCoverage`) is re-rendered from the raw hits of every JVM of every Test task; each task clears only
+    // its own raw directory when it starts, so a rerun never keeps another run's hits.
+    systemProperty("openapi.coverage.task", name)
+    val rawHits = layout.buildDirectory.dir("reports/openapi-conformance/raw/$name")
+    doFirst { delete(rawHits) }
 }
+
+// Parallel test JVMs: every fork owns its own PostgreSQL container (`PostgresTestSupport` is a per-JVM singleton), every port is
+// ephemeral and every temp file is created fresh, so classes never share state across forks (`.claude/docs/testing.md` "Parallel test
+// forks"). `-PtestForks=1` restores one JVM; a flake that only appears under forks is bisected with it first.
+val testForks = providers.gradleProperty("testForks").map { it.toInt() }.orElse(2)
 
 // The PostgreSQL plan-shape tests (`*SqlPlanTest`, `.claude/docs/testing.md` "SQL plan-shape tests") run in their OWN task: one JVM
 // (and so one PostgreSQL container, `PostgresTestSupport`) per class, started with autovacuum off, so no other class's rows and no
@@ -267,13 +277,15 @@ val planTest = tasks.register<Test>("planTest") {
     classpath = sourceSets["test"].runtimeClasspath
     include("**/*SqlPlanTest.class")
     forkEvery = 1
+    maxParallelForks = 1
     systemProperty("toadie.test.postgres.autovacuum", "off")
-    // Each JVM would overwrite the coverage report the main `test` task wrote (last JVM wins): the plan tests are not its subject.
+    // The plan tests are not the subject of the coverage report: their JVMs write no raw hits (`OpenApiCoverage`).
     systemProperty("openapi.coverage.report", "off")
     shouldRunAfter(tasks.named("test"))
 }
 tasks.named<Test>("test") {
     exclude("**/*SqlPlanTest.class")
+    maxParallelForks = testForks.get().coerceAtLeast(1)
 }
 
 // Fails the build when a dependency FAMILY that must move as one resolves to several versions on

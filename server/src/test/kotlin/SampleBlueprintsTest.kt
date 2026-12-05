@@ -67,8 +67,9 @@ import kotlin.test.assertTrue
  * (`_team`, `domain`, …) are
  * plain, but the shared Testcontainers database is fine: this test restores the system
  * blueprints' base shape and removes every non-system identifier in `finally`, and
- * [SampleEntitiesTest] — which loads the same set — runs in the same single-fork sequence and
- * cleans up the same way.
+ * [SampleEntitiesTest] — which loads the same set — cleans up the same way. Both classes of one
+ * test JVM run one after the other against that JVM's own container; with parallel forks
+ * (`-PtestForks`) the classes in another fork have a container of their own, never this one.
  */
 class SampleBlueprintsTest {
 
