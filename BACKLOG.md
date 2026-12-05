@@ -189,8 +189,14 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
   entities (R2), with no value missing; the typical runs never queued. Watch it in telemetry before
   sizing the pool or caching a calculation per entity revision.
 
-- [new] **Reproduce the one HTTP 500 from B6 hub-service.** At 2,500 entities and 20 in flight one
-  hub-service GET answered 500 with nothing in the app log. Re-run B6 at that rung and capture it.
+- [new] **Reproduce the rare HTTP 500s under 20 in flight.** At 2,500 entities and 20 in flight one
+  B6 hub-service GET answered 500 with nothing in the app log (2.46.0). The 2.49.0 RC's rich 10k run
+  (2026-12-04, PR #251 comment) had two more, both on unshared readers: one B3 `q=gateway` list of
+  106 (before any shared generation existed) and one B13 export of 221 (the rest the expected 400).
+  A `--keep` rerun and 6,000 mixed requests at 20 in flight (half under an entity rewrite every
+  0.5 s, 99 generation builds) gave none. The probe removes its stack before anyone reads the app
+  log and its log scan does not count "Unhandled exception" lines: count them (and keep the first
+  stack trace) in the probe's `logs` summary, then re-run rich 10k until one is captured.
 
 ## Housekeeping
 
