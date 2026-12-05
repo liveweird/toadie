@@ -8,6 +8,7 @@ import ch.nokillswit.conformance.newestRunnerHeadSql
 import ch.nokillswit.entities.EntityResponse
 import ch.nokillswit.users.UserRole
 import io.ktor.client.call.body
+import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import java.util.UUID
 import kotlin.test.Test
@@ -92,7 +93,7 @@ class ConformanceLatestHeadSqlPlanTest {
                     // its old results), and a few PASS and ERROR results of the current one. Both probes are for a RARE kind of row, so
                     // each must reach it through its own partial index and never walk the record's results. (A flood of current-check
                     // ERRORs makes the planner fairly prefer the plain record index for the ERROR probe, whose first row is then the
-                    // answer.)
+                    // answer; the current-check flood is pinned by the `under a flood of current-check ERRORs` tests below.)
                     seed = {
                         exec(
                             """
@@ -180,4 +181,93 @@ class ConformanceLatestHeadSqlPlanTest {
             TestBlueprints.remove(bp)
         }
     }
+
+    /**
+     * V54's promise: a flood of ERROR results of the CURRENT check id (a `report` key is the least trusted credential) can never make
+     * the read walk past them. One record holds 20000 runner results, all of the rule's current check id, 98% ERROR and 2% PASS
+     * (the [discounted] shape also gives the discounted key the newest 1000 rows). Returns the plans of the shipped statement, one per
+     * discount-marker shape asked for.
+     */
+    private suspend fun ApplicationTestBuilder.currentCheckFloodPlans(discounted: Boolean): List<String> {
+        val admin = seededClient("cf-flood", UserRole.ADMIN)
+        val honest = TestUsers.seed(uniqueEmail("cf-flood-rep"), "pw")
+        val (discountedId, _, discountedKey) = mintDiscountedKey()
+        val bp = unique("bp-cf-flood")
+        val names = List(2) { unique("ent-cf-fl$it") }
+        val key = uniqueRuleKey()
+        val check = "check-" + UUID.randomUUID().toString().substring(0, 8)
+        try {
+            admin.postJson("/api/v1/blueprints", runnerBlueprint(bp))
+            val ids = names.map { admin.postJson("/api/v1/entities", runnerEntity(bp, it)).body<EntityResponse>().id }
+            TestConformance.service().pushRule(key, conformanceRule(key, query = "MATCH (s:`$bp`) RETURN s", checkId = check), honest)
+            ids.forEach { TestConformance.openRecord(key, it) }
+            val busy = TestConformance.openRecordId(key, ids[0])
+            val ruleId = TestConformance.ruleId(key)!!
+            val reporter = if (discounted) "CASE WHEN g > 19000 THEN $discountedKey ELSE $honest END" else "$honest"
+            return explainOverSeededData(
+                analyze = listOf("conformance_results", "conformance_records", "integration_clients"),
+                seed = {
+                    exec(
+                        """
+                        INSERT INTO conformance_results
+                            (record_id, source, verdict, checked_at, note, reporter_id, reporter_name, created_at, check_id, run_id)
+                        SELECT $busy, 'RUNNER', CASE WHEN g % 50 = 0 THEN 'PASS' ELSE 'ERROR' END, 1000 + g, 'x', $reporter, 'ci',
+                               1000 + g, '$check', 'plan-' || g
+                        FROM generate_series(1, 20000) AS g
+                        """.trimIndent(),
+                    )
+                },
+                explain = {
+                    tx.exec("SET LOCAL enable_seqscan = off")
+                    val shapes = if (discounted) listOf(false, true) else listOf(false)
+                    shapes.map { withMarker ->
+                        explain(bindPlanLiterals(newestRunnerHeadSql(OPEN_AUTOMATED_RECORDS, withMarker), "$ruleId"))
+                    }
+                },
+            )
+        } finally {
+            TestIntegrationClients.service.revoke(discountedId)
+            TestConformance.purge(key)
+            TestEntities.remove(*names.toTypedArray())
+            TestBlueprints.remove(bp)
+        }
+    }
+
+    /**
+     * The DECISIVE probe is asserted in full under the flood: its own partial index, a `Limit` directly over it, no sequential scan and
+     * no sort of the results. The ERROR probe is only reached when there is no PASS/FAIL, and with 98% of the record's rows ERROR the
+     * planner fairly takes either its partial index or the plain record index there (the first row it reads is the answer), so both are
+     * accepted for it.
+     */
+    private fun assertDecisiveProbeSurvivesTheFlood(plan: String) {
+        val limitOverDecisive =
+            Regex("""Limit {2}\(cost[^\n]*\n\s*->  Index Scan using idx_conformance_results_runner_decisive on conformance_results""")
+        assertTrue(limitOverDecisive.containsMatchIn(plan), plan)
+        assertTrue(
+            Regex("Index Scan using idx_conformance_results_(runner_error|record) on conformance_results").containsMatchIn(plan),
+            plan,
+        )
+        assertFalse(Regex("Seq Scan on conformance_results").containsMatchIn(plan), plan)
+        assertFalse(Regex("\\bSort\\b").containsMatchIn(plan), plan)
+    }
+
+    @Test
+    fun `under a flood of current-check ERRORs the runner head's decisive probe stays an index-ordered top-1 on its own partial index`() =
+        testApplication {
+            usePostgresTestcontainer()
+            val plan = currentCheckFloodPlans(discounted = false).single()
+            assertDecisiveProbeSurvivesTheFlood(plan)
+            // V55: the probes compare with the RECORD's own check id.
+            assertTrue(Regex("check_id\\)::text = \\(r\\.check_id\\)::text").containsMatchIn(plan), plan)
+        }
+
+    @Test
+    fun `under a flood of current-check ERRORs the discount filter and the marker shape keep the decisive probe index-ordered`() =
+        testApplication {
+            usePostgresTestcontainer()
+            currentCheckFloodPlans(discounted = true).forEach { plan ->
+                assertDecisiveProbeSurvivesTheFlood(plan)
+                assertTrue("reporter_id" in plan && "NOT" in plan, plan)
+            }
+        }
 }

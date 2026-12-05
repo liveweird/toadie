@@ -167,7 +167,7 @@ val checkGraphqlCompatibility = tasks.register<JavaExec>("checkGraphqlCompatibil
 
 tasks.named("check") {
     dependsOn(tasks.named("koverVerify"))
-    dependsOn(planTest)
+    dependsOn("planTest")
     dependsOn(checkGraphqlCompatibility)
 }
 

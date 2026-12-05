@@ -16,15 +16,15 @@ import kotlin.test.assertEquals
 class PlanTestSourcePinTest {
     private val root = Path.of("src/test/kotlin")
 
-    /** Built from two pieces so this file does not contain the statement it pins. */
-    private val planStatement = "EXPLAIN" + " "
+    /** Any case, the keyword followed by whitespace. Built from two pieces so this file does not contain the statement it pins. */
+    private val planStatement = Regex("(?i)" + "explain" + """\s""")
 
     private fun testSources(): List<Path> = Files.walk(root).use { stream -> stream.filter { it.name.endsWith(".kt") }.toList() }
 
     @Test
     fun `only a SqlPlanTest or the plan helper issues a plan statement`() {
         val allowed = { name: String -> name.endsWith("SqlPlanTest.kt") || name == "PlanTestSupport.kt" }
-        val offenders = testSources().filter { planStatement in it.readText() && !allowed(it.name) }.map { it.name }.sorted()
+        val offenders = testSources().filter { planStatement.containsMatchIn(it.readText()) && !allowed(it.name) }.map { it.name }.sorted()
         assertEquals(emptyList(), offenders, "plan statements belong in a *SqlPlanTest.kt (run by :server:planTest) or PlanTestSupport.kt")
     }
 }
