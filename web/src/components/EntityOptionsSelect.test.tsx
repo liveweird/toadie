@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { screen, waitFor } from "@testing-library/react";
 import { useForm } from "@mantine/form";
+import { QueryClient } from "@tanstack/react-query";
 import EntityOptionsSelect from "./EntityOptionsSelect";
 import { jsonResponse } from "../test/http";
 import { renderWithProviders } from "../test/render";
@@ -24,6 +25,8 @@ function serveEntities(mockFetch: FetchMock, rows: Row[], total?: number) {
 function requestedQueries(mockFetch: FetchMock): (string | null)[] {
   return mockFetch.mock.calls.map(([url]) => new URL(url as string, "http://test").searchParams.get("q"));
 }
+
+const pillLabels = () => Array.from(document.querySelectorAll(".mantine-Pill-label")).map((e) => e.textContent);
 
 const PLATFORM: Row = { id: 1, identifier: "platform", title: "Platform" };
 const PAYMENTS: Row = { id: 2, identifier: "payments", title: "Payments Team" };
@@ -244,5 +247,81 @@ describe("EntityOptionsSelect", () => {
     await screen.findByRole("option", { name: "payments — Payments Team" });
     // platform is not in the "pay" results, yet its pill keeps the remembered label.
     expect(screen.getByText("platform — Platform")).toBeInTheDocument();
+  });
+
+  test("single mode: a result that upgrades the selected label never overwrites what is being typed", async () => {
+    const zeta: Row = { id: 3, identifier: "zeta", title: "Zeta Service" };
+    // Page 1 (no q) holds only alpha and beta, so the selected zeta is outside it.
+    mockFetch.mockImplementation((url: string) => {
+      const q = (new URL(url, "http://test").searchParams.get("q") ?? "").toLowerCase();
+      const all = [{ id: 1, identifier: "alpha", title: "Alpha" }, { id: 2, identifier: "beta", title: "Beta" }, zeta];
+      const items = q ? all.filter((r) => `${r.identifier} ${r.title}`.toLowerCase().includes(q)) : all.slice(0, 2);
+      return Promise.resolve(jsonResponse(200, { items, page: 1, pageSize: 50, total: q ? items.length : 3 }));
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<SingleHarness initial="zeta" />);
+
+    const select = await screen.findByRole("combobox", { name: "Team" });
+    expect(select).toHaveValue("zeta");
+    await user.click(select);
+    await screen.findByRole("option", { name: "alpha — Alpha" });
+    await user.clear(select);
+    await user.type(select, "z");
+
+    await waitFor(() => expect(requestedQueries(mockFetch).at(-1)).toBe("z"));
+    await screen.findByRole("option", { name: "zeta" });
+    // The q=z page carried zeta's title, yet the box still holds the typed text.
+    expect(select).toHaveValue("z");
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(select).toHaveValue("z");
+    expect(requestedQueries(mockFetch).at(-1)).toBe("z");
+  });
+
+  test("single mode: typing the selected identifier while its label is shown IS a search", async () => {
+    serveEntities(mockFetch, [
+      { id: 1, identifier: "svc-a", title: "Service A" },
+      { id: 2, identifier: "svc-b", title: "Service B" },
+    ]);
+    const user = userEvent.setup();
+    renderWithProviders(<SingleHarness initial="svc-a" />);
+
+    const select = await screen.findByRole("combobox", { name: "Team" });
+    await user.click(select);
+    await waitFor(() => expect(select).toHaveValue("svc-a — Service A"));
+    await user.clear(select);
+    await user.type(select, "svc-a");
+
+    await waitFor(() => expect(requestedQueries(mockFetch)).toContain("svc-a"));
+  });
+
+  test("rows already cached before the picker opens still lend their labels to later searches", async () => {
+    serveEntities(mockFetch, [PLATFORM, PAYMENTS]);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(["entities", "options", "_team", "search", ""], { items: [PLATFORM], page: 1, pageSize: 50, total: 1 });
+    const user = userEvent.setup();
+    renderWithProviders(<MultiHarness initial={["platform"]} />, { queryClient });
+
+    const select = await screen.findByRole("combobox", { name: "Teams" });
+    expect(pillLabels()).toEqual(["platform — Platform"]);
+    expect(mockFetch).not.toHaveBeenCalled();
+
+    await user.click(select);
+    await user.type(select, "pay");
+    await waitFor(() => expect(requestedQueries(mockFetch)).toContain("pay"));
+    await screen.findByRole("option", { name: "payments — Payments Team" });
+    // The "pay" page does not carry platform; its pill keeps the label from the warm cache.
+    expect(pillLabels()).toEqual(["platform — Platform"]);
+  });
+
+  test("a search with more matches than the page says so without inviting a new search", async () => {
+    serveEntities(mockFetch, [PLATFORM, PAYMENTS], 60);
+    const user = userEvent.setup();
+    renderWithProviders(<SingleHarness />);
+
+    const select = await screen.findByRole("combobox", { name: "Team" });
+    await user.click(select);
+    await screen.findByText("First 2 of 60 — type to search");
+    await user.type(select, "p");
+    expect(await screen.findByText("First 2 of 60 matches — refine the search")).toBeInTheDocument();
   });
 });
