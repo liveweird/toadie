@@ -196,6 +196,12 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
 
 ## Housekeeping
 
+- [new] **The runner-key discount e2e test fails on a reused stack.** `conformance-runner.spec.ts`
+  "an administrator discounts a runner key's results…" looks for its fresh `report` key on the first
+  page of `/integration-clients` (20 rows). On a stack that kept earlier runs' clients (125 on
+  `toadie-check`, 2026-12-05) the key can land on page 2 and the row is not found (1 of 3 repeats).
+  Filter the list by the key's name, or delete the clients the run creates, as other specs do.
+
 - [new] **Bound r2dbc-postgresql's prepared-statement cache (`preparedStatementCacheQueries`, default
   unbounded).** Every request-shaped SQL text stays cached as a named prepared statement per pooled
   connection for its whole life (30 minutes), so the quantization rule (`infra/db/MultiRowInsert.kt`,
