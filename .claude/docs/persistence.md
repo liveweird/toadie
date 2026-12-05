@@ -462,9 +462,10 @@ evaluator tolerates (an unknown label or relation simply matches nothing). Both 
 no lock; in-flight evaluations are bounded by `MAX_CONCURRENT_ENTITY_QUERIES` permits taken
 after validation, before the second read (`429` when none is free; a refused query costs no
 permit); a `429` also covers OTHER in-flight reads holding the read-memory-budget room (a
-[`ReadBudgetExceeded`] whose `ownRequest` is false) — no snapshot cache (the trigger is
-documented in the language reference). `checkQuery` is the first transaction alone, validation
-after it, no entity rows at all.
+[`ReadBudgetExceeded`] whose `ownRequest` is false). Since 2.49.0 one decoded copy of the
+workspace per ontology revision can be shared between reads (`entities/SharedWorkspace.kt`, "Ontology
+revision (V39)" below, behind `EntityReadSettings.sharedWorkspace`). `checkQuery` is the first
+transaction alone, validation after it, no entity rows at all.
 
 **Entity errors reads (2.5.0).** `EntityService.errors` (`.claude/docs/port-data-model.md`
 "Computed-property health") runs ONE read transaction: active blueprints plus the active
@@ -1355,6 +1356,60 @@ the counter as the FIRST statement in its one transaction instead of riding a ro
 earliest snapshot the rest of the report could have seen, not a promise it also matches the
 report's last statement. Migration checksums, including V39, are pinned in
 `MigrationChecksumTest`.
+
+**The shared workspace's validity key and consistency model (2.49.0).** `entities/SharedWorkspace.kt`
+keeps ONE decoded, immutable copy of the active workspace per revision (a "generation": every active
+entity row in id order with its relations and team decoded, the active blueprints, the `HIERARCHY`
+values and the lookups derived from them), booked on the read ledger as its `SharedHold`
+(`.claude/docs/security.md` "A long-lived shared holder is charged to the read ledger and makes way
+under pressure"). The bump rule above is what makes it correct: bumping transactions serialize on the
+counter's row lock, so revision order is commit order and a snapshot that reads revision n sees
+exactly the first n committed ontology writes — **equal revision means identical `entities`,
+`blueprints` and `HIERARCHY` content**. A generation is built in its own read-only REPEATABLE READ
+snapshot (T2, `loadSharedWorkspace`) whose FIRST statement is `currentOntologyRevision()`, then the
+blueprints, the `HIERARCHY` values, the lengths, the admission and the raw rows; decoding happens
+after T2 closed. A shared read R reads the revision as the FIRST statement of its own short
+REPEATABLE READ snapshot (T1, which also holds the per-request parts the revision does not cover —
+saved queries, conversion mappings, the catalog registry snapshot, conformance rule health) and
+closes it before it leases. A generation G of revision g is accepted for R's revision r when it is
+not retired, younger than `SHARED_WORKSPACE_MAX_AGE_NANOS` (60 s), and either `g == r`, or `g > r`
+and G's revision statement started after R's T1 started — decided by TICKETS, not a clock: one
+`AtomicLong`, taken by R just before T1 and by the loader just before its revision read; every
+imprecision of that order errs toward a rebuild (a `g > r` read BEFORE R's check means the counter
+moved backwards, a restore). Otherwise the old generation is retired and a new one is built,
+single-flight (readers arriving meanwhile wait for that build within their own read wait, at most
+`SHARED_BUILD_MAX_WAITERS` = 64 of them; with no wait left it is a contention `429`; the reconciler
+never waits). What that gives: `g == r` is one exact snapshot of rows, blueprints, hierarchies and
+per-request parts (stronger than the several READ COMMITTED statements of the unshared graph and
+Errors reads); `g > r` serves rows NEWER than the per-request parts — the transient skew an unshared
+read already has between its statements — and never rows older than T1; a write that committed
+before T1 began has revision `<= r <= g`, so it is in G (read-your-writes, no time-based staleness);
+a read that began before a write committed may answer the older state, as any snapshot read does.
+Changes the counter cannot see — manual SQL without a bump, a restore — are visible after at most
+60 s, or at once after the next service write; the price of that ceiling is one rebuild a minute of
+an unchanged workspace while it is being read. A query's conformance facts (`$rules`/`$violations`)
+are read in their own short transaction after the lease, read-committed against the workspace
+(`.claude/docs/entity-query-language.md`), and so are the ids a `q` filter matches (by the unshared
+read's own SQL predicate, charged to the read as they arrive). Several instances need no signal: each read checks the
+database counter itself. One request never holds two database connections (T1 closes before T2 or
+the facts or `q` read opens), nor a connection while it waits for a build, a lock, a permit or room. A
+workspace too large to share (its build refused as its own request, or a generation that leaves no
+room for a whole graph read or a scope read beside it) marks its revision unshareable until the revision moves, and
+its readers keep the unshared path.
+
+**A write that changes what a whole-workspace read shows bumps the ontology revision in its own transaction** (2.49.0).
+- **Applies when:** code inserts, updates or soft-deletes `entities` or `blueprints` rows, or replaces the `HIERARCHY` dictionary.
+- **Requirement:** `bumpOntologyRevision()` runs in the same transaction, after the write. Since 2.49.0 the revision is the shared
+  workspace's validity key: a write without it is served stale until the generation's 60-second ceiling. A new write site updates the
+  pins below and adds an `OntologyRevisionTest` case. A write to any other table does not bump (it would rebuild the generation for
+  nothing): conformance, saved queries, lenses and conversion mappings never do.
+- **Reference:** `infra/db/OntologyRevision.kt`, `entities/SharedWorkspace.kt`; the bump sites are listed at the top of this section.
+- **Enforcement:** `OntologyRevisionTest` (every write path, the rename cascades, the bulk change per written row, the system
+  blueprints' entities, a source-only PUT, a tiers- or hierarchy-only blueprint PUT, a HIERARCHY rename or removal, MCP bulk change,
+  and the writes that never bump), `SharedWorkspaceSitesTest` (exactly seven bump sites; `blueprints` written at exactly four sites,
+  each reached from a function that bumps), `EntityWriteSitesTest` (the `entities` table's four sites).
+- **Exception:** test fixtures that write rows directly (the shared suite runs with the shared workspace off,
+  `.claude/docs/testing.md`); manual SQL in operations is visible after at most 60 s or after the next service write.
 
 ### Telemetry (V46)
 

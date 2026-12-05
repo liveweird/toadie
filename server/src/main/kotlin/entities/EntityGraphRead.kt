@@ -1,6 +1,7 @@
 package ch.nokillswit.entities
 
 import ch.nokillswit.authz.TooManyRequestsException
+import ch.nokillswit.blueprints.BlueprintDefinition
 import ch.nokillswit.blueprints.blueprintJson
 import ch.nokillswit.entityquery.QueryConformanceReads
 import ch.nokillswit.entityquery.EntityQueryInvalidException
@@ -120,7 +121,9 @@ private data class GraphMaterialized(
  * of the blueprints and hierarchies (a refused query never reads an entity row, and the
  * suggestion scan never holds a pooled connection), then one of
  * [MAX_CONCURRENT_ENTITY_QUERIES] permits is taken (none free → `429`, before the workspace
- * is loaded — each in-flight evaluation holds a decoded workspace; a refused query costs no
+ * is loaded — each in-flight evaluation holds a decoded workspace, or since 2.49.0 its own working
+ * set beside the shared generation it leased (`.claude/docs/security.md` "A shared read holds only its
+ * own working set, beside the generation it leased"); a refused query costs no
  * permit), and only then is the workspace loaded and the query EVALUATED on the dedicated
  * `entity-query` pool after that transaction closed (the phase-5
  * computed-property rule: a pathological query pins a pool thread, never a pooled connection
@@ -184,9 +187,30 @@ internal suspend fun EntityService.acquireQuerySlot(wait: ReadWait): Boolean {
 
 private suspend fun EntityService.graphWithPlan(filter: EntityGraphFilter, parsed: ParsedQuery?, wait: ReadWait): EntityGraph =
     try {
-        readLedger.withWaitingReservation(wait) { reservation -> buildGraph(filter, parsed, reservation) }
+        graphRead(
+            filter, wait,
+            shared = { generation, reservation -> sharedGraph(generation, filter, parsed, reservation) },
+            unshared = { reservation -> buildGraph(filter, parsed, reservation) },
+        )
     } catch (cause: ReadBudgetExceeded) {
         throwReadBudgetQuery(cause)
+    }
+
+/**
+ * The graph's read entry (2.49.0): over the shared workspace ([sharedOrUnshared]; T1 reads only the revision, the ids `q` matches are
+ * read inside the shared read's reservation) unless the filter names a `team` — whose Inherited prologue is a database read of its own
+ * and stays on the 2.48.0 path, as [unshared].
+ */
+private suspend fun <T> EntityService.graphRead(
+    filter: EntityGraphFilter,
+    wait: ReadWait,
+    shared: suspend (SharedGeneration, ReadLedger.Reservation) -> T,
+    unshared: suspend (ReadLedger.Reservation) -> T,
+): T =
+    if (filter.team != null) {
+        readLedger.withWaitingReservation(wait, read = unshared)
+    } else {
+        sharedOrUnshared(wait, {}, { generation, _, reservation -> shared(generation, reservation) }, unshared)
     }
 
 /**
@@ -200,16 +224,49 @@ private suspend fun EntityService.graphWithPlan(filter: EntityGraphFilter, parse
 suspend fun EntityService.graphBody(filter: EntityGraphFilter, wait: ReadWait = ReadWait.NONE): ChargedJsonBody =
     withParsedQuery(filter.query, wait) { parsed ->
         try {
-            readLedger.withWaitingReservation(wait) { reservation ->
-                val graph = buildGraph(filter, parsed, reservation)
-                reservation.recycle()
-                reservation.charge(graphResponseEstimate(graph))
-                ChargedJsonBody.encode(reservation, blueprintJson, EntityGraph.serializer(), graph)
-            }
+            graphRead(
+                filter, wait,
+                shared = { generation, reservation -> sharedGraphBody(generation, filter, parsed, reservation, wait) },
+                unshared = { reservation ->
+                    val graph = buildGraph(filter, parsed, reservation)
+                    reservation.recycle()
+                    reservation.charge(graphResponseEstimate(graph))
+                    ChargedJsonBody.encode(reservation, blueprintJson, EntityGraph.serializer(), graph)
+                },
+            )
         } catch (cause: ReadBudgetExceeded) {
             throwReadBudgetQuery(cause)
         }
     }
+
+/**
+ * [graphBody]'s shared response (2.49.0): [sharedGraph] returns only the DTO, so the wrappers and sources are out of scope when the room
+ * is recycled; the DTO is charged at [sharedGraphResponseEstimate] and encoded inside the same reservation. An UNFILTERED graph
+ * ([isUnfiltered]) is encoded once per generation and kept with it ([SharedGeneration.unfilteredGraphBody], waiting within [wait] for a
+ * reader encoding it now); every other filter builds its own.
+ */
+private suspend fun EntityService.sharedGraphBody(
+    generation: SharedGeneration,
+    filter: EntityGraphFilter,
+    parsed: ParsedQuery?,
+    reservation: ReadLedger.Reservation,
+    wait: ReadWait,
+): ChargedJsonBody {
+    val encode: suspend () -> ChargedJsonBody = {
+        val graph = sharedGraph(generation, filter, parsed, reservation)
+        reservation.recycle()
+        reservation.charge(sharedGraphResponseEstimate(graph))
+        ChargedJsonBody.encode(reservation, blueprintJson, EntityGraph.serializer(), graph)
+    }
+    return if (filter.isUnfiltered) generation.unfilteredGraphBody(readLedger, wait, reservation, encode) else encode()
+}
+
+/**
+ * The graph whose body the shared workspace keeps: exactly no `blueprint`, no `q`, no `team` and no `query` (blank parameters are
+ * dropped by the route already). A `blueprint` filter naming every blueprint is not it: it is answered, and encoded, per read.
+ */
+private val EntityGraphFilter.isUnfiltered: Boolean
+    get() = blueprints.isEmpty() && q == null && team == null && query == null
 
 // A node keeps its object, five or six String objects with their arrays and a list slot (~256 B before content); an edge its object, two
 // or three Strings and the hierarchies list (~160 B). The CONTENT is the strings' actual length at two bytes per char: a title or an
@@ -287,28 +344,7 @@ private suspend fun EntityService.materializeGraph(
     val readSet = loadReadSet(scope.predicate, targets, blueprintsByIdentifier, reservation, admission)
     val shownRows = readSet.rows.filter { it.shown }
 
-    // One pass per shown row: the skeleton (relations + stored team, retained and charged) supplies the graph source and the effective
-    // team — a relations-only document is all the ownership walk reads — while the properties are decoded in passing, only to count the
-    // findings, and dropped (`peekFull`).
-    val findingsByRowId = HashMap<UInt, Int>(shownRows.size)
-    val sources = shownRows.map { workspaceRow ->
-        val definition = blueprintsById.getValue(workspaceRow.blueprintId).definition
-        val skeleton = workspaceRow.skeleton()
-        findingsByRowId[workspaceRow.id] = entityFindings(
-            workspaceRow.peekFull().document, definition, readSet.snapshot.targetExists, skeleton.team,
-        ).size
-        EntityGraphSource(
-            id = workspaceRow.id,
-            blueprintId = workspaceRow.blueprintId,
-            identifier = workspaceRow.identifier,
-            title = workspaceRow.title,
-            icon = workspaceRow.icon,
-            relations = skeleton.document.relations,
-            team = teamValues(
-                effectiveTeam(skeleton.team, skeleton.document, definition, definitionsByIdentifier, readSet.snapshot.rowLookup),
-            ),
-        )
-    }
+    val (sources, findingsByRowId) = graphSources(shownRows, readSet.snapshot, blueprintsById, definitionsByIdentifier)
 
     val graphBlueprintsById = blueprintsById.mapValues {
         GraphBlueprint(it.value.identifier, it.value.title, it.value.definition, it.value.hierarchyRelations, it.value.tiers)
@@ -322,6 +358,38 @@ private suspend fun EntityService.materializeGraph(
             GraphQueryPlan(it.query, it.slots, readSet.rows, graphBlueprintsByIdentifier, it.hierarchies, it.textLength, conformance)
         },
     )
+}
+
+/**
+ * The graph sources of [rows] (each SHOWN row, in the order given) and each one's findings count, by row id — the ONE per-row pass both
+ * the read-set path and the shared workspace (2.49.0) run, so the two answer the same graph by construction. The skeleton (relations +
+ * stored team) supplies the source and the effective team — a relations-only document is all the ownership walk reads — while the
+ * properties are decoded in passing ([WorkspaceRow.peekFull]), only to count the findings, and dropped.
+ */
+internal fun graphSources(
+    rows: List<WorkspaceRow>,
+    lookups: WorkspaceLookups,
+    blueprintsById: Map<UInt, EntityService.ActiveBlueprint>,
+    definitionsByIdentifier: Map<String, BlueprintDefinition>,
+): Pair<List<EntityGraphSource>, Map<UInt, Int>> {
+    val findingsByRowId = HashMap<UInt, Int>(rows.size)
+    val sources = rows.map { workspaceRow ->
+        val definition = blueprintsById.getValue(workspaceRow.blueprintId).definition
+        val skeleton = workspaceRow.skeleton()
+        findingsByRowId[workspaceRow.id] = entityFindings(
+            workspaceRow.peekFull().document, definition, lookups.targetExists, skeleton.team,
+        ).size
+        EntityGraphSource(
+            id = workspaceRow.id,
+            blueprintId = workspaceRow.blueprintId,
+            identifier = workspaceRow.identifier,
+            title = workspaceRow.title,
+            icon = workspaceRow.icon,
+            relations = skeleton.document.relations,
+            team = teamValues(effectiveTeam(skeleton.team, skeleton.document, definition, definitionsByIdentifier, lookups.rowLookup)),
+        )
+    }
+    return sources to findingsByRowId
 }
 
 /**

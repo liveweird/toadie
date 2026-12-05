@@ -129,6 +129,7 @@ export function pressureColumns(series: readonly TelemetrySeries[], t: TFunction
     ...columnsOf(series, "query.refusals", t("telemetry.trend.queryRefusals"), "avg", true),
     ...columnsOf(series, "integration.refusals", t("telemetry.trend.integrationRefusals"), "avg", true),
     ...columnsOf(series, "ledger.peak", t("telemetry.trend.ledgerPeak"), "max", false),
+    ...columnsOf(series, "ledger.shared", t("telemetry.trend.ledgerShared"), "max", false),
     ...columnsOf(series, "query.in_use", t("telemetry.trend.queryInUse"), "max", false),
     ...columnsOf(series, "jq.quarantined", t("telemetry.trend.jqQuarantined"), "max", false),
     ...columnsOf(series, "jq.queued", t("telemetry.trend.jqQueued"), "max", false),

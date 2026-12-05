@@ -24,7 +24,9 @@ const val READ_BUDGET_BYTES = 64L * 1024 * 1024
  * Thrown by [ReadLedger.Reservation.reserve] and [ReadLedger.Reservation.charge] when the bytes do
  * not fit. [ownRequest] is true when THIS reservation alone would exceed the capacity (the
  * caller's workspace is too large — a `400`), false when other in-flight reads hold the room
- * (contention — a `429`).
+ * (contention — a `429`). A ledger refusal always names the bytes it asked for; [requested] 0 is a contention refusal that booked
+ * nothing (2.49.0: the shared workspace's build lock did not come in time), which `withWaitingReservation` rethrows as it is — there is
+ * no room to wait for.
  */
 class ReadBudgetExceeded(val ownRequest: Boolean, val requested: Long) :
     RuntimeException("read budget exceeded (ownRequest=$ownRequest, requested=$requested)")
@@ -56,6 +58,8 @@ class LedgerSnapshot(
     val refusals: Long,
     val capacity: Long,
     val waited: Long = 0,
+    /** The part of [inFlightBytes] held by [ReadLedger.SharedHold]s (2.49.0): booked on the same total, reported separately. */
+    val sharedBytes: Long = 0,
 )
 
 /**
@@ -70,6 +74,11 @@ class LedgerSnapshot(
  * the waiters, first-fit in arrival order, the bytes it released, as credit their next [Reservation.reserve] draws on. A reader that
  * fits when it arrives is still admitted at once (a waiter that does not fit never blocks one that does); a background reader
  * ([open] `background`) is refused while anyone waits.
+ *
+ * Since 2.49.0 the ledger also books LONG-LIVED content ([SharedHold], `.claude/docs/security.md` "A long-lived shared holder is
+ * charged to the read ledger and makes way under pressure"): a reservation that built it settles into the hold
+ * ([Reservation.settleShared]), readers lease it, and while nobody leases it the hold is EVICTED whenever that admits a refused or
+ * a waiting reader. Its bytes stay on the one in-flight total, so the figure the heap bound rests on is still the whole truth.
  */
 class ReadLedger(private val capacity: Long = READ_BUDGET_BYTES) {
     init {
@@ -89,6 +98,12 @@ class ReadLedger(private val capacity: Long = READ_BUDGET_BYTES) {
     private val waiters = ArrayDeque<Waiter>()
     private val waiterCount = AtomicInteger(0)
     private val waitedCount = AtomicLong(0)
+
+    /** The one ACTIVE hold (2.49.0), or null; read and written under [waitLock] only. */
+    private var activeShared: SharedHold? = null
+
+    /** Bytes of every hold not yet freed ([sharedBytes]); moved under [waitLock] only, read lock-free. */
+    private val sharedTotal = AtomicLong(0)
 
     private class Waiter(val bytes: Long, val lane: ReadWaitLane) {
         val signal = CompletableDeferred<Unit>()
@@ -112,6 +127,12 @@ class ReadLedger(private val capacity: Long = READ_BUDGET_BYTES) {
     /** The readers that have queued for room so far, granted or not (a cumulative counter, like [refusals]). */
     val waited: Long get() = waitedCount.get()
 
+    /** Bytes of every [SharedHold] not yet freed — ACTIVE ones and RETIRED ones still leased (2.49.0); a part of [inFlightBytes]. */
+    val sharedBytes: Long get() = sharedTotal.get()
+
+    /** Whether a read of [bytes] could ever fit beside [hold] (2.49.0): the hold's bytes plus the read's within the capacity. */
+    fun fitsBeside(hold: SharedHold, bytes: Long): Boolean = hold.bytes + bytes <= capacity
+
     /**
      * Counts one refusal that no reservation counted itself: a reader that opened its attempts with `countRefusals = false` and is
      * finally refused (its wait ended without room, or it was too large) counts once here, so a read that waited and then succeeded
@@ -130,7 +151,7 @@ class ReadLedger(private val capacity: Long = READ_BUDGET_BYTES) {
     fun snapshot(): LedgerSnapshot {
         val held = inFlight.get()
         sinceSnapshot.set(held)
-        return LedgerSnapshot(held, maxOf(held, intervalPeak.get()), refusalCount.get(), capacity, waitedCount.get())
+        return LedgerSnapshot(held, maxOf(held, intervalPeak.get()), refusalCount.get(), capacity, waitedCount.get(), sharedTotal.get())
     }
 
     /**
@@ -151,9 +172,12 @@ class ReadLedger(private val capacity: Long = READ_BUDGET_BYTES) {
      * Opens a reservation. [countRefusals] false keeps THIS reservation's refusals out of [refusals] (and so out of the telemetry pressure
      * figures): the conformance reconciler, whose refused cycles are retried and are not user-facing traffic, and a waiting reader's
      * attempts ([withWaitingReservation], which counts the final refusal once). [background] true refuses this reservation's every
-     * booking while a reader is queued for room ([hasWaiters]), so the reconciler never takes room a user is waiting for (2.48.0).
+     * booking while a reader is queued for room ([hasWaiters]), so the reconciler never takes room a user is waiting for (2.48.0), and
+     * never evicts a [SharedHold]. [beside] names the hold a read leases and computes over (2.49.0): the read can never fit beside it
+     * when the hold's bytes plus its own exceed the capacity, so such a refusal is the read's OWN request, not contention.
      */
-    fun open(countRefusals: Boolean = true, background: Boolean = false): Reservation = Reservation(countRefusals, background)
+    fun open(countRefusals: Boolean = true, background: Boolean = false, beside: SharedHold? = null): Reservation =
+        Reservation(countRefusals, background, beside)
 
     /**
      * Books [bytes] for a waiter without refusing: false when they do not fit. Called under [waitLock] only (by [grantLocked]); the
@@ -185,6 +209,18 @@ class ReadLedger(private val capacity: Long = READ_BUDGET_BYTES) {
      */
     private fun grantLocked(): List<Waiter> {
         val granted = mutableListOf<Waiter>()
+        grantPassLocked(granted)
+        // 2.49.0: an idle shared hold makes way when that grants a waiter the pass above left short — never otherwise.
+        val hold = activeShared
+        if (hold != null && hold.idleLocked && waiters.any { inFlight.get() - hold.bytes + it.bytes <= capacity }) {
+            evictLocked(hold)
+            grantPassLocked(granted)
+        }
+        return granted
+    }
+
+    /** One first-fit pass over the queue in arrival order, adding every waiter it books to [granted]. Caller holds [waitLock]. */
+    private fun grantPassLocked(granted: MutableList<Waiter>) {
         val iterator = waiters.iterator()
         while (iterator.hasNext()) {
             val waiter = iterator.next()
@@ -195,8 +231,49 @@ class ReadLedger(private val capacity: Long = READ_BUDGET_BYTES) {
                 granted += waiter
             }
         }
-        return granted
     }
+
+    /**
+     * Frees an idle ACTIVE [hold] (2.49.0): its bytes leave the total and its callback drops the owner's reference. Caller holds
+     * [waitLock], has checked that nobody leases it, and that freeing it admits a reader (the caller's own booking or a waiter's).
+     */
+    private fun evictLocked(hold: SharedHold) {
+        hold.freeLocked()
+        hold.onEvicted(hold)
+    }
+
+    /**
+     * The refusal path's eviction (2.49.0): when an idle [SharedHold] stands between a non-background reservation and the [bytes] it
+     * asks for, the hold is evicted and the bytes booked in the same locked step; the room left over goes to the queue. [Eviction.NONE]
+     * (nothing evicted) when no idle hold exists or evicting it would still not admit the reservation; [Eviction.EVICTED] when the hold
+     * was evicted but the booking found the freed room taken — a lock-free [Reservation.reserve] on another thread booked it between
+     * the free and the booking — so the caller goes back to its compare-and-set loop instead of refusing (with no hold left to evict,
+     * the loop either books or refuses on the ledger's own figures).
+     *
+     * That race has no deterministic test: the free and the booking are one step under [waitLock], and the only code that runs
+     * between them is the eviction callback, which runs on the evicting thread and can only TAKE room (a reserve it makes is still
+     * held when the booking runs). Room taken there and given back before the retry needs a second thread to close its reservation
+     * exactly between this function returning and the loop's next read — a timing no gate can reach without a hook inside
+     * `Reservation.add`.
+     * `ReadLedgerSharedTest` pins the deterministic half: the room taken in the callback, the booking failing, and the retried loop
+     * ending in one ordinary refusal with nothing leaked.
+     */
+    private fun admitByEviction(bytes: Long): Eviction {
+        var granted: List<Waiter> = emptyList()
+        val outcome = synchronized(waitLock) {
+            val hold = activeShared
+            if (hold == null || !hold.idleLocked || inFlight.get() - hold.bytes + bytes > capacity) return Eviction.NONE
+            evictLocked(hold)
+            val booked = tryBook(bytes)
+            granted = grantLocked()
+            if (booked) Eviction.BOOKED else Eviction.EVICTED
+        }
+        wake(granted)
+        return outcome
+    }
+
+    /** What [admitByEviction] did: nothing, evicted and booked, or evicted without booking (the freed room was taken first). */
+    private enum class Eviction { NONE, BOOKED, EVICTED }
 
     private fun wake(granted: List<Waiter>) {
         granted.forEach { it.signal.complete(Unit) }
@@ -208,9 +285,100 @@ class ReadLedger(private val capacity: Long = READ_BUDGET_BYTES) {
         wake(synchronized(waitLock) { grantLocked() })
     }
 
+    /**
+     * A LONG-LIVED booking on the ledger's one in-flight total (2.49.0, `.claude/docs/security.md` "A long-lived shared holder is
+     * charged to the read ledger and makes way under pressure"), created only by [Reservation.settleShared]. ACTIVE (at most one at a
+     * time) it takes leases; [retire] makes it RETIRED (no new lease, freed when its last lease is released); an ACTIVE hold nobody
+     * leases is EVICTED (FREED at once, [onEvicted] called) whenever that admits a refused or waiting reader. Every state change runs
+     * under the ledger's wait lock, and waiters granted by one are woken after leaving it.
+     */
+    inner class SharedHold internal constructor(initialBytes: Long, internal val onEvicted: (SharedHold) -> Unit) {
+        @Volatile
+        private var booked = initialBytes
+        private var leases = 1
+        private var state = SharedState.ACTIVE
+
+        /** The bytes booked on the in-flight total for this hold (what it held when it was freed, once FREED). */
+        val bytes: Long get() = booked
+
+        /** Leases taken and not released (a test seam). Read under [waitLock] by the ledger itself. */
+        val leaseCount: Int get() = synchronized(waitLock) { leases }
+
+        /** ACTIVE and leased by nobody: what eviction requires. Caller holds [waitLock]. */
+        internal val idleLocked: Boolean get() = state == SharedState.ACTIVE && leases == 0
+
+        /** True until the hold is retired or evicted (a test seam). */
+        val isActive: Boolean get() = synchronized(waitLock) { state == SharedState.ACTIVE }
+
+        /** Takes one lease: false unless the hold is ACTIVE (a RETIRED or FREED hold never takes a new one). */
+        fun lease(): Boolean = synchronized(waitLock) {
+            if (state != SharedState.ACTIVE) return false
+            leases++
+            true
+        }
+
+        /**
+         * Releases one lease. The last one frees a RETIRED hold; an ACTIVE hold left idle stays booked but makes way at once for a
+         * waiter that would fit without it. Waiters are woken after the lock is left.
+         */
+        fun release() {
+            val granted = synchronized(waitLock) {
+                check(leases > 0) { "a shared hold released more often than leased" }
+                leases--
+                if (leases > 0) return
+                if (state == SharedState.RETIRED) freeLocked()
+                grantLocked()
+            }
+            wake(granted)
+        }
+
+        /**
+         * ACTIVE -> RETIRED: no new lease; freed at once when unleased, else by the last [release]. Idempotent; never calls
+         * [onEvicted]. Answers the leases still holding it when this call retired it — 0: its bytes were freed here — or null when it
+         * was not ACTIVE (already retired or evicted: nothing changed).
+         */
+        fun retire(): Int? {
+            var granted: List<Waiter> = emptyList()
+            val leased = synchronized(waitLock) {
+                if (state != SharedState.ACTIVE) return null
+                state = SharedState.RETIRED
+                if (activeShared === this) activeShared = null
+                if (leases == 0) {
+                    freeLocked()
+                    granted = grantLocked()
+                }
+                leases
+            }
+            wake(granted)
+            return leased
+        }
+
+        /**
+         * Moves [bytes] that [from] was CHARGED for since its last [Reservation.recycle] onto this hold: the reservation holds them no
+         * longer, the hold does, and the in-flight total does not move. False (nothing moves) unless the hold is ACTIVE.
+         */
+        fun adopt(from: Reservation, bytes: Long): Boolean = synchronized(waitLock) {
+            if (state != SharedState.ACTIVE) return false
+            from.yieldCharged(bytes)
+            booked += bytes
+            sharedTotal.addAndGet(bytes)
+            true
+        }
+
+        /** Releases this hold's bytes (RETIRED with no lease, or an idle ACTIVE one being evicted). Caller holds [waitLock]. */
+        internal fun freeLocked() {
+            check(state != SharedState.FREED) { "a shared hold freed twice" }
+            state = SharedState.FREED
+            if (activeShared === this) activeShared = null
+            inFlight.addAndGet(-booked)
+            sharedTotal.addAndGet(-booked)
+        }
+    }
+
     inner class Reservation(
         private val countRefusals: Boolean = true,
         private val background: Boolean = false,
+        private val beside: SharedHold? = null,
     ) : AutoCloseable {
         private var held = 0L
         private var prepaid = 0L
@@ -321,32 +489,86 @@ class ReadLedger(private val capacity: Long = READ_BUDGET_BYTES) {
         }
 
         /**
+         * Turns this reservation into the ledger's ACTIVE [SharedHold] (2.49.0): what was CHARGED stays booked as the hold's bytes, the
+         * prepaid estimate and credit it did not use are released (and handed to waiters, woken after the lock is left), and the
+         * reservation ends closed holding nothing. The hold is returned with ONE lease already taken — the builder's — in the same
+         * locked step, so no waiter can evict it before it is published. Refused (nothing changes) while another hold is ACTIVE.
+         */
+        fun settleShared(onEvicted: (SharedHold) -> Unit): SharedHold {
+            var granted: List<Waiter> = emptyList()
+            val hold = synchronized(waitLock) {
+                check(!closed) { "reservation already closed" }
+                check(activeShared == null) { "a second active shared hold" }
+                val keep = held - prepaid - credit
+                val release = held - keep
+                val hold = SharedHold(keep, onEvicted)
+                activeShared = hold
+                sharedTotal.addAndGet(keep)
+                inFlight.addAndGet(-release)
+                held = 0
+                prepaid = 0
+                credit = 0
+                closed = true
+                if (release > 0) granted = grantLocked()
+                hold
+            }
+            wake(granted)
+            return hold
+        }
+
+        /** [SharedHold.adopt]'s half: gives up [bytes] this reservation was charged for. Caller holds [waitLock]. */
+        internal fun yieldCharged(bytes: Long) {
+            check(!closed) { "reservation already closed" }
+            require(bytes in 0..(held - prepaid - credit)) { "a reservation yields only bytes it was charged for" }
+            held -= bytes
+        }
+
+        /** Whether a booking that leaves this reservation holding [requested] bytes can never fit: alone, or beside the hold it reads. */
+        private fun ownRequest(requested: Long): Boolean = (beside?.bytes ?: 0L) + requested > capacity
+
+        /**
          * Books [bytes] on the shared total. [admission] false marks a decode overflow ([charge]) of a read already admitted: a background
          * reader yields to waiting readers only at admission, never in the middle of an evaluation it has started.
          */
         private fun add(bytes: Long, admission: Boolean = true) {
             if (background && admission && waiterCount.get() > 0) {
                 // A queued user read is waiting for room: the background reader yields (contention, never counted).
-                throw ReadBudgetExceeded(ownRequest = held + bytes > capacity, requested = held + bytes)
+                throw ReadBudgetExceeded(ownRequest = ownRequest(held + bytes), requested = held + bytes)
             }
             while (true) {
                 val current = inFlight.get()
                 val next = current + bytes
-                if (next > capacity) {
-                    if (countRefusals) refusalCount.incrementAndGet()
-                    val requested = held + bytes
-                    log.info(
-                        "read budget refused: ownRequest={} requested={} inFlight={} capacity={}",
-                        requested > capacity, requested, current, capacity,
-                    )
-                    throw ReadBudgetExceeded(ownRequest = requested > capacity, requested = requested)
+                if (next <= capacity) {
+                    if (inFlight.compareAndSet(current, next)) {
+                        held += bytes
+                        recordPeak(next)
+                        return
+                    }
+                    continue
                 }
-                if (inFlight.compareAndSet(current, next)) {
-                    held += bytes
-                    recordPeak(next)
-                    return
+                // 2.49.0: an idle shared hold makes way when that admits this read; a background reader never evicts one. Evicted but
+                // not booked (a lock-free reserve took the freed room first): the loop reads the total again, with no hold left.
+                when (if (background) Eviction.NONE else admitByEviction(bytes)) {
+                    Eviction.BOOKED -> {
+                        held += bytes
+                        return
+                    }
+                    Eviction.EVICTED -> continue
+                    Eviction.NONE -> refuse(current, bytes)
                 }
             }
+        }
+
+        /** Refuses a booking of [bytes] the ledger at [current] has no room for: counted (unless this reservation counts none), logged. */
+        private fun refuse(current: Long, bytes: Long): Nothing {
+            if (countRefusals) refusalCount.incrementAndGet()
+            val requested = held + bytes
+            val own = ownRequest(requested)
+            log.info(
+                "read budget refused: ownRequest={} requested={} inFlight={} capacity={}",
+                own, requested, current, capacity,
+            )
+            throw ReadBudgetExceeded(ownRequest = own, requested = requested)
         }
 
         override fun close() {
@@ -367,6 +589,9 @@ class ReadLedger(private val capacity: Long = READ_BUDGET_BYTES) {
  * it (`telemetry/`, which nothing imports back).
  */
 val ReadLedgerKey = AttributeKey<ReadLedger>("ReadLedger")
+
+/** A [ReadLedger.SharedHold]'s life: ACTIVE (leasable), RETIRED (no new lease, freed by its last release), FREED. */
+private enum class SharedState { ACTIVE, RETIRED, FREED }
 
 /** The `Retry-After` of a read-contention `429` (2.48.0, D4): a second is the usual time a whole-workspace read holds its room. */
 const val READ_RETRY_AFTER_SECONDS = 1

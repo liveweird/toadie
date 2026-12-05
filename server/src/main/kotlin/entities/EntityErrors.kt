@@ -238,7 +238,8 @@ internal data class EntityErrorSubjects(
 )
 
 /**
- * Builds the entity-row subjects (every SHOWN [ReadSet] row: relations/team from [WorkspaceRow.skeleton], properties decoded in
+ * Builds the entity-row subjects (every SHOWN row of [rows], resolved through [lookups] — a [ReadSet]'s snapshot or, since 2.49.0,
+ * the shared generation — in the order given: relations/team from [WorkspaceRow.skeleton], properties decoded in
  * passing by [WorkspaceRow.peekFull] for the findings and never retained)
  * and the blueprint-row candidates (the filter-narrowed set [EntityService.errors] already
  * resolved) — the `entities/EntityWorkspaceRead.kt` idiom: a plain function taking its inputs as
@@ -247,18 +248,19 @@ internal data class EntityErrorSubjects(
  * transaction anyway (the `materializeGraph` posture) since the rows it decodes were loaded there.
  */
 internal fun materializeEntityErrorSubjects(
-    readSet: ReadSet,
+    rows: List<WorkspaceRow>,
+    lookups: WorkspaceLookups,
     candidates: List<ErrorsActiveBlueprint>,
     blueprintsById: Map<UInt, ErrorsActiveBlueprint>,
     definitionsByIdentifier: Map<String, BlueprintDefinition>,
     budget: OntologyReadBudget? = null,
     reservation: ReadLedger.Reservation? = null,
 ): Pair<List<EntityErrorEntitySubject>, List<EntityErrorBlueprintCandidate>> {
-    val entities = readSet.rows.filter { it.shown }.map { row ->
+    val entities = rows.filter { it.shown }.map { row ->
         val blueprint = blueprintsById.getValue(row.blueprintId)
         val skeleton = row.skeleton()
         val effective =
-            effectiveTeam(skeleton.team, skeleton.document, blueprint.definition, definitionsByIdentifier, readSet.snapshot.rowLookup)
+            effectiveTeam(skeleton.team, skeleton.document, blueprint.definition, definitionsByIdentifier, lookups.rowLookup)
         EntityErrorEntitySubject(
             id = row.id,
             blueprintId = row.blueprintId,
@@ -267,7 +269,7 @@ internal fun materializeEntityErrorSubjects(
             identifier = row.identifier,
             title = row.title,
             team = teamValues(effective),
-            findings = entityFindings(row.peekFull().document, blueprint.definition, readSet.snapshot.targetExists, skeleton.team)
+            findings = entityFindings(row.peekFull().document, blueprint.definition, lookups.targetExists, skeleton.team)
                 .also {
                     budget?.retainFindings(it)
                     // The findings are what the report RETAINS per subject, so the ledger is charged as each one is built — an entity
@@ -365,7 +367,7 @@ suspend fun EntityService.errors(
     conformanceEnabled: Boolean = false,
     wait: ReadWait = ReadWait.NONE,
 ): EntityErrorsReport {
-    val (checks, checkOutcomes) = errorCheckOutcomes()
+    val (checks, checkOutcomes) = errorCheckOutcomes(wait)
     return readErrorReport(filter, callerId, null, conformanceEnabled, checks, checkOutcomes, wait).first
 }
 
@@ -373,11 +375,15 @@ suspend fun EntityService.errors(
  * The ADMIN-marked check queries (2.46.0) are evaluated FIRST and on their own permit/reservation — never inside the report's
  * read — and never fail the report (`EntityErrorChecks.kt`). No checks marked: one tiny read, no permit, no ledger.
  */
-private suspend fun EntityService.errorCheckOutcomes(): Pair<List<ErrorCheck>, Map<UInt, ErrorCheckOutcome>> {
+private suspend fun EntityService.errorCheckOutcomes(wait: ReadWait): Pair<List<ErrorCheck>, Map<UInt, ErrorCheckOutcome>> {
     val checkSet = loadErrorChecks()
     val checks = checkSet.checks
-    // Shared between requests (SA-M2): one evaluation per (the checks' text versions, the ontology revision), single-flight.
-    return checks to errorChecksCache.outcomes(checkSet) { evaluateErrorChecks(checks) }
+    // Shared between requests (SA-M2): one evaluation per (the checks' text versions, the ontology revision), single-flight. The
+    // request's [wait] covers only a shared-workspace build in flight (2.49.0); the evaluation's own room never waits. Over the shared
+    // workspace the cache's lock is taken within that same [wait] too — its holder may be waiting for a build — and a request that does
+    // not get it reports its checks as not evaluated; switched off, the 2.48.0 unbounded single-flight.
+    val lockWait = if (sharedWorkspace != null) wait else null
+    return checks to errorChecksCache.outcomes(checkSet, lockWait) { evaluateErrorChecks(checks, wait = wait) }
 }
 
 /**
@@ -393,22 +399,50 @@ suspend fun EntityService.errorsBody(
     conformanceEnabled: Boolean = false,
     wait: ReadWait = ReadWait.NONE,
 ): ChargedJsonBody {
-    val (checks, checkOutcomes) = errorCheckOutcomes()
+    val (checks, checkOutcomes) = errorCheckOutcomes(wait)
+    // Accounting, stated once: every subject's findings were charged as it was built (peak = decoded rows + findings, so an
+    // oversized list is refused before it exists), and recycle() then frees that whole room because the rows are gone. What
+    // stays alive is the DTO — findings included — so its estimate below charges them again, deliberately: the two charges are
+    // never live together (the room is reused), and the reservation's high-water mark is the larger of the two phases.
+    val encode = { reservation: ReadLedger.Reservation, report: EntityErrorsReport ->
+        reservation.recycle()
+        reservation.charge(errorsResponseEstimate(report))
+        ChargedJsonBody.encode(reservation, blueprintJson, EntityErrorsReport.serializer(), report)
+    }
     try {
-        return readLedger.withWaitingReservation(wait) { reservation ->
-            val (report, _) = buildErrorReport(reservation, filter, callerId, null, conformanceEnabled, checks, checkOutcomes)
-            // Accounting, stated once: every subject's findings were charged as it was built (peak = decoded rows + findings, so an
-            // oversized list is refused before it exists), and recycle() then frees that whole room because the rows are gone. What
-            // stays alive is the DTO — findings included — so its estimate below charges them again, deliberately: the two charges are
-            // never live together (the room is reused), and the reservation's high-water mark is the larger of the two phases.
-            reservation.recycle()
-            reservation.charge(errorsResponseEstimate(report))
-            ChargedJsonBody.encode(reservation, blueprintJson, EntityErrorsReport.serializer(), report)
-        }
+        return errorsRead(
+            filter, callerId, conformanceEnabled, wait,
+            shared = { generation, inputs, reservation ->
+                encode(reservation, sharedErrorReport(generation, filter, inputs, checks, checkOutcomes, reservation))
+            },
+            unshared = { reservation ->
+                val (report, _) = buildErrorReport(reservation, filter, callerId, null, conformanceEnabled, checks, checkOutcomes)
+                encode(reservation, report)
+            },
+        )
     } catch (cause: ReadBudgetExceeded) {
         throwReadBudgetHttp(cause, "entity")
     }
 }
+
+/**
+ * The REST Errors report's read entry (2.49.0): over the shared workspace ([sharedOrUnshared]; T1 reads the [ErrorInputs] the revision
+ * does not cover, the ids `q` matches are read inside the shared read's reservation) unless the filter names a `team`, whose Inherited
+ * prologue stays on the 2.48.0 path.
+ */
+private suspend fun <T> EntityService.errorsRead(
+    filter: EntityGraphFilter,
+    callerId: UInt,
+    conformanceEnabled: Boolean,
+    wait: ReadWait,
+    shared: suspend (SharedGeneration, ErrorInputs, ReadLedger.Reservation) -> T,
+    unshared: suspend (ReadLedger.Reservation) -> T,
+): T =
+    if (filter.team != null) {
+        readLedger.withWaitingReservation(wait, read = unshared)
+    } else {
+        sharedOrUnshared(wait, { loadErrorInputs(callerId, conformanceEnabled) }, shared, unshared)
+    }
 
 /** The Errors report scans every shown row, keeping relations/team and counting findings over properties decoded in passing. */
 private val ERRORS_ADMISSION = ReadAdmission(shownRatio = ENTITY_SKELETON_ROW_RATIO, peeks = PeekedRows.SHOWN)
@@ -472,8 +506,16 @@ private suspend fun EntityService.readErrorReport(
     wait: ReadWait = ReadWait.NONE,
 ): Pair<EntityErrorsReport, Long> =
     try {
-        readLedger.withWaitingReservation(wait) { reservation ->
+        val unshared: suspend (ReadLedger.Reservation) -> Pair<EntityErrorsReport, Long> = { reservation ->
             buildErrorReport(reservation, filter, callerId, budget.forAttempt(), conformanceEnabled, checks, checkOutcomes)
+        }
+        // GraphQL and MCP (a per-request ontology budget, no caller) stay on the 2.48.0 path; the REST seam may share.
+        if (budget != null || callerId == null) {
+            readLedger.withWaitingReservation(wait, read = unshared)
+        } else {
+            errorsRead(filter, callerId, conformanceEnabled, wait, { generation, inputs, reservation ->
+                sharedErrorReport(generation, filter, inputs, checks, checkOutcomes, reservation) to generation.revision
+            }, unshared)
         }
     } catch (cause: ReadBudgetExceeded) {
         throwReadBudgetHttp(cause, "entity")
@@ -500,7 +542,9 @@ private suspend fun EntityService.buildErrorReport(
         val (entitySubjects, blueprintCandidates) = if (scope != null) {
             val targets = narrowTargets(scope.candidates.map { it.definition }, definitionsByIdentifier, computed = false)
             val readSet = loadReadSet(scope.predicate, targets, blueprintsByIdentifier, reservation, ERRORS_ADMISSION)
-            materializeEntityErrorSubjects(readSet, scope.candidates, blueprintsById, definitionsByIdentifier, budget, reservation)
+            materializeEntityErrorSubjects(
+                readSet.rows, readSet.snapshot, scope.candidates, blueprintsById, definitionsByIdentifier, budget, reservation,
+            )
         } else {
             emptyList<EntityErrorEntitySubject>() to emptyList()
         }
@@ -510,18 +554,49 @@ private suspend fun EntityService.buildErrorReport(
             },
             loadActiveHierarchies(),
         )
-        val savedQueries = callerId?.let { loadVisibleSavedQueries(it) }.orEmpty()
-        // Conversion mappings ride the REST report only: machine clients get the ontology-only shape.
-        val mappings = if (callerId == null) emptyList() else loadStoredMappings()
-        val registry = if (callerId == null) null else CatalogRegistryReader(Json).loadSnapshot()
-        // Conformance rule health: REST only, and only while the feature is on (a stale code from a disabled one stays unreported).
-        val ruleHealth = if (callerId == null || !conformanceEnabled) null else loadStoredRuleHealth()
-        EntityErrorSubjects(
-            entitySubjects, blueprintCandidates, definitionsByIdentifier, savedQueries, querySchema, mappings, registry,
-            ruleHealth?.rows.orEmpty(), ruleHealth?.checked ?: 0, checks, checkOutcomes,
-        ) to revision
+        val inputs = loadErrorInputs(callerId, conformanceEnabled)
+        inputs.subjects(entitySubjects, blueprintCandidates, definitionsByIdentifier, querySchema, checks, checkOutcomes) to revision
     }
     return entityErrorsReport(subjects, budget, jq::calculationVerdict) to revision
+}
+
+/**
+ * The parts of the REST Errors report the V39 ontology revision does NOT cover (2.49.0: the shared workspace never holds them), read
+ * per request: the caller's visible saved queries, the stored conversion mappings with the registry snapshot they are judged against,
+ * and — only while conformance is enabled — the rule scope health. All empty for the ontology-only report ([callerId] null). Plain
+ * suspend reads, callable inside any transaction.
+ */
+internal class ErrorInputs(
+    val savedQueries: List<SavedQueryCandidate> = emptyList(),
+    val mappings: List<StoredMapping> = emptyList(),
+    val registry: RegistrySnapshot? = null,
+    val rules: List<RuleErrorRow> = emptyList(),
+    val checkedRules: Int = 0,
+) {
+    /** These inputs with the entity and blueprint subjects one read built: what [entityErrorsReport] takes. */
+    fun subjects(
+        entities: List<EntityErrorEntitySubject>,
+        blueprintCandidates: List<EntityErrorBlueprintCandidate>,
+        definitionsByIdentifier: Map<String, BlueprintDefinition>,
+        querySchema: QuerySchema?,
+        checks: List<ErrorCheck>,
+        checkOutcomes: Map<UInt, ErrorCheckOutcome>,
+    ): EntityErrorSubjects = EntityErrorSubjects(
+        entities, blueprintCandidates, definitionsByIdentifier, savedQueries, querySchema, mappings, registry, rules, checkedRules,
+        checks, checkOutcomes,
+    )
+}
+
+/** Reads [ErrorInputs] inside the caller's transaction (see there). */
+internal suspend fun EntityService.loadErrorInputs(callerId: UInt?, conformanceEnabled: Boolean): ErrorInputs {
+    if (callerId == null) return ErrorInputs()
+    val savedQueries = loadVisibleSavedQueries(callerId)
+    // Conversion mappings ride the REST report only: machine clients get the ontology-only shape.
+    val mappings = loadStoredMappings()
+    val registry = CatalogRegistryReader(Json).loadSnapshot()
+    // Conformance rule health: REST only, and only while the feature is on (a stale code from a disabled one stays unreported).
+    val ruleHealth = if (conformanceEnabled) loadStoredRuleHealth() else null
+    return ErrorInputs(savedQueries, mappings, registry, ruleHealth?.rows.orEmpty(), ruleHealth?.checked ?: 0)
 }
 
 // ---------------------------------------------------------------------------------------------

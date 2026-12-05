@@ -26,6 +26,12 @@ class ChargedJsonBody private constructor(private val chunks: List<ByteArray>, p
     /** The encoded size in bytes — what `Content-Length` says when the answer is not compressed. */
     val size: Long = if (chunks.isEmpty()) 0L else (chunks.size - 1).toLong() * CHARGED_BODY_CHUNK_BYTES + lastChunkLength
 
+    /**
+     * The bytes [encode] charged for this body: every chunk at its full [CHARGED_BODY_CHUNK_BYTES], the last one included (2.49.0, what
+     * the shared workspace moves onto its hold when it keeps the unfiltered graph's body).
+     */
+    val chargedBytes: Long = chunks.size.toLong() * CHARGED_BODY_CHUNK_BYTES
+
     /** The body as one array — a test seam; the route answers [toContent], which never concatenates. */
     fun toByteArray(): ByteArray {
         val out = ByteArray(Math.toIntExact(size))

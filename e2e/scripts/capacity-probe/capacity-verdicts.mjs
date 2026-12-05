@@ -240,8 +240,8 @@ export function gcShare(rung) {
 // ---- the limit behind a break ----------------------------------------------------------------------------
 
 const LIMITS = {
-  refused: 'the per-read line (about 18 MiB at 10,000 entities): a whole-workspace read reserves 3 x W plus 1 KiB a row of the 64 MiB ledger (8 x W for the export and for a query that reads properties) and a single read over its line is a 400 (WORKSPACE_TOO_LARGE)',
-  429: 'the read ledger: 64 MiB process-wide, all-or-nothing, no wait queue (whole-workspace reads reserve 3 x W)',
+  refused: 'the per-read line (about 18 MiB at 10,000 entities): an unshared whole-workspace read reserves 3 x W plus 1 KiB a row of the 64 MiB ledger (8 x W for the export and for a query that reads properties) and a single read over its line is a 400 (WORKSPACE_TOO_LARGE)',
+  429: 'the read ledger: 64 MiB process-wide, all-or-nothing, no wait queue (unshared whole-workspace reads reserve 3 x W)',
   deadline: 'the 2-second query deadline',
   binding: 'the 100,000-binding query cap',
   layout: 'the SPA layout worker failing on Show everything (the 300-node gate is bypassed deliberately)',

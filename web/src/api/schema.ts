@@ -5792,6 +5792,11 @@ export interface components {
              */
             ledgerWaited: number | null;
             /**
+             * Format: int64
+             * @description Bytes of the read ledger held by the shared workspace at the latest sample (2.49.0); part of `ledgerInFlightBytes`.
+             */
+            ledgerSharedBytes: number | null;
+            /**
              * Format: int32
              * @description Entity-query permits taken.
              */

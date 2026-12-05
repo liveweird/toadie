@@ -418,6 +418,7 @@ export function serverSection(runs) {
         app ? `${num(app.cpuMean)}% / ${num(app.cpuPeak)}%` : NOT_MEASURED, pg ? `${num(pg.cpuMean)}% / ${num(pg.cpuPeak)}%` : NOT_MEASURED,
         telemetryMax(rung, 'poolPending') ?? NOT_MEASURED, rung.backend.end?.connections?.peakTotal ?? NOT_MEASURED,
         telemetryMax(rung, 'ledgerPeakBytes') === undefined ? NOT_MEASURED : `${mibText(telemetryMax(rung, 'ledgerPeakBytes'))} of ${mibText(LEDGER_BYTES)}`,
+        telemetryMax(rung, 'ledgerSharedBytes') === undefined ? NOT_MEASURED : mibText(telemetryMax(rung, 'ledgerSharedBytes')),
         telemetryMax(rung, 'ledgerRefusals') ?? NOT_MEASURED, telemetryMax(rung, 'queryRefusals') ?? NOT_MEASURED,
         `${telemetryMax(rung, 'jqQueued') ?? NOT_MEASURED} / ${telemetryMax(rung, 'jqQuarantined') ?? NOT_MEASURED}`,
         serverErrorsPeak(rung),
@@ -426,7 +427,7 @@ export function serverSection(runs) {
       ])
     }
   }
-  lines.push(...table(['Run', 'Rung', 'VmHWM MiB by phase', 'Peak % of limit', 'Heap peak', 'Old-gen peak', 'GC share', 'App CPU mean / peak', 'PostgreSQL CPU mean / peak', 'pool.pending peak', 'Connections peak', 'Ledger peak', 'Ledger refusals', 'Query refusals', 'jq queued / quarantined', '5xx (60 s window)', 'Log counts', 'Restarts', 'Verdict'], rows))
+  lines.push(...table(['Run', 'Rung', 'VmHWM MiB by phase', 'Peak % of limit', 'Heap peak', 'Old-gen peak', 'GC share', 'App CPU mean / peak', 'PostgreSQL CPU mean / peak', 'pool.pending peak', 'Connections peak', 'Ledger peak', 'Shared workspace peak', 'Ledger refusals', 'Query refusals', 'jq queued / quarantined', '5xx (60 s window)', 'Log counts', 'Restarts', 'Verdict'], rows))
   if (rows.length === 0) lines.push(NOT_MEASURED)
   lines.push('', 'CPU is `docker stats` (100% = one core) over the back-end phase; the heap and old-gen peaks come from the telemetry history, so a quick run (no wait for the last 60-second bucket) shows them as not measured; the GC share is the GC time between the first and the last telemetry reading of the phase over the elapsed time.')
   return lines
@@ -462,7 +463,7 @@ export function capsSection(runs) {
   const rows = [
     ['Entities in total', `${num(MAX_ENTITIES_TOTAL)}`, top ? `largest rung N=${num(top.n)} (${pctText(top.n / MAX_ENTITIES_TOTAL)})` : NOT_MEASURED, top && top.n >= MAX_ENTITIES_TOTAL * 0.98 ? 'reached' : top ? 'not reached' : NOT_MEASURED],
     ['Entities per blueprint', `${num(MAX_ENTITIES_PER_BLUEPRINT)}`, bigBlueprint ? `largest: ${bigBlueprint.big.name} ${num(bigBlueprint.big.count)} at rung ${num(bigBlueprint.rung.rung)}` : NOT_MEASURED, bigBlueprint ? (bigBlueprint.big.count >= MAX_ENTITIES_PER_BLUEPRINT * 0.98 ? 'reached' : 'not reached') : NOT_MEASURED],
-    [`Read line (one whole-workspace read, 3 x W of the ledger)`, `${READ_LINE_LABEL} of W`, maxW ? `largest W ${mibText(maxW)} (${pctText(maxW / READ_LINE_BYTES)})` : NOT_MEASURED, maxW ? (maxW > READ_LINE_BYTES ? 'exceeded' : 'not reached') : NOT_MEASURED],
+    [`Read line (one unshared whole-workspace read, 3 x W of the ledger)`, `${READ_LINE_LABEL} of W`, maxW ? `largest W ${mibText(maxW)} (${pctText(maxW / READ_LINE_BYTES)})` : NOT_MEASURED, maxW ? (maxW > READ_LINE_BYTES ? 'exceeded' : 'not reached') : NOT_MEASURED],
     ['Write cap (workspace document bytes)', '16 MiB of W', maxW ? `largest W ${mibText(maxW)} (${pctText(maxW / WRITE_CAP_BYTES)})` : NOT_MEASURED, maxW ? (maxW > WRITE_CAP_BYTES ? 'exceeded' : 'not reached') : NOT_MEASURED],
     ['Concurrent whole-workspace reads (ledger 64 MiB)', `floor(${READ_LINE_LABEL} / W) at once`, 'see P1 and the 429 columns of B10, B12', 'see Back end'],
     ['Scope cap (conformance, per rule scope)', '5,000 entities', scopeRows.length ? scopeRows.join('; ') : NOT_MEASURED, scopeRows.length ? (scopeRows.some((row) => !row.endsWith(' 0 SCOPE_TOO_LARGE')) ? 'binds' : 'not reached') : NOT_MEASURED],

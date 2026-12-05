@@ -14,7 +14,7 @@ const processBody = (overrides = {}) => ({
   },
   jvm: { cpuRatio: 0.25, threads: 40, gcCount: 3, gcTimeMs: 12, poolAcquired: 4, poolIdle: 2, poolPending: 1, poolAllocated: 6 },
   pressure: {
-    ledgerInFlightBytes: 10, ledgerPeakBytes: 5_000_000, ledgerRefusals: 2, queryInUse: 1, queryRefusals: 0, jqQuarantined: 0,
+    ledgerInFlightBytes: 10, ledgerPeakBytes: 5_000_000, ledgerRefusals: 2, ledgerSharedBytes: 4_000_000, queryInUse: 1, queryRefusals: 0, jqQuarantined: 0,
     jqActive: 1, jqQueued: 3, fetchActive: 0, fetchQueued: 0, integrationInUse: null, integrationRetainedBytes: null, integrationRefusals: null,
   },
   ...overrides,
@@ -36,6 +36,7 @@ test('telemetry current is flattened and keeps null as null', () => {
   })
   assert.equal(flat.processId, 2)
   assert.equal(flat.ledgerPeakBytes, 5_000_000)
+  assert.equal(flat.ledgerSharedBytes, 4_000_000, 'the shared workspace bytes (2.49.0) ride the flat reading')
   assert.equal(flat.poolPending, 1)
   assert.deepEqual(flat.requests, { windowSeconds: 60, count: 100, p50Ms: 4, p95Ms: 40, serverErrors: 0, rateLimited: 7 })
   assert.equal(flat.limits.readLedgerBytes, 67_108_864)

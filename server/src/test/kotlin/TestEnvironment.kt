@@ -66,6 +66,10 @@ fun ApplicationTestBuilder.configureApp(vararg overrides: Pair<String, String>) 
                 // deterministic, and no request sits out a three-second wait behind a sibling test's read.
                 "entityRead.waitMillis" to "0",
                 "entityRead.integrationWaitMillis" to "0",
+                // 2.49.0: the suite reads unshared (.claude/docs/testing.md): fixtures write entity and blueprint rows without the ontology
+                // bump, every test app builds its own service (each would decode the whole shared database), and the 2.48.0 budget suites
+                // pin the unshared arithmetic. The shared-workspace suites opt in with "true".
+                "entityRead.sharedWorkspace" to "false",
                 *overrides,
             )
         )
@@ -1114,6 +1118,8 @@ object TestEntities {
         conformanceFacts: ch.nokillswit.entities.ConformanceFactsSource? = null,
         onWriteCommitted: (() -> Unit)? = null,
         readWaits: ch.nokillswit.infra.concurrency.ReadWaitSettings = ch.nokillswit.infra.concurrency.ReadWaitSettings(),
+        // 2.49.0: off like the whole suite (`.claude/docs/testing.md`); the shared-workspace suites turn it on.
+        sharedWorkspace: Boolean = false,
     ): ch.nokillswit.entities.EntityService = ch.nokillswit.entities.EntityService(
         sharedTestDatabase,
         jq = jq,
@@ -1123,7 +1129,7 @@ object TestEntities {
         readLedger = readLedger,
         conformanceFacts = conformanceFacts,
         onWriteCommitted = onWriteCommitted,
-        readWaits = readWaits,
+        readSettings = ch.nokillswit.entities.EntityReadSettings(readWaits, sharedWorkspace),
     )
 
     data class RawRow(val id: UInt, val identifier: String, val blueprintId: UInt, val markedAsDeleted: Boolean, val createdBy: UInt)

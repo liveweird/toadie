@@ -76,12 +76,14 @@ object TelemetryMetrics {
 
     /**
      * The read ledger (`infra/concurrency/ReadLedger.kt`): bytes held now, the interval's peak, and in the interval the reads refused
-     * and the reads that queued for room.
+     * and the reads that queued for room; since 2.49.0 the part of the bytes held now that the shared workspace holds (a part of
+     * [LEDGER_IN_FLIGHT], never an addition to it).
      */
     val LEDGER_IN_FLIGHT = gauge("ledger.in_flight", MetricUnit.BYTES, MetricGroup.PRESSURE)
     val LEDGER_PEAK = gauge("ledger.peak", MetricUnit.BYTES, MetricGroup.PRESSURE)
     val LEDGER_REFUSALS = delta("ledger.refusals", MetricUnit.COUNT, MetricGroup.PRESSURE)
     val LEDGER_WAITED = delta("ledger.waited", MetricUnit.COUNT, MetricGroup.PRESSURE)
+    val LEDGER_SHARED = gauge("ledger.shared", MetricUnit.BYTES, MetricGroup.PRESSURE)
 
     /** Entity-query permits taken, and the queries refused in the interval. */
     val QUERY_IN_USE = gauge("query.in_use", MetricUnit.COUNT, MetricGroup.PRESSURE)
@@ -126,7 +128,7 @@ object TelemetryMetrics {
             HEAP_USED, HEAP_COMMITTED, OLD_GEN_PEAK, NON_HEAP_USED, DIRECT_BUFFERS, RSS, CGROUP_CURRENT, CGROUP_ANON,
             CGROUP_WORKING_SET, CGROUP_PEAK, CPU_RATIO, THREADS, GC_COUNT, GC_TIME, POOL_ACQUIRED, POOL_IDLE, POOL_PENDING,
             POOL_ALLOCATED, HTTP_COUNT, HTTP_5XX, HTTP_429, HTTP_P50, HTTP_P95, LEDGER_IN_FLIGHT, LEDGER_PEAK, LEDGER_REFUSALS,
-            LEDGER_WAITED,
+            LEDGER_WAITED, LEDGER_SHARED,
             QUERY_IN_USE, QUERY_REFUSALS, JQ_QUARANTINED, JQ_ACTIVE, JQ_QUEUED, FETCH_ACTIVE, FETCH_QUEUED, INTEGRATION_IN_USE,
             INTEGRATION_RETAINED, INTEGRATION_REFUSALS, DB_SIZE, DB_GROUP_SIZE, WS_ROWS, CLUSTER_TICK, STORAGE_TICK,
         )

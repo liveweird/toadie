@@ -124,14 +124,29 @@ Measured with the capacity probe (`e2e/README.md`, "Capacity probe") on owned st
 up to the 10,000-entity cap: typical payloads (~517 B per entity), rich (~1.1 KB), conformance
 on, 2 CPUs, and sources none and all. Each item quotes the probe figure that confirmed it.
 
-- [next] **Every heavy read decodes its own copy of the workspace.** Since 2.48.0 a refused read
-  waits up to 3 s for room or a query permit instead of answering an immediate `429`, but each
-  Entity graph, Errors report and query still loads and decodes the whole workspace on its own, so
-  only about two typical 10,000-entity reads fit the ledger at once (the 2026-12-04 probe: five
-  concurrent graph reads got a first-try `429` 45% of the time on 2.46.0, 23% on 2.47.0). Serve
-  whole-workspace reads and queries from one shared snapshot per ontology revision.
+- [new] **Team-filtered reads decode their own workspace.** Since 2.49.0 the Entity graph, Errors
+  report, queries and scope reads share one decoded workspace per ontology revision, but a `team`
+  filter (graph and Errors) still takes the 2.48.0 path: its Inherited-ownership prologue is a
+  database read with database-side case folding. Match it in memory over the shared generation
+  (a folded team map built with it, parity-tested against the SQL predicate).
 
-- [new] **"Show everything" fails from ~970 entities.** dagre 3.1.4 spreads one value per rank
+- [new] **Entity findings are computed per read.** The shared workspace keeps relations and team
+  decoded, but every Errors read and graph read still decodes each entity's properties to count its
+  findings (about 17.7 MiB of short-lived garbage per typical 10,000-entity Errors read). Compute
+  findings once per revision and keep them with the generation.
+
+- [new] **List and read lookups load their targets from the database.** The entity list and read
+  resolve relation targets with their own queries; serve them from the shared workspace when one
+  is held.
+
+- [new] **GraphQL and MCP `errors` read their own workspace.** They stay on the 2.48.0 path because
+  their per-request document budget charges blueprint definitions and findings; move them onto the
+  shared workspace with the same budget verdicts.
+
+- [new] **The cached unfiltered graph body is gzipped per request.** The Compression plugin
+  compresses the ~7.3 MiB body (10,000 entities) on every response; keep a gzip variant beside it.
+
+- [next] **"Show everything" fails from ~970 entities.** dagre 3.1.4 spreads one value per rank
   into `Math.max(...)`; with blueprint clusters and `$team` edges the internal graph passes the
   ~63.5k arguments a Chromium worker accepts (64,560 at 992 nodes), so the layout throws
   `RangeError` and the canvas shows `layout-failed` (every rung from 2,500; 7.8 s at 998). Lay out
@@ -146,7 +161,7 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
   whole-workspace reads (`catalog/CatalogFileService.kt`) keep refusing at once when the ledger is
   full; once the entity reads wait (2.48.0), give the catalog reads the same bounded wait.
 
-- [new] **Load relation pickers lazily in the entity editor.** The editor pages every relation
+- [next] **Load relation pickers lazily in the entity editor.** The editor pages every relation
   target's pool up front: 51 list requests and 5.6 MiB before the pickers are ready (3.5 s) at
   10,000 entities. Load options on open, with a server-side search.
 
@@ -158,7 +173,7 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
   went from 34 ms (998 entities) to 174 ms (9,941), 707 ms at 20 in flight, and B7 all-100 to 2.8 s
   at 20 in flight. Load only the rows a page or a GET needs (relation targets by id).
 
-- [new] **The Entity graph always opens on the large-graph gate from 5,000 entities.** Root
+- [next] **The Entity graph always opens on the large-graph gate from 5,000 entities.** Root
   blueprints with no parent (users, orphans) stay at the top level after folding, so the folded
   canvas passes 300 nodes (86 at 1,000, 206 at 2,500, gate from 5,000). Fold flat roots under a
   per-blueprint group node.
@@ -174,17 +189,33 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
   entities (R2), with no value missing; the typical runs never queued. Watch it in telemetry before
   sizing the pool or caching a calculation per entity revision.
 
-- [new] **Reproduce the one HTTP 500 from B6 hub-service.** At 2,500 entities and 20 in flight one
-  hub-service GET answered 500 with nothing in the app log. Re-run B6 at that rung and capture it.
+- [new] **Reproduce the rare HTTP 500s under 20 in flight.** At 2,500 entities and 20 in flight one
+  B6 hub-service GET answered 500 with nothing in the app log (2.46.0). The 2.49.0 RC's rich 10k run
+  (2026-12-04, PR #251 comment) had two more, both on unshared readers: one B3 `q=gateway` list of
+  106 (before any shared generation existed) and one B13 export of 221 (the rest the expected 400).
+  A `--keep` rerun and 6,000 mixed requests at 20 in flight (half under an entity rewrite every
+  0.5 s, 99 generation builds) gave none. The probe removes its stack before anyone reads the app
+  log and its log scan does not count "Unhandled exception" lines: count them (and keep the first
+  stack trace) in the probe's `logs` summary, then re-run rich 10k until one is captured.
 
 ## Housekeeping
 
-- [new] **Make the PostgreSQL plan-shape tests deterministic.** `ConformanceLatestHeadTest`,
-  `ConformanceQueryFactsPlanTest` and `ConformanceDueTest` assert which index the planner picks over
-  the shared suite database; other tests write to the same tables, so the choice varies and four of
-  them flaked on 2026-12-04 (PR #247 and #248 push runs, green on re-run). Give each its own schema
-  or tables, pin statistics (`ANALYZE` after seeding, fixed `default_statistics_target`), or assert
-  the absence of a sequential scan only.
+- [next] **Make the PostgreSQL plan-shape tests deterministic, and run the server suite in parallel
+  forks.** `ConformanceLatestHeadTest`, `ConformanceQueryFactsPlanTest` and `ConformanceDueTest` assert
+  which index the planner picks over the shared suite database; other tests write to the same tables,
+  so the choice varies and four of them flaked on 2026-12-04 (PR #247 and #248 push runs, green on
+  re-run; #250's push run failed `ConformanceDueTest` twice and the test was narrowed in `a0ed044`).
+  Give each its own schema or tables, pin statistics (`ANALYZE` after seeding, fixed
+  `default_statistics_target`), or assert the absence of a sequential scan only.
+  The same isolation unlocks the CI time: the Backend job grew from 8.6 min (2026-11-28) to 19.5 min
+  (2026-12-04), all of it in `:server:test` (5.8 to 14.4 min; 2,768 tests summing 14.8 min on the
+  runner against 6.9 min locally), because every class runs in sequence in ONE JVM against ONE
+  PostgreSQL container on a 4-vCPU runner. Set `maxParallelForks = 2` in `server/build.gradle.kts` so
+  each fork starts its own container (expected 14 to about 8 min), after checking that no class needs
+  another fork's data and that the suites which assume no concurrent writer in their database
+  (the 2.49.0 shared-workspace suites, `.claude/docs/testing.md`) still hold within one fork; keep the
+  coverage floors and the Kover report whole across forks. E2E (4 Playwright workers by file, 5.1 min
+  of tests, flat since October) runs beside the Backend job and is not on the critical path.
 
 - [new] **Bound r2dbc-postgresql's prepared-statement cache (`preparedStatementCacheQueries`, default
   unbounded).** Every request-shaped SQL text stays cached as a named prepared statement per pooled

@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.49.0",
+    date: "2026-12-04",
+    en: `**Heavy views share one copy of the workspace.** The Entity graph, the Entity hierarchy, the Ontology Errors report, entity queries and ADR conformance used to load and decode the whole workspace for every request. Toadie now keeps one decoded copy per version of the ontology and all of them read it; a change to an entity, a blueprint or a hierarchy is visible to the very next read. With 10,000 entities many more people can open these views at once without waiting, and the unfiltered Entity graph is answered from a prepared response. For administrators: the telemetry panel (Pressure) shows how much of the read memory budget the shared copy holds. For operators: ENTITY_SHARED_WORKSPACE=false restores the previous behaviour.`,
+    pl: `**Ciężkie widoki współdzielą jedną kopię przestrzeni roboczej.** Graf encji, hierarchia encji, raport błędów ontologii, zapytania o encje i zgodność z ADR-ami dotąd wczytywały i dekodowały całą przestrzeń roboczą przy każdym żądaniu. Toadie trzyma teraz jedną zdekodowaną kopię na wersję ontologii i wszystkie te widoki z niej czytają; zmiana encji, blueprintu lub hierarchii jest widoczna już przy następnym odczycie. Przy 10 000 encji znacznie więcej osób może jednocześnie otworzyć te widoki bez czekania, a graf encji bez filtrów jest zwracany z przygotowanej odpowiedzi. Dla administratorów/administratorek: panel telemetrii (Obciążenie) pokazuje, ile budżetu pamięci odczytów zajmuje wspólna kopia. Dla operatorów/operatorek: ENTITY_SHARED_WORKSPACE=false przywraca dotychczasowe zachowanie.`,
+  },
+  {
     version: "2.48.0",
     date: "2026-12-04",
     en: `**Busy moments wait instead of failing.** When several people open the Entity graph, the Entity hierarchy, the Ontology Errors report or the Entities list at the same moment on a large workspace, Toadie now waits up to three seconds for the earlier requests to finish instead of asking you to try again at once. The same goes for entity queries when four are already running. AI assistants and integrations connected over GraphQL or MCP, and Hammurabi's scope preview, wait up to two seconds. For administrators: the telemetry panel shows how many reads had to wait. For operators: ENTITY_READ_WAIT_MILLIS (default 3000, 0 restores the old behaviour) and INTEGRATION_READ_WAIT_MILLIS (default 2000, at most 2000) set the waits.`,

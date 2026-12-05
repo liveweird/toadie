@@ -570,6 +570,76 @@ pins across `EntityTest`, `EntityQueryRouteTest`, `EntityGraphTest`, `QueryEvalu
 (the default-capacity ledger never trips at ordinary test-fixture scale) — `EntityGraphTest`'s
 own fixtures were mechanically updated for `EntityGraphSource.relations` replacing `.document`.
 
+**Shared workspace (2.49.0).** `ReadLedgerSharedTest` is the pure suite of the ledger's `SharedHold`
+(`infra/concurrency/ReadLedger.kt`, `.claude/docs/security.md` "A long-lived shared holder is charged to the read ledger and makes
+way under pressure"): settling keeps what was charged and releases the unused estimate, a hold counts toward the in-flight total and
+the interval peak, a read `beside` a hold it can never fit beside is its own request (one that fits later is contention), an idle
+hold is evicted by a refused admission or a queued/waiting reader only when that admits it (never a leased hold, never for a
+background reservation), the last lease released or a close leaving a waiter short evicts it, a retired hold takes no lease and is
+freed by its last release, `adopt` moves charged bytes without moving the total (a retired hold adopts nothing), the eviction
+callback runs once and never on retire, a second active hold is refused, an eviction whose freed room a lock-free reserve takes
+first (made from the eviction callback, the one code that runs between the free and the booking) ends in one ordinary refusal with
+nothing leaked, and a racing run (`Dispatchers.Default`) leaves nothing booked. An idle hold and a waiter its room would admit never
+coexist (eviction grants the waiter first), so "retiring frees an idle hold at once and a leased one at its last release" queues its
+waiter behind a leased hold — and the variant of that race where the taken room comes back before the retry has no deterministic
+test (`admitByEviction`'s KDoc says why). `ReadLedgerWaitTest` adds a waiting read beside a hold and an
+uncounted own-request refusal. `SharedWorkspaceTest` drives `entities/SharedWorkspace.kt` over a FAKE loader (no database, an
+injected clock, one `runBlocking` thread, gates instead of sleeps): single-flight builds, the acceptance rule (revision, ticket,
+age), retirement and eviction, contention and own-request refusals of the build (the latter uncounted and marking the revision
+unshareable until it moves), the real rollover (a build that does not fit beside the retired-but-leased generation queues for room
+and is granted when its last lease is released), a build that read an earlier revision than the reader's (published, answered as
+null), the build-lock wait (no budget: refused at once; at most `SHARED_BUILD_MAX_WAITERS` waiting; a waiter cancelled in the queue
+leaves it and the lock free), the build-lock refusal naming no bytes (inside a waiting reservation it is rethrown at once and
+counted once, never a zero-byte wait), cancellation of a builder (nothing booked, lock free) and of a reader (lease released), the
+background reader (never waits, yields to a queued reader), a generation that leaves room for a whole graph read but not for a
+scope read (never published, its revision unshareable), giving a generation up (`giveWay`) and the room figures. `SharedWorkspaceLoadTest` runs the loader against the database through
+`TestEntities.tunedService(sharedWorkspace = true)`: the rows strictly in id order, the test's own decoded and present, no
+soft-deleted row, every row's blueprint an active one (the shape of the shared database, never its absolute contents), one snapshot
+even when a write commits between the revision read and the rows (the loader's `afterRevisionRead` seam), the held bytes rising by
+exactly the added rows' figures, and the generation's own blueprints, hierarchies and query schema; each case ends with only the
+generation booked (`inFlightBytes == sharedBytes`). `SharedWorkspaceSitesTest` pins the seven bump sites, the four `blueprints`
+write sites (each reached from a function that bumps) and that only the shared workspace settles or adopts ledger bytes (the
+`EntityWriteSitesTest` source-scan idiom). `OntologyRevisionTest` adds the 2.49.0 write paths (`.claude/docs/persistence.md` "A
+write that changes what a whole-workspace read shows bumps the ontology revision in its own transaction"). The shared workspace is
+OFF in the shared suite (`EntityReadSettings` defaults to off, and `TestEnvironment.configureApp` sets
+`entityRead.sharedWorkspace=false` for every test application while `application.yaml` defaults it to `true`): fixtures write
+`entities`/`blueprints` rows without a bump, every test service would decode the whole shared database once, and the 2.48.0 budget
+suites (`EntityReadBudgetTest`, `EntityReadLineTest`, `EntityResponseBodyTest`, `EntityReadWaitTest`, `QueryReadsTest`) pin the
+unshared admission arithmetic unchanged — left untouched, they are the proof that `ENTITY_SHARED_WORKSPACE=false` is 2.48.0. The
+suites that turn it on (`tunedService(sharedWorkspace = true)` or `configureApp("entityRead.sharedWorkspace" to "true")`, and the
+whole Playwright suite against the compose stack) create their fixtures through the services (which bump).
+`SharedWorkspaceReadTest` drives the READERS (`entities/EntitySharedRead.kt`, `.claude/docs/security.md` "A shared read holds only
+its own working set, beside the generation it leased"): parity with an unshared twin at one revision for the unfiltered, `blueprint`
+and `q` graphs, a property-free and a property-reading query, a `$rules` query over a fake facts source, the Errors report with
+saved queries and a scope with undetermined rows; unknown-blueprint filters; one build for several reads (concurrent readers wait
+for the build in flight); read-after-write for entity, blueprint and HIERARCHY writes; `q` parity for mixed case, `%`, `_`, a
+backslash and diacritics (graph, Errors, and `q` with a `query`), and the filtered graph and Errors bodies byte for byte; the `team`
+filter and the GraphQL/MCP `errors` building nothing; the own-request fallback (over a fake-loader generation: the lease is released
+first and the unshared read evicts it, no refusal counted; through `graph()` and `errors()` beside a hold grown with `adopt`; and a
+property-reading query at the least capacity that still publishes the generation, whose unshared `400` alone is counted); a scope
+read giving a generation it cannot fit beside up (`giveWay`) and reading unshared, the reconciler's background read included; a
+wait for room beside the generation, and a read cancelled while waiting for room or for the build lock (no lease left, nothing
+booked); a query budget miss releasing its lease; the check results' lock taken within the request's wait (a request that misses it
+evaluates and stores nothing); a rollover under a held lease; the Errors check phase
+with and without a wait for a build in flight (a sibling reservation holding the whole ledger keeps the first build waiting under
+the build lock); a reconcile cycle's lease and its background build refused while a reader waits; and the switch (off, on through
+the routes, a malformed value refusing the boot). The byte cases measure a read's high-water mark as `snapshot().intervalPeak -
+sharedBytes` after `endInterval()`, compare it with the room function evaluated on the generation itself plus what is charged on
+top of it (the room is occupied at admission, so findings, decoded `properties` past a query's property prepay and the `q` ids are
+overflow, computed from the same rows), and size a sibling reservation from it so "fits" and "refused, nothing booked" are
+deterministic. The Errors case measures the subject phase alone (`sharedOrUnshared` with `sharedErrorReport`): `errors()` runs the
+check phase first, which any check-marked saved query elsewhere in the shared database would make the larger of the two.
+`SharedGraphBodyTest` pins the unfiltered graph's kept body (`SharedGeneration.unfilteredGraphBody`, `.claude/docs/security.md`
+"The response of a whole-workspace read is built inside its reservation"). Five cases run the real readers with the switch on: the
+route answers the unshared response byte for byte (status, `Content-Type`, `Content-Length`; gzip when asked), encoded and then
+cached; readers arriving together encode it once (`graphBodyBuilds`); a write between two reads answers the new graph; a
+`blueprint` (also one naming every blueprint), `q`, `team` or `query` read never serves or fills it; and its `chargedBytes` ride
+`sharedBytes` and leave with the generation (retired by a write, then evicted). Three drive one generation over a hand-made hold on
+one `runBlocking` thread with a gate: a reader without the body lock in time builds its own and keeps nothing (a waiting one is
+served the kept body), a body that leaves no room for the wider of a whole graph read and a scope read beside the generation
+(`widestRoom`) is served and not kept, and a body
+finished after its generation was retired is served and not kept.
+
 **Bounded TTL store.** `BoundedTtlStoreTest` is the pure suite of the bounded TTL primitive
 (`infra/concurrency/BoundedTtlStore.kt`, injected clock, no database): `admit` reports `ADMITTED` then
 `DUPLICATE` and re-admits a key after expiry, `REFUSE` at capacity answers `FULL`/null with live entries
