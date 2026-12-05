@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { foldGraph, type FoldableGraph, type FoldedGraph } from "../utils/graphFold";
 import { graphGate, topLevelFold, type GraphGate } from "../utils/graphGate";
+import { groupFlatRoots, type GroupSpec } from "../utils/graphGroups";
 import { LARGE_GRAPH_NODES } from "../utils/graphLayout";
 import type { HierarchyNode } from "../utils/hierarchy";
 
@@ -23,6 +24,12 @@ function sameIds(overlay: ReadonlySet<string>, ids: readonly string[]): boolean 
  *   first screen. Leaving the overlay (the badge's clear button, Expand all) lands on the
  *   panel and stays there: the default is not re-applied until the graph is back under the
  *   limit.
+ *   Given a [GroupSpec] (the Entity graph, 2.51.0) the top-level view may also fold FLAT roots —
+ *   ones with no hierarchy parent and nothing beneath them, which `topLevelFold` cannot collapse —
+ *   under one synthetic group root per key (`utils/graphGroups.ts`). Groups are added ONLY while
+ *   the plain top-level view would still exceed the limit and the grouped one fits; they live in
+ *   the overlay folds alone (the saved fold and Show everything draw the real nodes), so they are
+ *   never persisted either.
  * - **Show everything** — bypasses the gate (`showAll`); the layout then drops dagre's optimal
  *   crossing-order heuristic above the limit (`layoutOptions`).
  *
@@ -41,6 +48,8 @@ export function useLargeGraphGate<N extends { id: string }>(
    *  then the default overlay is not opened — an empty `collapsed` would open it for a graph the
    *  saved fold is about to bring under the limit (a flash and a wasted layout). Defaults to true. */
   ready = true,
+  /** Groups for flat top-level roots (a stable object); omit for no grouping (the Graph page). */
+  groups?: GroupSpec<N>,
 ): {
   /** The fold to draw (the overlay's while it is active, else the saved one). */
   folded: FoldedGraph<N> | null;
@@ -52,6 +61,8 @@ export function useLargeGraphGate<N extends { id: string }>(
   canShowTopLevel: boolean;
   showTopLevel: () => void;
   showEverything: () => void;
+  /** Leaves Show everything for the panel (the too-large message's fallback). */
+  leaveShowAll: () => void;
   clearOverlay: () => void;
   /** Toggle one node in the overlay (only while it is active). */
   toggle: (id: string) => void;
@@ -75,16 +86,27 @@ export function useLargeGraphGate<N extends { id: string }>(
     setDismissedState(false);
   }
   // What "Show top level" would draw: offered only if it actually brings the drawn count down,
-  // and opened by default only if the result is also within the limit.
+  // and opened by default only if the result is also within the limit. `base` is the graph and
+  // forest the overlay folds run on: the grouped ones when groups made the top level fit.
   const topLevel = useMemo(() => {
     if (!overLimit || !saved || !filtered) {
-      return { ids: [] as string[], helps: false, fits: false, folded: null };
+      return { ids: [] as string[], helps: false, fits: false, folded: null, base: null };
     }
     const ids = topLevelFold(forest, saved.info);
-    const folded = ids.length > 0 ? foldGraph(filtered, forest, new Set(ids)) : null;
-    const helps = folded !== null && folded.nodes.length < saved.nodes.length;
-    return { ids, helps, fits: helps && folded.nodes.length <= LARGE_GRAPH_NODES, folded };
-  }, [overLimit, saved, filtered, forest]);
+    const plain = ids.length > 0 ? foldGraph(filtered, forest, new Set(ids)) : null;
+    if (groups && (plain?.nodes.length ?? filtered.nodes.length) > LARGE_GRAPH_NODES) {
+      const grouped = groupFlatRoots(filtered, forest, saved.info, groups);
+      if (grouped) {
+        const groupedIds = [...ids, ...grouped.groupIds];
+        const folded = foldGraph(grouped.graph, grouped.forest, new Set(groupedIds));
+        if (folded.nodes.length <= LARGE_GRAPH_NODES) {
+          return { ids: groupedIds, helps: true, fits: true, folded, base: grouped };
+        }
+      }
+    }
+    const helps = plain !== null && plain.nodes.length < saved.nodes.length;
+    return { ids, helps, fits: helps && plain.nodes.length <= LARGE_GRAPH_NODES, folded: plain, base: null };
+  }, [overLimit, saved, filtered, forest, groups]);
   const autoOverlay = useMemo(
     () => (topLevel.fits ? new Set(topLevel.ids) : null),
     [topLevel],
@@ -96,7 +118,9 @@ export function useLargeGraphGate<N extends { id: string }>(
   const folded = useMemo(() => {
     if (!overlay || !filtered) return saved;
     // The default overlay is exactly the fold [topLevel] already computed.
-    return overlay === autoOverlay && topLevel.folded ? topLevel.folded : foldGraph(filtered, forest, overlay);
+    if (overlay === autoOverlay && topLevel.folded) return topLevel.folded;
+    const base = topLevel.base;
+    return base ? foldGraph(base.graph, base.forest, overlay) : foldGraph(filtered, forest, overlay);
   }, [overlay, autoOverlay, topLevel, filtered, forest, saved]);
 
   const showTopLevel = useCallback(() => {
@@ -106,6 +130,10 @@ export function useLargeGraphGate<N extends { id: string }>(
   const showEverything = useCallback(() => {
     setOverlayState(null);
     setShowAllState(true);
+  }, []);
+  const leaveShowAll = useCallback(() => {
+    setShowAllState(false);
+    setDismissedState(true);
   }, []);
   const clearOverlay = useCallback(() => {
     setOverlayState(null);
@@ -136,6 +164,7 @@ export function useLargeGraphGate<N extends { id: string }>(
       topLevel.helps && (overlay === null || (topLevel.fits && !sameIds(overlay, topLevel.ids))),
     showTopLevel,
     showEverything,
+    leaveShowAll,
     clearOverlay,
     toggle,
   };

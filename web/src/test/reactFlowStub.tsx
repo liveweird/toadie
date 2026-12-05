@@ -40,7 +40,13 @@ type StubNodeData = {
   };
 };
 
-type StubNode = { id: string; position: { x: number; y: number }; data: StubNodeData };
+type StubNode = {
+  id: string;
+  type?: string;
+  draggable?: boolean;
+  position: { x: number; y: number };
+  data: StubNodeData;
+};
 
 /**
  * Every `fitView()` call across every stub-rendered canvas, recorded as the SORTED node ids
@@ -156,7 +162,9 @@ export function ReactFlow({
         </span>
       ))}
       {nodes.map((n) => (
-        <div key={n.id}>
+        // The node's own `type` (the Entity graph's synthetic group roots use `entityGroup`) and
+        // per-node `draggable` ride attributes, so a page's per-node choices are assertable.
+        <div key={n.id} data-testid={`node:${n.id}`} data-node-type={n.type} data-node-draggable={String(n.draggable ?? "")}>
           <button type="button" onClick={(e) => onNodeClick?.(e, n)}>
             {faceLabel(n.data.apiNode)}
           </button>

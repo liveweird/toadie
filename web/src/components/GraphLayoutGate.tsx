@@ -5,6 +5,8 @@ import { Alert, Button, Group, Paper, Stack, Text, Title } from "@mantine/core";
 export type GraphLayoutGateProps =
   | { kind: "computing" }
   | { kind: "failed"; timedOut: boolean; onRetry: () => void }
+  // "Show everything" above the gate whose layout still failed: retrying cannot help, so no Retry.
+  | { kind: "tooLarge"; onShowTopLevel: () => void }
   | {
       kind: "large";
       nodes: number;
@@ -18,8 +20,9 @@ export type GraphLayoutGateProps =
 /**
  * What both graph canvases show INSTEAD of the canvas while there is nothing to draw yet: the
  * layout still computing in the worker (a named status — visible text, never an `aria-label`
- * on a bare span), it failed/timed out (a red inline Alert with Retry and the narrowing hint),
- * or the large-graph gate (`utils/graphGate.ts`) is asking before it lays out a graph with too
+ * on a bare span), it failed/timed out (a red inline Alert with Retry and the narrowing hint; for
+ * "Show everything" above the gate a "too large to lay out" twin under the SAME title, with no
+ * Retry), or the large-graph gate (`utils/graphGate.ts`) is asking before it lays out a graph with too
  * many nodes. Shared so Graph and EntityGraph cannot drift.
  */
 export default function GraphLayoutGate(props: GraphLayoutGateProps) {
@@ -39,6 +42,18 @@ export default function GraphLayoutGate(props: GraphLayoutGateProps) {
           <Text size="sm">{t(props.timedOut ? "common.graphLayout.timedOut" : "common.graphLayout.error")}</Text>
           <Button variant="default" size="xs" onClick={props.onRetry}>
             {t("common.graphLayout.retry")}
+          </Button>
+        </Stack>
+      </Alert>
+    );
+  }
+  if (props.kind === "tooLarge") {
+    return (
+      <Alert color="red" variant="light" title={t("common.graphLayout.failedTitle")} style={{ flexShrink: 0 }}>
+        <Stack gap="xs" align="flex-start">
+          <Text size="sm">{t("common.graphLayout.tooLarge")}</Text>
+          <Button variant="default" size="xs" onClick={props.onShowTopLevel}>
+            {t("common.graphLayout.large.showTopLevel")}
           </Button>
         </Stack>
       </Alert>

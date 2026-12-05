@@ -36,5 +36,12 @@
   },
   "empty": "Nothing to render — no entities match.",
   "expandAll": "Expand all",
-  "nodeMenuAria": "Actions for {{name}}"
+  "nodeMenuAria": "Actions for {{name}}",
+  "group": {
+    "name": "{{title}} group",
+    "aria_one": "{{title}} group, {{count}} entity",
+    "aria_other": "{{title}} group, {{count}} entities",
+    "count_one": "{{count}} entity",
+    "count_other": "{{count}} entities"
+  }
 }

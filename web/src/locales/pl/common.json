@@ -86,6 +86,7 @@
     "failedTitle": "Układanie grafu nie zostało ukończone",
     "timedOut": "Układanie grafu trwało zbyt długo. Zawęź filtry lub spróbuj ponownie.",
     "error": "Nie udało się ułożyć grafu. Zawęź filtry lub spróbuj ponownie.",
+    "tooLarge": "Ten graf jest zbyt duży, aby ułożyć go ze wszystkimi encjami. Pokaż najwyższy poziom albo najpierw zawęź wybór filtrami i przyciskami widoczności.",
     "retry": "Spróbuj ponownie",
     "large": {
       "title": "Duży graf",
