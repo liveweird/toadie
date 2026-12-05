@@ -9,10 +9,6 @@ import ch.nokillswit.users.UserRole
 import io.ktor.client.call.body
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
-import kotlinx.coroutines.flow.toList
-import org.jetbrains.exposed.v1.core.statements.StatementType
-import org.jetbrains.exposed.v1.r2dbc.transactions.TransactionManager
-import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertFalse
@@ -27,9 +23,7 @@ import kotlin.test.assertTrue
  * (`skew-…`) that cannot meet a real rule. The cost must be O(open records): the outer access is never a sequential scan of every record
  * ever written, and results are reached by an index-ordered top-1 per record, never a scan or a sort of them.
  */
-class ConformanceQueryFactsPlanTest {
-    private class RollBackAfterPlan : RuntimeException()
-
+class ConformanceQueryFactsSqlPlanTest {
     private fun unique(prefix: String) = "$prefix-${UUID.randomUUID().toString().substring(0, 8)}"
 
     private class Plans(val manual: String, val automated: String)
@@ -40,17 +34,16 @@ class ConformanceQueryFactsPlanTest {
         val bp = unique("bp-cf-qfp")
         val names = List(6) { unique("ent-cf-qfp$it") }
         val tag = unique("skew").replace("-", "")
-        var manual = ""
-        var automated = ""
+        val plans: Plans
         try {
             admin.postJson("/api/v1/blueprints", runnerBlueprint(bp))
             val ids = names.map { admin.postJson("/api/v1/entities", runnerEntity(bp, it)).body<EntityResponse>().id }
             val entityList = ids.joinToString(", ")
-            try {
-                suspendTransaction(sharedDatabaseForTests()) {
-                    val tx = TransactionManager.current()
+            plans = explainOverSeededData(
+                analyze = listOf("rules", "records", "results", "waivers").map { "conformance_$it" } + listOf("entities", "blueprints"),
+                seed = {
                     // 400 AUTOMATED and 400 MANUAL ACTIVE rules, and 100 WITHDRAWN ones.
-                    tx.exec(
+                    exec(
                         """
                         INSERT INTO conformance_rules
                             (key, adr_id, revision, name, status, url, scope_query, mode, document, pushed_by, created_at, updated_at,
@@ -65,7 +58,7 @@ class ConformanceQueryFactsPlanTest {
                         """.trimIndent(),
                     )
                     // OPEN records: every rule (the withdrawn ones too, a leftover the EXISTS must filter) x the six entities.
-                    tx.exec(
+                    exec(
                         """
                         INSERT INTO conformance_records (rule_id, entity_id, entered_at, mode, check_id, freshness_days, cadence_days)
                         SELECT u.id, e.id, 1, u.mode, u.check_id, u.freshness_days, u.cadence_days
@@ -74,7 +67,7 @@ class ConformanceQueryFactsPlanTest {
                         """.trimIndent(),
                     )
                     // CLOSED history: the same pairs re-entered and left 40 times, many times the open count.
-                    tx.exec(
+                    exec(
                         """
                         INSERT INTO conformance_records
                             (rule_id, entity_id, entered_at, left_at, mode, check_id, freshness_days, cadence_days)
@@ -85,7 +78,7 @@ class ConformanceQueryFactsPlanTest {
                         """.trimIndent(),
                     )
                     // One MANUAL and one AUTOMATED open record with 20 000 mixed results each.
-                    tx.exec(
+                    exec(
                         """
                         INSERT INTO conformance_results
                             (record_id, source, verdict, checked_at, note, reporter_id, reporter_name, created_at)
@@ -95,7 +88,7 @@ class ConformanceQueryFactsPlanTest {
                         CROSS JOIN generate_series(1, 20000) AS g
                         """.trimIndent(),
                     )
-                    tx.exec(
+                    exec(
                         """
                         INSERT INTO conformance_results
                             (record_id, source, verdict, checked_at, note, reporter_id, reporter_name, created_at, check_id, run_id)
@@ -106,28 +99,18 @@ class ConformanceQueryFactsPlanTest {
                         CROSS JOIN generate_series(1, 20000) AS g
                         """.trimIndent(),
                     )
-                    val tables = listOf("rules", "records", "results", "waivers").map { "conformance_$it" } +
-                        listOf("entities", "blueprints")
-                    tables.forEach { tx.exec("ANALYZE $it") }
-                    suspend fun explain(sql: String) =
-                        tx.exec("EXPLAIN $sql", explicitStatementType = StatementType.SELECT) { it.get(0, String::class.java).orEmpty() }
-                            ?.toList().orEmpty().filterNotNull().joinToString("\n")
+                },
+                explain = {
                     // The attestation statement's placeholders (source, two verdicts) bound to literals; the values never change a plan.
-                    val literals = ArrayDeque(listOf("'ATTESTATION'", "'PASS'", "'FAIL'"))
-                    val manualSql = newestAttestationSql(CURRENT_MANUAL_RECORDS)
-                        .map { if (it == '?') literals.removeFirst() else it.toString() }.joinToString("")
-                    manual = explain(manualSql)
-                    automated = explain(newestRunnerHeadSql(CURRENT_AUTOMATED_RECORDS))
-                    throw RollBackAfterPlan()
-                }
-            } catch (_: RollBackAfterPlan) {
-                // Expected: the plans are read, the data goes.
-            }
+                    val manualSql = bindPlanLiterals(newestAttestationSql(CURRENT_MANUAL_RECORDS), "'ATTESTATION'", "'PASS'", "'FAIL'")
+                    Plans(explain(manualSql), explain(newestRunnerHeadSql(CURRENT_AUTOMATED_RECORDS)))
+                },
+            )
         } finally {
             TestEntities.remove(*names.toTypedArray())
             TestBlueprints.remove(bp)
         }
-        return Plans(manual, automated)
+        return plans
     }
 
     /** The outer access to the records is bounded by what is OPEN (a partial index), never a sequential scan of the whole history. */
