@@ -11,7 +11,8 @@
   entity created via the API — all removed at the end (the inherited-ownership entity and its
   blueprint first, since its relation targets entity A; then the ordinary entities, then the
   team, then the remaining blueprints, dependent before target; the target blueprint's added
-  computed properties are removed first — see step 19). The `_team`/`_user` system blueprints
+  computed properties are removed first — see step 19); the second scenario owns two more
+  throwaway blueprints (`e2e-ent-lazy-*`) and two entities of the target, removed at its end. The `_team`/`_user` system blueprints
   themselves are seeded and protected — this spec never edits or deletes them, only its own
   throwaway `_team` entity. The blueprint registry is SHARED state and **this spec is one of
   its two in-run writers**, alongside `blueprints.spec.ts` — it never edits or deletes rows it
@@ -101,6 +102,30 @@
     the first, then the throwaway team (if not already removed), then the dependent blueprint,
     then the target blueprint — all via the API.
 
+## Scenario: the entity editor opens without loading picker targets and a relation picker searches the server as you type
+
+1. The admin signs in and seeds via the API (2.50.0, lazy pickers): a target blueprint with no
+   properties, a dependent blueprint (default Direct ownership, so it also carries a Team
+   picker) with one optional single `parent` relation targeting it, and two entities of the
+   target — a "needle" and a "hay" — each with a unique identifier.
+   - *Expected*: all four creations succeed (`201`).
+2. They start recording list requests for the picker targets (the target blueprint and `_team`),
+   then open **New entity** for the dependent blueprint with a fresh page load.
+   - *Expected*: the identifier field, the Parent picker and the Team picker are all visible and
+     NO list request for the target blueprint or `_team` has been sent — the editor does not
+     pool its picker targets on open.
+3. They open the Parent picker.
+   - *Expected*: one list request for the target blueprint goes out with `pageSize=50` and no
+     `q`, and the "hay" entity is offered as `identifier — title`.
+4. They type the needle's unique identifier into the Parent picker.
+   - *Expected*: a further list request carries `q=<needle identifier>`; only the needle is
+     offered (`identifier — title`), the hay is not.
+5. They pick the needle.
+   - *Expected*: the picker shows the needle's `identifier — title`; the Team picker, never
+     opened, has sent no `_team` list request.
+6. Cleanup via the API: both target entities, then the dependent blueprint, then the target
+   blueprint.
+
 ## Not covered here (and why)
 
 - **The full value-validation rule table** (string/number/array/object type-by-type rules,
@@ -113,6 +138,9 @@
 - **The rename-cascade rule on entity identifiers** and the **blueprint-delete-with-active-
   entities 409** — pinned by `EntityTest`/`EntityReferencesTest`; this journey's blueprints
   are removed only after their entities, so the cascade/refusal paths aren't exercised here.
+- **The "First 50 of N" hint, the debounce, label memory and the failed/empty hints** — pinned
+  by `EntityOptionsSelect.test.tsx` and `useEntityOptionSearch.test.tsx`; a browser journey
+  would need over 50 entities of one blueprint for the first and gains nothing for the rest.
 - **Every property/relation widget** (yaml/markdown/proto textareas, date-time/timer hints,
   array-of-object and labeled-url JSON editing, MultiSelect relations) — pinned by the
   co-located unit suites (`EntityPropertyField.test.tsx`, `EntityRelationField.test.tsx`,

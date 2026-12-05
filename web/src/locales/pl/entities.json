@@ -34,6 +34,8 @@
     "labeledUrlDisplayText": "Tekst wyświetlany",
     "unknownPropertyHint": "Ten klucz nie jest już częścią schematu blueprintu — edytuj surową wartość JSON albo wyczyść ją, aby usunąć klucz.",
     "relationOptionsFailed": "Nie udało się wczytać encji docelowych",
+    "optionsTruncated": "Pierwsze {{shown}} z {{total}} — wpisz, aby wyszukać",
+    "optionsTruncatedSearch": "Pierwsze {{shown}} z {{total}} wyników — zawęź wyszukiwanie",
     "teamOptionsFailed": "Nie udało się wczytać zespołów",
     "userOptionsFailed": "Nie udało się wczytać użytkowników/użytkowniczek",
     "teamInheritedEmpty": "Nie udało się ustalić zespołu dla tej encji"

@@ -34,6 +34,8 @@
     "labeledUrlDisplayText": "Display text",
     "unknownPropertyHint": "This key is no longer part of the blueprint's schema — edit the raw JSON value, or clear it to remove the key.",
     "relationOptionsFailed": "Could not load the target entities",
+    "optionsTruncated": "First {{shown}} of {{total}} — type to search",
+    "optionsTruncatedSearch": "First {{shown}} of {{total}} matches — refine the search",
     "teamOptionsFailed": "Could not load the teams",
     "userOptionsFailed": "Could not load the users",
     "teamInheritedEmpty": "No team could be determined for this entity"

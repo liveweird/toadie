@@ -54,7 +54,7 @@ export async function findEntity(blueprint: string, identifier: string): Promise
 }
 
 const ALL_ENTITIES_PAGE_SIZE = 100;
-/** No relation-target picker or export needs more than this many rows — the server's
+/** No team filter or export needs more than this many rows — the server's
  *  MAX_ENTITIES_PER_BLUEPRINT cap (see `.claude/docs/persistence.md`); pooling stops early
  *  regardless of a larger stored total. */
 const ALL_ENTITIES_MAX = 2000;
@@ -64,8 +64,9 @@ export type ListAllEntitiesQuery = { blueprint: string; team?: string; q?: strin
 /**
  * Every active entity of one blueprint (optionally team/q-filtered), paging until the server
  * total is reached (the `listAllCatalogFiles`/`useEntityOptions` pool-loop idiom — there is no
- * dedicated options endpoint). Shared by the relation-target picker (`useEntityOptions`) and
- * the Entities page's JSON export (`utils/ontologyExport.ts`).
+ * dedicated options endpoint). Shared by the Team filters' pool (`useEntityOptions`) and the
+ * Entities page's JSON export (`utils/ontologyExport.ts`); the entity editor's reference
+ * pickers no longer pool (2.50.0, `useEntityOptionSearch`).
  */
 export async function listAllEntities(query: ListAllEntitiesQuery): Promise<Entity[]> {
   const items: Entity[] = [];

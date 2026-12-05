@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.50.0",
+    date: "2026-12-05",
+    en: `**The entity editor opens without loading every possible target.** Creating or editing an entity used to fetch every entity its relation, team and user pickers could point to before the form was ready, which took seconds at 10,000 entities. Now the editor opens at once, and a picker loads its matches only when you open it: it shows the first 50 and says so ("First 50 of N — type to search"), and as you type it searches on the server, so any entity is one search away, however many there are. A value already chosen shows its identifier until a search result carries its full name. The same pickers appear in bulk change and load the same way. Nothing else changes in how Toadie looks.`,
+    pl: `**Edytor encji otwiera się bez wczytywania wszystkich możliwych celów.** Tworzenie lub edycja encji pobierały dotąd wszystkie encje, na które mogły wskazywać pola relacji, zespołu i użytkownika, zanim formularz był gotowy, co przy 10 000 encji trwało kilka sekund. Teraz edytor otwiera się od razu, a pole wyboru wczytuje pasujące pozycje dopiero po otwarciu go: pokazuje pierwsze 50 i informuje o tym („Pierwsze 50 z N — wpisz, aby wyszukać”), a podczas pisania wyszukuje na serwerze, więc każda encja jest o jedno wyszukiwanie dalej, niezależnie od tego, ile ich jest. Już wybrana wartość pokazuje swój identyfikator, dopóki jakiś wynik wyszukiwania nie zawiera jej pełnej nazwy. Te same pola wyboru występują w zmianie zbiorczej i wczytują się tak samo. Poza tym wygląd Toadie się nie zmienia.`,
+  },
+  {
     version: "2.49.0",
     date: "2026-12-04",
     en: `**Heavy views share one copy of the workspace.** The Entity graph, the Entity hierarchy, the Ontology Errors report, entity queries and ADR conformance used to load and decode the whole workspace for every request. Toadie now keeps one decoded copy per version of the ontology and all of them read it; a change to an entity, a blueprint or a hierarchy is visible to the very next read. With 10,000 entities many more people can open these views at once without waiting, and the unfiltered Entity graph is answered from a prepared response. For administrators: the telemetry panel (Pressure) shows how much of the read memory budget the shared copy holds. For operators: ENTITY_SHARED_WORKSPACE=false restores the previous behaviour.`,

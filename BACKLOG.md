@@ -161,10 +161,6 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
   whole-workspace reads (`catalog/CatalogFileService.kt`) keep refusing at once when the ledger is
   full; once the entity reads wait (2.48.0), give the catalog reads the same bounded wait.
 
-- [next] **Load relation pickers lazily in the entity editor.** The editor pages every relation
-  target's pool up front: 51 list requests and 5.6 MiB before the pickers are ready (3.5 s) at
-  10,000 entities. Load options on open, with a server-side search.
-
 - [new] **Import gets slower per document as the workspace grows.** 9.3 ms per document at ~500
   entities, 57 ms at ~8,700 (6.2x; services 7.2x), 17 documents/s at 10,000, about six minutes
   for a full load. Profile the planner and the per-document re-reads; batch the existence checks.
@@ -199,6 +195,13 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
   stack trace) in the probe's `logs` summary, then re-run rich 10k until one is captured.
 
 ## Housekeeping
+
+- [new] **The runner-key discount e2e test fails on a reused stack.** `conformance-runner.spec.ts`
+  "an administrator discounts a runner key's results…" looks for its fresh `report` key on the first
+  page of `/integration-clients` (20 rows). On a stack that kept earlier runs' clients (125 on
+  `toadie-check`, 2026-12-05) the key can land on page 2 and the row is not found (1 of 3 repeats).
+  The test deletes its own clients; the others were left by other specs and runs. Filter the list
+  by the key's name (or page to it) instead of relying on page 1.
 
 - [new] **Bound r2dbc-postgresql's prepared-statement cache (`preparedStatementCacheQueries`, default
   unbounded).** Every request-shaped SQL text stays cached as a named prepared statement per pooled
