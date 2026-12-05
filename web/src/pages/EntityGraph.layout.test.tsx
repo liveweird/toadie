@@ -543,6 +543,52 @@ describe("EntityGraph layout", () => {
       await waitFor(() => expect(flow()).toHaveAttribute("data-drawn-nodes", "3"));
     });
 
+    test("entities of a blueprint named like a group id stay ordinary nodes: clickable, draggable, entity-typed", async () => {
+      // A blueprint identifier may contain `:` — `group:squad` gives node ids `group:squad|alice`.
+      mockGraph(mockFetch, {
+        nodes: [{ ...entity("group:squad", "alice", 1), id: "group:squad|alice" }],
+        edges: [],
+      }, 200, undefined, undefined, [], BPS);
+      const user = userEvent.setup();
+      renderPage();
+
+      const node = await screen.findByTestId("node:group:squad|alice");
+      expect(node).toHaveAttribute("data-node-type", "entity");
+      expect(node).not.toHaveAttribute("data-node-draggable", "false");
+      await user.click(screen.getByRole("button", { name: /^alice/ }));
+      expect(await screen.findByTestId("probe")).toBeInTheDocument();
+    });
+
+    test("a group left on screen after the overlay resets cannot be toggled, and never reaches the saved fold", async () => {
+      FakeWorker.reset();
+      vi.stubGlobal("Worker", FakeWorker);
+      open();
+      const full = mockFetch.getMockImplementation() as unknown as (url: string, init?: RequestInit) => Promise<Response>;
+      // A search narrows the graph to the team alone (under the limit: the overlay resets).
+      mockFetch.mockImplementation((url: string, init?: RequestInit) =>
+        url.startsWith("/api/v1/entities/graph") && url.includes("q=alpha")
+          ? Promise.resolve(jsonResponse(200, { nodes: [entity("team", "alpha", 1)], edges: [] }))
+          : full(url, init),
+      );
+      const user = userEvent.setup();
+      renderPage();
+
+      await waitFor(() => {
+        act(() => FakeWorker.instances.forEach((w) => w.answerPending()));
+        expect(flow()).toHaveAttribute("data-drawn-nodes", "3");
+      });
+      expect(screen.getByRole("button", { name: "Expand group:user, 150 hidden" })).toBeEnabled();
+
+      await user.click(screen.getByRole("button", { name: /^Filters/ }));
+      await user.type(screen.getByRole("textbox", { name: "Search" }), "alpha");
+      // The new layout (one node, no overlay) is never answered: the old canvas stays on screen.
+      await waitFor(() => expect(screen.queryByText("Top level")).not.toBeInTheDocument());
+      const toggle = screen.getByRole("button", { name: "Expand group:user, 150 hidden" });
+      expect(toggle).toBeDisabled();
+      await user.click(toggle);
+      expect(layoutPuts(mockFetch)).toEqual([]);
+    });
+
     test("Show everything lays out the hierarchy tree only: one cluster, hierarchy edges, no frames, every edge drawn", async () => {
       open();
       const user = userEvent.setup();

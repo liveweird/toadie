@@ -188,8 +188,12 @@ function LayoutFailure({
 }
 
 /** A synthetic group root is no entity: it wears its own face and is never dragged. */
-function withGroupFace(n: LaidOutNode<EntityGraphNodeApi>): LaidOutNode<EntityGraphNodeApi> {
-  return isGroupId(n.id) ? { ...n, type: "entityGroup", draggable: false } : n;
+function withGroupFace(n: LaidOutNode<EntityGraphNodeApi>, overlayActive: boolean): LaidOutNode<EntityGraphNodeApi> {
+  if (!isGroupId(n.id)) return n;
+  // A group's toggle edits the transient overlay only: with the overlay gone (a stale canvas kept
+  // on screen while a newer layout computes) it must not act.
+  const fold = n.data.fold && { ...n.data.fold, disabled: !overlayActive };
+  return { ...n, type: "entityGroup", draggable: false, data: fold ? { ...n.data, fold } : n.data };
 }
 
 /**
@@ -339,6 +343,8 @@ export default function EntityGraph() {
         toggleOverlay(id);
         return;
       }
+      // A group exists only in the overlay: never write one into the saved `collapsed` list.
+      if (isGroupId(id)) return;
       updateLayout((current) => ({ ...current, collapsed: toggleCollapsed(current, id) }));
     };
   }, [updateLayout, overlayActive, toggleOverlay]);
@@ -373,7 +379,7 @@ export default function EntityGraph() {
             : tiered,
         };
       })
-      .map(withGroupFace);
+      .map((n) => withGroupFace(n, overlayActive));
     const anyCollapsed = [...folded.info.values()].some((info) => info.collapsed);
     return { nodes, edges, anyCollapsed, treeOnly };
   }, [laid, layoutReady, overlayActive, tierOf]);

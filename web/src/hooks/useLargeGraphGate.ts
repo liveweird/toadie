@@ -100,6 +100,8 @@ export function useLargeGraphGate<N extends { id: string }>(
         const groupedIds = [...ids, ...grouped.groupIds];
         const folded = foldGraph(grouped.graph, grouped.forest, new Set(groupedIds));
         if (folded.nodes.length <= LARGE_GRAPH_NODES) {
+          // `helps` is always true here: `overLimit` means saved > LARGE_GRAPH_NODES, and the grouped
+          // fold is at most LARGE_GRAPH_NODES, so it draws strictly fewer nodes than the saved fold.
           return { ids: groupedIds, helps: true, fits: true, folded, base: grouped };
         }
       }

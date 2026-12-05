@@ -39,6 +39,8 @@ describe("group ids", () => {
     expect(groupNodeId("user")).toBe("group:user");
     expect(isGroupId("group:user")).toBe(true);
     expect(isGroupId("user|group:x")).toBe(false);
+    // A blueprint identifier may contain `:`: its entity nodes are ordinary, never groups.
+    expect(isGroupId("group:squad|alice")).toBe(false);
     expect(isGroupId("cluster:user")).toBe(false);
   });
 });

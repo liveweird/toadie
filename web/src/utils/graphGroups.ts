@@ -15,7 +15,12 @@ import type { HierarchyNode } from "./hierarchy";
  * top-level view would still exceed the large-graph limit).
  */
 
-/** `group:` collides with neither node id grammar (`<blueprint>|<identifier>`) nor `cluster:`. */
+/**
+ * A group id is `group:<blueprint>` and NEVER contains `|`; a real entity node id is always
+ * `<blueprint>|<identifier>` and `|` is in no identifier charset. A blueprint identifier may
+ * itself contain `:` (a blueprint `group:squad` has nodes `group:squad|alice`), so the prefix alone
+ * does not tell them apart — `isGroupId` checks both. `cluster:` cannot collide either.
+ */
 const GROUP_ID_PREFIX = "group:";
 
 export function groupNodeId(key: string): string {
@@ -24,7 +29,7 @@ export function groupNodeId(key: string): string {
 
 /** Group nodes are never persisted, dragged, opened or given a context menu — the pages ask this. */
 export function isGroupId(id: string): boolean {
-  return id.startsWith(GROUP_ID_PREFIX);
+  return id.startsWith(GROUP_ID_PREFIX) && !id.includes("|");
 }
 
 /** How a page groups: the key a flat node belongs to, and the node standing in for one group. */
