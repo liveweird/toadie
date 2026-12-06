@@ -47,7 +47,7 @@ export function parseAppEnv(target, argument, usage) {
 }
 
 // The long-lived stacks, observed read-only (never touched): their start times must not change while a probe runs.
-const LONG_LIVED = ['toadie-app', 'toadie-postgres', 'toadie-mailpit', 'toadie-check-app', 'toadie-check-postgres', 'toadie-check-mailpit']
+const LONG_LIVED = ['toadie-app', 'toadie-postgres', 'toadie-mailpit', 'toadie-sandbox-app', 'toadie-sandbox-postgres', 'toadie-sandbox-mailpit']
 
 /** `{ name: StartedAt }` of the long-lived containers that exist (a read-only `docker inspect`). */
 export async function longLivedStarts() {

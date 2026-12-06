@@ -275,7 +275,7 @@ Safety is the same as the first probe and stricter in the entry point: the run c
 only its own `toadie-cap-<time>-<random>` Compose project, image tag and volume (a name that does not
 match that pattern is refused before any docker command), publishes only a loopback port Docker
 chooses, takes no URL, project, namespace or volume option, keeps the compose file's 512 MiB limit
-(asserted at start and recorded), and prints/records the long-lived `toadie` and `toadie-check`
+(asserted at start and recorded), and prints/records the long-lived `toadie` and `toadie-sandbox`
 containers' start times before and after (read-only `docker inspect`) so an untouched stack is
 visible. `--cpus N` adds a CPU limit to the owned app only. `--use-image REF` tags an already built
 local image of this checkout (for example the one `docker compose build` produced) as the run's own
@@ -314,7 +314,7 @@ directories.
 **Disposable-only, for every entry point.** `probe:ontology` (like `probe:capacity`) creates and removes only its own
 `toadie-cap-<time>-<random>` Compose project, image tag and volume, takes no URL, project, namespace or volume option, publishes
 only a loopback port Docker chooses, never calls `/fetch` or `/sync` (the `sourceUrl` values sit under a reserved example domain
-and are never resolved), and records the long-lived `toadie` and `toadie-check` containers' start times before and after. The
+and are never resolved), and records the long-lived `toadie` and `toadie-sandbox` containers' start times before and after. The
 live run never touches the long-lived stacks and is never part of CI: `npm run test:smoke` is hermetic (no Docker, no network).
 `probe:report` is a pure reader: it opens `events.jsonl` and `manifest.json` in the directories it is given, starts nothing,
 calls no Docker command and no URL, and writes one markdown file.
