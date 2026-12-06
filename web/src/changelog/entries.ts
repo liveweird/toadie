@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.51.1",
+    date: "2026-12-06",
+    en: `**The graph canvases run on React Flow 13.** The Graph and Entity graph pages now use the new major version of the library that draws them, along with this week's other library updates. Nothing should look or behave differently: nodes, edges, namespace and blueprint frames, dragging in Manual layout, opening a node, the light and dark themes and the initial fit all work as before.`,
+    pl: `**Kanwy grafów działają na React Flow 13.** Strony Graf i Graf encji używają teraz nowej głównej wersji biblioteki, która je rysuje, razem z pozostałymi aktualizacjami bibliotek z tego tygodnia. Nic nie powinno wyglądać ani działać inaczej: węzły, krawędzie, ramki przestrzeni nazw i blueprintów, przeciąganie w układzie ręcznym, otwieranie węzła, jasny i ciemny motyw oraz początkowe dopasowanie widoku działają jak dotąd.`,
+  },
+  {
     version: "2.51.0",
     date: "2026-12-05",
     en: `**The Entity graph opens on a readable overview, and "Show everything" works on large workspaces.** In a large workspace the Entity graph used to open on a "Large graph" panel, because entities with no parent (users, orphans and whole flat blueprints) kept the top-level view over 300 nodes. Those entities are now folded under one group node per blueprint, labelled with the blueprint's name and how many entities it holds, so the graph opens on a handful of nodes (about 20 at 10,000 entities) and a group's chevron shows its entities when you want them. A group is only an overview: you cannot open it, drag it or right-click it, and it is never saved with your layout. **Show everything** also works again from about 1,000 entities, where it used to end with "The graph layout did not finish": it now lays out the selected hierarchy as a tree (so it draws no blueprint frames there, and a workspace with no hierarchy comes out as one long column), while every relation and ownership edge is still drawn. If a graph is still too large to lay out, you are told so and offered **Show top level**. Nothing changes for graphs of up to 300 nodes, or on the Graph page.`,

@@ -15,14 +15,13 @@ import {
 } from "@mantine/core";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
-  applyNodeChanges,
   Background,
   Controls,
   ReactFlow,
   useEdgesState,
   useNodesState,
   type Edge,
-  type NodeChange,
+  type NodeChangeset,
   type ReactFlowInstance,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
@@ -413,8 +412,8 @@ export default function EntityGraph() {
     [nodes, titleByBlueprint, baseLayout.treeOnly],
   );
 
-  function onNodesChange(changes: NodeChange<LaidOutNode<EntityGraphNodeApi>>[]) {
-    setNodes((current) => applyNodeChanges(changes, current));
+  function onNodesChange(changes: NodeChangeset<LaidOutNode<EntityGraphNodeApi>>) {
+    setNodes((current) => changes.applyTo(current));
     if (mode !== "manual" || !layoutReady) return;
     const endedPositions: GraphPositions = {};
     let dragEnded = false;
@@ -675,7 +674,7 @@ export default function EntityGraph() {
             onNodeDragStop={onNodeDragStop}
             onNodeClick={onNodeClick}
             onNodeContextMenu={onNodeContextMenu}
-            colorMode={colorScheme}
+            forceColorMode={colorScheme}
             fitView
             onlyRenderVisibleElements={isVirtualized(nodes.length)}
             // The drawn count straight from the store-bound array (React Flow forwards unknown props
