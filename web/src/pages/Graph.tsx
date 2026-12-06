@@ -15,14 +15,13 @@ import {
 } from "@mantine/core";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
-  applyNodeChanges,
   Background,
   Controls,
   ReactFlow,
   useEdgesState,
   useNodesState,
   type Edge,
-  type NodeChange,
+  type NodeChangeset,
   type ReactFlowInstance,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
@@ -196,7 +195,7 @@ export default function Graph() {
 
   // Rebuild the canvas only when the graph structure (baseLayout), the layout mode, or the
   // SAVED positions change — never on every drag frame (mid-drag movement lives inside
-  // useNodesState via applyNodeChanges; rebuilding here mid-gesture was the flicker).
+  // useNodesState via the change set; rebuilding here mid-gesture was the flicker).
   useEffect(() => {
     setNodes(mode === "manual" ? applyManualPositions(baseLayout.nodes, positions) : baseLayout.nodes);
     setEdges(baseLayout.edges);
@@ -223,16 +222,16 @@ export default function Graph() {
   }, [rfInstance, structureKey]);
 
   // Frames come off the LIVE node array, not off baseLayout: mid-drag movement lands in
-  // `nodes` through applyNodeChanges, so a dragged node stretches its namespace's box as it
+  // `nodes` through the change set, so a dragged node stretches its namespace's box as it
   // moves, which is the whole of Manual mode's re-fitting.
   const frames = useMemo(() => clusterFrames(nodes, NAMESPACE_CLUSTER.keyOf), [nodes]);
 
-  // Live drag: applyNodeChanges keeps the gesture fluent — mid-drag frames never touch
+  // Live drag: the change set applied to the live nodes keeps the gesture fluent — mid-drag frames never touch
   // `positions` (writing them re-ran dagre and wholesale-replaced the node array
   // mid-gesture, blanking the canvas). Only a drag end persists, accumulated across the
   // whole batch: a multi-select drag ends several nodes in ONE changes array.
-  function onNodesChange(changes: NodeChange<LaidOutNode>[]) {
-    setNodes((current) => applyNodeChanges(changes, current));
+  function onNodesChange(changes: NodeChangeset<LaidOutNode>) {
+    setNodes((current) => changes.applyTo(current));
     if (mode !== "manual" || !layoutReady) return;
     const endedPositions: GraphPositions = {};
     let dragEnded = false;
@@ -452,7 +451,7 @@ export default function Graph() {
             onNodeDragStart={onNodeDragStart}
             onNodeDragStop={onNodeDragStop}
             onNodeClick={onNodeClick}
-            colorMode={colorScheme}
+            forceColorMode={colorScheme}
             fitView
             onlyRenderVisibleElements={isVirtualized(nodes.length)}
             // The drawn count straight from the store-bound array (React Flow forwards unknown props

@@ -66,16 +66,32 @@ function faceLabel(apiNode: StubApiNode): string {
   return `${primary} [${secondary}]`;
 }
 
-export function applyNodeChanges<T extends { id: string; position?: { x: number; y: number } }>(
-  changes: { type: string; id?: string; position?: { x: number; y: number } }[],
-  nodes: T[],
-): T[] {
-  let next = nodes;
-  for (const change of changes) {
-    if (change.type !== "position" || !change.id || !change.position) continue;
-    next = next.map((n) => (n.id === change.id ? { ...n, position: change.position! } : n));
+type StubNodeChange = { type: string; id?: string; position?: { x: number; y: number }; dragging?: boolean };
+
+/**
+ * The 13.x change-set handed to `onNodesChange` (a `NodeChangeset` with `applyTo`). The stub
+ * applies only position changes, the only kind the pages' tests emit.
+ */
+export class NodeChangeset {
+  private readonly changes: StubNodeChange[];
+
+  constructor(changes: StubNodeChange[] = []) {
+    this.changes = changes;
   }
-  return next;
+
+  applyTo<T extends { id: string; position?: { x: number; y: number } }>(nodes: T[]): T[] {
+    let next = nodes;
+    for (const change of this.changes) {
+      if (change.type !== "position" || !change.id || !change.position) continue;
+      const position = change.position;
+      next = next.map((n) => (n.id === change.id ? { ...n, position } : n));
+    }
+    return next;
+  }
+
+  *[Symbol.iterator](): Iterator<StubNodeChange> {
+    yield* this.changes;
+  }
 }
 
 export function useNodesState<T>(initial: T[]) {
@@ -110,7 +126,7 @@ export function ReactFlow({
   minZoom?: number;
   "data-drawn-nodes"?: number;
   onInit?: (instance: { fitView: () => void }) => void;
-  onNodesChange?: (changes: unknown[]) => void;
+  onNodesChange?: (changes: NodeChangeset) => void;
   onNodeDragStart?: () => void;
   onNodeDragStop?: () => void;
   onNodeClick?: (event: unknown, node: StubNode) => void;
@@ -198,12 +214,12 @@ export function ReactFlow({
             data-testid={`drag:${n.id}`}
             onClick={(e) => {
               onNodeDragStart?.();
-              onNodesChange?.([
+              onNodesChange?.(new NodeChangeset([
                 { type: "position", id: n.id, position: { x: 111, y: 222 }, dragging: true },
-              ]);
-              onNodesChange?.([
+              ]));
+              onNodesChange?.(new NodeChangeset([
                 { type: "position", id: n.id, position: { x: 111, y: 222 }, dragging: false },
-              ]);
+              ]));
               onNodeDragStop?.();
               // React Flow fires the click after a drag gesture too — the page must swallow it.
               onNodeClick?.(e, n);
@@ -220,10 +236,10 @@ export function ReactFlow({
         data-testid="drag-multi"
         onClick={() => {
           onNodeDragStart?.();
-          onNodesChange?.([
+          onNodesChange?.(new NodeChangeset([
             { type: "position", id: nodes[0]?.id, position: { x: 11, y: 12 }, dragging: false },
             { type: "position", id: nodes[1]?.id, position: { x: 21, y: 22 }, dragging: false },
-          ]);
+          ]));
           onNodeDragStop?.();
         }}
       >
