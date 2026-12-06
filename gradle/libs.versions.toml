@@ -22,7 +22,7 @@ jackson-jq = "1.6.5"
 # only transitively; the platform in server/build.gradle.kts raises it. Policy and the shaded-SCRAM
 # gap: .claude/docs/dependency-reproducibility.md.
 jackson-bom = "2.23.0"
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 kover = "0.9.11"
 logback = "1.6.8"
 # The MCP endpoint groundwork (release 2.15.0): pulls in ktor-server-sse transitively at an
