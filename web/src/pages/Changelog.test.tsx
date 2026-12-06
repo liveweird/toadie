@@ -14,10 +14,18 @@ describe("Changelog page", () => {
   });
 
   test("renders one timeline entry per release with version and date", () => {
-    renderWithProviders(<Changelog />);
+    const { container } = renderWithProviders(<Changelog />);
+    // One pass over the DOM, counting elements by their normalised text the way getByText
+    // matches them. A getByText per release made ~330 full-DOM scans, which sat near the
+    // 5 s timeout on CI (3.9 s on master as of 2026-12-06).
+    const byText = new Map<string, number>();
+    for (const element of container.querySelectorAll("*")) {
+      const text = (element.textContent ?? "").replace(/\s+/g, " ").trim();
+      byText.set(text, (byText.get(text) ?? 0) + 1);
+    }
     for (const entry of CHANGELOG) {
-      expect(screen.getByText(`v${entry.version}`)).toBeInTheDocument();
-      expect(screen.getAllByText(entry.date).length).toBeGreaterThanOrEqual(1);
+      expect(byText.get(`v${entry.version}`), `v${entry.version}`).toBe(1);
+      expect(byText.get(entry.date) ?? 0, entry.date).toBeGreaterThanOrEqual(1);
     }
   });
 
