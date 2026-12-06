@@ -136,9 +136,9 @@ long-lived stack) that adds a stub OIDC provider (`e2e/stub-idp/server.mjs`, por
 Run it from the repo root, with the base file first, on a disposable project:
 
 ```bash
-docker compose -p toadie-check -f docker-compose.yaml -f e2e/compose.sso.yaml up -d --build
+docker compose -p toadie-sandbox -f docker-compose.yaml -f e2e/compose.sso.yaml up -d --build
 cd e2e && npx playwright test tests/sso.spec.ts
-docker compose -p toadie-check -f docker-compose.yaml -f e2e/compose.sso.yaml down --volumes --remove-orphans
+docker compose -p toadie-sandbox -f docker-compose.yaml -f e2e/compose.sso.yaml down --volumes --remove-orphans
 ```
 
 (`sso.spec.ts` skips itself when SSO is off and fails under `CI`.) The base file's fixed container names

@@ -3,7 +3,7 @@
 #
 # Invoke it from the REPO ROOT, beside the base file (the CI workflow does exactly this):
 #
-#   docker compose -p toadie-check -f docker-compose.yaml -f e2e/compose.sso.yaml up -d --build
+#   docker compose -p toadie-sandbox -f docker-compose.yaml -f e2e/compose.sso.yaml up -d --build
 #
 # Compose resolves every relative path in every -f file against the project directory, which
 # defaults to the directory of the FIRST file (the repo root) - not against this file. That is
@@ -18,7 +18,7 @@
 # (discovery, /token, /jwks). The stub's issuer must equal the app's SSO_ISSUER byte for byte.
 #
 # SSO_REDIRECT_URI defaults to the compose app's own origin; a verification stack on other ports
-# (the `-p toadie-check` override) sets it, e.g. SSO_REDIRECT_URI=http://localhost:18081/api/v1/login/sso/callback.
+# (the `-p toadie-sandbox` override) sets it, e.g. SSO_REDIRECT_URI=http://localhost:18081/api/v1/login/sso/callback.
 #
 # Sign-out: Toadie ends the provider session too (RP-initiated logout), landing back on the post-logout
 # redirect URI, which the app derives as <origin of SSO_REDIRECT_URI>/login and the stub must have

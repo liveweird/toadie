@@ -8,7 +8,7 @@ const names = composeNames('toadie-cap-abc-0123abcd')
 test('only a probe-owned project name passes the ownership gate', () => {
   const own = probeId()
   assert.equal(assertOwnedProject(own), own)
-  for (const foreign of ['toadie', 'toadie-check', 'toadie-cap-', 'toadie-cap-abc', 'toadie-cap-abc-0123abcg', 'x-toadie-cap-abc-0123abcd', '', undefined, 8081]) {
+  for (const foreign of ['toadie', 'toadie-sandbox', 'toadie-cap-', 'toadie-cap-abc', 'toadie-cap-abc-0123abcg', 'x-toadie-cap-abc-0123abcd', '', undefined, 8081]) {
     assert.throws(() => assertOwnedProject(foreign), /does not own/, String(foreign))
   }
   assert.match(probeId(1_000, 'deadbeef'), OWNED_PROJECT)
@@ -18,7 +18,7 @@ test('a probe name never equals the long-lived projects and every name derived f
   const id = probeId()
   for (const value of Object.values(composeNames(id))) assert.ok(value.startsWith(id))
   assert.notEqual(id, 'toadie')
-  assert.notEqual(id, 'toadie-check')
+  assert.notEqual(id, 'toadie-sandbox')
 })
 
 test('the override gives the app a loopback-only port and its own names, and a cpu limit only when asked', () => {
