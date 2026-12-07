@@ -15,7 +15,7 @@ S6's security reviews of both sides included (Toadie's fixes shipped in 2.42.1, 
 - T-CR-12 (a bounded wait before the contention `429` of 6.3, which then carries `Retry-After`). Toadie implements it in 2.48.0. It changes
   nothing Hammurabi sends and no body it reads.
 - A-CR-1 (a `NOT_APPLICABLE` verdict on a runner's result, deriving a seventh current status; 5.4, 6.6–6.11). Hammurabi accepts it in
-  1.9.3, Toadie stores, derives and serves it after that, and a runner sends it only once both have shipped.
+  1.9.3 and Toadie stores, derives and serves it in 2.52.0 (2026-12-07); a runner sends it only once both have shipped.
 
 **Mirrored byte-for-byte.** This file sits beside the contract fixtures in BOTH repositories, at
 `server/src/test/resources/conformance-contract/v1/CONTRACT.md` in `~/Sources/hammurabi` and in `~/Sources/toadie`, and the two copies are
