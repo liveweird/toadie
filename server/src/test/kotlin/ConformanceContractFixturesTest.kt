@@ -17,13 +17,15 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 /**
- * The `conformance/v1` contract fixtures: `CONTRACT.md` section 6.11's examples copied verbatim, with two
- * approved change requests — T-CR-2 wraps `records-page` in the standard page envelope, and H-CR-1 adds
- * `rule-deleted` (`rule` as the soft-delete push: WITHDRAWN, `deleted: true`, revision 8).
+ * The `conformance/v1` contract fixtures: `CONTRACT.md` section 6.11's examples copied verbatim, with
+ * approved change requests — T-CR-2 wraps `records-page` in the standard page envelope, H-CR-1 adds
+ * `rule-deleted` (`rule` as the soft-delete push: WITHDRAWN, `deleted: true`, revision 8) and A-CR-1 adds the two
+ * `NOT_APPLICABLE` fixtures.
  */
 internal val CONFORMANCE_FIXTURES = listOf(
     "preview-request", "preview-response", "rule", "rule-deleted", "rule-response", "waivers", "waivers-response",
-    "summary", "records-page", "records-page-manual", "records-page-exempt", "due", "results-request", "results-response",
+    "summary", "records-page", "records-page-manual", "records-page-exempt", "records-page-not-applicable", "due", "results-request",
+    "results-request-not-applicable", "results-response",
 )
 
 /** One contract fixture as a JSON object; the later conformance tests send and compare these. */
@@ -98,6 +100,51 @@ class ConformanceContractFixturesTest {
         val checkedAt = latest.getValue("checkedAt").jsonPrimitive.content.toLong()
         val expectedDue = Instant.ofEpochMilli(checkedAt).atZone(ZoneOffset.UTC).toLocalDate().plusDays(90).toString()
         assertEquals(expectedDue, row.getValue("dueOn").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `the not-applicable records fixture is records-page with a NOT_APPLICABLE status and verdict and no evidence link`() {
+        val base = conformanceFixture("records-page")
+        val fixture = conformanceFixture("records-page-not-applicable")
+        assertEquals(base.keys, fixture.keys)
+        val baseRow = base.getValue("items").jsonArray.single().jsonObject
+        val row = fixture.getValue("items").jsonArray.single().jsonObject
+        assertEquals(baseRow.keys, row.keys)
+        assertEquals("NOT_APPLICABLE", row.getValue("status").jsonPrimitive.content)
+        val latest = row.getValue("latest").jsonObject
+        assertEquals(baseRow.getValue("latest").jsonObject.keys, latest.keys)
+        assertEquals("NOT_APPLICABLE", latest.getValue("verdict").jsonPrimitive.content)
+        assertEquals(JsonNull, latest.getValue("evidenceUrl"))
+        assertEquals("anubis", latest.getValue("reporter").jsonPrimitive.content)
+        // freshUntil = checkedAt + the rule's freshness window, exactly as for a PASS or FAIL.
+        val window = conformanceFixture("rule").getValue("enforcement").jsonObject.getValue("automated").jsonObject
+            .getValue("freshnessDays").jsonPrimitive.int * 86_400_000L
+        val checkedAt = latest.getValue("checkedAt").jsonPrimitive.content.toLong()
+        assertEquals(checkedAt + window, row.getValue("freshUntil").jsonPrimitive.content.toLong())
+        assertEquals(JsonNull, row.getValue("dueOn"))
+        assertEquals(JsonNull, row.getValue("waiver"))
+    }
+
+    @Test
+    fun `the not-applicable results request is results-request with the NOT_APPLICABLE verdict and an explaining message`() {
+        val base = conformanceFixture("results-request")
+        val fixture = conformanceFixture("results-request-not-applicable")
+        assertEquals(base.keys, fixture.keys)
+        val row = fixture.getValue("results").jsonArray.single().jsonObject
+        assertEquals("NOT_APPLICABLE", row.getValue("verdict").jsonPrimitive.content)
+        assertNull(row["evidenceUrl"])
+        assertEquals("The check does not apply: no web module", row.getValue("message").jsonPrimitive.content)
+        val baseRow = base.getValue("results").jsonArray.single().jsonObject
+        val unchanged = setOf("verdict", "evidenceUrl", "message")
+        assertEquals(baseRow.filterKeys { it !in unchanged }, row.filterKeys { it !in unchanged })
+    }
+
+    @Test
+    fun `the summary fixture carries all seven statuses in the contract's order`() {
+        assertEquals(
+            listOf("COMPLIANT", "NON_COMPLIANT", "ADOPTING", "EXEMPT", "NOT_APPLICABLE", "UNKNOWN", "STALE"),
+            conformanceFixture("summary").getValue("byStatus").jsonObject.keys.toList(),
+        )
     }
 
     @Test

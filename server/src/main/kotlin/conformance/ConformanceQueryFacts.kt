@@ -32,7 +32,7 @@ import java.time.LocalDate
  *  - `$rules`: the current records (open, of live entities) of every ACTIVE, not deleted rule, as (entity id, rule key). EXEMPT ones count.
  *  - `$violations`: the same records with the enforcement in force and the waiver naming the entity, judged by the ONE [conformanceStatus]
  *    function with the facts built exactly as the records page builds them ([currentView]'s), against the two workspace-wide head reads;
- *    a record NON_COMPLIANT or STALE is a violation, an EXEMPT one never is.
+ *    a record NON_COMPLIANT or STALE is a violation, an EXEMPT or NOT_APPLICABLE one never is.
  *
  * More than [maxRecords] current records is refused with a query-shaped `WORKSPACE_TOO_LARGE` `400` carrying its own message (D4): the
  * statements are bounded by the 30-second statement timeout, and the work is typically about one second at the cap.

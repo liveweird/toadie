@@ -22,7 +22,7 @@ class ConformanceAttestationValidationTest {
     fun `the verdict is exactly PASS or FAIL`() {
         assertEquals("PASS", sanitizeAttestation(valid()).verdict)
         assertEquals("FAIL", sanitizeAttestation(valid().copy(verdict = "FAIL")).verdict)
-        listOf("ERROR", "pass", "Pass", "", " PASS", "UNKNOWN", "COMPLIANT").forEach {
+        listOf("ERROR", "NOT_APPLICABLE", "pass", "Pass", "", " PASS", "UNKNOWN", "COMPLIANT").forEach {
             assertRejected(valid().copy(verdict = it), "verdict")
         }
     }

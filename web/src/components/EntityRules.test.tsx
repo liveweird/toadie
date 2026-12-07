@@ -38,6 +38,31 @@ describe("EntityRules", () => {
     await i18n.changeLanguage("en");
   });
 
+  test("a NOT_APPLICABLE row shows its status, the verdict and a freshness line like any decisive result (A-CR-1)", async () => {
+    serve(() =>
+      jsonResponse(
+        200,
+        pageOf([
+          entityConformanceRow({
+            key: "ADR-0042",
+            status: "NOT_APPLICABLE",
+            mode: "AUTOMATED",
+            latest: conformanceLatest({ verdict: "NOT_APPLICABLE", reporter: "anubis" }),
+            freshUntil: Date.parse("2099-01-01T00:00:00Z"),
+            message: "The check does not apply: no web module",
+          }),
+        ]),
+      ),
+    );
+    renderWithProviders(<EntityRules entityId={5} blueprint="service" identifier="checkout" />);
+
+    const table = await screen.findByRole("table", { name: "Rules" });
+    const row = within(table).getByRole("link", { name: "ADR-0042" }).closest("tr")!;
+    expect(within(row).getAllByText("Not applicable").length).toBeGreaterThan(0);
+    expect(within(row).getByText(/Fresh until/)).toBeInTheDocument();
+    expect(within(row).queryByText(/Stale since|overdue/)).not.toBeInTheDocument();
+  });
+
   test("one row per rule: the key links to its page, the status chip, the mode and the link out to the ADR", async () => {
     const fetchStub = serve(() =>
       jsonResponse(

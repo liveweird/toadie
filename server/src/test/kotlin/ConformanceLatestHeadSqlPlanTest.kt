@@ -99,7 +99,8 @@ class ConformanceLatestHeadSqlPlanTest {
                             """
                             INSERT INTO conformance_results
                                 (record_id, source, verdict, checked_at, note, reporter_id, reporter_name, created_at, check_id, run_id)
-                            SELECT $busy, 'RUNNER', CASE WHEN g % 50 = 0 THEN 'PASS' ELSE 'ERROR' END, 1000 + g, 'x', $reporter, 'ci',
+                            SELECT $busy, 'RUNNER',
+                                   CASE WHEN g % 100 = 0 THEN 'PASS' WHEN g % 100 = 50 THEN 'NOT_APPLICABLE' ELSE 'ERROR' END, 1000 + g, 'x', $reporter, 'ci',
                                    1000 + g, CASE WHEN g % 50 < 2 THEN '$check' ELSE 'old-$check' END, 'plan-' || g
                             FROM generate_series(1, 20000) AS g
                             """.trimIndent(),

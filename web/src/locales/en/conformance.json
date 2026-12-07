@@ -33,6 +33,7 @@
     "NON_COMPLIANT": "Non-compliant",
     "ADOPTING": "Adopting",
     "EXEMPT": "Exempt",
+    "NOT_APPLICABLE": "Not applicable",
     "UNKNOWN": "Unknown",
     "STALE": "Stale"
   },
@@ -118,6 +119,7 @@
     "verdict": {
       "PASS": "Passed",
       "FAIL": "Failed",
+      "NOT_APPLICABLE": "Not applicable",
       "ERROR": "Check error"
     },
     "freshUntil": "Fresh until {{when}}",

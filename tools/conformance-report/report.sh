@@ -17,7 +17,7 @@ usage() {
 Usage:
   report.sh --rule ADR-0042 --check CHECK_ID \
             (--entity-id ID | --repository URL | --blueprint BLUEPRINT --identifier IDENTIFIER) \
-            --verdict pass|fail|error \
+            --verdict pass|fail|not-applicable|error \
             [--evidence URL] [--message TEXT] [--run-id ID] [--checked-at EPOCH_MS] [--url TOADIE_URL]
 
 Reports one check result to Toadie. Environment:
@@ -30,6 +30,8 @@ answer): it survives a rename and a change of repository address, so prefer it w
 --run-id defaults to GITHUB_RUN_ID-GITHUB_RUN_ATTEMPT on GitHub Actions and to
 CI_PIPELINE_ID-CI_JOB_ID on GitLab CI; elsewhere it is required. A retry reuses it.
 --checked-at defaults to now (epoch milliseconds).
+Use not-applicable when the check does not apply to the asset (for example a web-coverage check on a repository with
+no web module) and say why in --message; it is not a waiver and it goes stale after the rule's freshness window.
 The evidence link is shown to every Toadie user and to Hammurabi: never put a secret in it.
 
 Exit codes:
@@ -122,10 +124,11 @@ if [ -z "$repository" ] && [ -z "$entity_id" ]; then
   [ -n "$blueprint" ] && [ -n "$identifier" ] || die3 "give --repository, or --blueprint together with --identifier"
 fi
 
-verdict=$(printf '%s' "$verdict" | tr '[:lower:]' '[:upper:]')
+# Any case, and the hyphen of not-applicable is the contract's underscore (NOT_APPLICABLE).
+verdict=$(printf '%s' "$verdict" | tr '[:lower:]-' '[:upper:]_')
 case $verdict in
-  PASS | FAIL | ERROR) ;;
-  *) die3 "--verdict must be pass, fail or error" ;;
+  PASS | FAIL | NOT_APPLICABLE | ERROR) ;;
+  *) die3 "--verdict must be pass, fail, not-applicable or error" ;;
 esac
 
 for pair in "rule:$rule" "check:$check" "repository:$repository" "blueprint:$blueprint" "identifier:$identifier" "entity-id:$entity_id" \

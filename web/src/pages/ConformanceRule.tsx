@@ -27,7 +27,7 @@ import PaginationBar from "../components/PaginationBar";
 import ScopeHealthBadge from "../components/ScopeHealthBadge";
 import TableLoadingRow from "../components/TableLoadingRow";
 import { useEntityQuery } from "../hooks/useEntityQuery";
-import { CONFORMANCE_STATUSES, scopeHealthText, STATUS_COLORS, STATUS_LABEL_KEYS } from "../utils/conformance";
+import { CONFORMANCE_STATUSES, scopeHealthText, STATUS_COLORS, STATUS_LABEL_KEYS, tileColor } from "../utils/conformance";
 import { conformancePath, conformanceRulePath } from "../utils/conformanceLinks";
 import { entityGraphPath, entityViewPath } from "../utils/entityLinks";
 import { ruleScopeQuery, ruleViolationsQuery } from "../utils/queryTemplates";
@@ -40,7 +40,7 @@ const INITIAL_PAGE_SIZE = 20;
 
 /**
  * One rule's drill-down (`/ontology/conformance/:key`): the rule's header (ADR link, status
- * token, scope health, mode, comply-by, successor), the summary (the six status counts, the
+ * token, scope health, mode, comply-by, successor), the summary (the seven status counts, the
  * undetermined count and a per-team breakdown) and the paged records of the entities currently
  * in its scope, filterable by status and team. Read-only; every string from the rule (name, url,
  * team names) is rendered as text through React, the url only as an anchor's href. The Review
@@ -221,7 +221,7 @@ function ConformanceRuleView({ ruleKey: key }: { ruleKey: string }) {
                     key={entry}
                     label={t(STATUS_LABEL_KEYS[entry])}
                     value={summary.data.byStatus[entry]}
-                    color={summary.data.byStatus[entry] > 0 ? STATUS_COLORS[entry] : undefined}
+                    color={summary.data.byStatus[entry] > 0 ? tileColor(entry) : undefined}
                   />
                 ))}
                 <Tile

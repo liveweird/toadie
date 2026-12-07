@@ -11,7 +11,7 @@ import kotlinx.serialization.Serializable
  * Logic-free DTOs; [sanitizeAttestation] is run by the route AND the service, so a direct caller stays guarded (the feature template).
  */
 
-/** The attestable verdicts: an attestation is a person's PASS or FAIL, never an `ERROR` (the runner's). */
+/** The attestable verdicts: an attestation is a person's PASS or FAIL, never an `ERROR` or a `NOT_APPLICABLE` (a runner's; A-CR-1). */
 private val ATTESTABLE_VERDICTS: Set<String> = setOf(ConformanceVerdict.PASS.name, ConformanceVerdict.FAIL.name)
 
 private const val MAX_NOTE_LENGTH = 2000

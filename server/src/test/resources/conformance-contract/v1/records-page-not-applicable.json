@@ -1,0 +1,13 @@
+{
+  "items": [
+    {
+      "entity": { "id": 311, "blueprint": "service", "identifier": "payments-api", "title": "Payments API", "team": "payments" },
+      "status": "NOT_APPLICABLE", "mode": "AUTOMATED", "enteredAt": 1790000000000,
+      "latest": { "verdict": "NOT_APPLICABLE", "checkedAt": 1795900000000, "evidenceUrl": null, "reporter": "anubis" },
+      "freshUntil": 1796504800000, "dueOn": null, "waiver": null
+    }
+  ],
+  "page": 1,
+  "pageSize": 50,
+  "total": 1
+}

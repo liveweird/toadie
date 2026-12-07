@@ -85,8 +85,12 @@ class ConformanceReportValidationTest {
 
     @Test
     fun `every verdict of the contract is accepted, and only those`() {
-        listOf("PASS", "FAIL", "ERROR").forEach { assertEquals(ConformanceVerdict.valueOf(it), valid(row(verdict = it)).verdict) }
-        listOf("", "Pass", " PASS", "SKIPPED").forEach { assertEquals(ResultDetail.VERDICT, detailOf(row(verdict = it)), it) }
+        listOf("PASS", "FAIL", "NOT_APPLICABLE", "ERROR").forEach {
+            assertEquals(ConformanceVerdict.valueOf(it), valid(row(verdict = it)).verdict)
+        }
+        listOf("", "Pass", " PASS", "SKIPPED", "not_applicable", "NOT APPLICABLE", "NA").forEach {
+            assertEquals(ResultDetail.VERDICT, detailOf(row(verdict = it)), it)
+        }
     }
 
     @Test

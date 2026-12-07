@@ -71,24 +71,24 @@ private class DueRow(
 
 /**
  * `GET …/due` (6.8): the OPEN records of ACTIVE rules whose enforcement IN FORCE (the rule's, or the entity's override's, stored on the
- * record since V55) is AUTOMATED with the check id [checkId] that have no PASS/FAIL of that check, or whose newest one is no longer
+ * record since V55) is AUTOMATED with the check id [checkId] that have no decisive result of that check, or whose newest one is no longer
  * fresh, or that a person flagged for a re-check (`recheck_requested_at`); at most [limit], the one whose newest attempt of any verdict
  * is OLDEST first (never-attempted first, the record id breaking a tie), so a record that keeps erroring rotates to the back instead of
- * starving the rest (6.8 has no cursor). An unknown check id is an empty list.
- * `reason` is the record's status (`UNKNOWN`, `ADOPTING`, `STALE`) when it is due by status, else `RECHECK`.
+ * starving the rest (6.8 has no cursor). An unknown check id is an empty list. `reason` is the record's status (`UNKNOWN`, `ADOPTING`,
+ * `STALE`) when it is due by status, else `RECHECK`.
  *
  * A record whose entity has a waiver in force (`conformance_waivers.until` today or later, UTC; the status function's EXEMPT) is NOT due by
  * status: the predicate leaves it out unless a person flagged it, and then its reason is `RECHECK`. The predicate is the SQL twin of the
  * waiver's branch in [conformanceStatus] (`ConformanceWaiversTest` proves the two agree), and it sits in the WHERE so an exempt record can
  * never eat `limit` and starve real work (6.8 has no cursor). The waiver is joined by the unique index `uq_conformance_waivers_entity`.
  *
- * One read-only repeatable-read snapshot, small tuples only and never `entities.document` (the repository is the index's value, so
- * this is not a content read and takes no ledger reservation). Cost: the records are found by ONE partial index of V55
+ * One read-only repeatable-read snapshot, small tuples only and never `entities.document` (the repository is the index's value, so this
+ * is not a content read and takes no ledger reservation). Cost: the records are found by ONE partial index of V55
  * (`idx_conformance_records_due`, the check id), then two index-ordered top-1 probes per such record (the runner head's two partial
  * indexes, V54), then a top-N sort: a `report` key cannot lengthen it by writing results (a DISCOUNTED key's newer rows are walked per
- * record until an honest result arrives, bounded by that key's row budgets). The SQL
- * predicate "no PASS/FAIL, or `checked_at + freshness_days` days before now" is the status function's STALE test and is the same
- * instant arithmetic ([MILLIS_PER_DAY]); the reason is derived through [conformanceStatus], the one status function.
+ * record until an honest result arrives, bounded by that key's row budgets). The SQL predicate "no decisive result, or `checked_at +
+ * freshness_days` days before now" is the status function's STALE test and is the same instant arithmetic ([MILLIS_PER_DAY]); the reason
+ * is derived through [conformanceStatus], the one status function.
  */
 suspend fun ConformanceService.due(checkId: String, limit: Int): ConformanceDueResponse {
     requireDueCheckId(checkId)
@@ -116,14 +116,14 @@ suspend fun ConformanceService.due(checkId: String, limit: Int): ConformanceDueR
 
 /**
  * The due SQL text (`?` placeholders for the check id, today's UTC date, `now` and the limit only): internal so a test can EXPLAIN
- * exactly the shipped statement. `'RUNNER'`, `'PASS'`, `'FAIL'` and `'ERROR'` are LITERALS (a generic plan cannot prove a partial index's
- * predicate from a parameter), exactly as [newestRunnerHeadSql] has them. The two laterals are the runner head's: the newest PASS/FAIL,
- * and the newest ERROR (probed whatever the PASS/FAIL, since the ordering ranks by the newest attempt of any verdict). Both skip the
- * rows of a DISCOUNTED reporter ([DISCOUNTED_REPORTERS_SQL], V59), exactly as the head does: a record whose only PASS is discounted is
- * due again.
+ * exactly the shipped statement. `'RUNNER'`, `'ERROR'` and the decisive verdicts ([DECISIVE_VERDICTS]) are LITERALS (a generic plan
+ * cannot prove a partial index's predicate from a parameter), exactly as [newestRunnerHeadSql] has them. The two laterals are the runner
+ * head's: the newest decisive result, and the newest ERROR (probed whatever the decisive result, since the ordering ranks by the newest
+ * attempt of any verdict). Both skip the rows of a DISCOUNTED reporter ([DISCOUNTED_REPORTERS_SQL], V59), exactly as the head does: a
+ * record whose only PASS is discounted is due again.
  */
 internal fun dueSql(): String {
-    val decisive = "'${ConformanceVerdict.PASS.name}', '${ConformanceVerdict.FAIL.name}'"
+    val decisive = decisiveVerdictSqlList()
     val error = ConformanceVerdict.ERROR.name
     val counted = "AND y.reporter_id NOT IN ($DISCOUNTED_REPORTERS_SQL)"
     return """

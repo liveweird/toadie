@@ -150,7 +150,7 @@ class ConformanceService(
         // The entity's effective team list as JSON text, refreshed by the reconciler while the record is open.
         val team = text("team").default("[]")
 
-        // Epoch millis of a pending re-check request (V54); null = none. Cleared by an accepted PASS/FAIL at or after it.
+        // Epoch millis of a pending re-check request (V54); null = none. Cleared by an accepted decisive result at or after it.
         val recheckRequestedAt = long("recheck_requested_at").nullable()
 
         // The enforcement IN FORCE for this record (V55): the rule's own, or the entity's override when one names it (`overridden`).
@@ -204,7 +204,7 @@ class ConformanceService(
     object Results : UIntIdTable("conformance_results") {
         val recordId = reference("record_id", Records)
         val resultSource = varchar("source", length = 12)
-        val verdict = varchar("verdict", length = 10)
+        val verdict = varchar("verdict", length = 16)
         val checkedAt = long("checked_at")
         val evidenceUrl = varchar("evidence_url", length = 2000).nullable()
         val note = varchar("note", length = 2000).nullable()

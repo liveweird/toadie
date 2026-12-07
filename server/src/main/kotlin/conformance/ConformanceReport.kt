@@ -73,7 +73,7 @@ internal object ResultDetail {
     const val IDENTIFIER = "entity.identifier must be 1-200 characters of the entity identifier grammar and not '.' or '..'."
     const val REPOSITORY = "entity.repository must be a repository address of 1-500 characters without credentials."
     const val ENTITY_ID = "entity.id must be an integer from 1 to 2147483647."
-    const val VERDICT = "verdict must be PASS, FAIL or ERROR."
+    const val VERDICT = "verdict must be PASS, FAIL, NOT_APPLICABLE or ERROR."
     const val CHECKED_AT = "checkedAt must be at most 5 minutes ahead and at most 30 days old."
     const val EVIDENCE_URL = "evidenceUrl must be an absolute https URL of at most 2000 ASCII characters without credentials."
     const val MESSAGE = "message must be at most 500 characters of single-line text without control or bidirectional characters."

@@ -3,7 +3,7 @@
 Report the result of one ADR check to Toadie from CI. The kit is a POSIX `sh` script (`report.sh`, needs only `curl`) and a
 composite GitHub Action (`action.yml`) that wraps it. It has no other dependency.
 
-Toadie records which entities an ADR rule applies to. A runner (your CI) checks them and reports PASS, FAIL or ERROR. Toadie
+Toadie records which entities an ADR rule applies to. A runner (your CI) checks them and reports PASS, FAIL, NOT_APPLICABLE or ERROR. Toadie
 turns the newest results into a status per entity. The runner API is described in `.claude/docs/conformance.md`.
 
 > **An evidence link is visible to every Toadie user and to Hammurabi — never put a secret or pre-signed URL in it.**
@@ -51,7 +51,7 @@ another entity). The script refuses two forms together.
 | `--entity-id` | Toadie's id of the entity (the `entity.id` of the due-work answer): digits only, no leading zero, 1 to 2147483647. |
 | `--repository` | The entity's repository address. |
 | `--blueprint`, `--identifier` | The entity's identity. |
-| `--verdict` | `pass`, `fail` or `error` (any case). Use `error` when the check could not run. |
+| `--verdict` | `pass`, `fail`, `not-applicable` or `error` (any case; `not_applicable` also works). Use `not-applicable` when the check does not apply to the asset, such as a web-coverage check on a repository with no web module, and say why in `--message`: it is not a waiver, and it goes stale after the rule's freshness window so the asset is checked again. Use `error` when the check could not run. |
 | `--evidence` | An absolute `https` link, 2000 characters at most, no credentials. Optional. |
 | `--message` | One line of plain text, 500 characters at most. Optional. |
 | `--run-id` | Identifies the run. Defaults to `GITHUB_RUN_ID-GITHUB_RUN_ATTEMPT` on GitHub Actions and to `CI_PIPELINE_ID-CI_JOB_ID` on GitLab CI. Required elsewhere. |
@@ -198,6 +198,7 @@ short:
 - The repository address is normalised and matched against the entities' repository property as of the last reconciliation, so
   a new or changed address can need a few minutes. The HTTPS, `http://`, `ssh://` and `git@host:path` spellings of one repository
   are one address (Toadie folds them to `https://host/path`), so the form your runner knows is the form to report.
-- An `ERROR` verdict never makes an entity Compliant or Non-compliant and never replaces an older Pass or Fail.
+- An `ERROR` verdict never makes an entity Compliant, Non-compliant or Not applicable and never replaces an older decisive result (Pass, Fail or Not applicable).
+- A `not-applicable` verdict makes the entity Not applicable, also inside the rule's grace period, until the freshness window passes (then it is Stale and due again). A person cannot attest it: attestations stay pass or fail.
 - **An evidence link, a message and a repository address are visible to every Toadie user and to Hammurabi: never put a secret
   or a pre-signed URL in them.**

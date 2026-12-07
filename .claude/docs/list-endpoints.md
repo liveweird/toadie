@@ -61,7 +61,7 @@ a computed value. Its `LIMIT` caps the returned node SET
 **Conformance records (2.39.0).** `GET /integration/conformance/v1/rules/{key}/records` (and its `/api/v1/conformance/rules/{key}/records` twin, same service call) is a standard
 paged list — `{items, page, pageSize, total}`, `pageSize` 1..100 — with two deviations: its rows are derived in memory (a record's status is computed at read
 time and never stored, so there is no SQL `ORDER BY` to push down; `inMemoryPage` over at most `conformance.maxScope` rows) and its order is FIXED by the
-contract (worst status first, then identifier), so `sort` is not offered and any value is a `400`. The `status` filter takes the six current statuses
+contract (worst status first, then identifier), so `sort` is not offered and any value is a `400`. The `status` filter takes the seven current statuses (`NOT_APPLICABLE` between `EXEMPT` and `COMPLIANT`)
 (unknown value or `CLOSED` is a `400`) and `team` matches the primary team case-insensitively. The sibling `…/summary` is a single document, not a list.
 
 **The runner's due work and result report (2.41.0).** `GET /integration/conformance/v1/due` answers an unpaged `{items}` bounded by its own `limit` (1..200, default 100, a value outside the range is a `400`, never clamped; no `page`, `sort` or cursor: the order is fixed, oldest attempt first, and a runner polls again after reporting) and `POST /integration/conformance/v1/results` answers an unpaged `{results}` per-row report, one row per submitted row (at most 200), the ontology import's shape — neither is a list endpoint (`.claude/docs/conformance.md` "Due work", "Reporting results").

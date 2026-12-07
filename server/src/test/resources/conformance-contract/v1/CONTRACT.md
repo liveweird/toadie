@@ -14,6 +14,8 @@ S6's security reviews of both sides included (Toadie's fixes shipped in 2.42.1, 
   reads; T-CR-11 narrows what a rule push may carry.
 - T-CR-12 (a bounded wait before the contention `429` of 6.3, which then carries `Retry-After`). Toadie implements it in 2.48.0. It changes
   nothing Hammurabi sends and no body it reads.
+- A-CR-1 (a `NOT_APPLICABLE` verdict on a runner's result, deriving a seventh current status; 5.4, 6.6–6.11). Hammurabi accepts it in
+  1.9.3, Toadie stores, derives and serves it after that, and a runner sends it only once both have shipped.
 
 **Mirrored byte-for-byte.** This file sits beside the contract fixtures in BOTH repositories, at
 `server/src/test/resources/conformance-contract/v1/CONTRACT.md` in `~/Sources/hammurabi` and in `~/Sources/toadie`, and the two copies are
@@ -133,13 +135,14 @@ status(record, rule, overrideFor(entity), latestWaiver, results, today):
   grace  = rule.enforcement.complyBy != null and today <= complyBy
   latest = the newest result of this record from the matching source
            (AUTOMATED: runner results for the effective checkId; MANUAL: attestations),
-           ignoring ERROR results when an older PASS/FAIL exists
+           ignoring ERROR results when an older decisive result exists
   AUTOMATED:
     latest == null                                → grace ? ADOPTING : UNKNOWN
     latest.verdict == ERROR                       → UNKNOWN
     latest.checkedAt + freshnessDays < now        → STALE
     PASS                                          → COMPLIANT
     FAIL                                          → grace ? ADOPTING : NON_COMPLIANT
+    NOT_APPLICABLE                                → NOT_APPLICABLE  (A-CR-1; also within grace)
   MANUAL:
     dueOn  = latest == null ? (complyBy != null ? max(complyBy, record.enteredAt + cadenceDays)    -- first review
                                                 : record.enteredAt + cadenceDays)
@@ -150,7 +153,12 @@ status(record, rule, overrideFor(entity), latestWaiver, results, today):
     FAIL                                          → grace ? ADOPTING : NON_COMPLIANT
 ```
 
-- The current statuses are `COMPLIANT`, `NON_COMPLIANT`, `ADOPTING`, `EXEMPT`, `UNKNOWN` and `STALE`. `CLOSED` appears only in history.
+- A **decisive result** is one whose verdict is `PASS`, `FAIL` or `NOT_APPLICABLE` (A-CR-1); `ERROR` is the one verdict that is not.
+  6.7's `freshUntil` and 6.10's re-check flag use the same term.
+- The current statuses are `COMPLIANT`, `NON_COMPLIANT`, `ADOPTING`, `EXEMPT`, `NOT_APPLICABLE`, `UNKNOWN` and `STALE`. `CLOSED` appears only in history.
+- `NOT_APPLICABLE` (A-CR-1) means the runner found that its check does not apply to the asset (for example a web-coverage check on a
+  repository with no web module). It is not a waiver: nobody approved it and it has no end date. It goes `STALE` after `freshnessDays`
+  like any result, so the asset is checked again. Only a runner reports it; a manual attestation stays `PASS` or `FAIL` (6.10).
 - **Status is derived at read time and never stored.** No job is needed to flip a status when a date passes.
 - `dueOn` (manual) and `freshUntil` (automated) are served with each record, so a UI can say "review due in 12 days".
 
@@ -353,19 +361,20 @@ A push triggers reconciliation of that rule asynchronously, so the `200` does no
 {
   "key": "ADR-0042", "revision": 7, "scopeHealth": null, "lastReconciledAt": 1795996800000,
   "total": 140,
-  "byStatus": { "COMPLIANT": 112, "NON_COMPLIANT": 9, "ADOPTING": 0, "EXEMPT": 3, "UNKNOWN": 10, "STALE": 6 },
+  "byStatus": { "COMPLIANT": 112, "NON_COMPLIANT": 9, "ADOPTING": 0, "EXEMPT": 3, "NOT_APPLICABLE": 0, "UNKNOWN": 10, "STALE": 6 },
   "byTeam": [ { "team": "payments", "total": 12, "byStatus": { "COMPLIANT": 10, "NON_COMPLIANT": 2 } } ],
   "undetermined": 9
 }
 ```
-`byStatus` always carries all six keys, and `byTeam` omits zero counts.
+`byStatus` always carries all seven keys (`NOT_APPLICABLE` since A-CR-1), and `byTeam` omits zero counts.
 
 ### 6.7 Rule records (Hammurabi → Toadie, `rules`; Toadie SPA uses the `/api/v1` twin in 6.10)
 
 `GET /integration/conformance/v1/rules/{key}/records?status=NON_COMPLIANT&team=payments&page=1&pageSize=50`
 
 This is a paged list in Toadie's list conventions (`.claude/docs/list-endpoints.md`), `pageSize` ≤ 100, sorted by status severity
-(`NON_COMPLIANT`, `STALE`, `UNKNOWN`, `ADOPTING`, `EXEMPT`, `COMPLIANT`) and then by identifier. The response is Toadie's page
+(`NON_COMPLIANT`, `STALE`, `UNKNOWN`, `ADOPTING`, `EXEMPT`, `NOT_APPLICABLE`, `COMPLIANT`) and then by identifier. The `status` filter
+accepts any of the seven current statuses. The response is Toadie's page
 wrapper `{items, page, pageSize, total}`: `page` is 1-based and `total` counts the matching records across all pages (T-CR-2).
 Each row in `items`:
 ```json
@@ -381,8 +390,9 @@ Each row in `items`:
   `latest.reporter` is the runner's client name for an automated result, and the attesting person's display name, as it was at
   attest time, for an attestation.
 - `freshUntil` (epoch ms) is set only for `AUTOMATED` rows, and `dueOn` (a `YYYY-MM-DD` string, UTC) only for `MANUAL` rows.
-  The other one is `null`. `freshUntil` is the newest `PASS`/`FAIL`'s `checkedAt` plus `freshnessDays` days, an instant (not a UTC
-  day); it stays `null` until a `PASS` or `FAIL` exists. `latest.verdict` may be `ERROR` when only errors were reported.
+  The other one is `null`. `freshUntil` is the newest decisive result's (5.4) `checkedAt` plus `freshnessDays` days, an instant
+  (not a UTC day); it stays `null` until a decisive result exists. `latest.verdict` may be `ERROR` when only errors were reported,
+  and `NOT_APPLICABLE` (A-CR-1).
 - `waiver` (T-CR-6) is non-null exactly when `status` is `EXEMPT`: `{ "waiverId", "until", "reason", "approvedBy", "url" }`, the
   members of the 6.5 waiver in force without its `entity`. On an `EXEMPT` row `freshUntil` and `dueOn` are `null`, while `mode`
   and `latest` stay the underlying ones.
@@ -399,6 +409,7 @@ The order is oldest result first. `limit` ≤ 200.
                "reason": "STALE" } ] }
 ```
 - `reason` is the record's status (`UNKNOWN`, `ADOPTING` or `STALE`), or `RECHECK` for a record due only because of a re-check flag.
+  A fresh `NOT_APPLICABLE` record is not due (A-CR-1); once stale it is due as `STALE`.
 - `entity.repository` is the entity's repository address in the canonical form of 6.2 (an SSH or `http://` address is answered as
   its `https://host/path` form), or `null` when it has none. `entity.id` is the id a 6.9 row may report with.
 - A key bound to check ids (6.1) gets `403` for a `checkId` outside its list.
@@ -443,7 +454,7 @@ A row that is not `ACCEPTED` may carry `detail`: one fixed sentence naming the b
 value. `ACCEPTED` rows omit it (T-CR-4).
 
 **Bounds**
-- `verdict`: `PASS`, `FAIL` or `ERROR`.
+- `verdict`: `PASS`, `FAIL`, `ERROR` or `NOT_APPLICABLE` (A-CR-1; say why in `message`).
 - `checkedAt`: ≤ now + 5 minutes and ≥ now − 30 days.
 - `evidenceUrl`: optional; https, ASCII, no credentials, ≤ 2000 characters. It is stored as text and **never fetched**.
 - `message`: optional; ≤ 500 characters, single line, sanitised.
@@ -469,7 +480,7 @@ cannot be read is still a `400`.
   - `409` when the effective mode is `AUTOMATED`.
 - `POST /api/v1/entities/{id}/conformance/{key}/recheck`: flags an automated record as due (6.8). It is idempotent and stores no result.
   Any authenticated user may request it (the attestation rule, sharing its per-user limit); `409` when the effective mode is `MANUAL`.
-  The flag clears when a `PASS` or `FAIL` checked at or after it is accepted; an `ERROR` never clears it.
+  The flag clears when a decisive result (5.4) checked at or after it is accepted; an `ERROR` never clears it.
 
 ### 6.11 Contract fixtures
 
@@ -486,8 +497,10 @@ Each repository copies the JSON examples of 6.3–6.9 **verbatim** into its test
 | `records-page.json` | 6.7 (the row inside Toadie's page wrapper: `items` = [the row], `page` 1, `pageSize` 50, `total` 1; T-CR-2) |
 | `records-page-exempt.json` | 6.7 for an `EXEMPT` row (T-CR-6): the same wrapper around one row of `legacy-billing` (id 312, title "Legacy Billing", team "payments") with `status` `EXEMPT`, `mode` `MANUAL`, `enteredAt` 1790000000000, `latest` `null`, `freshUntil` and `dueOn` `null`, and `waiver` = the `waivers.json` entry without `entity` |
 | `records-page-manual.json` | 6.7 for a `MANUAL` row (T-CR-3): the same wrapper around one `COMPLIANT` row with `latest.evidenceUrl` `null`, a person as `latest.reporter`, `freshUntil` `null` and `dueOn` `"2027-02-26"` (its `checkedAt` day + a 90-day cadence) |
+| `records-page-not-applicable.json` | 6.7 for a `NOT_APPLICABLE` row (A-CR-1): `records-page.json` with `status` `NOT_APPLICABLE`, `latest.verdict` `NOT_APPLICABLE`, `latest.evidenceUrl` `null` and `latest.reporter` `"anubis"` |
 | `due.json` | 6.8 |
 | `results-request.json` / `results-response.json` | 6.9 |
+| `results-request-not-applicable.json` | 6.9 (A-CR-1): `results-request.json` with `"verdict": "NOT_APPLICABLE"`, no `evidenceUrl` and `"message": "The check does not apply: no web module"`; answered by `results-response.json` |
 
 - **Toadie** asserts that its server accepts every request fixture and answers in the fixture's shape. Toadie declares the
   `/integration/conformance/v1/*` paths in `documentation.yaml` and widens its test-time OpenAPI conformance check to that prefix

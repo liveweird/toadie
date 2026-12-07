@@ -33,6 +33,7 @@
     "NON_COMPLIANT": "Niezgodna",
     "ADOPTING": "Wdrażana",
     "EXEMPT": "Zwolniona",
+    "NOT_APPLICABLE": "Nie dotyczy",
     "UNKNOWN": "Nieznana",
     "STALE": "Nieaktualna"
   },
@@ -120,6 +121,7 @@
     "verdict": {
       "PASS": "Zaliczono",
       "FAIL": "Nie zaliczono",
+      "NOT_APPLICABLE": "Nie dotyczy",
       "ERROR": "Błąd sprawdzenia"
     },
     "freshUntil": "Aktualne do {{when}}",

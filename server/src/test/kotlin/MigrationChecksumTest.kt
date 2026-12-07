@@ -81,6 +81,7 @@ class MigrationChecksumTest {
         "V59__integration_client_results_discount.sql" to -2098025026,
         "V60__entity_query_checks.sql" to 1091872580,
         "V61__entities_deleted_identity_index.sql" to -1572727380,
+        "V62__conformance_not_applicable.sql" to 45099561,
     )
 
     @Test
