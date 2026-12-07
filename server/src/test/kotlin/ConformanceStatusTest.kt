@@ -5,11 +5,14 @@ import ch.nokillswit.conformance.ConformanceStanding
 import ch.nokillswit.conformance.ConformanceStatus
 import ch.nokillswit.conformance.ConformanceVerdict
 import ch.nokillswit.conformance.CurrentRecord
+import ch.nokillswit.conformance.DECISIVE_VERDICTS
 import ch.nokillswit.conformance.SEVERITY_THEN_IDENTIFIER
+import ch.nokillswit.conformance.SUMMARY_STATUS_ORDER
 import ch.nokillswit.conformance.LatestVerdict
 import ch.nokillswit.conformance.RecordFacts
 import ch.nokillswit.conformance.RuleFacts
 import ch.nokillswit.conformance.conformanceStatus
+import ch.nokillswit.conformance.decisiveVerdictSqlList
 import ch.nokillswit.conformance.utcDate
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -41,6 +44,7 @@ class ConformanceStatusTest {
     private val pass = ConformanceVerdict.PASS
     private val fail = ConformanceVerdict.FAIL
     private val error = ConformanceVerdict.ERROR
+    private val notApplicable = ConformanceVerdict.NOT_APPLICABLE
     private val day = 86_400_000L
 
     /** The standing at the start of the UTC day [on] (default: 2026-12-01). */
@@ -149,6 +153,55 @@ class ConformanceStatusTest {
             val stale = standing(open(), automated("2027-12-31"), LatestVerdict(verdict, checked), "2026-12-09")
             assertStanding(ConformanceStatus.STALE, null, stale, "$verdict", freshUntil = until)
         }
+    }
+
+    // -- AUTOMATED: NOT_APPLICABLE (A-CR-1) ------------------------------------------------------------
+
+    @Test
+    fun `a fresh NOT_APPLICABLE is NOT_APPLICABLE with its freshUntil, inside the grace period too, never ADOPTING`() {
+        val checked = at("2026-12-01", 3_600_000L)
+        val until = checked + 7 * day
+        for (complyBy in listOf(null, "2026-11-30", "2026-12-05", "2027-12-31")) {
+            val result = standing(open(), automated(complyBy), LatestVerdict(notApplicable, checked), "2026-12-05")
+            assertStanding(ConformanceStatus.NOT_APPLICABLE, null, result, "complyBy=$complyBy", freshUntil = until)
+        }
+    }
+
+    @Test
+    fun `NOT_APPLICABLE is still fresh exactly at freshUntil and STALE one millisecond later, inside the grace period too`() {
+        val checked = at("2026-12-01", 1_234L)
+        val until = checked + 7 * day
+        val latest = LatestVerdict(notApplicable, checked)
+        for (complyBy in listOf(null, "2027-12-31")) {
+            val rule = automated(complyBy)
+            assertStanding(ConformanceStatus.NOT_APPLICABLE, null, standingAt(rule, latest, until - 1), freshUntil = until)
+            assertStanding(ConformanceStatus.NOT_APPLICABLE, null, standingAt(rule, latest, until), "exactly at it", freshUntil = until)
+            assertStanding(ConformanceStatus.STALE, null, standingAt(rule, latest, until + 1), "one ms after", freshUntil = until)
+        }
+    }
+
+    @Test
+    fun `a waiver wins over NOT_APPLICABLE and the underlying status returns when it ends`() {
+        val rule = automated()
+        val latest = verdict(notApplicable, "2026-11-30")
+        assertStanding(ConformanceStatus.EXEMPT, null, standing(waived("2026-12-02"), rule, latest, "2026-12-02"))
+        assertStanding(
+            ConformanceStatus.NOT_APPLICABLE, null, standing(waived("2026-12-02"), rule, latest, "2026-12-03"),
+            freshUntil = latest.checkedAt + 7 * day,
+        )
+        assertStanding(ConformanceStatus.CLOSED, null, standing(waived("2026-12-31", leftAt = 5), rule, latest))
+    }
+
+    @Test
+    fun `a MANUAL record is never judged by a NOT_APPLICABLE, which is not an attestation verdict`() {
+        assertFailsWith<IllegalStateException> { standing(open(), manual(), verdict(notApplicable, "2026-12-01")) }
+        assertFailsWith<IllegalStateException> { standing(open(), manual(), verdict(notApplicable, "2025-01-01")) }
+    }
+
+    @Test
+    fun `the decisive verdicts are every verdict but ERROR, and the SQL literal list names them in declaration order`() {
+        assertEquals(listOf(pass, fail, notApplicable), DECISIVE_VERDICTS)
+        assertEquals("'PASS', 'FAIL', 'NOT_APPLICABLE'", decisiveVerdictSqlList())
     }
 
     @Test
@@ -359,10 +412,23 @@ class ConformanceStatusTest {
             record("y", ConformanceStatus.NON_COMPLIANT),
             record("d", ConformanceStatus.ADOPTING),
             record("e", ConformanceStatus.UNKNOWN),
+            record("f", ConformanceStatus.NOT_APPLICABLE),
         )
         assertEquals(
-            listOf("y", "z", "c", "e", "d", "b", "a"),
+            listOf("y", "z", "c", "e", "d", "b", "f", "a"),
             rows.sortedWith(SEVERITY_THEN_IDENTIFIER).map { it.identifier },
+        )
+    }
+
+    @Test
+    fun `the current statuses are the seven of 6_6 in severity order and the summary order is the contract fixture's`() {
+        assertEquals(
+            listOf("NON_COMPLIANT", "STALE", "UNKNOWN", "ADOPTING", "EXEMPT", "NOT_APPLICABLE", "COMPLIANT"),
+            ConformanceStatus.entries.filter { it != ConformanceStatus.CLOSED }.map { it.name },
+        )
+        assertEquals(
+            listOf("COMPLIANT", "NON_COMPLIANT", "ADOPTING", "EXEMPT", "NOT_APPLICABLE", "UNKNOWN", "STALE"),
+            SUMMARY_STATUS_ORDER.map { it.name },
         )
     }
 

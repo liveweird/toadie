@@ -131,7 +131,7 @@ export interface paths {
          * Discount or count a report key's results
          * @description ADMIN only. `discounted: true` makes every record head and the due work list ignore the result rows this `report` key reported
          *     (rows are never updated or deleted, so `false` counts them again): its rows are still stored and answered `ACCEPTED`, but a record
-         *     whose only PASS or FAIL came from it is UNKNOWN and due again, and a PASS or FAIL of it never clears a re-check request. Valid on a
+         *     whose only decisive result (PASS, FAIL or NOT_APPLICABLE) came from it is UNKNOWN and due again, and a decisive result of it never clears a re-check request. Valid on a
          *     live or a revoked key. Order of answers: `401`, `403`, `400`, `404`, `409` (the client is not a `report` key). A call that changes
          *     nothing is a `200` that audits nothing; a real change is audited as `integration_client.results_discounted` or
          *     `integration_client.results_counted`.
@@ -2900,10 +2900,10 @@ export interface paths {
          * @description Any authenticated user. The rules the entity is CURRENTLY in scope of, each with the rule's `key`, `name` and `url`, the
          *     entity's derived `status` against it and the `mode` in force for THIS entity (the rule's, or the entity's override's, with
          *     `overridden` saying which), worst status first (`NON_COMPLIANT`, `STALE`, `UNKNOWN`,
-         *     `ADOPTING`, `EXEMPT`, `COMPLIANT`) and then by rule key, in the standard page envelope. `latest` is the newest result of
+         *     `ADOPTING`, `EXEMPT`, `NOT_APPLICABLE`, `COMPLIANT`) and then by rule key, in the standard page envelope. `latest` is the newest result of
          *     that mode (an attestation for a MANUAL entity, the runner's for an AUTOMATED one; `null` until one exists), `dueOn` the
          *     next review's UTC date (`YYYY-MM-DD`) for a MANUAL entity that is not `EXEMPT`, `null` otherwise, and `freshUntil` the instant
-         *     an AUTOMATED entity's newest PASS or FAIL stops being fresh (`null` until one exists, and on an `EXEMPT` row). `waiver` is the
+         *     an AUTOMATED entity's newest decisive result (PASS, FAIL or NOT_APPLICABLE) stops being fresh (`null` until one exists, and on an `EXEMPT` row). `waiver` is the
          *     waiver in force (`waiverId`, `until`, `reason`, `approvedBy`, `url`): non-null exactly when `status` is `EXEMPT`, which keeps
          *     the underlying `mode` and `latest` but has neither `dueOn` nor `freshUntil`. On an AUTOMATED row, `message` is the runner's message of
          *     `latest` and `recheckRequestedAt` the instant of a pending re-check request; both are `null` otherwise. There is no `sort` parameter (any value is a `400`). A missing or soft-deleted entity is a `404`, and so is
@@ -2947,7 +2947,7 @@ export interface paths {
         /**
          * Attest an entity against a MANUAL rule
          * @description Any authenticated user (Toadie's shared-workspace rule); the user is recorded by id and by display name at this moment. A
-         *     person's review of the entity against a MANUAL rule: `verdict` is `PASS` or `FAIL` (`ERROR` is a `400`), `note` is required
+         *     person's review of the entity against a MANUAL rule: `verdict` is `PASS` or `FAIL` (`ERROR` and `NOT_APPLICABLE` are a `400`: only a runner reports them), `note` is required
          *     (1-2000 characters after trimming, plain multi-line text), `evidenceUrl` is optional (an absolute `https` URL of at most 2000
          *     characters without credentials; it is stored and shown, never fetched). `checkedAt` is the server's clock, never the client's.
          *     The attestation becomes the record's newest result: the next review is due its cadence in force (the rule's, or the entity's override's) after this UTC day.
@@ -2986,8 +2986,8 @@ export interface paths {
          * Request a re-check of an entity against an AUTOMATED rule
          * @description Any authenticated user (Toadie's shared-workspace rule), on the same per-user bucket as the attestation write. Flags the entity's
          *     current record of an AUTOMATED rule as due: the runner's next `GET /integration/conformance/v1/due` poll lists it with the reason
-         *     `RECHECK` (or its status, when it was already due). Toadie never calls a runner and stores no result. The flag clears when a `PASS`
-         *     or `FAIL` checked at or after the request is accepted; an `ERROR` never clears it. No request body is read.
+         *     `RECHECK` (or its status, when it was already due). Toadie never calls a runner and stores no result. The flag clears when a decisive result
+         *     (`PASS`, `FAIL` or `NOT_APPLICABLE`) checked at or after the request is accepted; an `ERROR` never clears it. No request body is read.
          *
          *     Idempotent: while a request is pending a repeat writes nothing, audits nothing and answers the original instant. Order of
          *     answers (canonical list: `.claude/docs/conformance.md` "Re-check"): a malformed `{id}` is a `400` even signed out; then `401`; `429`
@@ -3018,7 +3018,7 @@ export interface paths {
         /**
          * List an entity's runner results against a rule
          * @description Any authenticated user. The result rows a `report` key's runner reported for the entity against the rule, newest first
-         *     (`checkedAt` descending, `id` descending as the tiebreaker): every verdict (`ERROR` included) and every check id (a result of an
+         *     (`checkedAt` descending, `id` descending as the tiebreaker): every verdict (`NOT_APPLICABLE` and `ERROR` included) and every check id (a result of an
          *     earlier check id is kept data and listed). Like the attestation history it follows the entity's identity and reads EVERY record:
          *     `recordClosedAt` is set on the rows of a closed record, `entityDeleted` on those of a soft-deleted entity that held the same
          *     blueprint and identifier. A row reported by a DISCOUNTED `report` key (an administrator switched the key's results off) is listed
@@ -3444,10 +3444,11 @@ export interface paths {
          * @description Scope `rules`. The rule's CURRENT records (the open ones of live entities; none unless the rule is
          *     `ACTIVE`) counted by derived status and by PRIMARY team (the first effective team value; `null` =
          *     unowned), plus the reconciler's figures: `scopeHealth`, `lastReconciledAt` (null = never reconciled
-         *     since the scope was last amended) and `undetermined`. `byStatus` always carries all six statuses;
-         *     `byTeam` omits zero counts, in its entries' `byStatus` too. AUTOMATED records are judged by the runner's newest PASS or FAIL
-         *     of the record's check id in force and its freshness window (the rule's, or its entity's override's) (`COMPLIANT`, `NON_COMPLIANT`, `STALE`, or `ADOPTING` inside the grace
-         *     period; a record with no result is `ADOPTING` until `complyBy`, inclusive, and `UNKNOWN` after, and one with only `ERROR` results is
+         *     since the scope was last amended) and `undetermined`. `byStatus` always carries all seven statuses;
+         *     `byTeam` omits zero counts, in its entries' `byStatus` too. AUTOMATED records are judged by the runner's newest decisive result (PASS, FAIL or
+         *     NOT_APPLICABLE) of the record's check id in force and its freshness window (the rule's, or its entity's override's) (`COMPLIANT`, `NON_COMPLIANT`, `STALE`,
+         *     `NOT_APPLICABLE` (the check does not apply to the asset: not a waiver, so it goes `STALE` after the freshness window, and it stays `NOT_APPLICABLE` inside the grace
+         *     period), or `ADOPTING` inside the grace period; a record with no result is `ADOPTING` until `complyBy`, inclusive, and `UNKNOWN` after, and one with only `ERROR` results is
          *     `UNKNOWN`); MANUAL records are judged by their newest attestation (`COMPLIANT`, `NON_COMPLIANT`, `STALE`, `ADOPTING` or
          *     `UNKNOWN`); a record whose entity has a waiver in force (`PUT …/waivers`) is `EXEMPT` through the waiver's `until` day, inclusive,
          *     whatever its results say.
@@ -3475,12 +3476,12 @@ export interface paths {
         /**
          * A rule's current records
          * @description Scope `rules`. One page of the rule's CURRENT records in the standard page envelope, worst status
-         *     first (`NON_COMPLIANT`, `STALE`, `UNKNOWN`, `ADOPTING`, `EXEMPT`, `COMPLIANT`), then by identifier.
+         *     first (`NON_COMPLIANT`, `STALE`, `UNKNOWN`, `ADOPTING`, `EXEMPT`, `NOT_APPLICABLE`, `COMPLIANT`), then by identifier.
          *     The order is fixed: there is no `sort` parameter (any value is a `400`). `status` and `team` narrow
          *     the list (`team` matches the PRIMARY team, case-insensitively); an unknown `status` is a `400`.
          *     `latest`, `freshUntil`, `dueOn` and `waiver` are always present: `latest` is the newest result of the record's mode (an
-         *     attestation, or the runner's PASS/FAIL of the record's check id in force, or its newest `ERROR` when it has no PASS/FAIL; `null` until one
-         *     exists), `dueOn` is a UTC date (`YYYY-MM-DD`) on a MANUAL row, `freshUntil` is the instant an AUTOMATED row's newest PASS/FAIL
+         *     attestation, or the runner's decisive result (PASS, FAIL or NOT_APPLICABLE) of the record's check id in force, or its newest `ERROR` when it has no decisive result; `null` until one
+         *     exists), `dueOn` is a UTC date (`YYYY-MM-DD`) on a MANUAL row, `freshUntil` is the instant an AUTOMATED row's newest decisive result
          *     stops being fresh (`null` until one exists) and `waiver` is non-null exactly when `status` is `EXEMPT` (the waiver in force
          *     without its `entity`; an `EXEMPT` row has `dueOn` and `freshUntil` `null` while `mode` and `latest` stay the underlying
          *     ones, and it flips back at 00:00 UTC the day after `until`, with no push needed);
@@ -3507,7 +3508,7 @@ export interface paths {
          * A runner's due work
          * @description Scope `report` (a CI runner's key). The OPEN records of the ACTIVE rules whose enforcement in force for the entity (the rule's own,
          *     or the entity's override's) is AUTOMATED with a `checkId` equal to the one asked, that
-         *     have no PASS or FAIL of that check, or whose newest one is no longer fresh, plus every record a person flagged for a re-check
+         *     have no decisive result (PASS, FAIL or NOT_APPLICABLE) of that check, or whose newest one is no longer fresh (a fresh `NOT_APPLICABLE` is not due), plus every record a person flagged for a re-check
          *     (`POST /api/v1/entities/{id}/conformance/{key}/recheck`). A record whose entity has a waiver in force (`EXEMPT`) is left out unless
          *     it was flagged for a re-check (then its `reason` is `RECHECK`), so exempt records never take a place of `limit`. Oldest result first: the record whose newest attempt of any verdict
          *     (an `ERROR` included) is oldest, never-attempted records first, so a record whose check keeps erroring rotates to the back instead
@@ -3522,7 +3523,7 @@ export interface paths {
          *     for any check id, the due entities' ids, identities and repository addresses with their rule keys, unless it is BOUND (2.45.0): a
          *     key bound to check ids gets `403` for any `checkId` outside its list (even a malformed one), audited as `integration.check_denied`
          *     with no value; a key created before 2.45.0 is unrestricted until an administrator binds it. A result row of a DISCOUNTED key is
-         *     ignored here: a record whose only PASS or FAIL came from it is due again. The key's scope is checked after authentication and
+         *     ignored here: a record whose only decisive result came from it is due again. The key's scope is checked after authentication and
          *     before the parameters, so a key of another scope gets `403` whatever it sends; the check-id `403` follows, before the `400`s.
          */
         get: operations["listConformanceDueWork"];
@@ -3564,7 +3565,7 @@ export interface paths {
          *     entity by `id` echoes it only when `ACCEPTED` or `DUPLICATE`: ids are sequential, so echoing a refused id row would let any
          *     `report` key page the entity directory. Identity and repository rows echo the entity they resolved to on any status.
          *
-         *     A `PASS` or `FAIL` clears a pending re-check request of its record when its `checkedAt` is at or after the request; an `ERROR`
+         *     A decisive result (`PASS`, `FAIL` or `NOT_APPLICABLE`) clears a pending re-check request of its record when its `checkedAt` is at or after the request; an `ERROR`
          *     never judges a record (it stays UNKNOWN, or keeps its older verdict) and never clears the request. The evidence link is stored
          *     and shown to every signed-in user and to Hammurabi, never fetched: never put a secret in it.
          *
@@ -5429,7 +5430,7 @@ export interface components {
             dueOn: string | null;
             /**
              * Format: int64
-             * @description Epoch millis an AUTOMATED row's newest PASS or FAIL stops being fresh (its `checkedAt` plus the freshness window in force, the rule's or its override's, in days; an instant, not a UTC date). The row is STALE once it is in the past. Null until a PASS or FAIL exists and for a MANUAL row.
+             * @description Epoch millis an AUTOMATED row's newest decisive result stops being fresh (its `checkedAt` plus the freshness window in force, the rule's or its override's, in days; an instant, not a UTC date). The row is STALE once it is in the past. Null until a decisive result exists and for a MANUAL row.
              */
             freshUntil: number | null;
             /** @description Toadie's own member (6.7's `latest` has none): the runner's message of `latest`, plain text, on an AUTOMATED row; null otherwise and when the runner sent none. */
@@ -5441,7 +5442,7 @@ export interface components {
             recheckRequestedAt: number | null;
             /** @description The waiver in force (6.7's): non-null exactly when `status` is `EXEMPT`, which also has `dueOn` and `freshUntil` null (the row's `mode` and `latest` stay the underlying ones). */
             waiver: components["schemas"]["ConformanceWaiver"] | null;
-            /** @description Toadie's own member: `true` on an AUTOMATED row whose newest PASS or FAIL runner result came from a DISCOUNTED `report` key and is ignored by the status (so `latest` is an older honest result, or null); null otherwise. */
+            /** @description Toadie's own member: `true` on an AUTOMATED row whose newest decisive runner result came from a DISCOUNTED `report` key and is ignored by the status (so `latest` is an older honest result, or null); null otherwise. */
             discounted: boolean | null;
         };
         EntityConformancePage: {
@@ -5500,7 +5501,7 @@ export interface components {
             /** Format: int64 */
             id: number;
             /** @enum {string} */
-            verdict: "PASS" | "FAIL" | "ERROR";
+            verdict: "PASS" | "FAIL" | "NOT_APPLICABLE" | "ERROR";
             /**
              * Format: int64
              * @description Epoch millis the runner says it checked (the runner's clock).
@@ -6214,7 +6215,7 @@ export interface components {
             rule: string;
             entity: components["schemas"]["ConformanceDueEntity"];
             /**
-             * @description The record's status when it is due by status (no PASS or FAIL of the current check, or the newest one is stale), or `RECHECK` when it has a fresh result and is due only because a person asked for a re-check.
+             * @description The record's status when it is due by status (no decisive result of the current check, or the newest one is stale), or `RECHECK` when it has a fresh result and is due only because a person asked for a re-check.
              * @enum {string}
              */
             reason: "UNKNOWN" | "ADOPTING" | "STALE" | "RECHECK";
@@ -6241,7 +6242,7 @@ export interface components {
             checkId: string;
             entity: components["schemas"]["ConformanceResultEntityRef"];
             /** @enum {string} */
-            verdict: "PASS" | "FAIL" | "ERROR";
+            verdict: "PASS" | "FAIL" | "NOT_APPLICABLE" | "ERROR";
             /**
              * Format: int64
              * @description Epoch millis the check ran; at most 5 minutes ahead of Toadie's clock and at most 30 days old.
@@ -6276,10 +6277,10 @@ export interface components {
             results: components["schemas"]["ConformanceResultAnswer"][];
         };
         /**
-         * @description A record's derived status (never stored). `CLOSED` is history only and never appears in a current view.
+         * @description A record's derived status (never stored). `NOT_APPLICABLE` (A-CR-1) is a runner's finding that its check does not apply to the asset. `CLOSED` is history only and never appears in a current view.
          * @enum {string}
          */
-        ConformanceRecordStatus: "COMPLIANT" | "NON_COMPLIANT" | "ADOPTING" | "EXEMPT" | "UNKNOWN" | "STALE";
+        ConformanceRecordStatus: "COMPLIANT" | "NON_COMPLIANT" | "ADOPTING" | "EXEMPT" | "NOT_APPLICABLE" | "UNKNOWN" | "STALE";
         ConformanceRuleSummary: {
             key: string;
             /** Format: int64 */
@@ -6293,12 +6294,13 @@ export interface components {
             lastReconciledAt: number | null;
             /** @description The rule's current records. */
             total: number;
-            /** @description Always carries all six statuses. */
+            /** @description Always carries all seven statuses. */
             byStatus: {
                 COMPLIANT: number;
                 NON_COMPLIANT: number;
                 ADOPTING: number;
                 EXEMPT: number;
+                NOT_APPLICABLE: number;
                 UNKNOWN: number;
                 STALE: number;
             };
@@ -6312,6 +6314,7 @@ export interface components {
                     NON_COMPLIANT?: number;
                     ADOPTING?: number;
                     EXEMPT?: number;
+                    NOT_APPLICABLE?: number;
                     UNKNOWN?: number;
                     STALE?: number;
                 };
@@ -6319,13 +6322,13 @@ export interface components {
             /** @description Entities of the blueprints the scope query labels that are not in scope and leave a property it reads unset (a count only). */
             undetermined: number;
         };
-        /** @description A record's newest result of its mode in force: an attestation by a person (MANUAL), or the runner's newest PASS or FAIL of the record's check id in force (AUTOMATED), or its newest `ERROR` when it has no PASS or FAIL (the record is then UNKNOWN). */
+        /** @description A record's newest result of its mode in force: an attestation by a person (MANUAL), or the runner's newest decisive result (PASS, FAIL or NOT_APPLICABLE) of the record's check id in force (AUTOMATED), or its newest `ERROR` when it has no decisive result (the record is then UNKNOWN). */
         ConformanceLatest: {
             /**
-             * @description `ERROR` only on an AUTOMATED row whose results are all errors: the check could not run, so nothing judges the record.
+             * @description `NOT_APPLICABLE` only on an AUTOMATED row (the runner found that its check does not apply to the asset); `ERROR` only on an AUTOMATED row whose results are all errors: the check could not run, so nothing judges the record.
              * @enum {string}
              */
-            verdict: "PASS" | "FAIL" | "ERROR";
+            verdict: "PASS" | "FAIL" | "NOT_APPLICABLE" | "ERROR";
             /**
              * Format: int64
              * @description Epoch millis the attestation was written (the server's clock), or the runner's own time of the check.
@@ -6361,7 +6364,7 @@ export interface components {
             latest: components["schemas"]["ConformanceLatest"] | null;
             /**
              * Format: int64
-             * @description Epoch millis an AUTOMATED row's newest PASS or FAIL stops being fresh: its `checkedAt` plus the freshness window in force (the rule's `freshnessDays`, or its override's) in days, an instant (not a UTC date like `dueOn`). The row is STALE once it is in the past. Null until a PASS or FAIL exists, and for a MANUAL row.
+             * @description Epoch millis an AUTOMATED row's newest decisive result stops being fresh: its `checkedAt` plus the freshness window in force (the rule's `freshnessDays`, or its override's) in days, an instant (not a UTC date like `dueOn`). The row is STALE once it is in the past. Null until a decisive result exists, and for a MANUAL row.
              */
             freshUntil: number | null;
             /** @description A MANUAL row's next review, a UTC date (`YYYY-MM-DD`): the first review is due on the later of `complyBy` and the day the entity entered scope plus the cadence in force (the rule's, or its override's), every later one the newest attestation's day plus the cadence; the row is STALE from the day after. Null for an AUTOMATED row. */
@@ -6404,14 +6407,14 @@ export interface components {
             latest: components["schemas"]["ConformanceLatest"] | null;
             /**
              * Format: int64
-             * @description Epoch millis an AUTOMATED row's newest PASS or FAIL stops being fresh: its `checkedAt` plus the freshness window in force (the rule's `freshnessDays`, or its override's) in days, an instant (not a UTC date like `dueOn`). The row is STALE once it is in the past. Null until a PASS or FAIL exists, and for a MANUAL row.
+             * @description Epoch millis an AUTOMATED row's newest decisive result stops being fresh: its `checkedAt` plus the freshness window in force (the rule's `freshnessDays`, or its override's) in days, an instant (not a UTC date like `dueOn`). The row is STALE once it is in the past. Null until a decisive result exists, and for a MANUAL row.
              */
             freshUntil: number | null;
             /** @description A MANUAL row's next review, a UTC date (`YYYY-MM-DD`): the first review is due on the later of `complyBy` and the day the entity entered scope plus the cadence in force (the rule's, or its override's), every later one the newest attestation's day plus the cadence; the row is STALE from the day after. Null for an AUTOMATED row. */
             dueOn: string | null;
             /** @description The waiver in force: non-null exactly when `status` is `EXEMPT` (T-CR-6). An `EXEMPT` row has `freshUntil` and `dueOn` null, while `mode` and `latest` stay the underlying ones. */
             waiver: components["schemas"]["ConformanceWaiver"] | null;
-            /** @description Toadie's own member (6.7's row has none): `true` when this AUTOMATED record's newest PASS or FAIL runner result came from a DISCOUNTED `report` key and is ignored by the status (so `latest` is an older honest result, or null); null otherwise. */
+            /** @description Toadie's own member (6.7's row has none): `true` when this AUTOMATED record's newest decisive runner result came from a DISCOUNTED `report` key and is ignored by the status (so `latest` is an older honest result, or null); null otherwise. */
             discounted: boolean | null;
         };
         ConformanceRuleRecordPage: {

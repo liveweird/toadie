@@ -196,7 +196,7 @@ class ConformanceRecordsRoutesTest {
             assertEquals(1, summary.getValue("undetermined").jsonPrimitive.int)
             val byStatus = summary.getValue("byStatus").jsonObject
             val expectedOrder = conformanceFixture("summary").getValue("byStatus").jsonObject.keys.toList()
-            assertEquals(expectedOrder, byStatus.keys.toList(), "all six, in the contract's order")
+            assertEquals(expectedOrder, byStatus.keys.toList(), "all seven, in the contract's order")
             assertEquals(4, byStatus.getValue("ADOPTING").jsonPrimitive.int, "complyBy is in the future")
             assertEquals(0, byStatus.getValue("UNKNOWN").jsonPrimitive.int)
             val byTeam = summary.getValue("byTeam").jsonArray.map { it.jsonObject }

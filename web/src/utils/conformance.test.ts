@@ -13,6 +13,8 @@ import {
   scopeHealthText,
   STATUS_COLORS,
   STATUS_LABEL_KEYS,
+  TILE_NOT_APPLICABLE_COLOR,
+  tileColor,
   verdictChip,
 } from "./conformance";
 
@@ -22,6 +24,22 @@ describe("conformance helpers", () => {
     expect(Object.keys(STATUS_COLORS).sort()).toEqual([...CONFORMANCE_STATUSES].sort());
     expect(CONFORMANCE_STATUSES[0]).toBe("NON_COMPLIANT");
     expect(CONFORMANCE_STATUSES[CONFORMANCE_STATUSES.length - 1]).toBe("COMPLIANT");
+  });
+
+  test("NOT_APPLICABLE is the seventh status: between EXEMPT and COMPLIANT in the severity order, dark, in both languages (A-CR-1)", () => {
+    const pl = i18n.getFixedT("pl");
+    expect(CONFORMANCE_STATUSES).toEqual(["NON_COMPLIANT", "STALE", "UNKNOWN", "ADOPTING", "EXEMPT", "NOT_APPLICABLE", "COMPLIANT"]);
+    expect(STATUS_COLORS.NOT_APPLICABLE).toBe("dark");
+    expect([i18n.t(STATUS_LABEL_KEYS.NOT_APPLICABLE), pl(STATUS_LABEL_KEYS.NOT_APPLICABLE)]).toEqual(["Not applicable", "Nie dotyczy"]);
+  });
+
+  test("a summary tile paints NOT_APPLICABLE with a theme-aware pair, never the badge's dark; the other statuses keep their badge colour", () => {
+    expect(tileColor("NOT_APPLICABLE")).toBe(TILE_NOT_APPLICABLE_COLOR);
+    expect(TILE_NOT_APPLICABLE_COLOR).toBe("light-dark(var(--mantine-color-dark-6), var(--mantine-color-dark-0))");
+    expect(tileColor("NOT_APPLICABLE")).not.toBe(STATUS_COLORS.NOT_APPLICABLE);
+    for (const status of CONFORMANCE_STATUSES.filter((s) => s !== "NOT_APPLICABLE")) {
+      expect(tileColor(status)).toBe(STATUS_COLORS[status]);
+    }
   });
 
   test("every server scope-health code reads localized, with its explanation", () => {
@@ -59,6 +77,8 @@ describe("conformance helpers", () => {
     const pl = i18n.getFixedT("pl");
     expect(verdictChip("PASS", i18n.t)).toEqual({ label: "Passed", color: "teal" });
     expect(verdictChip("FAIL", i18n.t)).toEqual({ label: "Failed", color: "red" });
+    expect(verdictChip("NOT_APPLICABLE", i18n.t)).toEqual({ label: "Not applicable", color: "dark" });
+    expect(verdictChip("NOT_APPLICABLE", pl as never)).toEqual({ label: "Nie dotyczy", color: "dark" });
     expect(verdictChip("ERROR", i18n.t)).toEqual({ label: "Check error", color: "orange" });
     expect(verdictChip("ERROR", pl as never)).toEqual({ label: "Błąd sprawdzenia", color: "orange" });
     expect(verdictChip("SKIPPED", i18n.t)).toEqual({ label: "SKIPPED", color: "gray" });

@@ -9,6 +9,7 @@ export const CONFORMANCE_STATUSES: readonly ConformanceRecordStatus[] = [
   "UNKNOWN",
   "ADOPTING",
   "EXEMPT",
+  "NOT_APPLICABLE",
   "COMPLIANT",
 ];
 
@@ -18,31 +19,48 @@ export const STATUS_LABEL_KEYS: Record<ConformanceRecordStatus, ParseKeys> = {
   NON_COMPLIANT: "conformance.status.NON_COMPLIANT",
   ADOPTING: "conformance.status.ADOPTING",
   EXEMPT: "conformance.status.EXEMPT",
+  NOT_APPLICABLE: "conformance.status.NOT_APPLICABLE",
   UNKNOWN: "conformance.status.UNKNOWN",
   STALE: "conformance.status.STALE",
 };
 
-/** The app-wide colour vocabulary: teal = fine, red = failing, orange = needs attention, blue = on its way, gray = not known (violet = exempt). */
+/**
+ * The app-wide colour vocabulary: teal = fine, red = failing, orange = needs attention, blue = on its way, gray = not known (violet = exempt,
+ * dark = not applicable: neutral and no defect, and unlike UNKNOWN's gray it is a judgement the runner made).
+ */
 export const STATUS_COLORS: Record<ConformanceRecordStatus, string> = {
   COMPLIANT: "teal",
   NON_COMPLIANT: "red",
   ADOPTING: "blue",
   EXEMPT: "violet",
+  NOT_APPLICABLE: "dark",
   UNKNOWN: "gray",
   STALE: "orange",
 };
 
-/** A result's verdict: a person's attestation is PASS/FAIL; an automated row can also be ERROR (the check could not run). */
+/**
+ * The colour of a summary TILE's count (`c` on the text, not a badge): the badge colours above are theme-aware pairs, but `c="dark"` resolves
+ * to the dark-4 text colour, nearly invisible on the dark body and no different from the default text in light mode. NOT_APPLICABLE
+ * therefore gets an explicit light/dark pair; every other status keeps its badge colour.
+ */
+export const TILE_NOT_APPLICABLE_COLOR = "light-dark(var(--mantine-color-dark-6), var(--mantine-color-dark-0))";
+
+export function tileColor(status: ConformanceRecordStatus): string {
+  return status === "NOT_APPLICABLE" ? TILE_NOT_APPLICABLE_COLOR : STATUS_COLORS[status];
+}
+
+/** A result's verdict: a person's attestation is PASS/FAIL; an automated row can also be NOT_APPLICABLE (the check does not apply) or ERROR (the check could not run). */
 type ConformanceVerdict = ConformanceLatest["verdict"];
 
 const VERDICT_LABEL_KEYS: Record<ConformanceVerdict, ParseKeys> = {
   PASS: "conformance.review.verdict.PASS",
   FAIL: "conformance.review.verdict.FAIL",
+  NOT_APPLICABLE: "conformance.review.verdict.NOT_APPLICABLE",
   ERROR: "conformance.review.verdict.ERROR",
 };
 
-/** Teal = fine, red = failing, orange = needs attention (the check itself could not run). */
-const VERDICT_COLORS: Record<ConformanceVerdict, string> = { PASS: "teal", FAIL: "red", ERROR: "orange" };
+/** Teal = fine, red = failing, dark = does not apply (neutral), orange = needs attention (the check itself could not run). */
+const VERDICT_COLORS: Record<ConformanceVerdict, string> = { PASS: "teal", FAIL: "red", NOT_APPLICABLE: "dark", ERROR: "orange" };
 
 /** A verdict in the viewer's language and colour; a verdict this build does not know reads as itself, gray (forward-compat). */
 export function verdictChip(verdict: string, t: TFunction): { label: string; color: string } {
@@ -189,7 +207,7 @@ export function reviewDue(
  * The freshness line of an AUTOMATED row, chosen by the status FIRST (the `reviewDue` precedent, so the chip and the
  * text never contradict each other and a viewer's clock cannot flip a row): STALE reads "Stale since {when}", every
  * other status "Fresh until {when}". `freshUntil` is an INSTANT (epoch millis, not a UTC date like `dueOn`) and is null
- * until a PASS or FAIL exists — then there is nothing to say. `format` renders the instant for the viewer.
+ * until a decisive result (PASS, FAIL or NOT_APPLICABLE) exists — then there is nothing to say. `format` renders the instant for the viewer.
  */
 export function freshnessLine(
   status: ConformanceRecordStatus,

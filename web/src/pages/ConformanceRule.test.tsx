@@ -22,7 +22,7 @@ const RECORDS = [
 
 const SUMMARY = conformanceSummary({
   total: 3,
-  byStatus: { COMPLIANT: 0, NON_COMPLIANT: 0, ADOPTING: 1, EXEMPT: 0, UNKNOWN: 2, STALE: 0 },
+  byStatus: { COMPLIANT: 0, NON_COMPLIANT: 0, ADOPTING: 1, EXEMPT: 0, NOT_APPLICABLE: 0, UNKNOWN: 2, STALE: 0 },
   byTeam: [
     { team: "platform", total: 2, byStatus: { UNKNOWN: 2 } },
     { team: null, total: 1, byStatus: { ADOPTING: 1 } },
@@ -95,7 +95,7 @@ describe("ConformanceRule page", () => {
     expect(screen.getByRole("link", { name: "Back to rules" })).toHaveAttribute("href", "/ontology/conformance");
   });
 
-  test("the summary shows the total, all six status counts, the undetermined count and the per-team breakdown", async () => {
+  test("the summary shows the total, all seven status counts, the undetermined count and the per-team breakdown", async () => {
     renderRule();
     await waitFor(() => expect(tile("In scope")).toBe("3"));
     expect(tile("Unknown")).toBe("2");
@@ -103,6 +103,7 @@ describe("ConformanceRule page", () => {
     expect(tile("Compliant")).toBe("0");
     expect(tile("Non-compliant")).toBe("0");
     expect(tile("Exempt")).toBe("0");
+    expect(tile("Not applicable")).toBe("0");
     expect(tile("Stale")).toBe("0");
     expect(tile("Undetermined")).toBe("4");
 
@@ -308,6 +309,48 @@ describe("ConformanceRule page", () => {
     );
   });
 
+  test("a NOT_APPLICABLE record reads 'Not applicable', and the status filter offers it and asks the server for it (A-CR-1)", async () => {
+    const user = userEvent.setup();
+    const fetchStub = renderRule([
+      {
+        match: "/api/v1/conformance/rules/ADR-0042/summary",
+        respond: {
+          status: 200,
+          body: conformanceSummary({
+            total: 4,
+            byStatus: { COMPLIANT: 1, NON_COMPLIANT: 0, ADOPTING: 0, EXEMPT: 0, NOT_APPLICABLE: 3, UNKNOWN: 0, STALE: 0 },
+          }),
+        },
+      },
+      {
+        match: "/api/v1/conformance/rules/ADR-0042/records",
+        respond: {
+          status: 200,
+          body: pageOf([
+            conformanceRecord({
+              status: "NOT_APPLICABLE",
+              latest: { verdict: "NOT_APPLICABLE", checkedAt: 1_700_000_000_000, evidenceUrl: null, reporter: "anubis" },
+              freshUntil: 1_700_600_000_000,
+            }),
+          ]),
+        },
+      },
+    ]);
+    const row = (await screen.findByRole("link", { name: "checkout" })).closest("tr")!;
+    // The status chip and the verdict chip of the latest result.
+    expect(within(row).getAllByText("Not applicable")).toHaveLength(2);
+    await waitFor(() => expect(tile("Not applicable")).toBe("3"));
+
+    await user.click(screen.getByLabelText("Status", { selector: "input" }));
+    await user.click(await screen.findByRole("option", { name: "Not applicable" }));
+    await waitFor(() =>
+      expect(fetchStub).toHaveBeenCalledWith(
+        "/api/v1/conformance/rules/ADR-0042/records?status=NOT_APPLICABLE&page=1&pageSize=20",
+        expect.anything(),
+      ),
+    );
+  });
+
   test("moving to another rule (the successor link) resets the team filter, the page and the old rule's rows", async () => {
     const user = userEvent.setup();
     const fetchStub = renderRule([
@@ -379,7 +422,7 @@ describe("ConformanceRule page", () => {
           status: 200,
           body: conformanceSummary({
             total: 0,
-            byStatus: { COMPLIANT: 0, NON_COMPLIANT: 0, ADOPTING: 0, EXEMPT: 0, UNKNOWN: 0, STALE: 0 },
+            byStatus: { COMPLIANT: 0, NON_COMPLIANT: 0, ADOPTING: 0, EXEMPT: 0, NOT_APPLICABLE: 0, UNKNOWN: 0, STALE: 0 },
             byTeam: [],
           }),
         },

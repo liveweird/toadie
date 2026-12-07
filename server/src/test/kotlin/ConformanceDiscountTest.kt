@@ -210,6 +210,70 @@ class ConformanceDiscountTest {
         }
 
     @Test
+    fun `a discounted key's NOT_APPLICABLE is ignored like a PASS, flagged for people, and its cleared re-check is asked for again`() =
+        testApplication {
+            runner.start(this)
+            val admin = seededClient("cf-disc-na", UserRole.ADMIN)
+            val client = jsonClient()
+            val (discountedId, discountedKey, _) = mintScopedKey(IntegrationScope.REPORT, "ci-na-d-" + UUID.randomUUID())
+            val (honestId, honestKey, _) = mintScopedKey(IntegrationScope.REPORT, "ci-na-h-" + UUID.randomUUID())
+            val bp = unique("bp-cf-dna")
+            val name = unique("ent-cf-dna")
+            val check = unique("check")
+            val key = uniqueRuleKey()
+            try {
+                admin.postJson("/api/v1/blueprints", runnerBlueprint(bp))
+                val id = admin.postJson("/api/v1/entities", runnerEntity(bp, name)).body<EntityResponse>().id
+                val by = TestUsers.seed(uniqueEmail("cf-dna-by"), "pw")
+                TestConformance.service().pushRule(key, conformanceRule(key, query = "MATCH (s:`$bp`) RETURN s", checkId = check), by)
+                runner.cycle(key)
+                val record = TestConformance.openRecordId(key, id)
+                val now = runner.now.get()
+                TestConformance.setRecheck(record, now - 5_000)
+
+                suspend fun peopleRow() = admin.get("/api/v1/conformance/rules/$key/records").items().single()
+                suspend fun entityRow() = admin.get("/api/v1/entities/$id/conformance").items().single()
+                suspend fun due() = client.getDue(honestKey, "?checkId=$check").items()
+
+                // The key is still counted: its NOT_APPLICABLE is decisive, so it judges the record and answers the re-check request.
+                val reported = client.postResults(
+                    discountedKey,
+                    resultsBody("run-na", resultRow(key, check, now - 1_000, "NOT_APPLICABLE", blueprint = bp, identifier = name)),
+                )
+                assertEquals(listOf("ACCEPTED"), reported.answers().map { it.statusOf() })
+                assertEquals("NOT_APPLICABLE", peopleRow().text("status"))
+                assertEquals(JsonNull, peopleRow()["discounted"])
+                assertEquals(JsonNull, entityRow()["recheckRequestedAt"], "a counted NOT_APPLICABLE clears the request")
+                assertEquals(emptyList(), due())
+
+                // Discounting the key: the result stops counting (UNKNOWN or ADOPTING, due again), people are told, and the request it
+                // had answered is pending again.
+                assertEquals(HttpStatusCode.OK, admin.discount(discountedId, true).status)
+                assertTrue(peopleRow().text("status") in setOf("UNKNOWN", "ADOPTING"), peopleRow().toString())
+                assertEquals(JsonNull, peopleRow()["latest"], "the discounted result is no head")
+                assertEquals(JsonPrimitive(true), peopleRow()["discounted"])
+                assertEquals(JsonPrimitive(true), entityRow()["discounted"])
+                assertTrue(entityRow().getValue("recheckRequestedAt") != JsonNull, "the re-check it cleared is asked for again")
+                val again = due()
+                assertEquals(listOf(name), again.map { it.getValue("entity").jsonObject.text("identifier") }, "the record is due again")
+                assertTrue(again.single().text("reason") in setOf("UNKNOWN", "ADOPTING"), again.toString())
+
+                // Counting the key again restores the result and withdraws the request the discount made.
+                assertEquals(HttpStatusCode.OK, admin.discount(discountedId, false).status)
+                assertEquals("NOT_APPLICABLE", peopleRow().text("status"))
+                assertEquals(JsonNull, peopleRow()["discounted"])
+                assertEquals(JsonNull, entityRow()["recheckRequestedAt"])
+                assertEquals(emptyList(), due())
+                assertEquals(1, TestConformance.resultRows(key).size, "no row was ever deleted")
+            } finally {
+                TestConformance.purge(key)
+                TestEntities.remove(name)
+                TestBlueprints.remove(bp)
+                listOf(discountedId, honestId).forEach { TestIntegrationClients.service.revoke(it) }
+            }
+        }
+
+    @Test
     fun `revoking a report key and then discounting it works over the real routes, the status and the due work follow`() = testApplication {
         runner.start(this)
         val admin = seededClient("cf-disc-revoke", UserRole.ADMIN)

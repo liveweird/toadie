@@ -32,12 +32,12 @@ import java.time.LocalDate
 data class ConformanceRecordEntity(val id: Long, val blueprint: String, val identifier: String, val title: String, val team: String?)
 
 /**
- * One row of `GET …/rules/{key}/records` (6.7). `mode` is the record's mode in force (the rule's, or its entity's override's).
- * `latest`, `freshUntil`, `dueOn` and `waiver` are always present: `latest` is the newest
- * result of the record's mode (an attestation for MANUAL, the runner's for AUTOMATED; null until one exists), `dueOn` a `YYYY-MM-DD` UTC
- * date for a MANUAL row, `freshUntil` the instant an AUTOMATED row's newest PASS/FAIL stops being fresh (null until one exists), and
- * `waiver` the waiver in force, non-null exactly when `status` is `EXEMPT` (T-CR-6; an EXEMPT row has no `dueOn` and no `freshUntil`,
- * while `mode` and `latest` stay the underlying ones).
+ * One row of `GET …/rules/{key}/records` (6.7). `mode` is the record's mode in force (the rule's, or its entity's override's). `latest`,
+ * `freshUntil`, `dueOn` and `waiver` are always present: `latest` is the newest result of the record's mode (an attestation for MANUAL,
+ * the runner's for AUTOMATED; null until one exists), `dueOn` a `YYYY-MM-DD` UTC date for a MANUAL row, `freshUntil` the instant an
+ * AUTOMATED row's newest decisive result stops being fresh (null until one exists), and `waiver` the waiver in force, non-null exactly
+ * when `status` is `EXEMPT` (T-CR-6; an EXEMPT row has no `dueOn` and no `freshUntil`, while `mode` and `latest` stay the underlying
+ * ones).
  */
 @Serializable
 data class ConformanceRecordRow(
@@ -53,7 +53,7 @@ data class ConformanceRecordRow(
 
 /**
  * One row of `GET /api/v1/conformance/rules/{key}/records` (the PEOPLE's route, 2.45.0): [ConformanceRecordRow] plus Toadie's own
- * `discounted` — `true` when the record's newest PASS/FAIL runner result came from a DISCOUNTED `report` key (V59) and is ignored by the
+ * `discounted` — `true` when the record's newest decisive runner result came from a DISCOUNTED `report` key (V59) and is ignored by the
  * status, otherwise null. The machine route (6.7) keeps [ConformanceRecordRow]: a discount is never part of Hammurabi's contract.
  */
 @Serializable
@@ -73,7 +73,7 @@ data class ConformanceRuleRecordRow(
 @Serializable
 data class ConformanceTeamSummary(val team: String?, val total: Int, val byStatus: Map<String, Int>)
 
-/** `GET …/rules/{key}/summary` (6.6): `byStatus` always carries all six statuses, `byTeam` omits zero counts. */
+/** `GET …/rules/{key}/summary` (6.6): `byStatus` always carries all seven statuses, `byTeam` omits zero counts. */
 @Serializable
 data class ConformanceSummaryResponse(
     val key: String,
@@ -120,7 +120,7 @@ internal class CurrentRecord(
     /** The row id of the waiver naming this entity, when one was ever pushed (in force or not: only an EXEMPT [status] serves it). */
     val waiverRowId: Long? = null,
 ) {
-    /** The newest PASS/FAIL runner result of an AUTOMATED record came from a DISCOUNTED key (V59; set only by the marker shape). */
+    /** The newest decisive runner result of an AUTOMATED record came from a DISCOUNTED key (V59; set only by the marker shape). */
     var discounted: Boolean = false
         internal set
 
@@ -136,7 +136,7 @@ internal val SEVERITY_THEN_IDENTIFIER: Comparator<CurrentRecord> =
 
 private val teamSerializer = ListSerializer(String.serializer())
 
-/** The `status` query parameter's value: one of the six current statuses; anything else (`CLOSED` included) is a `400`. */
+/** The `status` query parameter's value: one of the seven current statuses; anything else (`CLOSED` included) is a `400`. */
 fun parseStatusFilter(raw: String?): ConformanceStatus? {
     if (raw.isNullOrBlank()) return null
     return CURRENT_STATUSES.firstOrNull { it.name == raw }
@@ -333,7 +333,7 @@ suspend fun ConformanceService.records(
 
 /**
  * [records] for the PEOPLE's route (`GET /api/v1/conformance/rules/{key}/records`): the same rows, statuses and order, read with the
- * discount marker (V59), so a record whose newest runner PASS/FAIL came from a discounted key says so
+ * discount marker (V59), so a record whose newest runner decisive result came from a discounted key says so
  * ([ConformanceRuleRecordRow.discounted]).
  */
 suspend fun ConformanceService.recordsForPeople(

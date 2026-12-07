@@ -204,7 +204,7 @@ export function conformanceSummary(overrides: Partial<ConformanceRuleSummary> = 
     scopeHealth: null,
     lastReconciledAt: EPOCH,
     total: 2,
-    byStatus: { COMPLIANT: 0, NON_COMPLIANT: 0, ADOPTING: 1, EXEMPT: 0, UNKNOWN: 1, STALE: 0 },
+    byStatus: { COMPLIANT: 0, NON_COMPLIANT: 0, ADOPTING: 1, EXEMPT: 0, NOT_APPLICABLE: 0, UNKNOWN: 1, STALE: 0 },
     byTeam: [{ team: "platform", total: 2, byStatus: { ADOPTING: 1, UNKNOWN: 1 } }],
     undetermined: 0,
     ...overrides,

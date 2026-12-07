@@ -1,0 +1,9 @@
+{
+  "runId": "gha-acme-payments-api-991",
+  "results": [
+    { "rule": "ADR-0042", "checkId": "archunit-constructor-injection",
+      "entity": { "repository": "https://github.com/acme/payments-api" },
+      "verdict": "NOT_APPLICABLE", "checkedAt": 1795900000000,
+      "message": "The check does not apply: no web module" }
+  ]
+}

@@ -159,6 +159,7 @@ class ConformanceAttestationTest {
             }
             val badBodies = mapOf(
                 "ERROR verdict" to payload("ERROR"),
+                "NOT_APPLICABLE verdict" to payload("NOT_APPLICABLE"),
                 "lowercase verdict" to payload("pass"),
                 "missing note" to payload(note = null),
                 "blank note" to payload(note = "   "),

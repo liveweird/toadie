@@ -45,8 +45,8 @@ data class ConformanceRuleListItem(
  * against it. `mode` is the mode in force for THIS entity (the rule's, or the entity's override's) and `overridden` says it is the
  * override's (Toadie's own member; 6.7's row has none). `latest` is the newest result of that mode (an attestation, or the runner's; null
  * until one exists), `dueOn` the next review's `YYYY-MM-DD` UTC date for a MANUAL record (null otherwise), `freshUntil` the instant an
- * AUTOMATED row's newest PASS/FAIL stops
- * being fresh (null until one exists), `message` the runner's message of `latest` (an AUTOMATED row only; Toadie's own member,
+ * AUTOMATED row's newest decisive result stops being fresh (null until one exists), `message` the runner's message of `latest` (an
+ * AUTOMATED row only; Toadie's own member,
  * 6.7's `latest` has none) and `recheckRequestedAt` the instant of a pending re-check request (an AUTOMATED row only; null unless pending).
  * `waiver` is the waiver in force (6.7's, T-CR-6): non-null exactly when `status` is `EXEMPT`, which has no `dueOn` and no `freshUntil`.
  */
@@ -65,7 +65,7 @@ data class EntityConformanceRow(
     val recheckRequestedAt: Long?,
     val waiver: ConformanceWaiver?,
     /**
-     * `true` on an AUTOMATED row whose newest PASS/FAIL runner result came from a DISCOUNTED key (V59) and is ignored; otherwise null.
+     * `true` on an AUTOMATED row whose newest decisive runner result came from a DISCOUNTED key (V59) and is ignored; otherwise null.
      * Present-only-when-true (the `deleted` of [ConformanceRuleBrief]'s idiom), so the MCP tool's rows keep their shape.
      */
     val discounted: Boolean? = null,

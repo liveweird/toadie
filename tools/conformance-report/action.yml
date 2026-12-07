@@ -1,5 +1,5 @@
 name: Report an ADR conformance result to Toadie
-description: Reports one check result (PASS, FAIL or ERROR) for one entity to Toadie's conformance runner API.
+description: Reports one check result (PASS, FAIL, NOT_APPLICABLE or ERROR) for one entity to Toadie's conformance runner API.
 author: Toadie
 branding:
   icon: check-circle
@@ -19,7 +19,7 @@ inputs:
     description: The check id of the rule (its automated.checkId).
     required: true
   verdict:
-    description: pass, fail or error.
+    description: pass, fail, not-applicable or error.
     required: true
   entity-id:
     description: Toadie's id of the entity (the `entity.id` of the due-work answer; it survives a rename and a change of repository address). Give this, or repository, or blueprint and identifier. When it is set the repository default is not used.

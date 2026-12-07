@@ -10,8 +10,8 @@ import org.jetbrains.exposed.v1.r2dbc.update
 /**
  * A person's re-check request (`POST /api/v1/entities/{id}/conformance/{key}/recheck`, section 6.10; `.claude/docs/conformance.md`
  * "Re-check"): flags an AUTOMATED record as due so the runner's next `/due` poll lists it (reason `RECHECK`). The flag is
- * `conformance_records.recheck_requested_at`, cleared when a PASS or FAIL checked at or after it is accepted (an `ERROR` never clears it).
- * It stores no result.
+ * `conformance_records.recheck_requested_at`, cleared when a decisive result (PASS, FAIL or NOT_APPLICABLE) checked at or after it is
+ * accepted (an `ERROR` never clears it). It stores no result.
  */
 
 /** The answer: the instant the pending request was made (the existing one's, when it was already pending). */

@@ -5,6 +5,9 @@ import ch.nokillswit.blueprints.BlueprintSchema
 import ch.nokillswit.blueprints.OwnershipDefinition
 import ch.nokillswit.blueprints.PropertyDefinition
 import ch.nokillswit.conformance.ConformanceVerdict
+import ch.nokillswit.conformance.decisiveVerdictSqlList
+import ch.nokillswit.conformance.dueSql
+import ch.nokillswit.conformance.newestRunnerHeadSql
 import ch.nokillswit.conformance.latestHeadsOf
 import ch.nokillswit.conformance.latestHeadsOfOpenRecords
 import ch.nokillswit.conformance.latestRunnerHeadsOf
@@ -16,13 +19,16 @@ import ch.nokillswit.entities.EntityResponse
 import ch.nokillswit.users.UserRole
 import io.ktor.client.call.body
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.flow.toList
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import org.jetbrains.exposed.v1.core.statements.StatementType
 import org.jetbrains.exposed.v1.r2dbc.transactions.TransactionManager
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * The newest-result reads cost O(records), not O(results): a record with thousands of results is still one index probe (the attestation
@@ -32,6 +38,43 @@ import kotlin.test.assertEquals
  */
 class ConformanceLatestHeadTest {
     private fun unique(prefix: String) = "$prefix-${UUID.randomUUID().toString().substring(0, 8)}"
+
+    /**
+     * The SQL text of the reads carries the decisive verdicts as LITERALS (a generic plan cannot prove a partial index's predicate from a
+     * parameter), so they must equal the predicate of the LIVE `idx_conformance_results_runner_decisive` (A-CR-1: `NOT_APPLICABLE` joined
+     * PASS and FAIL). The predicate is read back from the migrated database, so a later migration that redefines the index cannot pass
+     * silently. The plan tests pin that the statements really use the index.
+     */
+    @Test
+    fun `the decisive verdict literals of the reads equal the predicate of the live decisive index`() = testApplication {
+        usePostgresTestcontainer()
+        val definition = suspendTransaction(sharedDatabaseForTests()) {
+            TransactionManager.current().exec(
+                "SELECT pg_get_indexdef('idx_conformance_results_runner_decisive'::regclass)",
+                emptyList(),
+                StatementType.SELECT,
+            ) { row -> checkNotNull(row.get(0, String::class.java)) }?.toList().orEmpty().filterNotNull().single()
+        }
+        val predicate = definition.substringAfter(" WHERE ")
+        val indexed = Regex("""'([A-Z_]+)'::""").findAll(predicate.substringAfter("verdict")).map { it.groupValues[1] }.toList()
+        assertEquals(
+            ConformanceVerdict.entries.filter { it != ConformanceVerdict.ERROR }.map { it.name }.sorted(),
+            indexed.sorted(),
+            "the live decisive index must cover exactly the decisive verdicts: $definition",
+        )
+        assertEquals(
+            indexed.sorted(),
+            Regex("""'([A-Z_]+)'""").findAll(decisiveVerdictSqlList()).map { it.groupValues[1] }.toList().sorted(),
+            "the literal list of the reads must equal the index predicate: $definition",
+        )
+        assertTrue("'RUNNER'" in predicate, definition)
+        // The longest verdict fits the widened column.
+        assertTrue(ConformanceVerdict.entries.all { it.name.length <= 16 })
+        // Every shipped read names the same literals.
+        listOf(newestRunnerHeadSql("r.id = ?"), newestRunnerHeadSql("r.id = ?", withDiscountMarker = true), dueSql()).forEach {
+            assertTrue("verdict IN (${decisiveVerdictSqlList()})" in it, it)
+        }
+    }
 
     @Test
     fun `a record with 5000 results resolves its newest attestation, ignoring a runner row and an unknown verdict`() = testApplication {
@@ -117,7 +160,7 @@ class ConformanceLatestHeadTest {
         EntityRequest(blueprint = bp, identifier = id, title = "T", properties = buildJsonObject { put("tier", "x") })
 
     @Test
-    fun `the runner head ranks a PASS or FAIL over 5000 newer ERRORs, then the newest ERROR, and ignores other checks and sources`() =
+    fun `the runner head ranks a decisive result over 5000 newer ERRORs, then the newest ERROR, and ignores other checks and sources`() =
         testApplication {
             usePostgresTestcontainer()
             val admin = seededClient("cf-rhead", UserRole.ADMIN)
@@ -160,16 +203,19 @@ class ConformanceLatestHeadTest {
                 TestConformance.result(noisy, reporter, "PASS", 5_000)
                 TestConformance.runnerResult(noisy, reporter, "GARBAGE", 6_000, check)
                 TestConformance.result(noisy, reporter, "PASS", 7_000, source = "RUNNER")
-                // quiet: an older FAIL, a newer PASS (newest wins), a same-millisecond tie broken by id, a newer ERROR that ranks behind.
+                // quiet: an older FAIL, a newer PASS (newest wins), a same-millisecond tie broken by id, and (A-CR-1) a NOT_APPLICABLE that
+                // wins such a tie at a later millisecond; a newer ERROR ranks behind it.
                 TestConformance.runnerResult(quiet, reporter, "FAIL", 1_000, check)
                 TestConformance.runnerResult(quiet, reporter, "PASS", 2_000, check)
-                val tied = TestConformance.runnerResult(quiet, reporter, "FAIL", 2_000, check)
+                TestConformance.runnerResult(quiet, reporter, "FAIL", 2_000, check)
+                TestConformance.runnerResult(quiet, reporter, "PASS", 4_000, check)
+                val tied = TestConformance.runnerResult(quiet, reporter, "NOT_APPLICABLE", 4_000, check)
                 TestConformance.runnerResult(quiet, reporter, "ERROR", 9_000, check)
 
                 val expected = mapOf(
                     busy to Triple(passId, ConformanceVerdict.PASS, 1_000L),
                     errorOnly to Triple(newestError, ConformanceVerdict.ERROR, 3_000L),
-                    quiet to Triple(tied, ConformanceVerdict.FAIL, 2_000L),
+                    quiet to Triple(tied, ConformanceVerdict.NOT_APPLICABLE, 4_000L),
                 )
                 suspend fun assertHeads(heads: Map<UInt, ch.nokillswit.conformance.ResultHead>) {
                     assertEquals(expected.keys, heads.keys, "no head for a record with no result of this check (noisy, empty)")
@@ -194,7 +240,7 @@ class ConformanceLatestHeadTest {
                     emptyMap(),
                     suspendTransaction(sharedDatabaseForTests()) { latestRunnerHeadsOfOpenRecords(TestConformance.ruleId(key)!!) },
                 )
-                assertEquals(5008, TestConformance.resultRows(key).count { it.checkId == check }, "nothing was deleted by the amendment")
+                assertEquals(5010, TestConformance.resultRows(key).count { it.checkId == check }, "nothing was deleted by the amendment")
             } finally {
                 TestConformance.purge(key)
                 TestEntities.remove(*names.toTypedArray())

@@ -35,23 +35,23 @@ internal const val SOURCE_ATTESTATION = "ATTESTATION"
 internal const val SOURCE_RUNNER = "RUNNER"
 
 /**
- * `latest` of a record row (6.7): the newest result with its reporter. `verdict` is `PASS`/`FAIL`, or `ERROR` on an AUTOMATED row whose
- * only results are errors. `evidenceUrl` is optional and `reporter` is the display name of the attesting person, or the runner's client
- * name, as it was when the result was written. Logic-free wire DTO, no defaults (the explicit-null idiom).
+ * `latest` of a record row (6.7): the newest result with its reporter. `verdict` is `PASS`/`FAIL`/`NOT_APPLICABLE`, or `ERROR` on an
+ * AUTOMATED row whose only results are errors. `evidenceUrl` is optional and `reporter` is the display name of the attesting person, or
+ * the runner's client name, as it was when the result was written. Logic-free wire DTO, no defaults (the explicit-null idiom).
  */
 @Serializable
 data class ConformanceLatest(val verdict: String, val checkedAt: Long, val evidenceUrl: String?, val reporter: String)
 
 /**
- * The verdict names an attestation can carry, pinned to PASS and FAIL: [ConformanceVerdict] also has `ERROR` (a runner's), which an
- * attestation never is, so deriving this list from the enum would let a stray `ERROR` attestation row decide a MANUAL record. Any other
- * stored value is ignored by [newestAttestationSql].
+ * The verdict names an attestation can carry, pinned to PASS and FAIL: [ConformanceVerdict] also has `ERROR` and `NOT_APPLICABLE` (a
+ * runner's), which an attestation never is, so deriving this list from the enum would let a stray `ERROR` or `NOT_APPLICABLE` attestation
+ * row decide a MANUAL record. Any other stored value is ignored by [newestAttestationSql].
  */
 internal val ATTESTATION_VERDICTS: List<String> = listOf(ConformanceVerdict.PASS.name, ConformanceVerdict.FAIL.name)
 
 /**
  * The head of a record's newest result: the small tuple the status derivation and the detail load need (never a URL or a note). For an
- * AUTOMATED record it is the newest PASS/FAIL of the record's check id in force (the rule's, or its override's), or, with none, the
+ * AUTOMATED record it is the newest decisive result of the record's check id in force (the rule's, or its override's), or, with none, the
  * newest `ERROR`.
  */
 internal class ResultHead(val recordId: UInt, val resultId: UInt, val verdict: ConformanceVerdict, val checkedAt: Long) {
@@ -159,8 +159,8 @@ internal fun newestAttestationSql(recordPredicate: String): String {
 
 /**
  * The newest runner result of every OPEN record of [ruleId] whose enforcement in force is AUTOMATED, keyed by record id (the summary and
- * records reads): for each record the newest PASS/FAIL of the RECORD'S CURRENT `check_id` (the rule's, or its override's) or, with none,
- * the newest `ERROR` of it. See [newestRunnerHeadSql].
+ * records reads): for each record the newest decisive result of the RECORD'S CURRENT `check_id` (the rule's, or its override's) or, with
+ * none, the newest `ERROR` of it. See [newestRunnerHeadSql].
  */
 internal suspend fun latestRunnerHeadsOfOpenRecords(ruleId: UInt): Map<UInt, ResultHead> =
     headsOf(newestRunnerHeadSql(OPEN_AUTOMATED_RECORDS), listOf(IntegerColumnType() to ruleId.toInt()))
@@ -183,13 +183,13 @@ internal const val DISCOUNTED_REPORTERS_SQL =
     "SELECT c.service_user_id FROM integration_clients c WHERE c.results_discounted_at IS NOT NULL AND c.service_user_id IS NOT NULL"
 
 /**
- * The re-check requests a key's PASS/FAIL cleared, requested again (V59, [discount][ch.nokillswit.integration.IntegrationClientService]):
- * ONE set-based `UPDATE` stamping `recheck_requested_at = [now]` on every OPEN AUTOMATED record whose request is clear and whose newest
- * PASS/FAIL runner result of the record's check id in force, IGNORING the discount (the probe of the marker shape of
- * [newestRunnerHeadSql]), came from [reporterId]: that result stops counting, so the request it answered is pending again (the
- * stamp is [now]: a cleared request keeps no time, and a record that never had one cannot be told apart, so it reads as due again too,
- * which it is, being its newest counted result gone). A record whose newest result is another key's is not touched. Must
- * run in the caller's `LOCK_CONFORMANCE_RULES` transaction, the one a result batch judges and stores under.
+ * The re-check requests a key's decisive results cleared, requested again (V59,
+ * [discount][ch.nokillswit.integration.IntegrationClientService]): ONE set-based `UPDATE` stamping `recheck_requested_at = [now]` on
+ * every OPEN AUTOMATED record whose request is clear and whose newest decisive runner result of the record's check id in force, IGNORING
+ * the discount (the probe of the marker shape of [newestRunnerHeadSql]), came from [reporterId]: that result stops counting, so the
+ * request it answered is pending again (the stamp is [now]: a cleared request keeps no time, and a record that never had one cannot be
+ * told apart, so it reads as due again too, which it is, being its newest counted result gone). A record whose newest result is another
+ * key's is not touched. Must run in the caller's `LOCK_CONFORMANCE_RULES` transaction, the one a result batch judges and stores under.
  */
 internal suspend fun restampRechecksClearedBy(reporterId: UInt, now: Long) {
     val sql = """
@@ -201,10 +201,10 @@ internal suspend fun restampRechecksClearedBy(reporterId: UInt, now: Long) {
 }
 
 /**
- * Counting a key again (V59) withdraws exactly the requests [restampRechecksClearedBy] stamped when it was discounted: an OPEN
- * AUTOMATED record whose request still carries the discount's instant [stampedAt] and whose newest PASS/FAIL runner result is still
- * [reporterId]'s. Its PASS/FAIL counts again, and it had answered that request. A person's request made after the discount carries
- * a later instant and stays, and so does every record another key has answered since. Same lock as the stamp.
+ * Counting a key again (V59) withdraws exactly the requests [restampRechecksClearedBy] stamped when it was discounted: an OPEN AUTOMATED
+ * record whose request still carries the discount's instant [stampedAt] and whose newest decisive runner result is still [reporterId]'s.
+ * That result counts again, and it had answered that request. A person's request made after the discount carries a later instant and
+ * stays, and so does every record another key has answered since. Same lock as the stamp.
  */
 internal suspend fun withdrawRechecksStampedBy(reporterId: UInt, stampedAt: Long) {
     val sql = """
@@ -215,16 +215,16 @@ internal suspend fun withdrawRechecksStampedBy(reporterId: UInt, stampedAt: Long
     TransactionManager.current().exec(sql, listOf(LongColumnType() to stampedAt, IntegerColumnType() to reporterId.toInt()))
 }
 
-/** The reporter of a record `r`'s newest PASS/FAIL runner result of its check id in force, ignoring any discount. */
-private const val NEWEST_DECISIVE_REPORTER_SQL = """
+/** The reporter of a record `r`'s newest decisive runner result of its check id in force, ignoring any discount. */
+private val NEWEST_DECISIVE_REPORTER_SQL = """
             SELECT y.reporter_id FROM conformance_results y
             WHERE y.record_id = r.id AND y.check_id = r.check_id AND y.source = '$SOURCE_RUNNER'
-              AND y.verdict IN ('PASS', 'FAIL')
+              AND y.verdict IN (${decisiveVerdictSqlList()})
             ORDER BY y.checked_at DESC, y.id DESC
             LIMIT 1"""
 
 /**
- * The runner heads of a people's view (V59): the same [heads] the plain read gives, plus the ids of the records whose newest PASS/FAIL
+ * The runner heads of a people's view (V59): the same [heads] the plain read gives, plus the ids of the records whose newest decisive
  * runner result came from a DISCOUNTED key ([discounted], ignored by the heads; such a record may have no head at all).
  */
 internal class MarkedRunnerHeads(val heads: Map<UInt, ResultHead>, val discounted: Set<UInt>)
@@ -269,28 +269,30 @@ private suspend fun markedHeadsOf(sql: String, args: List<Pair<IColumnType<*>, A
  * exactly the shipped statement. The runner's phase of [newestAttestationSql], and like it an index-ordered top-1 PER RECORD, so
  * O(records) whatever the number of results.
  *
- * It takes TWO probes per record, each over its own partial index of V54: the newest PASS/FAIL (`idx_conformance_results_runner_decisive`),
- * and, only when there is none (`d.id IS NULL`, a one-time filter), the newest `ERROR` (`idx_conformance_results_runner_error`). A single
- * probe ordered by time could not rank an `ERROR` behind an older PASS/FAIL without walking every `ERROR` since it, and a `report` key (the
- * least trusted credential) can write those at will. The result of another check id is ignored: the probe's `y.check_id = r.check_id` is
- * on the RECORD's check id in force (the rule's current one, or its override's; V55), so an amendment of the check id resets the status
- * while the old results are kept, and no join to the rule is needed.
+ * It takes TWO probes per record, each over its own partial index of V54 (the first re-created by V62): the newest decisive result
+ * (`idx_conformance_results_runner_decisive`) and, only when there is none (`d.id IS NULL`, a one-time filter), the newest `ERROR`
+ * (`idx_conformance_results_runner_error`). A single probe ordered by time could not rank an `ERROR` behind an older decisive result
+ * without walking every `ERROR` since it, and a `report` key (the least trusted credential) can write those at will. The result of
+ * another check id is ignored: the probe's `y.check_id = r.check_id` is on the RECORD's check id in force (the rule's current one, or its
+ * override's; V55), so an amendment of the check id resets the status while the old results are kept, and no join to the rule is needed.
  *
  * Both probes skip the rows of a DISCOUNTED reporter (`y.reporter_id NOT IN (`[DISCOUNTED_REPORTERS_SQL]`)`, V59): the filter rides the
  * same index scan, so the top-1 stays index-ordered and under a limit, and its only cost is walking the discounted key's NEWER rows (none
  * for a key nobody discounted) until an honest result arrives.
  *
  * With [withDiscountMarker] (the people's views: a rule's records page and an entity's Rules section) a third probe `u` takes the newest
- * PASS/FAIL IGNORING the discount, the statement gains a boolean fifth column (`u`'s reporter is discounted: the record's newest PASS/FAIL
- * came from a discounted key and was ignored), and a record whose only PASS/FAIL is discounted is kept with null head columns. The
- * summary, `$violations`, the MCP tools and the machine records use the plain statement: they never learn of a discount.
+ * decisive result IGNORING the discount, the statement gains a boolean fifth column (`u`'s reporter is discounted: the record's newest
+ * decisive result came from a discounted key and was ignored), and a record whose only decisive result is discounted is kept with null
+ * head columns. The summary, `$violations`, the MCP tools and the machine records use the plain statement: they never learn of a
+ * discount.
  *
- * `'RUNNER'`, `'ERROR'`, `'PASS'` and `'FAIL'` are LITERALS in the text (from the constants below), never bound parameters: a generic plan
- * cannot prove a partial index's predicate from a parameter. The verdict list excludes any other stored value, like the attestation read.
+ * `'RUNNER'`, `'ERROR'` and the decisive verdicts (`'PASS'`, `'FAIL'`, `'NOT_APPLICABLE'`, [DECISIVE_VERDICTS]) are LITERALS in the text
+ * (from the constants below), never bound parameters: a generic plan cannot prove a partial index's predicate from a parameter. The
+ * verdict list excludes any other stored value, like the attestation read.
  */
 internal fun newestRunnerHeadSql(recordPredicate: String, withDiscountMarker: Boolean = false): String {
     val error = ConformanceVerdict.ERROR.name
-    val decisive = "'${ConformanceVerdict.PASS.name}', '${ConformanceVerdict.FAIL.name}'"
+    val decisive = decisiveVerdictSqlList()
     val counted = "AND y.reporter_id NOT IN ($DISCOUNTED_REPORTERS_SQL)"
     val marker = if (withDiscountMarker) ", COALESCE(u.reporter_id IN ($DISCOUNTED_REPORTERS_SQL), FALSE)" else ""
     val markerProbe = if (withDiscountMarker) {
@@ -335,7 +337,7 @@ internal fun newestRunnerHeadSql(recordPredicate: String, withDiscountMarker: Bo
 }
 
 private const val SOURCE_COLUMN_LENGTH = 12
-private const val VERDICT_COLUMN_LENGTH = 10
+private const val VERDICT_COLUMN_LENGTH = 16
 
 /**
  * The wire `latest` of each head in [heads], keyed by record id: the evidence URL and the reporter's name snapshot, read by result id

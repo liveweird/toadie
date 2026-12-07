@@ -293,9 +293,9 @@ private suspend fun recordsWithRun(reporterId: UInt, runId: String, recordIds: S
 
 /**
  * Inserts the accepted rows as multi-row statements (`insertRows`, never `ON CONFLICT DO NOTHING`: under the lock a conflict cannot
- * happen, and if one did it must fail loudly rather than report ACCEPTED for a row that was not stored), then clears the pending
- * re-check flag of every record that got a PASS or FAIL checked at or after it (an `ERROR` never clears it, and neither does any row of a
- * discounted key: V59, read here, under the lock, by [isDiscountedReporter]).
+ * happen, and if one did it must fail loudly rather than report ACCEPTED for a row that was not stored), then clears the pending re-check
+ * flag of every record that got a decisive result (PASS, FAIL or NOT_APPLICABLE) checked at or after it (an `ERROR` never clears it, and
+ * neither does any row of a discounted key: V59, read here, under the lock, by [isDiscountedReporter]).
  */
 private suspend fun store(
     accepted: List<Pair<ValidRow, UInt>>,

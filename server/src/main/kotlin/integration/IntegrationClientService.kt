@@ -238,7 +238,7 @@ class IntegrationClientService(val database: R2dbcDatabase) {
      *
      * It runs under `LOCK_CONFORMANCE_RULES`, the lock a runner's result batch judges and stores under (the first lock either takes; the
      * client row's `FOR UPDATE` comes after it, and no path takes them the other way round), so a batch either committed before the
-     * discount or reads the flag. Setting it also asks again for every re-check the key's PASS/FAIL cleared
+     * discount or reads the flag. Setting it also asks again for every re-check the key's decisive results cleared
      * ([restampRechecksClearedBy], in the same transaction): the discounted result no longer answers it.
      */
     suspend fun setResultsDiscount(id: UInt, discounted: Boolean): ResultsDiscountChange =

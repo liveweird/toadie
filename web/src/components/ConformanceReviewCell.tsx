@@ -18,7 +18,7 @@ import { formatDateTime, relativeTimeAgo } from "../utils/relativeTime";
  * ("Fresh until" / "Stale since", chosen by the status) and the runner's plain-text `message` — or "Not checked
  * yet" while there is none. Without `mode` a result-less, due-less row is a dash (the pre-2.41.0 shape).
  *
- * `discounted` (2.45.0) says the record's newest PASS/FAIL runner result came from a DISCOUNTED report key and is ignored by the
+ * `discounted` (2.45.0) says the record's newest decisive runner result came from a DISCOUNTED report key and is ignored by the
  * status: a gray badge whose `title` explains it, shown beside whatever else the cell holds (an older honest result, or "Not checked yet").
  */
 export default function ConformanceReviewCell({
@@ -38,11 +38,11 @@ export default function ConformanceReviewCell({
   note?: string;
   /** The rule's mode: an AUTOMATED row without a result reads "Not checked yet" instead of a dash. */
   mode?: "AUTOMATED" | "MANUAL";
-  /** An AUTOMATED row's freshness instant (epoch millis); null until a PASS or FAIL exists. */
+  /** An AUTOMATED row's freshness instant (epoch millis); null until a decisive result exists. */
   freshUntil?: number | null;
   /** The runner's own message of `latest` — plain text, only the entity's Rules section passes it. */
   message?: string | null;
-  /** The newest runner PASS/FAIL came from a discounted key and is ignored (the people's views only). */
+  /** The newest decisive runner result came from a discounted key and is ignored (the people's views only). */
   discounted?: boolean;
 }) {
   const { t, i18n } = useTranslation();

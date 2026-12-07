@@ -1029,6 +1029,17 @@ printf '200'
     expect(body.results[0].checkedAt).toBeLessThanOrEqual(Date.now() + 1000);
     expect(body.results[0]).not.toHaveProperty("message");
 
+    // A-CR-1: not-applicable (any case, hyphen or underscore) is the contract's NOT_APPLICABLE.
+    for (const spelling of ["not-applicable", "NOT_APPLICABLE", "Not-Applicable", "not_applicable"]) {
+      fake.requests.length = 0;
+      const notApplicable = await runKit({
+        env: { TOADIE_URL: fake.url },
+        args: [...BASE_ARGS.slice(0, 6), "--verdict", spelling, "--run-id", "run-na", "--message", "The check does not apply: no web module"],
+      });
+      expect(notApplicable.code, `${spelling}: ${notApplicable.stderr}`).toBe(0);
+      expect(JSON.parse(fake.requests[0].body).results[0].verdict, spelling).toBe("NOT_APPLICABLE");
+    }
+
     fake.requests.length = 0;
     await runKit({ env: { TOADIE_URL: fake.url, CI_PIPELINE_ID: "77", CI_JOB_ID: "9" }, args: NO_RUN_ID_ARGS });
     expect(JSON.parse(fake.requests[0].body).runId).toBe("77-9");
@@ -1113,6 +1124,8 @@ printf '200'
     ["a --checked-at with letters", { args: [...BASE_ARGS.slice(0, -1), "12ab"] }],
     ["a negative --checked-at", { args: [...BASE_ARGS.slice(0, -1), "-5"] }],
     ["an unknown verdict", { args: [...BASE_ARGS.slice(0, 6), "--verdict", "maybe", "--run-id", "r"] }],
+    ["a verdict spelled with a space", { args: [...BASE_ARGS.slice(0, 6), "--verdict", "not applicable", "--run-id", "r"] }],
+    ["a verdict of na", { args: [...BASE_ARGS.slice(0, 6), "--verdict", "na", "--run-id", "r"] }],
     ["a missing --rule", { args: BASE_ARGS.slice(2) }],
     ["an option without a value", { args: [...BASE_ARGS, "--message"] }],
     ["an unknown option", { args: [...BASE_ARGS, "--frobnicate", "x"] }],
