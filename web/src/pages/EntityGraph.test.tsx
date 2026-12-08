@@ -61,6 +61,14 @@ function lastGraphQuery(mockFetch: FetchMock): string | null {
   return new URLSearchParams(url.split("?")[1] ?? "").get("query");
 }
 
+async function initialHierarchyFitCount(): Promise<number> {
+  // The graph payload can render before the hierarchy dictionary loads. Wait for the
+  // selected hierarchy's frame and its initial fit before measuring a layout interaction.
+  await screen.findByText("Platform", { exact: true });
+  await waitFor(() => expect(fitViewCalls.at(-1)).toEqual(GRAPH.nodes.map((node) => node.id).sort()));
+  return fitViewCalls.length;
+}
+
 describe("EntityGraph page", () => {
   let mockFetch: FetchMock;
 
@@ -237,16 +245,15 @@ describe("EntityGraph page", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await screen.findByText(/platform \[team\]/);
+    const fitsBeforeModeChange = await initialHierarchyFitCount();
     expect(screen.getByTestId("flow")).toHaveAttribute("data-draggable", "false");
-    fitViewCalls.length = 0;
     await user.click(screen.getByRole("radio", { name: "Manual" }));
 
     expect(screen.getByTestId("flow")).toHaveAttribute("data-draggable", "true");
     await waitFor(() =>
       expect(layoutPuts(mockFetch)).toEqual([{ mode: "manual", positions: {}, collapsed: [] }]),
     );
-    expect(fitViewCalls).toEqual([]);
+    expect(fitViewCalls).toHaveLength(fitsBeforeModeChange);
   });
 
   test("a drag persists the node's position, merged with the stored map", async () => {
@@ -257,8 +264,7 @@ describe("EntityGraph page", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await screen.findByText(/platform \[team\]/);
-    fitViewCalls.length = 0;
+    const fitsBeforeDrag = await initialHierarchyFitCount();
     await user.click(screen.getByTestId("drag:team|platform"));
 
     await waitFor(() =>
@@ -269,7 +275,7 @@ describe("EntityGraph page", () => {
       }),
       { timeout: 2000 },
     );
-    expect(fitViewCalls).toEqual([]);
+    expect(fitViewCalls).toHaveLength(fitsBeforeDrag);
   });
 
   test("the legend opens from the toolbar button", async () => {
