@@ -212,12 +212,13 @@ test("a saved entity query applies on both canvases and stays creator-only", asy
         })(),
       ]);
       expect(otherGraphResp.status()).toBe(200);
-      // Two nodes zoom the canvas in far enough for the identifier line to truncate ("e2e…"),
-      // so assert on the titles (never clipped) and the node count, not the identifiers.
-      await expect(otherPage.locator(".react-flow__node")).toHaveCount(2);
-      await expect(otherPage.getByText(p1Title, { exact: true })).toBeVisible();
-      await expect(otherPage.getByText(c1Title, { exact: true })).toBeVisible();
-      await expect(otherPage.getByText(c2Title, { exact: true })).toHaveCount(0);
+      // Check entity titles inside node faces. The hierarchy frame also displays p1's title.
+      const graphNodes = otherPage.locator(".react-flow__node");
+      await expect(graphNodes).toHaveCount(2);
+      await expect(graphNodes.getByText(p1Title, { exact: true })).toBeVisible();
+      await expect(graphNodes.getByText(c1Title, { exact: true })).toBeVisible();
+      await expect(graphNodes.getByText(c2Title, { exact: true })).toHaveCount(0);
+      await expect(otherPage.locator(".react-flow__viewport-portal").getByText(p1Title, { exact: true })).toBeVisible();
 
       await otherPage.getByRole("button", { name: "Saved query actions" }).click();
       await expect(otherPage.getByRole("menuitem", { name: "Save as new query…" })).toBeVisible();
