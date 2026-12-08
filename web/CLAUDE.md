@@ -396,8 +396,10 @@ Port migration phase 3 (v1.25.0): the entity counterparts of the Graph/Hierarchy
 parent entity's display name. In a domain → system → service tree, the domain frame wraps the
 system frame, and the system frame wraps the system and its services. Collapsing the system removes
 its frame and hides its descendants. Its node still belongs to the domain frame. Leaves, isolated
-roots, and synthetic blueprint group nodes have no frame of their own. The top-level tree's
-localized Root badge remains visible when that tree is folded.
+roots, and synthetic blueprint group nodes have no frame of their own. Each expanded frame's
+parent card has a darker gray surface in light mode and a lighter charcoal surface in dark mode.
+The tint disappears when the frame closes or its children are filtered out. The named frame and
+fold control identify the parent.
 
 On the node card, the blueprint badge truncates long titles within its share of the row.
 The entity identifier keeps its own space. The node tooltip and entity page show the full text.

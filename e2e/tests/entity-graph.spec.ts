@@ -17,6 +17,18 @@ type EntityLayoutDocument = {
   collapsed: string[];
 };
 
+function contrast(first: string, second: string): number {
+  const luminance = (rgb: string) => {
+    const [red, green, blue] = (rgb.match(/\d+/g) ?? []).map((channel) => {
+      const value = Number(channel) / 255;
+      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+  };
+  const [darker, lighter] = [luminance(first), luminance(second)].sort((a, b) => a - b);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
 // The Entity graph (Port migration phase 3, + Phase 4 ownership edges v1.26.0; parallel
 // hierarchies v1.32.0): three throwaway blueprints seeded via the API — a parent blueprint
 // carrying a `peer` MANY self-relation, and child and grandchild blueprints each carrying a
@@ -201,12 +213,13 @@ test("the entity graph filters by blueprint, folds hierarchy, and persists a man
     await expect(frames.getByText(childTitle, { exact: true })).toHaveCount(0);
     await expect(frames.getByText(c2Title, { exact: true })).toHaveCount(0);
     await expect(frames.getByText(g1Title, { exact: true })).toHaveCount(0);
-    const rootBadges = page.locator(".react-flow__node").getByText("Root", { exact: true });
-    const rootBadge = page.locator(".react-flow__node")
-      .filter({ has: page.getByText(p1Id, { exact: true }) })
-      .getByText("Root", { exact: true });
-    await expect(rootBadge).toBeVisible();
-    await expect(rootBadges).toHaveCount(1);
+    const nodeFaces = page.locator(".react-flow__node [data-frame-root]");
+    const rootFace = nodeFaces.filter({ has: page.getByText(p1Id, { exact: true }) });
+    const childFace = nodeFaces.filter({ has: page.getByText(c1Id, { exact: true }) });
+    const plainFace = nodeFaces.filter({ has: page.getByText(p2Id, { exact: true }) });
+    await expect(rootFace).toHaveAttribute("data-frame-root", "true");
+    await expect(childFace).toHaveAttribute("data-frame-root", "true");
+    await expect(page.locator('.react-flow__node [data-frame-root="true"]')).toHaveCount(2);
     const compositionFrame = frames.getByText(p1Title, { exact: true }).locator("..");
     const childFrameLabel = frames.getByText(c1Title, { exact: true });
     const childFrame = childFrameLabel.locator("..");
@@ -238,13 +251,23 @@ test("the entity graph filters by blueprint, folds hierarchy, and persists a man
         }));
       }).toEqual(expected);
     }
-    // Both color schemes keep the hierarchy visible, with distinct outer and inner borders.
+    // Both color schemes distinguish the frame roots and the outer and inner borders.
     for (const scheme of ["dark", "light"] as const) {
       await page.emulateMedia({ colorScheme: scheme });
       await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", scheme);
       await expect(compositionFrame).toHaveCSS("border-top-style", "dashed");
       await expect(childFrame).toHaveCSS("border-top-style", "solid");
+      const plain = await plainFace.evaluate((face) => getComputedStyle(face).backgroundColor);
+      const { tint, text } = await rootFace.evaluate((face) => {
+        const style = getComputedStyle(face);
+        return { tint: style.backgroundColor, text: style.color };
+      });
+      // Keep the fill visibly separate from ordinary nodes and retain normal text contrast.
+      expect(contrast(tint, plain)).toBeGreaterThan(1.25);
+      expect(contrast(tint, text)).toBeGreaterThanOrEqual(4.5);
+      await expect(childFace).toHaveCSS("background-color", tint);
     }
+    const plainBackground = await plainFace.evaluate((face) => getComputedStyle(face).backgroundColor);
 
     // 5. Five edges total: p1--peer-->p2, three hierarchy edges, and the Phase 4
     // ownership edge p1--$team-->team. Toggling the "peer" relation chip off drops the p1->p2
@@ -304,6 +327,7 @@ test("the entity graph filters by blueprint, folds hierarchy, and persists a man
     await expect(page.getByText(g1Id, { exact: true })).toBeVisible();
     await expect(compositionFrame).toHaveCount(0);
     await expect(childFrame).toHaveCount(0);
+    await expect(rootFace).toHaveCSS("background-color", plainBackground);
     await childChip.click();
     await expect(page.getByText(c1Id, { exact: true })).toBeVisible();
     await expect(page.getByText(c2Id, { exact: true })).toBeVisible();
@@ -314,8 +338,11 @@ test("the entity graph filters by blueprint, folds hierarchy, and persists a man
     await expect(page.getByText(c1Id, { exact: true })).toBeVisible();
     await expect(childFrame).toHaveCount(0);
     await expect(compositionFrame).toBeVisible();
+    await expect(childFace).toHaveCSS("background-color", plainBackground);
+    await expect(rootFace).not.toHaveCSS("background-color", plainBackground);
     await page.getByRole("button", { name: `Expand ${c1Title}, 1 hidden` }).click();
     await expect(childFrame).toBeVisible();
+    await expect(childFace).not.toHaveCSS("background-color", plainBackground);
 
     await expect(page.locator(".react-flow__node")).toHaveCount(6);
     await page.getByRole("button", { name: `Collapse ${p1Title}` }).click();
@@ -325,16 +352,9 @@ test("the entity graph filters by blueprint, folds hierarchy, and persists a man
     await expect(page.locator(".react-flow__node")).toHaveCount(3);
     const expandRoot = page.getByRole("button", { name: `Expand ${p1Title}, 3 hidden` });
     await expect(expandRoot).toBeVisible();
-    await expect(rootBadge).toBeVisible();
+    await expect(rootFace).toHaveCSS("background-color", plainBackground);
     await expect(compositionFrame).toHaveCount(0);
     await expect(childFrame).toHaveCount(0);
-    await expect.poll(async () => {
-      const [badge, toggle] = await Promise.all([
-        rootBadge.locator("..").boundingBox(),
-        expandRoot.boundingBox(),
-      ]);
-      return badge !== null && toggle !== null && badge.x + badge.width <= toggle.x;
-    }).toBe(true);
     // The collapsed pill is on screen: its accessible name must carry the visible count outside
     // any parenthetical (axe `label-content-name-mismatch`).
     await expectNoAccessibilityViolations(page);
@@ -346,6 +366,7 @@ test("the entity graph filters by blueprint, folds hierarchy, and persists a man
     await expect(page.locator(".react-flow__node")).toHaveCount(6);
     await expect(compositionFrame).toBeVisible();
     await expect(childFrame).toBeVisible();
+    await expect(rootFace).not.toHaveCSS("background-color", plainBackground);
 
     // 7. Switch to Manual (the SegmentedControl input is visually hidden — click its label)
     // and drag p1; wait for the exact PUT carrying p1's node id, asserting 204 OUTSIDE the

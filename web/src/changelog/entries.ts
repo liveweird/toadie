@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.55.1",
+    date: "2026-12-08",
+    en: `**Clearer frame roots in the Entity graph.** The parent of an expanded frame now has a distinct card tint, including at nested levels. The tint clears when you collapse the branch or filter out its children.`,
+    pl: `**Czytelniejsze korzenie ramek w Grafie encji.** Karta encji nadrzędnej rozwiniętej ramki wyróżnia się kolorem, także na zagnieżdżonych poziomach. Wyróżnienie znika po zwinięciu gałęzi lub odfiltrowaniu jej elementów podrzędnych.`,
+  },
+  {
     version: "2.55.0",
     date: "2026-12-08",
     en: `**Nested frames in the Entity graph.** In a domain → system → service hierarchy, the domain frame wraps the system frames, and each system frame encloses its services. Each expanded branch with visible children gets a frame named after its parent entity. Collapse a branch to hide its frame and descendants while keeping the parent node visible. The frames follow the selected hierarchy and resize as you move nodes in Manual mode. Entity identifiers stay visible beside long blueprint badges.`,

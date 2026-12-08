@@ -114,11 +114,10 @@ describe("EntityGraph page", () => {
     mockGraph(mockFetch);
     renderPage();
 
-    await screen.findByText(/platform \[team\]/);
-    expect(screen.getByText("Platform", { exact: true })).toBeInTheDocument();
-    expect(screen.getByTestId("node:team|platform")).toHaveAttribute("data-hierarchy-root", "true");
-    expect(screen.getByTestId("node:service|checkout")).toHaveAttribute("data-hierarchy-root", "false");
-    expect(screen.getByTestId("node:service|solo")).toHaveAttribute("data-hierarchy-root", "false");
+    expect(await screen.findByText("Platform", { exact: true })).toBeInTheDocument();
+    expect(screen.getByTestId("node:team|platform")).toHaveAttribute("data-frame-root", "true");
+    expect(screen.getByTestId("node:service|checkout")).toHaveAttribute("data-frame-root", "false");
+    expect(screen.getByTestId("node:service|solo")).toHaveAttribute("data-frame-root", "false");
     expect(screen.queryByText("Solo", { exact: true })).not.toBeInTheDocument();
   });
 
@@ -207,12 +206,11 @@ describe("EntityGraph page", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await screen.findByText(/checkout \[service\]/);
-    await user.click(screen.getByRole("button", { name: "Collapse platform" }));
+    await user.click(await screen.findByRole("button", { name: "Collapse platform" }));
 
     expect(screen.queryByText(/checkout \[service\]/)).not.toBeInTheDocument();
     expect(screen.queryByText("Platform", { exact: true })).not.toBeInTheDocument();
-    expect(screen.getByTestId("node:team|platform")).toHaveAttribute("data-hierarchy-root", "true");
+    expect(screen.getByTestId("node:team|platform")).toHaveAttribute("data-frame-root", "false");
     // solo has no hierarchy parent (only the non-hierarchy "peer" relation) — it stays.
     expect(screen.getByText(/solo \[service\]/)).toBeInTheDocument();
     await waitFor(() =>
@@ -393,7 +391,7 @@ describe("EntityGraph page", () => {
     expect(localStorage.getItem("toadie.viewSettings.entityGraph.hierarchy")).toBe('"cost-center"');
   });
 
-  test("switching hierarchy replaces the expanded branches' frames and root badge", async () => {
+  test("switching hierarchy replaces the expanded branches' frames and root tints", async () => {
     const graph = {
       nodes: [
         { id: "system|commerce", entityId: 1, blueprint: "system", blueprintTitle: "System", identifier: "commerce", title: "Commerce", findings: 0 },
@@ -415,12 +413,11 @@ describe("EntityGraph page", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await screen.findByText(/checkout \[service\]/);
-    expect(screen.getByText("Shop", { exact: true })).toBeInTheDocument();
+    expect(await screen.findByText("Shop", { exact: true })).toBeInTheDocument();
     expect(screen.getByText("Commerce", { exact: true })).toBeInTheDocument();
-    expect(screen.getByTestId("node:domain|shop")).toHaveAttribute("data-hierarchy-root", "true");
-    expect(screen.getByTestId("node:system|commerce")).toHaveAttribute("data-hierarchy-root", "false");
-    expect(screen.getByTestId("node:cost-center|finance")).toHaveAttribute("data-hierarchy-root", "false");
+    expect(screen.getByTestId("node:domain|shop")).toHaveAttribute("data-frame-root", "true");
+    expect(screen.getByTestId("node:system|commerce")).toHaveAttribute("data-frame-root", "true");
+    expect(screen.getByTestId("node:cost-center|finance")).toHaveAttribute("data-frame-root", "false");
     expect(screen.queryByText("Finance", { exact: true })).not.toBeInTheDocument();
     // A flat root is still a node, but it does not claim a one-entity shaded group.
     expect(screen.queryByText("Solo", { exact: true })).not.toBeInTheDocument();
@@ -430,8 +427,9 @@ describe("EntityGraph page", () => {
     await user.click(await screen.findByRole("option", { name: "cost-center" }));
 
     await waitFor(() => expect(screen.getByText("Finance", { exact: true })).toBeInTheDocument());
-    expect(screen.getByTestId("node:domain|shop")).toHaveAttribute("data-hierarchy-root", "false");
-    expect(screen.getByTestId("node:cost-center|finance")).toHaveAttribute("data-hierarchy-root", "true");
+    expect(screen.getByTestId("node:domain|shop")).toHaveAttribute("data-frame-root", "false");
+    expect(screen.getByTestId("node:system|commerce")).toHaveAttribute("data-frame-root", "false");
+    expect(screen.getByTestId("node:cost-center|finance")).toHaveAttribute("data-frame-root", "true");
     await waitFor(() => expect(fitViewCalls.length).toBeGreaterThan(fitsBeforeSwitch));
     expect(screen.queryByText("Shop", { exact: true })).not.toBeInTheDocument();
     expect(screen.queryByText("Commerce", { exact: true })).not.toBeInTheDocument();

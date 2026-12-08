@@ -45,14 +45,12 @@ describe("hierarchyFrameLayout", () => {
       { key: "system", label: "SYSTEM", depth: 1, parent: "domain", members: ["system", "service"] },
       { key: "system-2", label: "SYSTEM-2", depth: 1, parent: "domain", members: ["system-2", "service-2"] },
     ]);
-    expect(layout.rootIds).toEqual(new Set(["domain"]));
   });
 
-  test("a folded parent keeps its root identity but has no frame", () => {
+  test("a folded parent has no frame ownership", () => {
     const layout = hierarchyFrameLayout(forest, folded(["domain", "solo"], ["domain"]));
 
     expect(layout.groups).toEqual([]);
-    expect(layout.rootIds).toEqual(new Set(["domain"]));
   });
 
   test("keeps every deep visual frame while bounding compound layout membership", () => {

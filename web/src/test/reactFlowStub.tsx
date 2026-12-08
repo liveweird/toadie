@@ -32,7 +32,7 @@ type StubApiNode = {
 
 type StubNodeData = {
   apiNode: StubApiNode;
-  hierarchyRoot?: boolean;
+  frameRoot?: boolean;
   fold?: {
     collapsed: boolean;
     descendants: number;
@@ -186,7 +186,7 @@ export function ReactFlow({
           data-testid={`node:${n.id}`}
           data-node-type={n.type}
           data-node-draggable={String(n.draggable ?? "")}
-          data-hierarchy-root={String(n.data.hierarchyRoot ?? false)}
+          data-frame-root={String(n.data.frameRoot ?? false)}
         >
           <button type="button" onClick={(e) => onNodeClick?.(e, n)}>
             {faceLabel(n.data.apiNode)}
