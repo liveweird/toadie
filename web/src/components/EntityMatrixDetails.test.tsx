@@ -18,7 +18,9 @@ const ROW = node("service|checkout", "service", "checkout", "Checkout");
 const COLUMN = node("service|payments", "service", "payments", "Payments");
 const WORKLOAD = node("workload|checkout-api", "workload", "checkout-api", "Checkout API");
 const API = node("api|payments-v1", "api", "payments-v1", "Payments API", 2);
-const NODES = new Map([ROW, COLUMN, WORKLOAD, API].map((item) => [item.id, item]));
+const WORKLOAD_TWO = node("workload|billing-worker", "workload", "billing-worker", "Billing Worker", 3);
+const API_TWO = node("api|ledger-v1", "api", "ledger-v1", "Ledger API", 4);
+const NODES = new Map([ROW, COLUMN, WORKLOAD, API, WORKLOAD_TWO, API_TWO].map((item) => [item.id, item]));
 const BLUEPRINTS = [
   blueprintResponse({
     identifier: "workload",
@@ -67,7 +69,7 @@ describe("EntityMatrixDetails", () => {
     renderDetails();
     const dialog = screen.getByRole("dialog", { name: "Checkout (checkout) → Payments (payments)" });
 
-    expect(within(dialog).getByText("1 dependency")).toBeInTheDocument();
+    expect(within(dialog).getByText("1 dependency", { selector: "p" })).toBeInTheDocument();
     expect(within(dialog).getByRole("heading", { name: "Consumes API" })).toBeInTheDocument();
     expect(within(dialog).getByText("workload / consumes", { selector: "code" })).toBeInTheDocument();
     expect(within(dialog).getByText("Calls this API at runtime.")).toBeInTheDocument();
@@ -101,6 +103,8 @@ describe("EntityMatrixDetails", () => {
     renderDetails([edge(WORKLOAD.id, API.id, "consumes"), edge(WORKLOAD.id, API.id, "observes")]);
 
     expect(fetchMock).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Workload · Consumes API (workload / consumes), 1 dependency" }));
+    await user.click(screen.getByRole("button", { name: "Workload · observes (workload / observes), 1 dependency" }));
     const showButtons = screen.getAllByRole("button", { name: "Show entity properties" });
     await user.click(showButtons[0]);
     expect(await screen.findByText("2026-10")).toBeInTheDocument();
@@ -123,15 +127,103 @@ describe("EntityMatrixDetails", () => {
     expect(within(dialog).getByText("api|gone")).toBeInTheDocument();
   });
 
-  test("paginates a long dependency list so only one bounded page is mounted", async () => {
+  test("renders independent disclosure groups with full counts and lets the user regroup by endpoint", async () => {
+    const user = userEvent.setup();
+    renderDetails([
+      edge(WORKLOAD.id, API.id, "consumes"),
+      edge(WORKLOAD.id, API.id, "observes"),
+      edge(WORKLOAD_TWO.id, API_TWO.id, "consumes"),
+    ]);
+
+    const grouping = screen.getByRole("combobox", { name: "Group by" });
+    expect(grouping).toHaveValue("Relation type");
+    const consumesGroup = screen.getByRole("button", { name: "Workload · Consumes API (workload / consumes), 2 dependencies" });
+    const observesGroup = screen.getByRole("button", { name: "Workload · observes (workload / observes), 1 dependency" });
+    expect(consumesGroup).toHaveAttribute("aria-expanded", "false");
+    expect(observesGroup).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryAllByRole("article")).toHaveLength(0);
+
+    await user.click(consumesGroup);
+    expect(consumesGroup).toHaveAttribute("aria-expanded", "true");
+    expect(observesGroup).toHaveAttribute("aria-expanded", "false");
+    expect(within(consumesGroup.closest("details")!).getAllByRole("article")).toHaveLength(2);
+    await user.click(observesGroup);
+    expect(consumesGroup).toHaveAttribute("aria-expanded", "true");
+    expect(observesGroup).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getAllByRole("article")).toHaveLength(3);
+    await user.click(consumesGroup);
+    expect(consumesGroup).toHaveAttribute("aria-expanded", "false");
+    expect(observesGroup).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getAllByRole("article")).toHaveLength(1);
+    await user.click(consumesGroup);
+    expect(consumesGroup).toHaveAttribute("aria-expanded", "true");
+
+    await user.click(grouping);
+    await user.click(screen.getByRole("option", { name: "Source entity" }));
+
+    expect(screen.getByRole("button", { name: "Checkout API (checkout-api) · Workload, 2 dependencies" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Billing Worker (billing-worker) · Workload, 1 dependency" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Checkout API (checkout-api) · Workload, 2 dependencies" }))
+      .toHaveAttribute("aria-expanded", "false");
+
+    await user.click(grouping);
+    await user.click(screen.getByRole("option", { name: "Target entity" }));
+    expect(screen.getByRole("button", { name: "Payments API (payments-v1) · API, 2 dependencies" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ledger API (ledger-v1) · API, 1 dependency" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Payments API (payments-v1) · API, 2 dependencies" }))
+      .toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("opens the sole group initially for fast access", () => {
+    renderDetails([
+      edge(WORKLOAD.id, API.id, "consumes"),
+      edge(WORKLOAD_TWO.id, API_TWO.id, "consumes"),
+    ]);
+
+    expect(screen.getByRole("button", { name: "Workload · Consumes API (workload / consumes), 2 dependencies" }))
+      .toHaveAttribute("aria-expanded", "true");
+    expect(screen.getAllByRole("article")).toHaveLength(2);
+  });
+
+  test("paginates groups separately from the dependencies inside each expanded group", async () => {
     const user = userEvent.setup();
     const dependencies = Array.from({ length: 26 }, (_, index) => edge(WORKLOAD.id, API.id, `relation-${index + 1}`));
     renderDetails(dependencies);
 
+    expect(screen.getAllByRole("button", { name: /Workload · relation-/ })).toHaveLength(20);
+    expect(screen.queryAllByRole("article")).toHaveLength(0);
+    await user.click(within(screen.getByRole("navigation", { name: "Dependency groups" })).getByRole("button", { name: "2" }));
+    expect(screen.getAllByRole("button", { name: /Workload · relation-/ })).toHaveLength(6);
+    expect(screen.queryAllByRole("article")).toHaveLength(0);
+
+    await user.click(screen.getByRole("combobox", { name: "Group by" }));
+    await user.click(screen.getByRole("option", { name: "Source entity" }));
+    expect(screen.getByRole("button", { name: "Checkout API (checkout-api) · Workload, 26 dependencies" })).toBeInTheDocument();
     expect(screen.getAllByRole("article")).toHaveLength(20);
-    await user.click(screen.getByRole("button", { name: "2" }));
+    expect(screen.getByRole("heading", { name: "relation-1" })).toBeInTheDocument();
+    await user.click(within(screen.getByRole("navigation", { name: "Dependencies in Checkout API (checkout-api) · Workload" }))
+      .getByRole("button", { name: "2" }));
+    expect(screen.getByRole("button", { name: "Checkout API (checkout-api) · Workload, 26 dependencies" })).toBeInTheDocument();
     expect(screen.getAllByRole("article")).toHaveLength(6);
-    expect(screen.queryByRole("heading", { name: "relation-1" })).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "relation-26" })).toBeInTheDocument();
+  });
+
+  test("keeps later group summaries visible while paging a large first group", async () => {
+    const user = userEvent.setup();
+    const consumes = Array.from({ length: 21 }, (_, index) => edge(WORKLOAD.id, `api|target-${index + 1}`, "consumes"));
+    renderDetails([...consumes, edge(WORKLOAD.id, API.id, "observes")]);
+
+    const consumesGroup = screen.getByRole("button", { name: "Workload · Consumes API (workload / consumes), 21 dependencies" });
+    const observesGroup = screen.getByRole("button", { name: "Workload · observes (workload / observes), 1 dependency" });
+    expect(observesGroup).toBeInTheDocument();
+    expect(screen.queryAllByRole("article")).toHaveLength(0);
+
+    await user.click(consumesGroup);
+    expect(screen.getAllByRole("article")).toHaveLength(20);
+    const relationPages = screen.getByRole("navigation", { name: "Dependencies in Workload · Consumes API (workload / consumes)" });
+    await user.click(within(relationPages).getByRole("button", { name: "2" }));
+
+    expect(observesGroup).toBeInTheDocument();
+    expect(observesGroup).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getAllByRole("article")).toHaveLength(1);
   });
 });

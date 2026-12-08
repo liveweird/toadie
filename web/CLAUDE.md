@@ -439,8 +439,12 @@ uses the tree-only layout without frames.
 ## Entity matrix
 
 Open **Entity matrix** under Port → Ontology (`/entity-matrix`). Pick one blueprint and one
-hierarchy. Both axes list the same blueprint's entities in title order, with identifiers to
-distinguish entities that share a title. Follow the row to the column to read a directed count.
+hierarchy. Both axes list the same blueprint's entities, with identifiers to distinguish entities
+that share a title. If any entity has an immediate parent in the picked hierarchy, both axes group
+entities under those parents. Groups and their members sort by title, with parentless entities
+together at the end. Changing the hierarchy updates the groups, including when you count direct
+relations only. Parent headers, compact columns, and the grouped drawer are available from
+2.57.0. Follow the row to the column to read a directed count.
 For example, if a workload under Checkout calls a workload under Payments in Composition,
 the **Checkout → Payments** cell counts that relation. The reverse cell counts relations in
 the opposite direction. Switching to Deployment can move either workload into a different
@@ -457,15 +461,24 @@ subtree and change which cells count the original relation.
   with the same identifier on different blueprints have independent switches. Declared parent
   relations count as dependencies and can be filtered. Hiding them from the counts preserves
   the hierarchy used to find descendants. Synthetic `$team` ownership edges are excluded.
-- Each cell shows the exact count. Shading uses fixed bands of 0, 1, 2–3, 4–7, and 8 or more
-  across both axes. The table scrolls within the page with sticky headers. Large blueprints show
-  16 entities per axis window. Page rows and columns independently to compare any pair.
+- Each cell shows the exact count. Brown shading uses fixed bands of 0, 1, 2–3, 4–7, and 8 or more
+  across both axes. Vertical labels and flexible column widths keep the matrix compact.
+  The matrix uses the space below its controls and scrolls inside its frame only along an
+  axis that overflows. On short screens the page can scroll vertically to keep the controls
+  and rows reachable. Column headers and both levels of row headers stay visible during
+  matrix scrolling. A parent's header spans its members in the current window. Large
+  blueprints show 16 entities per axis window. Page rows and columns independently to compare
+  any pair.
 - Click a cell to open its concrete relations, including each original source and target and
   the relation definition's identifier, description, cardinality, and requiredness. Port
   relation edges carry no instance properties. Expand **Show entity properties** on a relation
   to read its endpoints' properties, including metadata stored on relation entities such as
-  an API adoption. Endpoint links open their read-only entity pages. The drawer shows 20
-  dependencies per page and expands properties for one dependency at a time.
+  an API adoption. Endpoint links open their read-only entity pages. **Group by** organizes
+  concrete dependencies by relation type, source entity, or target entity. Each disclosure
+  shows the group's total and can be expanded independently. A sole group opens by default.
+  Relation types keep their source blueprint scope. The drawer fits narrow screens and shows up
+  to 20 group summaries per page. Each expanded group pages its own dependencies in sets of 20,
+  so a large group leaves its neighbors reachable. Properties expand for one dependency at a time.
 
 `pages/EntityMatrix.tsx` persists the blueprint and hierarchy choices per view using
 `useStoredState`. Relation switches and descendant inclusion start fresh on blueprint change

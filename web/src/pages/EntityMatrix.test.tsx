@@ -116,6 +116,52 @@ describe("Entity matrix", () => {
     expect(within(table).getByRole("button", { name: "Item 01 (item-1) → Item 41 (item-41): 1 dependency" })).toBeVisible();
   });
 
+  it("uses the chosen hierarchy to group both axes and associate all headers with a dependency cell", async () => {
+    const gamma = entity("service", "gamma", "Gamma", 3);
+    const orion = entity("system", "orion", "Orion", 4);
+    const vega = entity("system", "vega", "Vega", 5);
+    const parent = (source: EntityGraphNode, target: EntityGraphNode, hierarchy: string) => ({
+      sourceId: source.id, targetId: target.id, relation: hierarchy, hierarchies: [hierarchy], ownership: false,
+    });
+    renderMatrix({ data: {
+      nodes: [alpha, beta, gamma, orion, vega],
+      edges: [
+        graph.edges[0],
+        parent(alpha, vega, "composition"),
+        parent(beta, orion, "composition"),
+        parent(gamma, orion, "composition"),
+        parent(alpha, vega, "deployment"),
+        parent(beta, vega, "deployment"),
+      ],
+    } });
+    const user = userEvent.setup();
+    await chooseService(user);
+    const table = await screen.findByRole("table", { name: "Entity dependencies" });
+    const axisHeaders = (scope: string) => [...table.querySelectorAll(`th[scope="${scope}"]`)];
+    const titles = (scope: string) => axisHeaders(scope).map((header) => header.textContent);
+
+    expect(titles("colgroup")).toEqual(["Orionorion", "Vegavega"]);
+    expect(titles("rowgroup")).toEqual(["Orionorion", "Vegavega"]);
+    expect(titles("col")).toEqual(["Betabeta", "Gammagamma", "Alphaalpha"]);
+    expect(titles("row")).toEqual(titles("col"));
+    expect(axisHeaders("colgroup")[0]).toHaveAttribute("colspan", "2");
+    expect(axisHeaders("rowgroup")[0]).toHaveAttribute("rowspan", "2");
+    const cell = within(table).getByRole("button", { name: "Alpha (alpha) → Beta (beta): 1 dependency" }).closest("td");
+    const headerIds = cell?.getAttribute("headers")?.split(" ") ?? [];
+    expect(headerIds.map((id) => document.getElementById(id)?.textContent)).toEqual([
+      "Vegavega", "Alphaalpha", "Orionorion", "Betabeta",
+    ]);
+
+    // Both headers remain grouped when only direct dependencies are counted.
+    await user.click(screen.getByRole("switch", { name: "Include descendant relations" }));
+    expect(titles("rowgroup")).toEqual(["Orionorion", "Vegavega"]);
+    await user.click(screen.getByRole("combobox", { name: "Hierarchy" }));
+    await user.click(screen.getByRole("option", { name: "deployment" }));
+    expect(titles("colgroup")).toEqual(["Vegavega", "No parent"]);
+    expect(titles("rowgroup")).toEqual(["Vegavega", "No parent"]);
+    expect(titles("row")).toEqual(["Alphaalpha", "Betabeta", "Gammagamma"]);
+  });
+
   it("disambiguates repeated blueprint, relation and entity titles by identifier", async () => {
     const relation = { title: "Uses", target: "service", many: false, required: false };
     renderMatrix({

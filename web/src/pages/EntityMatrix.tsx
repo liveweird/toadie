@@ -3,11 +3,13 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { getEntityGraph } from "../api/entities";
 import EntityMatrixWorkspace from "../components/EntityMatrixWorkspace";
+import matrixClasses from "../components/EntityMatrixTable.module.css";
 import HierarchyPicker from "../components/HierarchyPicker";
 import PageHeader from "../components/PageHeader";
 import { useBlueprints } from "../hooks/useBlueprints";
 import { useHierarchies } from "../hooks/useHierarchies";
 import { isString, useStoredState } from "../hooks/useStoredState";
+import themeClasses from "../theme.module.css";
 import { effectiveHierarchyId } from "../utils/entityGraph";
 import { loadErrorMessage } from "../utils/saveError";
 
@@ -29,7 +31,7 @@ export default function EntityMatrix() {
   const loading = registry.loading || dictionary.loading || graph.isLoading;
 
   return (
-    <Stack gap="md" miw={0}>
+    <Stack gap="md" miw={0} className={`${themeClasses.fillPage} ${matrixClasses.page}`}>
       <PageHeader title={t("appShell.nav.entityMatrix")} description={t("entityMatrix.description")} />
       <Group gap="sm" align="flex-start">
         <Select

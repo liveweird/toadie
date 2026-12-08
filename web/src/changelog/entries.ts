@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.57.0",
+    date: "2026-12-09",
+    en: `**A more compact Entity matrix.** Vertical column labels and brown shading make it easier to scan dependency counts. Rows and columns group entities under their immediate parent in the selected hierarchy. The matrix uses the space below its controls and scrolls only where its contents overflow. The wider details drawer groups dependencies by relation type, source entity, or target entity. Each group shows its count and expands independently.`,
+    pl: `**Bardziej kompaktowa Macierz encji.** Pionowe etykiety kolumn i brązowe odcienie ułatwiają odczytywanie liczby zależności. Wiersze i kolumny grupują encje według ich bezpośrednich encji nadrzędnych w wybranej hierarchii. Macierz wykorzystuje miejsce pod elementami sterującymi i przewija się tylko w kierunku, w którym zawartość się nie mieści. Szerszy panel szczegółów grupuje zależności według typu relacji, encji źródłowej lub encji docelowej. Każda grupa pokazuje liczbę zależności i rozwija się niezależnie.`,
+  },
+  {
     version: "2.56.0",
     date: "2026-12-08",
     en: `**Frame levels and zoom in the Entity graph.** Choose which levels show frames while keeping their nodes and fold controls available. Zoom to level shows full paths such as Domain → System → Service so you can pick a branch in the selected hierarchy. It opens the ancestors, folds the chosen level and its descendants, and represents their hidden relations on the visible nodes. Clearing zoom restores your previous folds and frame selection.`,

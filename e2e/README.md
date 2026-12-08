@@ -722,11 +722,14 @@ the same commit** — this list is the coverage map, the scenario file is the de
   window to the bottom unmounts the first row and mounts the last (whose Operations menu
   opens and closes) → cleanup.
 - [`entity-matrix.spec.ts`](scenarios/entity-matrix.md) — the Entity matrix: two throwaway
-  blueprints and four entities form a two-by-two service matrix whose one child `Calls` edge
+  blueprints form a two-by-two service matrix whose one child `Calls` edge
   aggregates from A → B in `composition` and B → A in the run's second hierarchy → the
-  relation-type filters isolate that edge, the cell drawer shows its concrete workload
-  endpoints, the descendants switch removes/restores it, and disabling `Calls` clears it →
-  cleanup.
+  relation-type filters isolate that edge, the wider drawer shows independently collapsible
+  groups with dependency counts,
+  the descendants switch removes/restores it, and disabling `Calls` clears it. The workload
+  axes then group under their service parents, with compact vertical columns, brown shading
+  in both schemes, a complete desktop window without scrollbars, and local scrolling on
+  narrow screens → cleanup.
 - [`responsive-layout.spec.ts`](scenarios/responsive-layout.md) — full-width desktop registries,
   locally scrolling mobile tables, readable dynamic entity columns, deep hierarchy actions,
   query-editor space, and changelog wrapping.
