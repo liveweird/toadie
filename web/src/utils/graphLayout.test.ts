@@ -299,7 +299,7 @@ describe("layoutGraph with a custom cluster accessor", () => {
     expect(clusterFrames(nodes, CUSTOM_CLUSTER.keyOf)).toEqual([]);
   });
 
-  test("dagre's internal cluster:<key> pseudo-nodes never leak into the output", () => {
+  test("dagre's internal grouping nodes never leak into the output", () => {
     const graph = {
       nodes: [
         { id: "a", group: "alpha" },
@@ -309,11 +309,9 @@ describe("layoutGraph with a custom cluster accessor", () => {
       edges: [],
     };
     const { nodes } = layoutGraph(graph, CUSTOM_CLUSTER);
-    // Exactly the three real nodes come back — `cluster:alpha`/`cluster:beta` (dagre's own
-    // grouping nodes, per the "never set rankdir on a cluster" note in graphLayout.ts) are
-    // an internal layout detail, never returned as if they were graph entities.
+    // Exactly the three real nodes come back — dagre's allocated grouping nodes are an internal
+    // layout detail, never returned as if they were graph entities.
     expect(nodes.map((n) => n.id)).toEqual(["a", "b", "x"]);
-    expect(nodes.some((n) => n.id.startsWith("cluster:"))).toBe(false);
   });
 });
 
@@ -342,6 +340,63 @@ describe("clusterFrames with a custom keyOf", () => {
       (n: FakeNode) => n.group,
     );
     expect(frames).toEqual([]);
+  });
+
+  test("an opted-in single group is framed while ungrouped nodes stay outside it", () => {
+    const frames = clusterFrames(
+      [laidOutFake("a", "tree", 0, 0), laidOutFake("b", "tree", 300, 0), laidOutFake("solo", "none", 900, 0)],
+      (node: FakeNode) => node.group === "none" ? undefined : node.group,
+      { includeSingle: true },
+    );
+    expect(frames.map((frame) => frame.key)).toEqual(["tree"]);
+    expect(frames[0].x + frames[0].width).toBeLessThan(900);
+  });
+});
+
+describe("layoutPositions with optional clusters", () => {
+  test("compound-layouts one real group beside an ungrouped node", () => {
+    const positions = layoutPositions({
+      nodes: [{ id: "root", cluster: "root" }, { id: "child", cluster: "root" }, { id: "solo" }],
+      edges: [{ sourceId: "child", targetId: "root" }],
+    });
+    expect(Object.keys(positions).sort()).toEqual(["child", "root", "solo"]);
+    expect(Object.values(positions).every((position) => Number.isFinite(position.x) && Number.isFinite(position.y))).toBe(true);
+  });
+
+  test("allocates dagre's internal group ids without colliding with real entity ids", () => {
+    const positions = layoutPositions({
+      nodes: [
+        { id: "system|commerce", cluster: "system|commerce" },
+        { id: "service|checkout", cluster: "system|commerce" },
+        // This was the old synthetic id for the hierarchy-root key above, but is also a valid
+        // entity id (blueprint `cluster:system`, identifier `commerce`).
+        { id: "cluster:system|commerce" },
+        // Also occupy the allocator's preferred generated id: it must probe to the next free id.
+        { id: "__toadie_layout_cluster_0" },
+      ],
+      edges: [{ sourceId: "service|checkout", targetId: "system|commerce" }],
+    });
+    expect(Object.keys(positions).sort()).toEqual([
+      "__toadie_layout_cluster_0",
+      "cluster:system|commerce",
+      "service|checkout",
+      "system|commerce",
+    ]);
+    expect(Object.values(positions).every((position) => Number.isFinite(position.x) && Number.isFinite(position.y))).toBe(true);
+    const boxesAreApart = (leftId: string, rightId: string) => {
+      const left = positions[leftId];
+      const right = positions[rightId];
+      return (
+        left.x + GRAPH_NODE_WIDTH <= right.x ||
+        right.x + GRAPH_NODE_WIDTH <= left.x ||
+        left.y + GRAPH_NODE_HEIGHT <= right.y ||
+        right.y + GRAPH_NODE_HEIGHT <= left.y
+      );
+    };
+    for (const realUngrouped of ["cluster:system|commerce", "__toadie_layout_cluster_0"]) {
+      expect(boxesAreApart(realUngrouped, "system|commerce")).toBe(true);
+      expect(boxesAreApart(realUngrouped, "service|checkout")).toBe(true);
+    }
   });
 });
 

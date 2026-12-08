@@ -343,15 +343,14 @@ baseline load must precede writes. The persistence controller serializes saves, 
 edits, and retains failed local changes for explicit retry across ordinary SPA navigation.
 Preserve account/view isolation and full documents, including filtered-out node IDs. React Flow
 owns live drag state; persist drag positions only after drag end. Do not refit on drags/mode/reset
-or let a drag navigate; keep fold controls outside the node's interactive face. Filtering precedes folding;
-Backstage uses `buildHierarchy` containment and namespace frames, while Port uses
-`buildEntityHierarchy(graph, hierarchyId)` and blueprint frames derived from live positions.
+or let a drag navigate; keep fold controls outside the node's interactive face. Filtering precedes
+folding. See `web/CLAUDE.md` for the Backstage namespace frames and Port hierarchy frames.
 
 The entity graph and hierarchy share `HierarchyPicker`, the query bar, and the graph API.
 Hierarchy selection is stored per view; an obsolete selection falls back to the first dictionary
-value, or no hierarchy when empty. Only the selected hierarchy controls folding and hierarchy
-edge styling. The entity graph's persisted collapsed-node list is intentionally shared across
-hierarchy selections, not a separate layout per hierarchy. Relation chips remain unpersisted.
+value, or no hierarchy when empty. The selected hierarchy controls folding, hierarchy edge
+styling, and membership in the Port graph's frames. The persisted collapsed-node list is shared
+across hierarchy selections. Relation chips remain unpersisted.
 `useEntityQuery` shares one account-scoped draft/applied query between both canvases; validation is debounced,
 but evaluation occurs on Run/Mod+Enter, saved-query selection, or a canvas query action. Reuse
 `queryTemplates.ts` for Expand/Ancestors/Descendants/Owned-by actions; preserve the anchor via

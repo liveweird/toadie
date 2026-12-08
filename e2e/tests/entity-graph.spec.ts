@@ -154,17 +154,38 @@ test("the entity graph filters by blueprint, folds hierarchy, and persists a man
     // Visibility toggle — open it once, up front.
     await openPills(page);
 
-    // 4. Five nodes, three blueprint frames (labelled by blueprint TITLE) — the throwaway team
-    // joins the run's own parent/child entities, narrowed to just this run by `q`.
+    // 4. Five nodes and one hierarchy frame labelled by its root entity's title. The frame
+    // crosses blueprint boundaries (p1 contains c1/c2), while the singleton p2 and throwaway
+    // team roots are not framed. The run's `q` still narrows every node to this fixture.
     await expect(page.getByText(p1Id, { exact: true })).toBeVisible();
     await expect(page.getByText(p2Id, { exact: true })).toBeVisible();
     await expect(page.getByText(c1Id, { exact: true })).toBeVisible();
     await expect(page.getByText(c2Id, { exact: true })).toBeVisible();
     await expect(page.getByText(teamId, { exact: true })).toBeVisible();
     const frames = page.locator(".react-flow__viewport-portal");
-    await expect(frames.getByText(parentTitle, { exact: true })).toBeVisible();
-    await expect(frames.getByText(childTitle, { exact: true })).toBeVisible();
-    await expect(frames.getByText("Team", { exact: true })).toBeVisible();
+    await expect(frames.getByText(p1Title, { exact: true })).toBeVisible();
+    await expect(frames.getByText(p2Title, { exact: true })).toHaveCount(0);
+    await expect(frames.getByText(teamTitle, { exact: true })).toHaveCount(0);
+    await expect(frames.getByText(parentTitle, { exact: true })).toHaveCount(0);
+    await expect(frames.getByText(childTitle, { exact: true })).toHaveCount(0);
+    const rootBadges = page.locator(".react-flow__node").getByText("Root", { exact: true });
+    const rootBadge = page.locator(".react-flow__node")
+      .filter({ has: page.getByText(p1Id, { exact: true }) })
+      .getByText("Root", { exact: true });
+    await expect(rootBadge).toBeVisible();
+    await expect(rootBadges).toHaveCount(1);
+    const compositionFrame = frames.getByText(p1Title, { exact: true }).locator("..");
+    await expect.poll(async () => {
+      const bounds = await compositionFrame.boundingBox();
+      if (!bounds) return [];
+      return Promise.all([p1Id, c1Id, c2Id, p2Id, teamId].map(async (identifier) => {
+        const label = await page.getByText(identifier, { exact: true }).boundingBox();
+        if (!label) return null;
+        const x = label.x + label.width / 2;
+        const y = label.y + label.height / 2;
+        return x > bounds.x && x < bounds.x + bounds.width && y > bounds.y && y < bounds.y + bounds.height;
+      }));
+    }).toEqual([true, true, true, false, false]);
 
     // 5. Four edges total: p1--peer-->p2, c1--parent-->p1, c2--parent-->p1, and the Phase 4
     // ownership edge p1--$team-->team. Toggling the "peer" relation chip off drops the p1->p2
@@ -223,13 +244,22 @@ test("the entity graph filters by blueprint, folds hierarchy, and persists a man
     await expect(page.getByText(c2Id, { exact: true })).toHaveCount(0);
     await expect(page.getByText(teamId, { exact: true })).toBeVisible();
     await expect(page.locator(".react-flow__node")).toHaveCount(3);
-    await expect(page.getByRole("button", { name: `Expand ${p1Title}, 2 hidden` })).toBeVisible();
+    const expandRoot = page.getByRole("button", { name: `Expand ${p1Title}, 2 hidden` });
+    await expect(expandRoot).toBeVisible();
+    await expect(rootBadge).toBeVisible();
+    await expect.poll(async () => {
+      const [badge, toggle] = await Promise.all([
+        rootBadge.locator("..").boundingBox(),
+        expandRoot.boundingBox(),
+      ]);
+      return badge !== null && toggle !== null && badge.x + badge.width <= toggle.x;
+    }).toBe(true);
     // The collapsed pill is on screen: its accessible name must carry the visible count outside
     // any parenthetical (axe `label-content-name-mismatch`).
     await expectNoAccessibilityViolations(page);
 
     // Expand again — p1's descendants come back.
-    await page.getByRole("button", { name: `Expand ${p1Title}, 2 hidden` }).click();
+    await expandRoot.click();
     await expect(page.getByText(c1Id, { exact: true })).toBeVisible();
     await expect(page.getByText(c2Id, { exact: true })).toBeVisible();
     await expect(page.locator(".react-flow__node")).toHaveCount(5);

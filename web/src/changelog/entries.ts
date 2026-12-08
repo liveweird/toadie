@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.53.0",
+    date: "2026-12-08",
+    en: `**The Entity graph groups branches by the selected hierarchy.** Switching from Composition to Deployment can move a workload from its service's tree to its cluster's tree. Each shaded frame shows the root entity's name, and a **Root** badge identifies that node inside the frame. Use its fold button to hide or show descendants. Isolated entities sit outside the frames.`,
+    pl: `**Graf encji grupuje gałęzie według wybranej hierarchii.** Gdy przełączysz hierarchię z kompozycji na wdrożeniową, instancja wdrożeniowa może przejść z drzewa swojej usługi do drzewa swojego klastra. Każda zacieniona ramka nosi nazwę encji głównej, a odznaka **Korzeń** wskazuje jej węzeł wewnątrz ramki. Przycisk zwijania przy tym węźle ukrywa lub odsłania jego potomków. Odizolowane encje są widoczne poza ramkami.`,
+  },
+  {
     version: "2.52.0",
     date: "2026-12-07",
     en: `**ADR conformance has a "Not applicable" status.** Some checks do not apply to every asset: a web-coverage check on a repository with no web module, for example. A runner can now report that instead of a pass or a fail, and the entity reads **Not applicable** on the Conformance page, in the entity's Rules section, in the summary tiles (a new tile beside Exempt) and in the status filter, sorted between Exempt and Compliant. It is not a waiver: nobody approved it and it has no end date. Like any result it goes Stale once the rule's freshness window passes, so the asset is checked again, and it stays Not applicable inside a rule's comply-by grace period instead of reading Adopting. It never counts as a violation, so entity queries reading \`$violations\` do not return it. Manual reviews are unchanged: a person still attests pass or fail. The runner kit accepts \`--verdict not-applicable\` (the GitHub Action's \`verdict\` input too), and the result history shows the verdict as "Not applicable".`,

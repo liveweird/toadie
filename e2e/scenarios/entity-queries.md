@@ -50,8 +50,9 @@
    in, opens **Entity graph**, re-applies the search filter, re-opens the Query section, and picks
    the now-public query from the combobox — rendered `<name>-renamed — Admin`, since a foreign
    public entry names its creator.
-   - *Expected*: the graph request carries `query=` and narrows identically (c1 and p1 shown, c2
-     not); opening **Saved query actions** offers only **Save as new query…** — no **Save
+   - *Expected*: the graph request carries `query=`. The canvas shows the c1 and p1 nodes and
+     a hierarchy frame titled with p1's name. The c2 node is absent. **Saved query actions**
+     offers only **Save as new query…** — no **Save
      changes**, **Rename / visibility…**, or **Delete** item is rendered at all for a query this
      user does not own (the `LensPicker` disclosure split: a foreign PUBLIC entry is visible and
      applicable, never mutable, from this menu).

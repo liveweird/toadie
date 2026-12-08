@@ -1,4 +1,5 @@
 import { memo } from "react";
+import { useTranslation } from "react-i18next";
 import { Badge, Group, Stack, Text, Tooltip } from "@mantine/core";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import type { EntityGraphNode as EntityGraphNodeApi } from "../api/entities";
@@ -34,13 +35,16 @@ function NodeTooltipLabel({ node }: { node: EntityGraphNodeApi }) {
 /**
  * The Entity graph page's node (v1.25.0): title (truncated, with the tooltip above), the
  * identifier in monospace as ONE intact text node (the e2e locators' `getByText(identifier,
- * { exact: true })`), a neutral blueprint badge, and `EntityFindingsBadge`. Every entity node
+ * { exact: true })`), a neutral blueprint badge, and `EntityFindingsBadge`. A selected hierarchy
+ * root also carries a compact neutral Root badge beside its title; it is plain text, not another
+ * interactive control. Every entity node
  * navigates to its editor (`editEntityPath`), so — unlike the catalog graph's MISSING nodes —
  * there is no non-interactive variant: every drawn entity node is `role="button"`. The fold
  * pill (`GraphFoldToggle`, shared with `CatalogGraphNode`) is a SIBLING of the face, never a
  * child — the same axe `nested-interactive` rule.
  */
 function EntityGraphNode({ data }: NodeProps<LaidOutNode<EntityGraphNodeApi>>) {
+  const { t } = useTranslation();
   const node = data.apiNode;
   const fold = data.fold;
   // The owning blueprint's fill-in tier, stamped on the node data by the page (2.18.0).
@@ -71,9 +75,25 @@ function EntityGraphNode({ data }: NodeProps<LaidOutNode<EntityGraphNodeApi>>) {
         }}
       >
         <Tooltip label={<NodeTooltipLabel node={node} />} multiline w={240} withArrow position="top">
-          <Text size="sm" fw={600} truncate>
-            {node.title}
-          </Text>
+          <Group gap={4} wrap="nowrap" align="center">
+            <Text size="sm" fw={600} truncate style={{ flex: 1, minWidth: 0 }}>
+              {node.title}
+            </Text>
+            {data.hierarchyRoot === true && (
+              <Badge
+                variant="outline"
+                color="gray"
+                size="xs"
+                px={5}
+                // Visually lead the row so the variable-width collapsed fold pill, anchored on
+                // the right, can never cover this marker. DOM order stays title then marker, so
+                // the entity face's accessible name still begins with its full title.
+                style={{ flex: "0 0 auto", order: -1 }}
+              >
+                {t("entityGraph.rootMarker")}
+              </Badge>
+            )}
+          </Group>
         </Tooltip>
         <Group gap={6} wrap="nowrap" align="center" mt={2}>
           <Text size="xs" ff="monospace" truncate style={{ flex: 1, minWidth: 0 }}>

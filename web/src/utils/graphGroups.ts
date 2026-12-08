@@ -19,7 +19,8 @@ import type { HierarchyNode } from "./hierarchy";
  * A group id is `group:<blueprint>` and NEVER contains `|`; a real entity node id is always
  * `<blueprint>|<identifier>` and `|` is in no identifier charset. A blueprint identifier may
  * itself contain `:` (a blueprint `group:squad` has nodes `group:squad|alice`), so the prefix alone
- * does not tell them apart — `isGroupId` checks both. `cluster:` cannot collide either.
+ * does not tell them apart — `isGroupId` checks both. Dagre's separate internal grouping nodes
+ * are allocated around real ids by `graphLayout.ts` and never use this persisted identity test.
  */
 const GROUP_ID_PREFIX = "group:";
 

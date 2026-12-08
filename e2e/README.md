@@ -687,7 +687,10 @@ the same commit** — this list is the coverage map, the scenario file is the de
   and one throwaway `_team` entity owning one of the parents — all seeded via the API under
   one shared run marker → a throwaway user narrows the graph to this run with the search
   filter and opens the Visibility section (the Blueprints pill row it holds starts every
-  blueprint shown), toggles the child blueprint's pill off and back on, toggles the `peer` AND
+  blueprint shown), sees one `composition` frame labelled by its root entity spanning the
+  parent/child blueprints, and sees the **Root** badge on the root node before and after folding.
+  The journey then toggles the child blueprint's
+  pill off and back on, toggles the `peer` AND
   `$team` relation chips to
   prune and restore an edge each, narrows further with the toolbar's Team filter,
   folds/unfolds the `composition`-hierarchy parent (the owning team unaffected — it never
@@ -754,8 +757,9 @@ the same commit** — this list is the coverage map, the scenario file is the de
   private saved query, then edited (Modified badge) → picked on the Entity hierarchy page,
   narrowing it identically → renamed and flipped to Public → a second browser context signed in
   as a throwaway regular user picks the now-public query (labelled with the creator's name),
-  confirms it applies, and confirms the actions menu offers no Save changes/Rename/Delete for a
-  foreign public query (the `LensPicker` disclosure split, restated for saved queries) → the
+  sees the two matching nodes and the titled hierarchy frame, and confirms the actions menu
+  offers no Save changes/Rename/Delete for a foreign public query (the `LensPicker` disclosure
+  split, restated for saved queries) → the
   admin deletes it → cleanup. A second test (2.46.0, the ADMIN check flag): the admin picks a
   throwaway user's public saved query (naming one empty throwaway blueprint) and marks it as a
   check (the Check badge) → the owner's text change through the API removes the mark → the badge

@@ -40,8 +40,9 @@
    own search marker is what isolates this run from other specs' blueprints/entities/teams
    running in parallel).
    - *Expected*: exactly the four seeded entities' identifiers plus the throwaway team's are
-     visible, and three blueprint frames appear, labelled by each blueprint's TITLE (the third
-     reading "Team").
+     visible. One hierarchy frame crosses the blueprint boundary around p1 and its two child-
+     blueprint descendants and is labelled with p1's entity title. Only p1 has a **Root** badge.
+     The singleton p2 and team roots sit outside the frame.
 5. They toggle the child blueprint's pill off, then back on, in the Blueprints group, opened
    from the title-row Visibility toggle.
    - *Expected*: the two child entities disappear while off (the parent and team stay), and
@@ -60,7 +61,8 @@
 9. They collapse p1 via its own fold toggle, then expand it again.
    - *Expected*: collapsing hides c1 and c2 (p1's hierarchy-relation descendants — the
      admin-picked `parent` relation) and the pill names the hidden count (2); the throwaway
-     team stays visible throughout (ownership never nests); while collapsed, with the pill on
+     team stays visible throughout (ownership never nests). The **Root** badge stays clear of
+     the collapsed count button on p1. While collapsed, with the pill on
      screen, an axe scan of the page's `<main>` (WCAG A/AA, the accessibility spec's colour-
      contrast waiver) reports zero violations — the pill's accessible name carries the visible
      count outside any parenthetical; expanding restores c1/c2.
@@ -135,6 +137,10 @@
 
 ## Not covered here (and why)
 
+- **Switching between two hierarchy selections and re-framing the same entities** — pinned by
+  `EntityGraph.test.tsx`; this journey avoids replacing the workspace-wide `HIERARCHY`
+  dictionary and instead proves the selected `composition` membership across two blueprints,
+  including unframed singleton roots.
 - **The full filter/graph-endpoint rule table** (the `q` substring filter, unknown-identifier
   folding to an empty graph, stale/dropped relation targets) — pinned by `EntityGraphTest` and
   `EntityTest`; the journey proves the blueprint pills narrow the shown workspace.

@@ -32,6 +32,7 @@ type StubApiNode = {
 
 type StubNodeData = {
   apiNode: StubApiNode;
+  hierarchyRoot?: boolean;
   fold?: {
     collapsed: boolean;
     descendants: number;
@@ -180,7 +181,13 @@ export function ReactFlow({
       {nodes.map((n) => (
         // The node's own `type` (the Entity graph's synthetic group roots use `entityGroup`) and
         // per-node `draggable` ride attributes, so a page's per-node choices are assertable.
-        <div key={n.id} data-testid={`node:${n.id}`} data-node-type={n.type} data-node-draggable={String(n.draggable ?? "")}>
+        <div
+          key={n.id}
+          data-testid={`node:${n.id}`}
+          data-node-type={n.type}
+          data-node-draggable={String(n.draggable ?? "")}
+          data-hierarchy-root={String(n.data.hierarchyRoot ?? false)}
+        >
           <button type="button" onClick={(e) => onNodeClick?.(e, n)}>
             {faceLabel(n.data.apiNode)}
           </button>
