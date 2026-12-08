@@ -44,34 +44,40 @@
      The p1 and c1 cards have a distinct tint as the roots of the two expanded frames.
      They use darker gray in light mode and lighter charcoal in dark mode. Their labels
      remain readable and both frame borders remain visible in either theme.
-5. They toggle the `peer`, `parent` and `$team` relation chips off and back on in turn.
+5. They hide the child frame level, then select that level in **Zoom to level**.
+   - *Expected*: the inner frame and its tint disappear when the checkbox is cleared. The
+     nodes, fold controls, and five edges remain visible. Picking the child level opens p1,
+     folds c1, and selects only the child level in the frame list. Expanding c1 shows its
+     inner frame. Clearing zoom restores the original fold and the earlier frame selection.
+     These interactions send no layout saves. They turn the child frame level back on.
+6. They toggle the `peer`, `parent` and `$team` relation chips off and back on in turn.
    - *Expected*: the graph starts with five edges. Hiding `peer` or `$team` drops one edge.
      Hiding `parent` drops all three hierarchy edges and both frames stay visible.
-6. They set the toolbar's Team filter to the throwaway team.
+7. They set the toolbar's Team filter to the throwaway team.
    - *Expected*: p1 (the entity it owns) and the team entity itself (the server's
      self-match rule) both stay visible; they clear the filter afterwards.
-7. They toggle the child blueprint's pill off, then back on.
+8. They toggle the child blueprint's pill off, then back on.
    - *Expected*: c1 and c2 disappear while off. p1 and g1 stay visible as isolated roots, so
      both frames and p1's tint disappear. Toggling the pill back on restores the children
      and frames.
-8. They collapse c1 via its own fold toggle, then expand it again.
+9. They collapse c1 via its own fold toggle, then expand it again.
    - *Expected*: g1 and the c1 frame disappear while c1 and the p1 frame stay visible.
      c1 loses its tint while p1 keeps its own. Expanding c1 restores g1, the inner frame,
      and c1's tint.
-9. They collapse p1 via its own fold toggle, then expand it again.
+10. They collapse p1 via its own fold toggle, then expand it again.
    - *Expected*: c1, c2, g1 and both frames disappear. The pill reports three hidden entities,
      the team stays visible, and p1 returns to the ordinary node color. While
      collapsed, an axe scan of `<main>` reports zero violations under the suite's WCAG A/AA
      rules. Expanding p1 restores all descendants and both frames.
-10. They switch the layout to Manual and drag p1 to a new canvas position.
+11. They switch the layout to Manual and drag p1 to a new canvas position.
     - *Expected*: the drag produces exactly one `PUT /api/v1/users/{id}/entity-graph-layout`
       whose body's `positions` map contains the node id `<parent-blueprint>|<p1 identifier>`,
       asserted `204` outside the response predicate.
-11. They reload the page.
+12. They reload the page.
     - *Expected*: Manual stays selected and p1's dragged position is restored — both from the
       re-fetched server document, confirmed via the node's canvas transform and the raw GET
       response.
-12. Cleanup (API): g1, the two children, p1, p2, the team, then the three blueprints in reverse
+13. Cleanup (API): g1, the two children, p1, p2, the team, then the three blueprints in reverse
     order and the throwaway user.
 
 ## Scenario: a large entity graph opens folded to its top level and shows everything on request

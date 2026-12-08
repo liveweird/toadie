@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.56.0",
+    date: "2026-12-08",
+    en: `**Frame levels and zoom in the Entity graph.** Choose which levels show frames while keeping their nodes and fold controls available. Zoom to level shows full paths such as Domain → System → Service so you can pick a branch in the selected hierarchy. It opens the ancestors, folds the chosen level and its descendants, and represents their hidden relations on the visible nodes. Clearing zoom restores your previous folds and frame selection.`,
+    pl: `**Poziomy ramek i przybliżanie w Grafie encji.** Wybierz poziomy, na których mają być widoczne ramki. Węzły na tych poziomach nadal można rozwijać i zwijać. Selektor przybliżenia pokazuje pełne ścieżki, np. Domena → System → Usługa, dzięki czemu możesz wybrać gałąź w bieżącej hierarchii. Przybliżenie rozwija przodków i zwija wybrany poziom wraz z potomkami, pokazując ich ukryte relacje na widocznych węzłach. Wyczyszczenie przybliżenia przywraca poprzednie zwinięcia i wybór ramek.`,
+  },
+  {
     version: "2.55.1",
     date: "2026-12-08",
     en: `**Clearer frame roots in the Entity graph.** The parent of an expanded frame now has a distinct card tint, including at nested levels. The tint clears when you collapse the branch or filter out its children.`,

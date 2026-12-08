@@ -401,6 +401,19 @@ parent card has a darker gray surface in light mode and a lighter charcoal surfa
 The tint disappears when the frame closes or its children are filtered out. The named frame and
 fold control identify the parent.
 
+**Frame levels and zoom (2.56.0).** The controls use the selected hierarchy's participating blueprint
+levels. Options show the parent path, so System → Service and System → API are separate choices.
+Recursive blueprint levels are marked as such. Frame level checks govern the frame and parent tint.
+Toggling a check preserves the node positions, fold controls and relations. All levels start on.
+
+**Zoom to level** opens the ancestors of the chosen type and folds the chosen entities, their
+descendants and the other branches that have children. When a type recurs along one path, its
+outermost occurrence anchors the fold. Each collapsed node represents its hidden descendants on
+relation edges. Zoom selects only the chosen frame level. Its frames become visible as you expand
+nodes at that level. Individual fold changes in this view are temporary. Clearing zoom restores
+previous frame visibility and the underlying graph's fold. The large-graph gate still applies to
+the zoomed view. **Show everything** above the gate uses the existing tree-only layout.
+
 On the node card, the blueprint badge truncates long titles within its share of the row.
 The entity identifier keeps its own space. The node tooltip and entity page show the full text.
 

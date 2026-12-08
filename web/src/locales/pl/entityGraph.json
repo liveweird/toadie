@@ -4,6 +4,13 @@
   "relationsLabel": "Relacje",
   "blueprintsLabel": "Blueprinty",
   "visibilityToggle": "Widoczność",
+  "levelControls": {
+    "frames": "Poziomy ramek",
+    "zoom": "Przybliż do poziomu",
+    "clearZoom": "Wyczyść przybliżenie",
+    "noMatches": "Brak pasującego poziomu",
+    "recursive": "{{path}} (rekurencyjny)"
+  },
   "filter": {
     "q": "Szukaj",
     "clearQ": "Wyczyść filtr wyszukiwania",

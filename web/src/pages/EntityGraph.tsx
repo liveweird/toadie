@@ -34,6 +34,7 @@ import EntityGraphNode from "../components/EntityGraphNode";
 import EntityGroupNode from "../components/EntityGroupNode";
 import BulkChangeButton from "../components/BulkChangeButton";
 import EntityGraphToolbar from "../components/EntityGraphToolbar";
+import EntityGraphLevelControls from "../components/EntityGraphLevelControls";
 import EntityNodeContextMenu, { type EntityNodeContextMenuTarget } from "../components/EntityNodeContextMenu";
 import EntityQueryBar from "../components/EntityQueryBar";
 import EmptyState from "../components/EmptyState";
@@ -52,6 +53,7 @@ import {
   STATUS_STYLE,
   toLayoutRequest,
   type ClusterAccessor,
+  type ClusterFrame,
   type GraphPositions,
   type LaidOutNode,
 } from "../utils/graphLayout";
@@ -75,6 +77,7 @@ import {
   toTreeLayoutRequest,
 } from "../utils/entityGraph";
 import type { FoldedGraph } from "../utils/graphFold";
+import { entityGraphLevelOptions } from "../utils/entityGraphLevels";
 import { groupNodeId, isGroupId, type GroupSpec } from "../utils/graphGroups";
 import { singleVisibleBlueprint } from "../utils/entityBulk";
 import { useEntityGraphFilterState } from "../hooks/useEntityGraphFilterState";
@@ -91,6 +94,7 @@ import { blueprintTierLookup } from "../utils/tiers";
 import LoadingBlock from "../components/LoadingBlock";
 import classes from "../theme.module.css";
 import { useGraphLayout } from "../hooks/useGraphLayout";
+import { useEntityGraphLevelView } from "../hooks/useEntityGraphLevelView";
 import { useGraphLayoutWorker } from "../hooks/useGraphLayoutWorker";
 import { useLargeGraphGate } from "../hooks/useLargeGraphGate";
 import { useStableIdSet } from "../hooks/useStableIdSet";
@@ -181,14 +185,16 @@ function LayoutFailure({
   treeOnly,
   onRetry,
   onShowTopLevel,
+  fallbackLabel,
 }: {
   timedOut: boolean;
   treeOnly: boolean;
   onRetry: () => void;
   onShowTopLevel: () => void;
+  fallbackLabel?: string;
 }) {
   return !timedOut && treeOnly ? (
-    <GraphLayoutGate kind="tooLarge" onShowTopLevel={onShowTopLevel} />
+    <GraphLayoutGate kind="tooLarge" onShowTopLevel={onShowTopLevel} fallbackLabel={fallbackLabel} />
   ) : (
     <GraphLayoutGate kind="failed" timedOut={timedOut} onRetry={onRetry} />
   );
@@ -199,7 +205,7 @@ function withGroupFace(n: LaidOutNode<EntityGraphNodeApi>, overlayActive: boolea
   if (!isGroupId(n.id)) return n;
   // A group's toggle edits the transient overlay only: with the overlay gone (a stale canvas kept
   // on screen while a newer layout computes) it must not act.
-  const fold = n.data.fold && { ...n.data.fold, disabled: !overlayActive };
+  const fold = n.data.fold && { ...n.data.fold, disabled: n.data.fold.disabled || !overlayActive };
   return { ...n, type: "entityGroup", draggable: false, data: fold ? { ...n.data, fold } : n.data };
 }
 
@@ -244,6 +250,44 @@ function structuralJob(
             ...(group.parent ? { parent: group.parent } : {}),
             })),
         },
+  };
+}
+
+function resolveCanvasView(
+  gate: ReturnType<typeof useLargeGraphGate<EntityGraphNodeApi>>,
+  levels: ReturnType<typeof useEntityGraphLevelView>,
+) {
+  if (levels.focus) {
+    const clearZoom = () => levels.selectZoom(null);
+    return {
+      ...gate,
+      ...levels.focus,
+      overlay: null,
+      canShowTopLevel: false,
+      toggleTemporary: levels.toggleZoomNode,
+      onLargeFailure: clearZoom,
+    };
+  }
+  return {
+    ...gate,
+    toggleTemporary: gate.overlay ? gate.toggle : null,
+    onLargeFailure: gate.canShowTopLevel ? gate.showTopLevel : gate.leaveShowAll,
+  };
+}
+
+/** Filter paint without changing live positions, worker inputs, or any of the frame bounds. */
+function paintHierarchyFrames(
+  nodes: LaidOutNode<EntityGraphNodeApi>[],
+  frames: ClusterFrame[],
+  visible: ReadonlySet<string> | null,
+) {
+  if (visible === null || frames.length === 0) return { nodes, frames };
+  const hidden = new Set(nodes
+    .filter((node) => node.data.frameRoot === true && !visible.has(node.data.apiNode.blueprint))
+    .map((node) => node.id));
+  return {
+    nodes: nodes.map((node) => hidden.has(node.id) ? { ...node, data: { ...node.data, frameRoot: false } } : node),
+    frames: frames.filter((frame) => !hidden.has(frame.key)),
   };
 }
 
@@ -317,6 +361,7 @@ export default function EntityGraph() {
   // one), so an entity stays collapsible with any chip off — the Render page's rule — along
   // the SELECTED hierarchy only; other hierarchies' edges draw as ordinary relations.
   const forest = useMemo(() => (graph ? buildEntityHierarchy(graph, hierarchyId) : []), [graph, hierarchyId]);
+  const levels = useMemo(() => entityGraphLevelOptions(forest, blueprints, hierarchyId), [forest, blueprints, hierarchyId]);
   // The collapsed ids as a Set that changes identity only when its MEMBERS do.
   const collapsedSet = useStableIdSet(collapsed);
   // Only an active Focus reads the blueprint registry for edge thinning; without one the
@@ -351,33 +396,35 @@ export default function EntityGraph() {
     layout.phase !== "loading",
     ENTITY_GROUPS,
   );
-  const overlayActive = gate.overlay !== null;
-  const toggleOverlay = gate.toggle;
+  const levelView = useEntityGraphLevelView(JSON.stringify([userId, hierarchyId]), forest, levels, filtered);
+  const canvas = resolveCanvasView(gate, levelView);
+  const { folded, showAll, gate: gateKind, toggleTemporary } = canvas;
+  const topLevelActive = canvas.overlay !== null;
+  const temporaryFold = toggleTemporary !== null;
 
-  // A fold toggle persists at once — except while the transient overlay is active: then it
-  // edits the overlay and NOTHING is saved. Reached through a ref so node callbacks stay stable.
+  // Manual folds apply to the temporary view while zoomed or on the top-level overlay.
+  // Reached through a ref so node callbacks stay stable as the active view changes.
   const toggleRef = useRef<(id: string) => void>(() => {});
   useEffect(() => {
     toggleRef.current = (id: string) => {
-      if (overlayActive) {
-        toggleOverlay(id);
+      if (isGroupId(id) && !topLevelActive) return;
+      if (toggleTemporary) {
+        toggleTemporary(id);
         return;
       }
-      // A group exists only in the overlay: never write one into the saved `collapsed` list.
-      if (isGroupId(id)) return;
       updateLayout((current) => ({ ...current, collapsed: toggleCollapsed(current, id) }));
     };
-  }, [updateLayout, overlayActive, toggleOverlay]);
+  }, [updateLayout, topLevelActive, toggleTemporary]);
 
   // STRUCTURAL inputs only: dagre runs on exactly this memo's `request`. Tier dots, hierarchy
   // emphasis, ownership dashes and the fold toggles are decoration, applied below.
   const structural = useMemo(
-    () => (gate.folded && graph ? structuralJob(gate.folded, graph, forest, hierarchyId, gate.showAll) : null),
-    [gate.folded, gate.showAll, graph, forest, hierarchyId],
+    () => (folded && graph ? structuralJob(folded, graph, forest, hierarchyId, showAll) : null),
+    [folded, showAll, graph, forest, hierarchyId],
   );
   // dagre runs in a worker; the previous result stays on screen while a newer layout computes.
   // A graph held back by the gate is not laid out at all.
-  const autoLayout = useGraphLayoutWorker(gate.gate === "layout" ? structural : null);
+  const autoLayout = useGraphLayoutWorker(gateKind === "layout" ? structural : null);
   const laid = autoLayout.result;
 
   const baseLayout = useMemo(() => {
@@ -390,6 +437,8 @@ export default function EntityGraph() {
     }
     // The folded graph the positions were computed FOR (not the newest one, which may be pending).
     const { folded, frameLayout, selectedHierarchyEdges } = laid.source;
+    // The retained canvas may belong to a different fold view while the worker is busy.
+    const foldDisabled = laid.source !== structural || (!temporaryFold && !layoutReady);
     const laidOut = materializeLayout(folded, ENTITY_NODE, laid.positions);
     const edges = styleEdges(laidOut.edges, selectedHierarchyEdges);
     // Frame ownership comes from the same completed layout snapshot as the frames themselves.
@@ -408,14 +457,14 @@ export default function EntityGraph() {
         return {
           ...n,
           data: info
-            ? { ...tiered, fold: { ...info, disabled: !overlayActive && !layoutReady, onToggle: () => toggleRef.current(n.id) } }
+            ? { ...tiered, fold: { ...info, disabled: foldDisabled, onToggle: () => toggleRef.current(n.id) } }
             : tiered,
         };
       })
-      .map((n) => withGroupFace(n, overlayActive));
+      .map((n) => withGroupFace(n, topLevelActive));
     const anyCollapsed = [...folded.info.values()].some((info) => info.collapsed);
     return { nodes, edges, anyCollapsed };
-  }, [laid, layoutReady, overlayActive, tierOf]);
+  }, [laid, structural, temporaryFold, layoutReady, topLevelActive, tierOf]);
 
   const [nodes, setNodes] = useNodesState<LaidOutNode<EntityGraphNodeApi>>([]);
   const [edges, setEdges] = useEdgesState<Edge>([]);
@@ -457,6 +506,11 @@ export default function EntityGraph() {
   const frames = useMemo(
     () => hierarchyFrames(nodes, liveFrameGroups),
     [nodes, liveFrameGroups],
+  );
+  const { visibleFrameLevels } = levelView;
+  const paint = useMemo(
+    () => paintHierarchyFrames(nodes, frames, visibleFrameLevels),
+    [nodes, frames, visibleFrameLevels],
   );
 
   function onNodesChange(changes: NodeChangeset<LaidOutNode<EntityGraphNodeApi>>) {
@@ -549,6 +603,13 @@ export default function EntityGraph() {
         }
       >
         <HierarchyPicker value={hierarchyId} onChange={setStoredHierarchyId} />
+        <EntityGraphLevelControls
+          levels={levels}
+          visibleFrameLevels={visibleFrameLevels}
+          onFrameLevelChange={levelView.changeFrameLevel}
+          zoomLevel={levelView.zoomLevel}
+          onZoomLevelChange={levelView.selectZoom}
+        />
         <Group gap="xs" wrap="wrap">
           <SegmentedControl
             size="xs"
@@ -571,17 +632,14 @@ export default function EntityGraph() {
               {t("entityGraph.resetLayout")}
             </Button>
           )}
-          {baseLayout.anyCollapsed && (
+          {levelView.zoomLevel === null && baseLayout.anyCollapsed && (
             <Button
               variant="default"
               size="xs"
-              disabled={!overlayActive && !layoutReady}
+              disabled={!temporaryFold && !layoutReady}
               onClick={() => {
-                // With the transient top-level view active this ONLY leaves it (the badge's clear
-                // button): the saved fold is the user's, and the overlay hides it rather than
-                // replacing it. Otherwise the saved list is cleared if it holds anything (an empty
-                // one needs no PUT).
-                if (overlayActive) {
+                // Leave the top-level overlay before editing the user's saved list.
+                if (topLevelActive) {
                   gate.clearOverlay();
                   return;
                 }
@@ -593,7 +651,7 @@ export default function EntityGraph() {
               {t("entityGraph.expandAll")}
             </Button>
           )}
-          {overlayActive && <TopLevelBadge onClear={gate.clearOverlay} />}
+          {topLevelActive && <TopLevelBadge onClear={gate.clearOverlay} />}
           <Popover position="bottom-end" shadow="md" withArrow>
             <Popover.Target>
               <Button variant="subtle" size="xs" color="gray" leftSection={<IconInfoCircle size={14} />}>
@@ -689,21 +747,22 @@ export default function EntityGraph() {
 
       {!filters.ready || (isLoading && !graph) ? (
         <LoadingBlock />
-      ) : gate.gate === "large" && gate.folded ? (
+      ) : gateKind === "large" && folded ? (
         <GraphLayoutGate
           kind="large"
-          nodes={gate.folded.nodes.length}
-          edges={gate.folded.edges.length}
-          canShowTopLevel={gate.canShowTopLevel}
-          onShowTopLevel={gate.showTopLevel}
-          onShowAll={gate.showEverything}
+          nodes={folded.nodes.length}
+          edges={folded.edges.length}
+          canShowTopLevel={canvas.canShowTopLevel}
+          onShowTopLevel={canvas.showTopLevel}
+          onShowAll={canvas.showEverything}
         />
       ) : autoLayout.status === "timeout" || autoLayout.status === "error" ? (
         <LayoutFailure
           timedOut={autoLayout.status === "timeout"}
           treeOnly={structural?.treeOnly ?? false}
           onRetry={autoLayout.retry}
-          onShowTopLevel={gate.canShowTopLevel ? gate.showTopLevel : gate.leaveShowAll}
+          onShowTopLevel={canvas.onLargeFailure}
+          fallbackLabel={levelView.focus ? t("entityGraph.levelControls.clearZoom") : undefined}
         />
       ) : autoLayout.status === "pending" && !laid ? (
         <GraphLayoutGate kind="computing" />
@@ -712,7 +771,7 @@ export default function EntityGraph() {
       ) : (
         <Paper withBorder radius="md" className={classes.fillPageCanvas}>
           <ReactFlow
-            nodes={nodes}
+            nodes={paint.nodes}
             edges={edges}
             nodeTypes={NODE_TYPES}
             onInit={setRfInstance}
@@ -734,7 +793,7 @@ export default function EntityGraph() {
             edgesFocusable={false}
             proOptions={{ hideAttribution: false }}
           >
-            <ClusterFrames frames={frames} variant="hierarchy" />
+            <ClusterFrames frames={paint.frames} variant="hierarchy" />
             <Background />
             <Controls showInteractive={false} />
           </ReactFlow>

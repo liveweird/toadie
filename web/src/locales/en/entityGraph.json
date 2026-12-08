@@ -4,6 +4,13 @@
   "relationsLabel": "Relations",
   "blueprintsLabel": "Blueprints",
   "visibilityToggle": "Visibility",
+  "levelControls": {
+    "frames": "Frame levels",
+    "zoom": "Zoom to level",
+    "clearZoom": "Clear zoom",
+    "noMatches": "No matching level",
+    "recursive": "{{path}} (recursive)"
+  },
   "filter": {
     "q": "Search",
     "clearQ": "Clear search filter",
