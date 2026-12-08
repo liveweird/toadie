@@ -1,3 +1,4 @@
+import type { Request } from "@playwright/test";
 import {
   createTeamEntity,
   createUserViaUi,
@@ -268,6 +269,70 @@ test("the entity graph filters by blueprint, folds hierarchy, and persists a man
       await expect(childFace).toHaveCSS("background-color", tint);
     }
     const plainBackground = await plainFace.evaluate((face) => getComputedStyle(face).backgroundColor);
+
+    // Frame visibility only changes the frame and tint. Zoom temporarily folds at the
+    // selected blueprint level and preselects only that level for frames.
+    const levelPath = `${parentTitle} › ${childTitle}`;
+    const frameLevels = page.getByRole("button", { name: /^Frame levels/ });
+    const childLevel = page.getByRole("checkbox", { name: levelPath, exact: true });
+    const zoomLevel = page.getByRole("combobox", { name: "Zoom to level" });
+    const desktop = page.viewportSize()!;
+    const longLevelPath = `${levelPath} › ${grandchildTitle}`;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await frameLevels.click();
+    await expect(page.getByRole("dialog", { name: /^Frame levels/ })).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("checkbox", { name: longLevelPath, exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(frameLevels).toBeFocused();
+    await zoomLevel.click();
+    await expect(page.getByRole("listbox", { name: "Zoom to level" })).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("option", { name: longLevelPath, exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.setViewportSize(desktop);
+    const zoomWrites: string[] = [];
+    const recordZoomWrite = (request: Request) => {
+      if (request.method() === "PUT" && request.url().endsWith(layoutPath)) zoomWrites.push(request.url());
+    };
+    page.on("request", recordZoomWrite);
+    await frameLevels.click();
+    await expectNoAccessibilityViolations(page, { include: ["main", '[role="dialog"]'] });
+    await childLevel.uncheck();
+    await page.keyboard.press("Escape");
+    await expect(childFrame).toHaveCount(0);
+    await expect(childFace).toHaveCSS("background-color", plainBackground);
+    await expect(page.getByText(g1Id, { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: `Collapse ${c1Title}` })).toBeVisible();
+    await expect(page.locator(".react-flow__edge")).toHaveCount(5);
+
+    await zoomLevel.click();
+    await expectNoAccessibilityViolations(page, { include: ["main", '[role="listbox"]'] });
+    await page.getByRole("option", { name: levelPath, exact: true }).click();
+    const expandChild = page.getByRole("button", { name: `Expand ${c1Title}, 1 hidden` });
+    await expect(expandChild).toBeVisible();
+    await expect(page.getByRole("button", { name: `Collapse ${p1Title}` })).toBeVisible();
+    await expect(page.getByText(g1Id, { exact: true })).toHaveCount(0);
+    await expect(compositionFrame).toHaveCount(0);
+    await frameLevels.click();
+    await expect(childLevel).toBeChecked();
+    await expect(page.getByRole("checkbox", { name: parentTitle, exact: true })).not.toBeChecked();
+    await page.keyboard.press("Escape");
+
+    await expandChild.click();
+    await expect(childFrame).toBeVisible();
+    await expect(compositionFrame).toHaveCount(0);
+    const clearZoom = page.getByRole("button", { name: "Clear zoom" });
+    await clearZoom.focus();
+    await page.keyboard.press("Enter");
+    await expect(zoomLevel).toBeFocused();
+    await expect(compositionFrame).toBeVisible();
+    await expect(childFrame).toHaveCount(0);
+    await expect(page.getByText(g1Id, { exact: true })).toBeVisible();
+    expect(zoomWrites).toEqual([]);
+    page.off("request", recordZoomWrite);
+    await frameLevels.click();
+    await childLevel.check();
+    await page.keyboard.press("Escape");
+    await expect(childFrame).toBeVisible();
 
     // 5. Five edges total: p1--peer-->p2, three hierarchy edges, and the Phase 4
     // ownership edge p1--$team-->team. Toggling the "peer" relation chip off drops the p1->p2

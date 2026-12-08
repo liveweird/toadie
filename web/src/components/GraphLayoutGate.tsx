@@ -6,7 +6,7 @@ export type GraphLayoutGateProps =
   | { kind: "computing" }
   | { kind: "failed"; timedOut: boolean; onRetry: () => void }
   // "Show everything" above the gate whose layout still failed: retrying cannot help, so no Retry.
-  | { kind: "tooLarge"; onShowTopLevel: () => void }
+  | { kind: "tooLarge"; onShowTopLevel: () => void; fallbackLabel?: string }
   | {
       kind: "large";
       nodes: number;
@@ -53,7 +53,7 @@ export default function GraphLayoutGate(props: GraphLayoutGateProps) {
         <Stack gap="xs" align="flex-start">
           <Text size="sm">{t("common.graphLayout.tooLarge")}</Text>
           <Button variant="default" size="xs" onClick={props.onShowTopLevel}>
-            {t("common.graphLayout.large.showTopLevel")}
+            {props.fallbackLabel ?? t("common.graphLayout.large.showTopLevel")}
           </Button>
         </Stack>
       </Alert>

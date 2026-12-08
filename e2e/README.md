@@ -684,7 +684,9 @@ the same commit** — this list is the coverage map, the scenario file is the de
   3; + Phase 4 ownership edges, v1.26.0; parallel hierarchies, v1.32.0). A throwaway user
   narrows the graph to five seeded entities across three blueprints and their owning team.
   The journey verifies nested `composition` frame bounds, labels, and folding at both levels.
-  The root tint follows expansion at both levels in light and dark mode. Relation chips hide
+  The root tint follows expansion at both levels in light and dark mode. The journey hides a
+  frame level without changing its nodes or edges, then zooms to that level and clears zoom to
+  recover the prior view. Relation chips hide
   edges while hierarchy frames stay visible, and blueprint and Team filters narrow the shown
   entities. An axe scan covers the collapsed pill. A manual drag's PUT is awaited by exact
   node id and confirmed

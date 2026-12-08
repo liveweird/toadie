@@ -436,6 +436,54 @@ describe("EntityGraph page", () => {
     expect(screen.queryByText("Solo", { exact: true })).not.toBeInTheDocument();
   });
 
+  test("zoom follows a blueprint branch, rolls up cross-service relations, and restores the saved fold", async () => {
+    const blueprints = ["system", "service", "api", "workload"].map((identifier, index) =>
+      blueprintResponse({ id: index + 1, identifier, title: identifier }),
+    );
+    const nodes = [
+      ["system", "payments"], ["service", "orders"], ["service", "pricing"],
+      ["api", "gateway"], ["workload", "orders-run"], ["workload", "pricing-run"],
+    ].map(([blueprint, identifier], index) => ({
+      id: `${blueprint}|${identifier}`, entityId: index + 1, blueprint, blueprintTitle: blueprint,
+      identifier, title: identifier, findings: 0,
+    }));
+    const parents = [
+      ["service|orders", "system|payments"], ["service|pricing", "system|payments"],
+      ["api|gateway", "system|payments"], ["workload|orders-run", "service|orders"],
+      ["workload|pricing-run", "service|pricing"],
+    ];
+    const graph = {
+      nodes,
+      edges: [
+        ...parents.map(([sourceId, targetId]) => ({ sourceId, targetId, relation: "parent", hierarchies: ["composition"] })),
+        { sourceId: "workload|orders-run", targetId: "workload|pricing-run", relation: "calls", hierarchies: [] },
+      ],
+    };
+    mockGraph(mockFetch, graph, 200, {
+      mode: "auto", positions: {}, collapsed: ["system|payments"],
+    }, HIERARCHIES, [], blueprints);
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByRole("button", { name: /^Expand payments/ });
+    await user.click(await screen.findByRole("combobox", { name: "Zoom to level" }));
+    expect(await screen.findByRole("option", { name: "system › api" })).toBeInTheDocument();
+    await user.click(screen.getByRole("option", { name: "system › service" }));
+
+    const rolledUp = await screen.findByTestId("edge:service|orders->service|pricing:calls");
+    expect(rolledUp).toHaveAttribute("data-dash", "6 4");
+    expect(screen.getByRole("button", { name: "Collapse payments" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Expand orders, 1 hidden" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Expand pricing, 1 hidden" })).toBeInTheDocument();
+    expect(screen.getByTestId("node:api|gateway")).toBeInTheDocument();
+    expect(screen.queryByTestId("node:workload|orders-run")).not.toBeInTheDocument();
+
+    await user.click(screen.getByLabelText("Clear zoom", { selector: "button" }));
+    await screen.findByRole("button", { name: /^Expand payments/ });
+    expect(screen.queryByTestId("node:service|orders")).not.toBeInTheDocument();
+    expect(layoutPuts(mockFetch)).toEqual([]);
+  });
+
   test("only the selected hierarchy edge is thick when another blueprint reuses its relation name", async () => {
     const graph = {
       nodes: [

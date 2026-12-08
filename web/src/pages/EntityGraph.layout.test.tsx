@@ -102,6 +102,25 @@ describe("EntityGraph layout", () => {
       expect(layoutRuns()).toBe(before);
     });
 
+    test("changing frame visibility repaints without laying out or fitting the canvas", async () => {
+      mockGraph(mockFetch);
+      const user = userEvent.setup();
+      renderPage();
+      const platform = await screen.findByTestId("node:team|platform");
+      await waitFor(() => expect(platform).toHaveAttribute("data-frame-root", "true"));
+      await flush();
+      const layouts = layoutRuns();
+      const fits = fitViewCalls.length;
+
+      await user.click(screen.getByRole("button", { name: /^Frame levels/ }));
+      await user.click(screen.getByRole("checkbox", { name: "Team" }));
+      expect(platform).toHaveAttribute("data-frame-root", "false");
+      expect(screen.getByRole("button", { name: "Collapse platform" })).toBeEnabled();
+      await flush();
+      expect(layoutRuns()).toBe(layouts);
+      expect(fitViewCalls).toHaveLength(fits);
+    });
+
     test("a relation chip toggle re-runs it", async () => {
       mockGraph(mockFetch);
       const user = userEvent.setup();
@@ -213,6 +232,28 @@ describe("EntityGraph layout", () => {
       await waitFor(() => expect(fitViewCalls.at(-1)).toEqual(["service|solo", "team|platform"]));
     });
 
+    test("disables stale fold controls while clearing zoom restores the saved canvas", async () => {
+      mockGraph(mockFetch);
+      const user = userEvent.setup();
+      renderPage();
+      await answerUntilDrawn();
+      await screen.findByText(/checkout \[service\]/);
+
+      await user.click(screen.getByRole("combobox", { name: "Zoom to level" }));
+      await user.click(await screen.findByRole("option", { name: "Team" }));
+      act(() => FakeWorker.instances.forEach((w) => w.answerPending()));
+      const expand = await screen.findByRole("button", { name: "Expand platform, 1 hidden" });
+      expect(expand).toBeEnabled();
+
+      await user.click(screen.getByLabelText("Clear zoom", { selector: "button" }));
+      await waitFor(() => expect(expand).toBeDisabled());
+      await user.click(expand);
+      expect(layoutPuts(mockFetch)).toEqual([]);
+
+      act(() => FakeWorker.instances.forEach((w) => w.answerPending()));
+      expect(await screen.findByRole("button", { name: "Collapse platform" })).toBeEnabled();
+    });
+
     test("a failed layout shows the narrowing hint with a retry that resubmits", async () => {
       mockGraph(mockFetch);
       const user = userEvent.setup();
@@ -265,6 +306,29 @@ describe("EntityGraph layout", () => {
       expect(screen.getByTestId("flow")).toHaveAttribute("data-drawn-nodes", "2");
       // dagre never saw the 301-node graph, and the overlay is not written to the layout document.
       expect(vi.mocked(layoutPositions).mock.calls.every(([request]) => request.nodes.length === 2)).toBe(true);
+      expect(layoutPuts(mockFetch)).toEqual([]);
+    });
+
+    test("a zoom that opens more than 300 nodes waits for consent and can return to the saved fold", async () => {
+      mockGraph(mockFetch, bigGraph(301), 200, {
+        mode: "auto", positions: {}, collapsed: ["team|alpha", "team|beta"],
+      });
+      const user = userEvent.setup();
+      renderPage();
+
+      await screen.findByRole("button", { name: /^Expand alpha/ });
+      await user.click(await screen.findByRole("combobox", { name: "Zoom to level" }));
+      await user.click(await screen.findByRole("option", { name: "Team › Service" }));
+      expect(await panel()).toHaveTextContent("Nodes: 301, relations: 299");
+      expect(screen.queryByText("Top level")).not.toBeInTheDocument();
+      expect(vi.mocked(layoutPositions).mock.calls.every(([request]) => request.nodes.length <= 300)).toBe(true);
+
+      await user.click(screen.getByRole("button", { name: "Show everything" }));
+      await waitFor(() => expect(screen.getByTestId("flow")).toHaveAttribute("data-drawn-nodes", "301"));
+      expect(new Set(vi.mocked(layoutPositions).mock.calls.at(-1)?.[0].nodes.map((node) => node.cluster)).size).toBe(1);
+      await user.click(screen.getByLabelText("Clear zoom", { selector: "button" }));
+      await screen.findByRole("button", { name: /^Expand alpha/ });
+      expect(screen.getByTestId("flow")).toHaveAttribute("data-drawn-nodes", "2");
       expect(layoutPuts(mockFetch)).toEqual([]);
     });
 
