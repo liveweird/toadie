@@ -56,8 +56,10 @@ promotes it. A finished item is removed, not ticked.
 
 - [new] **Measure Entity matrix interactions on dense ontologies.** Add a browser scenario to
   the capacity probe for a blueprint with many relations and overlapping descendant scopes.
-  Measure initial render, hierarchy changes, relation filters, and paging at the 10,000-entity
-  rung. The existing deep-hierarchy regression verifies counts and traversal at that size.
+  At the 10,000-entity rung, measure initial render, hierarchy changes, relation filters,
+  axis paging, and opening and paging large dependency groups. The deep-hierarchy regression
+  verifies counts and traversal at that size. The matrix browser journey covers grouped headers,
+  disclosures, and viewport fit on a 16-by-16 window.
 
 - [new] **Review entity history growth with real numbers.** 2.37.0 keeps `entity_events` forever
   (immutable, like `catalog_file_events`): every event is bounded (40 paths, 4,000 characters of

@@ -1,7 +1,9 @@
-import { useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Alert,
+  Badge,
+  Box,
   Button,
   Code,
   Divider,
@@ -10,6 +12,7 @@ import {
   Loader,
   Pagination,
   Paper,
+  Select,
   Stack,
   Text,
   Title,
@@ -18,15 +21,23 @@ import { useTranslation } from "react-i18next";
 import type { Blueprint } from "../api/blueprints";
 import { getEntity, type Entity, type EntityGraphEdge, type EntityGraphNode } from "../api/entities";
 import { computedDefinitions } from "../utils/computedProperties";
+import { matrixRelationKey } from "../utils/entityMatrix";
 import { loadErrorMessage } from "../utils/saveError";
 import EntityComputedValue from "./EntityComputedValue";
 import EntityPropertyValue from "./EntityPropertyValue";
 import EntityRefLink from "./EntityRefLink";
 
-const INITIAL_DEPENDENCIES = 20;
+const DEPENDENCIES_PER_PAGE = 20;
+const GROUPS_PER_PAGE = 20;
+
+type DependencyGrouping = "relation" | "source" | "target";
 
 function dependencyKey(edge: EntityGraphEdge): string {
   return JSON.stringify([edge.sourceId, edge.targetId, edge.relation]);
+}
+
+function isDependencyGrouping(value: string | null): value is DependencyGrouping {
+  return value === "relation" || value === "source" || value === "target";
 }
 
 function Endpoint({ label, node, fallback }: { label: string; node?: EntityGraphNode; fallback: string }) {
@@ -35,7 +46,7 @@ function Endpoint({ label, node, fallback }: { label: string; node?: EntityGraph
       <Text size="xs" c="dimmed">{label}</Text>
       {node ? (
         <>
-          <Text size="sm" fw={500} truncate>{node.title}</Text>
+          <Text size="sm" fw={500} style={{ overflowWrap: "anywhere" }}>{node.title}</Text>
           <EntityRefLink blueprint={node.blueprint} identifier={node.identifier} />
         </>
       ) : <Code style={{ overflowWrap: "anywhere" }}>{fallback}</Code>}
@@ -163,6 +174,82 @@ function DependencyCard({
   );
 }
 
+function DependencyGroup({
+  label,
+  dependencies,
+  initiallyOpen,
+  renderDependency,
+  onDependencyPageChange,
+}: {
+  label: string;
+  dependencies: readonly EntityGraphEdge[];
+  initiallyOpen: boolean;
+  renderDependency: (dependency: EntityGraphEdge) => ReactNode;
+  onDependencyPageChange: () => void;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(initiallyOpen);
+  const [dependencyPage, setDependencyPage] = useState(1);
+  const count = dependencies.length;
+  const totalDependencyPages = Math.ceil(count / DEPENDENCIES_PER_PAGE);
+  const currentDependencyPage = Math.min(dependencyPage, Math.max(totalDependencyPages, 1));
+  const dependencyOffset = (currentDependencyPage - 1) * DEPENDENCIES_PER_PAGE;
+  const summary = t("entityMatrix.details.groupSummary", { label, count });
+  return (
+    <Paper
+      component="details"
+      withBorder
+      radius="md"
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+      style={{ overflow: "clip" }}
+    >
+      <Box
+        component="summary"
+        role="button"
+        aria-label={summary}
+        aria-expanded={open}
+        p="md"
+        style={{ cursor: "pointer", outlineOffset: -2, overflowWrap: "anywhere" }}
+      >
+        <Group component="span" display="inline-flex" gap="xs" wrap="wrap" ml={4}>
+          <Text component="span" fw={600} size="sm">{label}</Text>
+          <Badge component="span" variant="light" color="gray" size="sm">
+            {t("entityMatrix.details.groupCount", { count })}
+          </Badge>
+        </Group>
+      </Box>
+      {open && (
+        <Stack gap="sm" px="md" pb="md">
+          {dependencies
+            .slice(dependencyOffset, dependencyOffset + DEPENDENCIES_PER_PAGE)
+            .map(renderDependency)}
+          {totalDependencyPages > 1 && (
+            <Group
+              component="nav"
+              aria-label={t("entityMatrix.details.dependenciesPagination", { group: label })}
+              justify="center"
+            >
+              <Pagination
+                size="sm"
+                value={currentDependencyPage}
+                onChange={(next) => {
+                  setDependencyPage(next);
+                  onDependencyPageChange();
+                }}
+                total={totalDependencyPages}
+                siblings={0}
+                withEdges
+                getControlProps={(control) => ({ "aria-label": t(`common.table.${control}Page`) })}
+              />
+            </Group>
+          )}
+        </Stack>
+      )}
+    </Paper>
+  );
+}
+
 export default function EntityMatrixDetails({
   row,
   column,
@@ -179,19 +266,53 @@ export default function EntityMatrixDetails({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const [page, setPage] = useState(1);
+  const [groupPage, setGroupPage] = useState(1);
+  const [grouping, setGrouping] = useState<DependencyGrouping>("relation");
   const [propertiesKey, setPropertiesKey] = useState<string | null>(null);
-  const totalPages = Math.ceil(dependencies.length / INITIAL_DEPENDENCIES);
-  const currentPage = Math.min(page, Math.max(totalPages, 1));
-  const offset = (currentPage - 1) * INITIAL_DEPENDENCIES;
-  const shown = dependencies.slice(offset, offset + INITIAL_DEPENDENCIES);
-  const blueprintsById = new Map(blueprints.map((blueprint) => [blueprint.identifier, blueprint]));
+  const blueprintsById = useMemo(() => new Map(blueprints.map((blueprint) => [blueprint.identifier, blueprint])), [blueprints]);
+  const groupedDependencies = useMemo(() => {
+    const groups = new Map<string, { label: string; edges: EntityGraphEdge[] }>();
+    for (const edge of dependencies) {
+      const endpointId = grouping === "target" ? edge.targetId : edge.sourceId;
+      const endpoint = nodesById.get(endpointId);
+      const blueprintIdentifier = endpoint?.blueprint ?? endpointId;
+      const key = grouping === "relation" ? matrixRelationKey(blueprintIdentifier, edge.relation) : endpointId;
+      const group = groups.get(key);
+      if (group) {
+        group.edges.push(edge);
+        continue;
+      }
+
+      const endpointBlueprint = endpoint ? blueprintsById.get(endpoint.blueprint) : undefined;
+      const blueprintTitle = endpointBlueprint?.title ?? endpoint?.blueprintTitle;
+      let label: string;
+      if (grouping === "relation") {
+        const relationTitle = endpointBlueprint?.relations[edge.relation]?.title ?? edge.relation;
+        label = t("entityMatrix.relationLabel", {
+          blueprint: blueprintTitle ?? blueprintIdentifier,
+          relation: relationTitle,
+          identifier: `${blueprintIdentifier} / ${edge.relation}`,
+        });
+      } else {
+        label = t("entityMatrix.details.entityGroup", {
+          entity: endpoint ? t("entityMatrix.namedIdentity", endpoint) : endpointId,
+          blueprint: blueprintTitle ?? t("entityMatrix.details.unknownBlueprint"),
+        });
+      }
+      groups.set(key, { label, edges: [edge] });
+    }
+    return Array.from(groups, ([groupKey, group]) => ({ groupKey, ...group }));
+  }, [dependencies, grouping, nodesById, blueprintsById, t]);
+  const totalGroupPages = Math.ceil(groupedDependencies.length / GROUPS_PER_PAGE);
+  const currentGroupPage = Math.min(groupPage, Math.max(totalGroupPages, 1));
+  const groupOffset = (currentGroupPage - 1) * GROUPS_PER_PAGE;
+  const shownGroups = groupedDependencies.slice(groupOffset, groupOffset + GROUPS_PER_PAGE);
   return (
     <Drawer
       opened
       onClose={onClose}
       position="right"
-      size="min(32.5rem, 100%)"
+      size="min(48rem, 100%)"
       padding="md"
       closeButtonProps={{ "aria-label": t("common.action.close") }}
       title={<Text component="span" fw={600} style={{ overflowWrap: "anywhere" }}>
@@ -203,31 +324,60 @@ export default function EntityMatrixDetails({
     >
       <Stack gap="md">
         <Text size="sm" c="dimmed">{t("entityMatrix.details.summary", { count: dependencies.length })}</Text>
+        {dependencies.length > 0 && (
+          <Select
+            label={t("entityMatrix.details.groupBy")}
+            value={grouping}
+            data={[
+              { value: "relation", label: t("entityMatrix.details.groupRelation") },
+              { value: "source", label: t("entityMatrix.details.groupSource") },
+              { value: "target", label: t("entityMatrix.details.groupTarget") },
+            ]}
+            allowDeselect={false}
+            w="18rem"
+            maw="100%"
+            onChange={(value) => {
+              if (!isDependencyGrouping(value)) return;
+              setGrouping(value);
+              setGroupPage(1);
+              setPropertiesKey(null);
+            }}
+          />
+        )}
         {dependencies.length === 0 ? (
           <Text role="status" c="dimmed">{t("entityMatrix.details.empty")}</Text>
-        ) : shown.map((edge) => {
-          const key = dependencyKey(edge);
-          return (
-            <DependencyCard
-              key={key}
-              edge={edge}
-              nodesById={nodesById}
-              blueprintsById={blueprintsById}
-              propertiesOpen={propertiesKey === key}
-              onToggleProperties={() => setPropertiesKey((current) => current === key ? null : key)}
-            />
-          );
-        })}
-        {totalPages > 1 && (
-          <Group justify="center">
+        ) : shownGroups.map((group) => (
+          <DependencyGroup
+            key={`${grouping}:${group.groupKey}`}
+            label={group.label}
+            dependencies={group.edges}
+            initiallyOpen={groupedDependencies.length === 1}
+            onDependencyPageChange={() => setPropertiesKey(null)}
+            renderDependency={(edge) => {
+              const key = dependencyKey(edge);
+              return (
+                <DependencyCard
+                  key={key}
+                  edge={edge}
+                  nodesById={nodesById}
+                  blueprintsById={blueprintsById}
+                  propertiesOpen={propertiesKey === key}
+                  onToggleProperties={() => setPropertiesKey((current) => current === key ? null : key)}
+                />
+              );
+            }}
+          />
+        ))}
+        {totalGroupPages > 1 && (
+          <Group component="nav" aria-label={t("entityMatrix.details.groupsPagination")} justify="center">
             <Pagination
               size="sm"
-              value={currentPage}
+              value={currentGroupPage}
               onChange={(next) => {
-                setPage(next);
+                setGroupPage(next);
                 setPropertiesKey(null);
               }}
-              total={totalPages}
+              total={totalGroupPages}
               siblings={0}
               withEdges
               getControlProps={(control) => ({ "aria-label": t(`common.table.${control}Page`) })}

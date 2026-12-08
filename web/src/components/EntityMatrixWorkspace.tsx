@@ -5,10 +5,17 @@ import { useTranslation } from "react-i18next";
 import type { Blueprint } from "../api/blueprints";
 import type { EntityGraph } from "../api/entities";
 import {
-  buildMatrixIndex, matrixCounts, matrixDependencies, matrixEntities, matrixRelationKeys,
+  buildMatrixIndex,
+  matrixAxisGroups,
+  matrixAxisWindow,
+  matrixCounts,
+  matrixDependencies,
+  matrixEntities,
+  matrixRelationKeys,
 } from "../utils/entityMatrix";
 import EntityMatrixDetails from "./EntityMatrixDetails";
 import EntityMatrixTable from "./EntityMatrixTable";
+import classes from "./EntityMatrixTable.module.css";
 
 const PAGE_SIZE = 16;
 
@@ -79,14 +86,18 @@ export default function EntityMatrixWorkspace({
   const cellTrigger = useRef<HTMLButtonElement>(null);
 
   const includeDescendants = descendants && hierarchy !== "";
-  const entities = useMemo(() => matrixEntities(graph, blueprint), [graph, blueprint]);
   const index = useMemo(() => buildMatrixIndex(graph, hierarchy), [graph, hierarchy]);
-  const relationKeys = useMemo(() => matrixRelationKeys(index, entities, includeDescendants), [index, entities, includeDescendants]);
-  const pages = Math.ceil(entities.length / PAGE_SIZE);
+  const selectedEntities = useMemo(() => matrixEntities(graph, blueprint), [graph, blueprint]);
+  const axisGroups = useMemo(() => matrixAxisGroups(index, selectedEntities), [index, selectedEntities]);
+  const showParentGroups = axisGroups.some((group) => group.parent !== null);
+  const relationKeys = useMemo(() => matrixRelationKeys(index, selectedEntities, includeDescendants), [index, selectedEntities, includeDescendants]);
+  const pages = Math.ceil(selectedEntities.length / PAGE_SIZE);
   const rowOffset = (Math.min(rowPage, pages) - 1) * PAGE_SIZE;
   const columnOffset = (Math.min(columnPage, pages) - 1) * PAGE_SIZE;
-  const rows = useMemo(() => entities.slice(rowOffset, rowOffset + PAGE_SIZE), [entities, rowOffset]);
-  const columns = useMemo(() => entities.slice(columnOffset, columnOffset + PAGE_SIZE), [entities, columnOffset]);
+  const rowGroups = useMemo(() => matrixAxisWindow(axisGroups, rowOffset, PAGE_SIZE), [axisGroups, rowOffset]);
+  const columnGroups = useMemo(() => matrixAxisWindow(axisGroups, columnOffset, PAGE_SIZE), [axisGroups, columnOffset]);
+  const rows = useMemo(() => rowGroups.flatMap((group) => group.entities), [rowGroups]);
+  const columns = useMemo(() => columnGroups.flatMap((group) => group.entities), [columnGroups]);
   const counts = useMemo(() => matrixCounts(index, rows, columns, includeDescendants, disabled), [index, rows, columns, includeDescendants, disabled]);
   const selectedRow = cell && index.nodesById.get(cell.rowId);
   const selectedColumn = cell && index.nodesById.get(cell.columnId);
@@ -109,24 +120,27 @@ export default function EntityMatrixWorkspace({
     });
   }
 
-  if (entities.length === 0) return <Text size="sm" c="dimmed">{t("entityMatrix.empty")}</Text>;
+  if (selectedEntities.length === 0) return <Text size="sm" c="dimmed">{t("entityMatrix.empty")}</Text>;
 
   return (
-    <Stack gap="md" miw={0}>
-      <Group gap="md">
-        <Switch
-          label={t("entityMatrix.descendants")}
-          checked={includeDescendants}
-          disabled={hierarchy === ""}
-          onChange={(event) => setDescendants(event.currentTarget.checked)}
-        />
-        <RelationTypes relationKeys={relationKeys} blueprints={blueprints} disabled={disabled} onToggle={toggleRelation} />
-      </Group>
+    <Stack gap="md" miw={0} className={classes.layout}>
       <EntityMatrixTable
-        rows={rows}
-        columns={columns}
+        controls={
+          <Group gap="md">
+            <Switch
+              label={t("entityMatrix.descendants")}
+              checked={includeDescendants}
+              disabled={hierarchy === ""}
+              onChange={(event) => setDescendants(event.currentTarget.checked)}
+            />
+            <RelationTypes relationKeys={relationKeys} blueprints={blueprints} disabled={disabled} onToggle={toggleRelation} />
+          </Group>
+        }
+        rowGroups={rowGroups}
+        columnGroups={columnGroups}
+        showParentGroups={showParentGroups}
         counts={counts}
-        total={entities.length}
+        total={selectedEntities.length}
         pageSize={PAGE_SIZE}
         rowPage={Math.min(rowPage, pages)}
         columnPage={Math.min(columnPage, pages)}

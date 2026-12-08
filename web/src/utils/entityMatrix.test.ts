@@ -2,6 +2,8 @@ import { describe, expect, test } from "vitest";
 import type { EntityGraph, EntityGraphEdge, EntityGraphNode } from "../api/entities";
 import {
   buildMatrixIndex,
+  matrixAxisGroups,
+  matrixAxisWindow,
   matrixCounts,
   matrixDependencies,
   matrixEntities,
@@ -49,6 +51,104 @@ describe("matrixEntities", () => {
       a.id,
       z.id,
     ]);
+  });
+});
+
+describe("matrixAxisGroups", () => {
+  test("groups the shared axis by the immediate parent in the selected hierarchy", () => {
+    const systemA = node("system", "a", "Alpha system");
+    const systemB = node("system", "b", "Beta system");
+    const cluster = node("cluster", "primary", "Primary cluster");
+    const checkout = node("service", "checkout", "Checkout");
+    const payments = node("service", "payments", "Payments");
+    const value = graph(
+      [payments, systemB, checkout, cluster, systemA],
+      [
+        edge(checkout.id, systemB.id, "system", ["composition"]),
+        edge(checkout.id, systemA.id, "fallback-system", ["composition"]),
+        edge(payments.id, systemA.id, "system", ["composition"]),
+        edge(checkout.id, cluster.id, "cluster", ["deployment"]),
+      ],
+    );
+    const entities = matrixEntities(value, "service");
+
+    expect(matrixAxisGroups(buildMatrixIndex(value, "composition"), entities)).toEqual([
+      { parent: systemA, entities: [payments] },
+      { parent: systemB, entities: [checkout] },
+    ]);
+    expect(matrixAxisGroups(buildMatrixIndex(value, "deployment"), entities)).toEqual([
+      { parent: cluster, entities: [checkout] },
+      { parent: null, entities: [payments] },
+    ]);
+  });
+
+  test("uses one ungrouped axis when the selected entities have no hierarchy parent", () => {
+    const checkout = node("service", "checkout", "Checkout");
+    const payments = node("service", "payments", "Payments");
+    const value = graph([payments, checkout], []);
+
+    expect(matrixAxisGroups(buildMatrixIndex(value, "composition"), matrixEntities(value, "service"))).toEqual([
+      { parent: null, entities: [checkout, payments] },
+    ]);
+  });
+
+  test("sorts parents and entities by stable identity and keeps orphans last", () => {
+    const parentZ = node("system", "z", "Same parent");
+    const parentA = node("system", "a", "Same parent");
+    const childZ = node("service", "z", "Same service");
+    const childA = node("service", "a", "Same service");
+    const childB = node("service", "b", "Alpha service");
+    const orphan = node("service", "orphan", "Aardvark orphan");
+    const value = graph(
+      [orphan, childZ, parentZ, childB, parentA, childA],
+      [
+        edge(childZ.id, parentA.id, "system", ["composition"]),
+        edge(childA.id, parentA.id, "system", ["composition"]),
+        edge(childB.id, parentZ.id, "system", ["composition"]),
+      ],
+    );
+
+    expect(matrixAxisGroups(buildMatrixIndex(value, "composition"), matrixEntities(value, "service"))).toEqual([
+      { parent: parentA, entities: [childA, childZ] },
+      { parent: parentZ, entities: [childB] },
+      { parent: null, entities: [orphan] },
+    ]);
+  });
+
+  test("uses the promoted cycle root as ungrouped and its rendered child as grouped", () => {
+    const a = node("service", "a", "Alpha");
+    const b = node("service", "b", "Beta");
+    const value = graph(
+      [b, a],
+      [
+        edge(a.id, b.id, "parent", ["composition"]),
+        edge(b.id, a.id, "parent", ["composition"]),
+      ],
+    );
+
+    expect(matrixAxisGroups(buildMatrixIndex(value, "composition"), matrixEntities(value, "service"))).toEqual([
+      { parent: a, entities: [b] },
+      { parent: null, entities: [a] },
+    ]);
+  });
+
+  test("windows grouped axes without changing the entity order used for counts", () => {
+    const parentA = node("system", "a", "Alpha");
+    const parentB = node("system", "b", "Beta");
+    const services = Array.from({ length: 18 }, (_, index) => node("service", `service-${index.toString().padStart(2, "0")}`));
+    const value = graph(
+      [parentA, parentB, ...services],
+      services.map((service, index) => edge(service.id, index < 10 ? parentA.id : parentB.id, "system", ["composition"])),
+    );
+    const groups = matrixAxisGroups(buildMatrixIndex(value, "composition"), matrixEntities(value, "service"));
+
+    const firstPage = matrixAxisWindow(groups, 0, 16);
+    const secondPage = matrixAxisWindow(groups, 16, 16);
+
+    expect(firstPage.flatMap((group) => group.entities)).toEqual(services.slice(0, 16));
+    expect(firstPage.map((group) => group.entities.length)).toEqual([10, 6]);
+    expect(secondPage.flatMap((group) => group.entities)).toEqual(services.slice(16));
+    expect(secondPage).toEqual([{ parent: parentB, entities: services.slice(16) }]);
   });
 });
 

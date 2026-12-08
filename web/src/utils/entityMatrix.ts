@@ -13,7 +13,14 @@ export type MatrixIndex = {
   /** DFS preorder. Every subtree occupies one contiguous half-open range in this array. */
   hierarchyOrder: readonly string[];
   subtreeRanges: ReadonlyMap<string, SubtreeRange>;
+  /** Immediate parents in the rendered forest, after first-parent selection and cycle promotion. */
+  parentIds: ReadonlyMap<string, string>;
   dependencies: readonly EntityGraphEdge[];
+};
+
+export type MatrixAxisGroup = {
+  parent: EntityGraphNode | null;
+  entities: readonly EntityGraphNode[];
 };
 
 /** A relation switch is scoped by its source blueprint because several blueprints may declare
@@ -22,23 +29,29 @@ export function matrixRelationKey(blueprint: string, relation: string): string {
   return JSON.stringify([blueprint, relation]);
 }
 
+function compareAxisEntities(a: EntityGraphNode, b: EntityGraphNode): number {
+  return a.title.localeCompare(b.title) || a.identifier.localeCompare(b.identifier) || a.id.localeCompare(b.id);
+}
+
 /** The entities used for both axes, with stable human-facing ordering. */
 export function matrixEntities(graph: EntityGraph, blueprint: string): EntityGraphNode[] {
   return graph.nodes
     .filter((node) => node.blueprint === blueprint)
-    .sort((a, b) => a.title.localeCompare(b.title) || a.identifier.localeCompare(b.identifier) || a.id.localeCompare(b.id));
+    .sort(compareAxisEntities);
 }
 
 function indexSubtreeRanges(roots: readonly HierarchyNode<EntityGraphNode>[]): {
   hierarchyOrder: string[];
   subtreeRanges: Map<string, SubtreeRange>;
+  parentIds: Map<string, string>;
 } {
   const hierarchyOrder: string[] = [];
   const starts = new Map<string, number>();
   const subtreeRanges = new Map<string, SubtreeRange>();
-  const stack: Array<{ tree: HierarchyNode<EntityGraphNode>; exit: boolean }> = roots
+  const parentIds = new Map<string, string>();
+  const stack: Array<{ tree: HierarchyNode<EntityGraphNode>; exit: boolean; parentId: string | null }> = roots
     .toReversed()
-    .map((tree) => ({ tree, exit: false }));
+    .map((tree) => ({ tree, exit: false, parentId: null }));
 
   while (stack.length > 0) {
     const frame = stack.pop()!;
@@ -47,14 +60,15 @@ function indexSubtreeRanges(roots: readonly HierarchyNode<EntityGraphNode>[]): {
       subtreeRanges.set(id, { start: starts.get(id)!, end: hierarchyOrder.length });
       continue;
     }
+    if (frame.parentId !== null) parentIds.set(id, frame.parentId);
     starts.set(id, hierarchyOrder.length);
     hierarchyOrder.push(id);
-    stack.push({ tree: frame.tree, exit: true });
+    stack.push({ tree: frame.tree, exit: true, parentId: frame.parentId });
     for (let index = frame.tree.children.length - 1; index >= 0; index -= 1) {
-      stack.push({ tree: frame.tree.children[index], exit: false });
+      stack.push({ tree: frame.tree.children[index], exit: false, parentId: id });
     }
   }
-  return { hierarchyOrder, subtreeRanges };
+  return { hierarchyOrder, subtreeRanges, parentIds };
 }
 
 /**
@@ -75,6 +89,58 @@ export function buildMatrixIndex(graph: EntityGraph, hierarchyId: string): Matri
   }
 
   return { nodesById, ...hierarchy, dependencies: [...dependencies.values()] };
+}
+
+/**
+ * Groups the title-ordered matrix entities by their immediate rendered hierarchy parent.
+ * Parent groups use the same stable identity ordering, with hierarchy roots together last.
+ */
+export function matrixAxisGroups(
+  index: MatrixIndex,
+  entities: readonly EntityGraphNode[],
+): MatrixAxisGroup[] {
+  const byParent = new Map<string | null, EntityGraphNode[]>();
+  for (const entity of entities) {
+    const parentId = index.parentIds.get(entity.id) ?? null;
+    const group = byParent.get(parentId) ?? [];
+    group.push(entity);
+    byParent.set(parentId, group);
+  }
+
+  return [...byParent.entries()]
+    .map(([parentId, groupedEntities]) => ({
+      parent: parentId === null ? null : index.nodesById.get(parentId) ?? null,
+      entities: groupedEntities,
+    }))
+    .sort((a, b) => {
+      if (a.parent === null) return b.parent === null ? 0 : 1;
+      if (b.parent === null) return -1;
+      return compareAxisEntities(a.parent, b.parent);
+    });
+}
+
+/** Slices one independently paged axis without losing group boundaries inside the page. */
+export function matrixAxisWindow(
+  groups: readonly MatrixAxisGroup[],
+  offset: number,
+  size: number,
+): MatrixAxisGroup[] {
+  if (size <= 0) return [];
+  const windowStart = Math.max(0, offset);
+  const windowEnd = windowStart + size;
+  const window: MatrixAxisGroup[] = [];
+  let groupStart = 0;
+  for (const group of groups) {
+    const groupEnd = groupStart + group.entities.length;
+    const sliceStart = Math.max(windowStart, groupStart) - groupStart;
+    const sliceEnd = Math.min(windowEnd, groupEnd) - groupStart;
+    if (sliceStart < sliceEnd) {
+      window.push({ parent: group.parent, entities: group.entities.slice(sliceStart, sliceEnd) });
+    }
+    if (groupEnd >= windowEnd) break;
+    groupStart = groupEnd;
+  }
+  return window;
 }
 
 function scopeRange(index: MatrixIndex, nodeId: string, includeDescendants: boolean): SubtreeRange | null {

@@ -1,6 +1,31 @@
+import type { Locator } from "@playwright/test";
 import { expect, expectNoAccessibilityViolations, login, readyDialog, runHierarchy, test, uniqueText } from "./helpers";
 
-// Two throwaway blueprints and four entities form a 2x2 matrix. The child blueprint maps its
+async function cellPalette(cell: Locator) {
+  const { background, text } = await cell.evaluate((element) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext("2d")!;
+    const rgb = (color: string) => {
+      context.fillStyle = color;
+      context.fillRect(0, 0, 1, 1);
+      return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+    };
+    const style = getComputedStyle(element);
+    return { background: rgb(getComputedStyle(element.closest("td") ?? element).backgroundColor), text: rgb(style.color) };
+  });
+  const luminance = (rgb: number[]) => {
+    const [r, g, b] = rgb.map((channel) => {
+      const srgb = channel / 255;
+      return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const [dark, light] = [luminance(background), luminance(text)].sort((a, b) => a - b);
+  return { background, contrast: (light + 0.05) / (dark + 0.05) };
+}
+
+// Two throwaway blueprints form a 2x2 service matrix and a grouped workload matrix. The child blueprint maps its
 // rows to opposite axis parents in `composition` and the run's second hierarchy, so its one
 // `calls` edge changes aggregate direction when the hierarchy changes.
 test("the Entity matrix aggregates descendant relations by hierarchy and drills into a cell", async ({ page }, testInfo) => {
@@ -121,6 +146,17 @@ test("the Entity matrix aggregates descendant relations by hierarchy and drills 
         calls: [childBIdentifier],
       },
     });
+    for (let index = 3; index <= 16; index += 1) {
+      await createEntity({
+        blueprint: childBlueprint,
+        identifier: `${run}-workload-${index}`,
+        title: `E2E EM Workload ${index}`,
+        relations: {
+          composition_parent: axisAIdentifier,
+          deployment_parent: axisAIdentifier,
+        },
+      });
+    }
 
     await page.goto("/entity-hierarchy");
     await page.getByRole("link", { name: "Entity matrix", exact: true }).click();
@@ -141,8 +177,16 @@ test("the Entity matrix aggregates descendant relations by hierarchy and drills 
     for (const scheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: scheme });
       await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", scheme);
-      const strongColor = await strongCell.evaluate((cell) => getComputedStyle(cell).backgroundColor);
-      expect(await weakCell.evaluate((cell) => getComputedStyle(cell).backgroundColor)).not.toBe(strongColor);
+      const strong = await cellPalette(strongCell);
+      const weak = await cellPalette(weakCell);
+      expect(weak.background).not.toEqual(strong.background);
+      const strongest = await cellPalette(page.getByText("8+", { exact: true }));
+      for (const palette of [strong, weak, strongest]) {
+        const [red, green, blue] = palette.background;
+        expect(red).toBeGreaterThan(green);
+        expect(green).toBeGreaterThan(blue);
+        expect(palette.contrast).toBeGreaterThanOrEqual(4.5);
+      }
       if (scheme === "light") {
         await testInfo.attach("entity-matrix-overview", {
           body: await page.screenshot({ animations: "disabled" }),
@@ -150,6 +194,26 @@ test("the Entity matrix aggregates descendant relations by hierarchy and drills 
         });
       }
     }
+
+    await strongCell.click();
+    const groupedDetails = await readyDialog(page, aToBLabel);
+    const groupSummaries = groupedDetails.locator("summary");
+    await expect(groupSummaries).toHaveCount(3);
+    const callsGroup = groupSummaries.filter({ hasText: callsLabel });
+    const directGroup = groupSummaries.filter({ hasText: "Depends on" });
+    await expect(callsGroup).toContainText("1 dependency");
+    await expect(callsGroup).toHaveAttribute("aria-expanded", "false");
+    await callsGroup.focus();
+    await page.keyboard.press("Enter");
+    await expect(callsGroup).toHaveAttribute("aria-expanded", "true");
+    await directGroup.click();
+    await expect(directGroup).toHaveAttribute("aria-expanded", "true");
+    await expect(callsGroup).toHaveAttribute("aria-expanded", "true");
+    await expectNoAccessibilityViolations(page, { include: ['[role="dialog"]'] });
+    await callsGroup.click();
+    await expect(groupedDetails.getByText("A workload calls another workload")).toBeHidden();
+    await expect(directGroup).toHaveAttribute("aria-expanded", "true");
+    await groupedDetails.getByRole("button", { name: "Close" }).click();
 
     // Keep only `calls`. Containment links and the direct axis dependency are concrete,
     // independently filterable relations, so the control lists them as well.
@@ -167,6 +231,15 @@ test("the Entity matrix aggregates descendant relations by hierarchy and drills 
     await expect(details.getByText(childATitle, { exact: true })).toBeVisible();
     await expect(details.getByText(childBTitle, { exact: true })).toBeVisible();
     await expect(details.getByText("A workload calls another workload")).toBeVisible();
+    expect((await details.boundingBox())!.width).toBeGreaterThan(700);
+    const grouping = details.getByRole("combobox", { name: "Group by" });
+    await expect(grouping).toHaveValue("Relation type");
+    await grouping.click();
+    await page.getByRole("option", { name: "Source entity", exact: true }).click();
+    await expect(details.locator("summary").filter({ hasText: childATitle })).toContainText("1 dependency");
+    await grouping.click();
+    await page.getByRole("option", { name: "Target entity", exact: true }).click();
+    await expect(details.locator("summary").filter({ hasText: childBTitle })).toContainText("1 dependency");
     await details.getByRole("button", { name: "Show entity properties" }).click();
     await expect(details.getByText("Payment consumer")).toBeVisible();
     await testInfo.attach("entity-matrix-dependency-details", {
@@ -192,12 +265,58 @@ test("the Entity matrix aggregates descendant relations by hierarchy and drills 
     await page.keyboard.press("Escape");
     await expect(page.getByRole("button", { name: `${bToALabel}: 0 dependencies` })).toBeVisible();
 
+    // Workloads have actual parent entities in this hierarchy. One service groups fifteen
+    // workloads on each axis, while the other service contains the remaining workload.
+    await page.setViewportSize({ width: 1440, height: 1200 });
+    await blueprintPicker.click();
+    await page.getByRole("option", { name: `${childBlueprintTitle} (${childBlueprint})`, exact: true }).click();
     const matrixRegion = page.getByRole("region", { name: "Entity dependencies" });
+    await expect(matrixRegion.locator('th[scope="colgroup"]').filter({ hasText: axisATitle })).toHaveAttribute("colspan", "15");
+    await expect(matrixRegion.locator('th[scope="rowgroup"]').filter({ hasText: axisATitle })).toHaveAttribute("rowspan", "15");
+    const column = matrixRegion.locator('th[scope="col"]').filter({ hasText: childATitle });
+    await expect(column).toBeVisible();
+    const heading = await column.evaluate((header) => ({
+      width: header.getBoundingClientRect().width,
+      writingMode: getComputedStyle(header.firstElementChild!).writingMode,
+    }));
+    expect(heading.width).toBeLessThan(72);
+    expect(heading.writingMode).toBe("vertical-rl");
+    await expect.poll(() => matrixRegion.evaluate((region) => ({
+      horizontal: region.scrollWidth - region.clientWidth,
+      vertical: region.scrollHeight - region.clientHeight,
+      page: document.documentElement.scrollHeight - window.innerHeight,
+    }))).toEqual({ horizontal: 0, vertical: 0, page: 0 });
     await expectNoAccessibilityViolations(page, { include: ['[role="region"][aria-label="Entity dependencies"]'] });
 
+    await page.setViewportSize({ width: 1440, height: 390 });
+    await expect.poll(() => matrixRegion.evaluate((region) => region.scrollHeight - region.clientHeight)).toBe(0);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight)).toBeGreaterThan(390);
+
     await page.setViewportSize({ width: 375, height: 740 });
+    // Let the responsive sidebar finish moving before measuring the pinned headers.
+    await expect.poll(() => matrixRegion.evaluate((region) => region.clientWidth)).toBeGreaterThan(300);
     await expect.poll(() => matrixRegion.evaluate((region) => region.scrollWidth > region.clientWidth)).toBe(true);
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+    const sticky = await matrixRegion.evaluate((region) => {
+      const headers = [region.querySelector('th[scope="rowgroup"]')!, region.querySelector('th[scope="row"]')!];
+      region.scrollLeft = 1;
+      const before = headers.map((header) => header.getBoundingClientRect().left);
+      region.scrollLeft = region.scrollWidth;
+      const after = headers.map((header) => header.getBoundingClientRect().left);
+      const scrollLeft = region.scrollLeft;
+      region.scrollLeft = 0;
+      return { before, after, scrollLeft };
+    });
+    expect(sticky.scrollLeft).toBeGreaterThan(20);
+    expect(sticky.after.every((left, i) => Math.abs(left - sticky.before[i]) <= 1)).toBe(true);
+
+    await matrixRegion.getByRole("button", {
+      name: `${childATitle} (${childAIdentifier}) → ${childBTitle} (${childBIdentifier}): 1 dependency`,
+    }).click();
+    const mobileDetails = await readyDialog(page, `${childATitle} (${childAIdentifier}) → ${childBTitle} (${childBIdentifier})`);
+    await expect(mobileDetails.getByRole("combobox", { name: "Group by" })).toBeVisible();
+    expect((await mobileDetails.boundingBox())!.width).toBeLessThanOrEqual(375);
+    await mobileDetails.getByRole("button", { name: "Close" }).click();
   } finally {
     // Sources precede their targets, then the dependent blueprint precedes its target.
     for (const id of [...entityIds].reverse()) {

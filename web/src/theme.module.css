@@ -31,6 +31,11 @@
   border-bottom: 1px solid light-dark(var(--mantine-color-gray-3), var(--mantine-color-dark-4));
 }
 
+/* Matrix data shades are earthy browns. Interactive accents still use the brand palette. */
+.matrixHeat {
+  --matrix-heat-brown: light-dark(#70452f, #a3673e);
+}
+
 /* The shell: white (dark: dark-7) header + navbar surfaces over a faintly tinted main canvas,
    separated by hairlines — surfaces (Papers, tables) lift off the canvas instead of blending. */
 .appMain {
