@@ -35,6 +35,7 @@ describe("sectionsFor", () => {
       "/entities",
       "/entity-graph",
       "/entity-hierarchy",
+      "/entity-matrix",
       "/ontology/errors",
       "/ontology/mappings",
       "/ontology/export-backstage",

@@ -238,6 +238,25 @@ describe.each(["composition", "cost-center"])("buildEntityHierarchy (hierarchy=%
   });
 });
 
+describe("buildEntityHierarchy depth", () => {
+  test("builds a deep legal hierarchy without exhausting the call stack", () => {
+    const nodes = Array.from({ length: 10_000 }, (_, index) => node("service", `service-${index}`));
+    const edges = nodes.slice(1).map((child, index) => edge(child.id, nodes[index].id, "parent", ["composition"]));
+
+    const roots = buildEntityHierarchy({ nodes, edges }, "composition");
+
+    expect(roots).toHaveLength(1);
+    let current = roots[0];
+    let depth = 1;
+    while (current.children.length > 0) {
+      expect(current.children).toHaveLength(1);
+      current = current.children[0];
+      depth += 1;
+    }
+    expect(depth).toBe(nodes.length);
+  });
+});
+
 describe("buildEntityHierarchy — multi-hierarchy edges", () => {
   test("an edge listing two hierarchy ids is a parent link in BOTH", () => {
     const parent = node("service", "checkout");

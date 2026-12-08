@@ -7,6 +7,7 @@ import {
   IconFileExport,
   IconFileImport,
   IconFolders,
+  IconGridDots,
   IconHash,
   IconHistory,
   IconKey,
@@ -27,7 +28,7 @@ import { blueprintsPath } from "./blueprintLinks";
 import { catalogFilesPath } from "./catalogFileLinks";
 import { conformancePath } from "./conformanceLinks";
 import { conversionMappingsPath, exportBackstagePath } from "./conversionLinks";
-import { entitiesBasePath, entityGraphPath, entityHierarchyPath } from "./entityLinks";
+import { entitiesBasePath, entityGraphPath, entityHierarchyPath, entityMatrixPath } from "./entityLinks";
 import { ontologyErrorsPath, ontologyImportPath } from "./ontologyLinks";
 
 /**
@@ -112,6 +113,7 @@ const NAV_SECTIONS: ReadonlyArray<NavSection> = [
       { to: entitiesBasePath, label: "appShell.nav.entities", icon: IconBox },
       { to: entityGraphPath, label: "appShell.nav.entityGraph", icon: IconTopologyStar3 },
       { to: entityHierarchyPath, label: "appShell.nav.entityHierarchy", icon: IconSitemap },
+      { to: entityMatrixPath, label: "appShell.nav.entityMatrix", icon: IconGridDots },
       { to: ontologyErrorsPath, label: "appShell.nav.ontologyErrors", icon: IconListCheck },
       { to: conformancePath, label: "appShell.nav.conformance", icon: IconShieldCheck, feature: "conformance" },
       { to: conversionMappingsPath, label: "appShell.nav.conversionMappings", icon: IconArrowsExchange },

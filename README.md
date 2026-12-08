@@ -24,6 +24,9 @@ Port's Entity hierarchy; later visits remember your last world.
   cost center, then map each to a blueprint's single-valued parent relation. Entity Graph
   and Entity hierarchy support filtering, folding, and per-user graph layouts. Mirror,
   jq calculation, and aggregation properties are computed on reads.
+- **Entity matrix:** compare directed dependency counts between entities of one blueprint.
+  Switch hierarchies to see how dependencies roll up through descendants, filter by relation
+  type, and open a cell to inspect its original relationships. See the [Entity matrix guide](web/CLAUDE.md#entity-matrix).
 - **Entity queries:** use the bounded, read-only openCypher-shaped subset or its guided
   builder to select entities without memorizing syntax. Queries support saved PRIVATE/PUBLIC
   definitions and canvas actions such as expansion, ancestors, and descendants. This is

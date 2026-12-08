@@ -66,6 +66,7 @@ export function entityViewUrl(blueprint: string, identifier: string): string {
 // The Entity graph/hierarchy pages (Port migration phase 3, v1.25.0) — leaves after Entities.
 export const entityGraphPath = "/entity-graph";
 export const entityHierarchyPath = "/entity-hierarchy";
+export const entityMatrixPath = "/entity-matrix";
 
 /** The bulk-change page (2.38.0): one blueprint's entities, a field changed across a selection.
  *  Carries the entry surface's blueprint / search / team scope as `?blueprint=&q=&team=`. */
