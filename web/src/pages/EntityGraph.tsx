@@ -164,7 +164,6 @@ function styleEdges(edges: Edge[], selectedHierarchyEdges: ReadonlySet<string>):
 const EMPTY_HIERARCHY_FRAME_GROUPS: HierarchyFrameGroup[] = [];
 const EMPTY_HIERARCHY_FRAME_LAYOUT: HierarchyFrameLayout = {
   groups: EMPTY_HIERARCHY_FRAME_GROUPS,
-  rootIds: new Set<string>(),
   clusterByNode: new Map<string, string>(),
 };
 
@@ -393,13 +392,17 @@ export default function EntityGraph() {
     const { folded, frameLayout, selectedHierarchyEdges } = laid.source;
     const laidOut = materializeLayout(folded, ENTITY_NODE, laid.positions);
     const edges = styleEdges(laidOut.edges, selectedHierarchyEdges);
+    // Frame ownership comes from the same completed layout snapshot as the frames themselves.
+    // This includes nested expanded branches and excludes folded, leaf, isolated, synthetic, and
+    // tree-only nodes because none of those has an entry in this snapshot's groups.
+    const frameRootIds = new Set(frameLayout.groups.map((group) => group.key));
     const nodes = laidOut.nodes
       .map((n) => {
         const info = folded.info.get(n.id);
         const tiered = {
           ...n.data,
           tier: tierOf(n.data.apiNode.blueprint),
-          hierarchyRoot: frameLayout.rootIds.has(n.id),
+          frameRoot: frameRootIds.has(n.id),
           hierarchyFrameGroups: frameLayout.groups,
         };
         return {

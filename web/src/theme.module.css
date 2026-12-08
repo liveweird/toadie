@@ -229,6 +229,17 @@
   white-space: nowrap;
 }
 
+.entityGraphNodeFace {
+  --entity-graph-node-face-background: var(--mantine-color-body);
+}
+
+.entityGraphNodeFace[data-frame-root="true"] {
+  --entity-graph-node-face-background: light-dark(
+    var(--mantine-color-gray-3),
+    var(--mantine-color-dark-4)
+  );
+}
+
 .entityGraphIdentifier {
   flex: 1 0 4ch;
   min-inline-size: 0;

@@ -41,8 +41,9 @@
      long blueprint badge. The frame labelled with p1's title encloses p1,
      c2 and the frame labelled with c1's title. The inner frame contains c1 and g1 and keeps
      c1's long label inside its border. The singleton p2 and team roots sit outside both frames.
-     Only p1 has a **Root** badge. The dashed outer border and solid inner border distinguish
-     the two levels in light and dark mode.
+     The p1 and c1 cards have a distinct tint as the roots of the two expanded frames.
+     They use darker gray in light mode and lighter charcoal in dark mode. Their labels
+     remain readable and both frame borders remain visible in either theme.
 5. They toggle the `peer`, `parent` and `$team` relation chips off and back on in turn.
    - *Expected*: the graph starts with five edges. Hiding `peer` or `$team` drops one edge.
      Hiding `parent` drops all three hierarchy edges and both frames stay visible.
@@ -51,13 +52,15 @@
      self-match rule) both stay visible; they clear the filter afterwards.
 7. They toggle the child blueprint's pill off, then back on.
    - *Expected*: c1 and c2 disappear while off. p1 and g1 stay visible as isolated roots, so
-     both frames disappear. Toggling the pill back on restores the children and frames.
+     both frames and p1's tint disappear. Toggling the pill back on restores the children
+     and frames.
 8. They collapse c1 via its own fold toggle, then expand it again.
    - *Expected*: g1 and the c1 frame disappear while c1 and the p1 frame stay visible.
-     Expanding c1 restores g1 and the inner frame.
+     c1 loses its tint while p1 keeps its own. Expanding c1 restores g1, the inner frame,
+     and c1's tint.
 9. They collapse p1 via its own fold toggle, then expand it again.
    - *Expected*: c1, c2, g1 and both frames disappear. The pill reports three hidden entities,
-     the team stays visible, and the **Root** badge stays clear of the count button. While
+     the team stays visible, and p1 returns to the ordinary node color. While
      collapsed, an axe scan of `<main>` reports zero violations under the suite's WCAG A/AA
      rules. Expanding p1 restores all descendants and both frames.
 10. They switch the layout to Manual and drag p1 to a new canvas position.

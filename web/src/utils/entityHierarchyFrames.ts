@@ -22,7 +22,6 @@ export interface HierarchyFrameGroup {
 
 export interface HierarchyFrameLayout {
   groups: HierarchyFrameGroup[];
-  rootIds: ReadonlySet<string>;
   clusterByNode: ReadonlyMap<string, string>;
 }
 
@@ -42,11 +41,6 @@ export function hierarchyFrameLayout(
   folded: FoldedGraph<EntityGraphNode>,
 ): HierarchyFrameLayout {
   const visible = new Set(folded.nodes.map((node) => node.id));
-  const rootIds = new Set(
-    forest
-      .filter((root) => root.children.length > 0 && visible.has(root.node.id))
-      .map((root) => root.node.id),
-  );
   const groups: HierarchyFrameGroup[] = [];
   const groupByKey = new Map<string, HierarchyFrameGroup>();
   const clusterByNode = new Map<string, string>();
@@ -99,7 +93,7 @@ export function hierarchyFrameLayout(
     }
   }
 
-  return { groups, rootIds, clusterByNode };
+  return { groups, clusterByNode };
 }
 
 interface Bounds {

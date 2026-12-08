@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import type { NodeProps } from "@xyflow/react";
 
@@ -13,11 +13,6 @@ import type { EntityGraphNode as EntityGraphNodeApi } from "../api/entities";
 import type { LaidOutNode } from "../utils/graphLayout";
 import { waitFor } from "@testing-library/react";
 import { renderWithProviders, screen } from "../test/render";
-import i18n from "../i18n";
-
-afterEach(async () => {
-  await i18n.changeLanguage("en");
-});
 
 function nodeProps(overrides: Partial<EntityGraphNodeApi> = {}): NodeProps<LaidOutNode<EntityGraphNodeApi>> {
   return {
@@ -45,30 +40,17 @@ describe("EntityGraphNode", () => {
     expect(screen.getByRole("button", { name: /^Checkout/ })).toBeInTheDocument();
   });
 
-  test("marks only a hierarchy root with a neutral, non-interactive Root badge", () => {
+  test("marks an expanded frame root for tinting and keeps the face's accessible name", () => {
     const root = nodeProps();
-    (root.data as Record<string, unknown>).hierarchyRoot = true;
-    const { unmount } = renderWithProviders(<EntityGraphNode {...root} />);
+    root.data.frameRoot = true;
+    const { rerender } = renderWithProviders(<EntityGraphNode {...root} />);
 
-    const marker = screen.getByText("Root", { exact: true }).closest(".mantine-Badge-root");
-    expect(marker).not.toBeNull();
-    expect(marker).not.toHaveAttribute("tabindex");
-    expect(marker).toHaveStyle({ order: -1 });
-    // The title remains first in DOM/accessibility order even though the badge is visually leading.
-    expect(screen.getByRole("button", { name: /^Checkout/ })).toBeInTheDocument();
-    unmount();
-
-    renderWithProviders(<EntityGraphNode {...nodeProps()} />);
+    const face = screen.getByRole("button", { name: "Checkout checkout Service" });
+    expect(face).toHaveAttribute("data-frame-root", "true");
     expect(screen.queryByText("Root", { exact: true })).not.toBeInTheDocument();
-  });
 
-  test("localizes the root marker in Polish", async () => {
-    await i18n.changeLanguage("pl");
-    const root = nodeProps();
-    (root.data as Record<string, unknown>).hierarchyRoot = true;
-    renderWithProviders(<EntityGraphNode {...root} />);
-
-    expect(screen.getByText("Korzeń", { exact: true })).toBeInTheDocument();
+    rerender(<EntityGraphNode {...nodeProps()} />);
+    expect(face).toHaveAttribute("data-frame-root", "false");
   });
 
   test("the blueprint badge leads with the tier dot stamped on the node data, and none without one", () => {

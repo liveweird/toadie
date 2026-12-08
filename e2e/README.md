@@ -684,9 +684,10 @@ the same commit** — this list is the coverage map, the scenario file is the de
   3; + Phase 4 ownership edges, v1.26.0; parallel hierarchies, v1.32.0). A throwaway user
   narrows the graph to five seeded entities across three blueprints and their owning team.
   The journey verifies nested `composition` frame bounds, labels, and folding at both levels.
-  The **Root** badge survives folding. Relation chips hide edges while hierarchy frames stay
-  visible, and blueprint and Team filters narrow the shown entities. An axe scan covers the
-  collapsed pill. A manual drag's PUT is awaited by exact node id and confirmed
+  The root tint follows expansion at both levels in light and dark mode. Relation chips hide
+  edges while hierarchy frames stay visible, and blueprint and Team filters narrow the shown
+  entities. An axe scan covers the collapsed pill. A manual drag's PUT is awaited by exact
+  node id and confirmed
   after a reload → cleanup. A second journey (2.20.0) seeds one more throwaway blueprint and
   320 chained entities through the batched entity import (`seedEntityChain` in `helpers.ts`)
   and opens the canvas as the seed admin: the over-the-gate graph opens folded by itself (2.22.0)
