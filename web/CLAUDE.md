@@ -413,6 +413,47 @@ including manual drags. The tree-only layout above the large-graph gate uses an 
 
 **Tier Focus (2.18.0).** `useEntityGraphFilterState(viewKey, activeBlueprints, registryLoading, tierOf)` also owns a stored `${viewKey}.filter.focusTier` (`hooks/useTierFocus`, exposed as `controls.focus`/`setFocus` and rendered by `EntityGraphFilterControls` as a `TierFocusSelect` in the Filters panel — all three pages, graph, hierarchy and errors). The pages pass `tierOf = blueprintTierLookup(blueprints)` from the loaded registry. A set Focus folds into the SAME visible `blueprints` value: the pill-visible blueprints whose tier is within it (untiered excluded), sent as the `blueprint` param whenever the Focus or a hidden pill actually narrows the set; `noBlueprints` covers an EMPTY intersection (the pages already render the empty state / the Errors page's match-nothing scope for it), `ready` also waits for the registry while a Focus is stored (a not-yet-loaded registry has no tiers), and an active Focus counts +1 into `activeFilterCount` (a Select, unlike the never-counted pills). `BlueprintPills` leads each chip with the blueprint's `TierDot` and, while a Focus is active, DIMS the blueprints outside it (`data-out-of-focus` on the chip root, `.outOfFocus` in `theme.module.css`, a native tooltip `common.tier.outOfFocus`) — still togglable, since the pills are the user's own visibility set and the Focus never edits them. The Entity GRAPH additionally thins relation EDGES: `filterEdgesByTierFocus(edges, nodes, blueprints, focus)` (`utils/entityGraph.ts`) keeps an edge only when its relation's tier on the SOURCE node's blueprint is within the Focus (untiered relations drop; `$team` ownership edges always stay), applied after the relation-chip filter and BEFORE the fold and dagre layout, while the containment forest keeps reading the full payload so every node stays collapsible. The Hierarchy applies the node Focus only — dropping parent edges would re-root its trees. `EntityGraphNode` and the hierarchy row's blueprint `Badge` lead with the blueprint's dot (the graph page stamps `tier` on each node's data; the tree passes `tierOf` down). `useBlueprints()` returns one stable empty list until the registry loads, because the graph's structural layout memo depends on it while a Focus is set (a fresh `[]` per render looped the layout effect); with no Focus the memo ignores the registry entirely (2.20.0).
 
+## Entity matrix
+
+Open **Entity matrix** under Port → Ontology (`/entity-matrix`). Pick one blueprint and one
+hierarchy. Both axes list the same blueprint's entities in title order, with identifiers to
+distinguish entities that share a title. Follow the row to the column to read a directed count.
+For example, if a workload under Checkout calls a workload under Payments in Composition,
+the **Checkout → Payments** cell counts that relation. The reverse cell counts relations in
+the opposite direction. Switching to Deployment can move either workload into a different
+subtree and change which cells count the original relation.
+
+- **Include descendant relations** starts enabled. Each endpoint can be its axis entity or
+  any descendant in the selected hierarchy, including descendants of other blueprints. When
+  disabled, both endpoints must be the axis entities themselves. An empty hierarchy dictionary
+  also gives direct-only counts. If one axis entity nests under another of the same blueprint,
+  an edge may appear in both scopes, once in each matching cell. The diagonal counts relations
+  inside one scope.
+- **Relation types** lists the concrete relation types that can contribute anywhere in the
+  current matrix. A switch applies to the source blueprint and its relation identifier. Types
+  with the same identifier on different blueprints have independent switches. Declared parent
+  relations count as dependencies and can be filtered. Hiding them from the counts preserves
+  the hierarchy used to find descendants. Synthetic `$team` ownership edges are excluded.
+- Each cell shows the exact count. Shading uses fixed bands of 0, 1, 2–3, 4–7, and 8 or more
+  across both axes. The table scrolls within the page with sticky headers. Large blueprints show
+  16 entities per axis window. Page rows and columns independently to compare any pair.
+- Click a cell to open its concrete relations, including each original source and target and
+  the relation definition's identifier, description, cardinality, and requiredness. Port
+  relation edges carry no instance properties. Expand **Show entity properties** on a relation
+  to read its endpoints' properties, including metadata stored on relation entities such as
+  an API adoption. Endpoint links open their read-only entity pages. The drawer shows 20
+  dependencies per page and expands properties for one dependency at a time.
+
+`pages/EntityMatrix.tsx` persists the blueprint and hierarchy choices per view using
+`useStoredState`. Relation switches and descendant inclusion start fresh on blueprint change
+and route remount. The page uses the existing unfiltered `GET /api/v1/entities/graph` so a
+blueprint pick cannot remove other blueprints' descendant endpoints. The graph's active,
+resolved relation edges drive both counts and drill-down. `utils/entityMatrix.ts` shares
+the hierarchy forest and its stable cycle handling with Entity graph and Entity hierarchy.
+Counts and details apply the same filters. The drawer uses the existing entity read API
+for properties on demand. Enforcement lives in `entityMatrix.test.ts`,
+`EntityMatrix.test.tsx`, `EntityMatrixDetails.test.tsx`, and `e2e/tests/entity-matrix.spec.ts`.
+
 ## Entity query bar (v2.0.0, `components/EntityQueryBar.tsx`)
 
 **One bar, two canvases, one account-scoped stored pair, collapsible since 2.4.1.** The Entity graph and Entity
@@ -510,7 +551,7 @@ warns that its findings disappear.
 
 The Port world's workspace-wide Errors report at `/ontology/errors` — `pages/Errors.tsx`'s twin
 one level over, `GET /api/v1/entities/errors` in place of `GET /files/errors`, nav leaf right
-after Entity hierarchy in `appShell.section.dataModel` (`utils/ontologyLinks.ts#ontologyErrorsPath`).
+after Entity matrix in `appShell.section.dataModel` (`utils/ontologyLinks.ts#ontologyErrorsPath`).
 Five finding classes in ONE table, `utils/entityErrorClasses.ts#ENTITY_ERROR_CLASSES`: `stale`
 (the same `EntityFindingCode`s a strict entity save already enforces — red, HARD on the
 entity's next save), `ownership` (an Inherited entity's unresolved effective team, or a

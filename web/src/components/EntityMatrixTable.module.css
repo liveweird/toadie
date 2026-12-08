@@ -1,0 +1,95 @@
+.viewport {
+  max-block-size: min(65dvh, 44rem);
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-default);
+}
+
+.table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.table th {
+  min-inline-size: 7rem;
+  color: var(--mantine-color-text);
+  background: var(--mantine-color-body);
+  font-size: var(--mantine-font-size-xs);
+}
+
+.table thead th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  box-shadow: inset 0 -1px var(--mantine-color-default-border);
+}
+
+.table tbody th,
+.table .corner {
+  min-inline-size: min(9rem, 34vw);
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+}
+
+.table .corner {
+  z-index: 3;
+}
+
+.identity {
+  min-inline-size: 0;
+  max-inline-size: 11rem;
+}
+
+.identity span {
+  display: block;
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cell {
+  padding: 0;
+}
+
+.count,
+.legend {
+  --intensity: 0%;
+  color: var(--mantine-color-text);
+  background: color-mix(in srgb, var(--mantine-color-text) var(--intensity), var(--mantine-color-body));
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+:is(.count, .legend)[data-intensity='1'] { --intensity: 8%; }
+:is(.count, .legend)[data-intensity='2'] { --intensity: 15%; }
+:is(.count, .legend)[data-intensity='4'] { --intensity: 22%; }
+:is(.count, .legend)[data-intensity='8'] { --intensity: 31%; }
+
+.count {
+  display: block;
+  inline-size: 100%;
+  min-block-size: 2.75rem;
+  padding-inline: var(--mantine-spacing-xs);
+  font-size: var(--mantine-font-size-sm);
+  font-weight: 650;
+}
+
+.count[data-intensity='0'] {
+  color: var(--mantine-color-dimmed);
+  font-weight: 400;
+}
+
+.count:hover,
+.count:focus-visible {
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: -2px;
+}
+
+.legend {
+  min-inline-size: 1.75rem;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-xs);
+  padding-inline: 3px;
+  font-size: var(--mantine-font-size-xs);
+}

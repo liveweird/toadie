@@ -10,6 +10,7 @@
     "entities": "Encje",
     "entityGraph": "Graf encji",
     "entityHierarchy": "Hierarchia encji",
+    "entityMatrix": "Macierz encji",
     "ontologyErrors": "Błędy",
     "conformance": "Zgodność z ADR",
     "conversionMappings": "Mapowania konwersji",

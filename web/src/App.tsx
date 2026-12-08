@@ -37,6 +37,7 @@ const EditEntity = lazy(() => import("./pages/EditEntity"));
 const ViewEntity = lazy(() => import("./pages/ViewEntity"));
 const EntityBulkChange = lazy(() => import("./pages/EntityBulkChange"));
 const EntityGraph = lazy(() => import("./pages/EntityGraph"));
+const EntityMatrix = lazy(() => import("./pages/EntityMatrix"));
 const EntityHierarchy = lazy(() => import("./pages/EntityHierarchy"));
 const EntityErrorsPage = lazy(() => import("./pages/EntityErrors"));
 const ConformanceRules = lazy(() => import("./pages/ConformanceRules"));
@@ -238,6 +239,7 @@ export default function App() {
             <Route path="entities/view" element={<ViewEntity />} />
             <Route path="entities/:blueprint/:identifier" element={<ViewEntity />} />
             <Route path="entity-graph" element={<EntityGraph />} />
+            <Route path="entity-matrix" element={<EntityMatrix />} />
             <Route path="entity-hierarchy" element={<EntityHierarchy />} />
             <Route path="ontology/errors" element={<EntityErrorsPage />} />
             {/* The Conformance pages render only while the status probe says the feature is on. */}

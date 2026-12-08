@@ -10,6 +10,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | GraphQL integration | `.claude/docs/integration-api.md` + `api-guidelines/GRAPHQL-GUIDELINES.md` + committed `server/src/main/resources/graphql/schema.graphqls` |
 | REST API change | `api-guidelines/API-GUIDELINES.md` + the "OpenAPI contract" section below |
 | SPA (`web/`) | `web/CLAUDE.md`, the relevant section |
+| Entity matrix | [`web/CLAUDE.md` — Entity matrix](web/CLAUDE.md#entity-matrix) |
 | List endpoint | `.claude/docs/list-endpoints.md` |
 | Audit events, logging, tracing | `.claude/docs/observability.md` |
 | Backstage <-> Port conversion mapping | `.claude/docs/conversion-mapping.md` + `.claude/docs/ontology.md` + `.claude/docs/package-layout.md` |

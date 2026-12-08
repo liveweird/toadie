@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.54.0",
+    date: "2026-12-08",
+    en: `**Entity matrix.** Open the new view under Port → Ontology to compare dependencies between entities of one blueprint. Each shaded cell counts relations from its row entity to its column entity. Choose a hierarchy to include descendants at either end, or switch descendant relations off to see direct dependencies. Filter individual relation types and open a cell to inspect the original endpoints, relation definition, and entity properties.`,
+    pl: `**Macierz encji.** Otwórz nowy widok w sekcji Port → Ontologia, aby porównać zależności między encjami jednego schematu. Każda zacieniona komórka pokazuje liczbę relacji od encji w wierszu do encji w kolumnie. Wybierz hierarchię, aby uwzględnić potomków po obu stronach, lub wyłącz relacje potomków, aby zobaczyć zależności bezpośrednie. Filtruj poszczególne typy relacji i otwórz komórkę, aby sprawdzić rzeczywiste źródła i cele relacji, ich definicje oraz właściwości encji.`,
+  },
+  {
     version: "2.53.0",
     date: "2026-12-08",
     en: `**The Entity graph groups branches by the selected hierarchy.** Switching from Composition to Deployment can move a workload from its service's tree to its cluster's tree. Each shaded frame shows the root entity's name, and a **Root** badge identifies that node inside the frame. Use its fold button to hide or show descendants. Isolated entities sit outside the frames.`,

@@ -54,6 +54,11 @@ promotes it. A finished item is removed, not ticked.
 
 ## Ontology
 
+- [new] **Measure Entity matrix interactions on dense ontologies.** Add a browser scenario to
+  the capacity probe for a blueprint with many relations and overlapping descendant scopes.
+  Measure initial render, hierarchy changes, relation filters, and paging at the 10,000-entity
+  rung. The existing deep-hierarchy regression verifies counts and traversal at that size.
+
 - [new] **Review entity history growth with real numbers.** 2.37.0 keeps `entity_events` forever
   (immutable, like `catalog_file_events`): every event is bounded (40 paths, 4,000 characters of
   values) and a no-op save mints nothing, but a write loop that really changes values, repeated syncs

@@ -174,39 +174,54 @@ export function buildEntityHierarchy(graph: EntityGraph, hierarchyId: string): H
     siblings.push(child);
     childrenOf.set(parentId, siblings);
   }
-
-  const build = (node: EntityGraphNode, path: Set<string>): HierarchyNode<EntityGraphNode> => {
-    const nested = new Set(path).add(node.id);
-    const children = (childrenOf.get(node.id) ?? [])
-      .filter((child) => !nested.has(child.id))
-      .sort(compareEntityNodes)
-      .map((child) => build(child, nested));
-    return { node, children };
-  };
-
   const placed = new Set<string>();
-  const collectIds = (tree: HierarchyNode<EntityGraphNode>) => {
-    placed.add(tree.node.id);
-    tree.children.forEach(collectIds);
+  for (const children of childrenOf.values()) children.sort(compareEntityNodes);
+
+  /** Iterative DFS keeps legal deep hierarchies stack-safe. `parentOf` gives every node at most
+   * one parent, so only a cycle island can revisit the active path; skip that closing edge in
+   * the same place the former recursive builder did. */
+  const build = (root: EntityGraphNode): HierarchyNode<EntityGraphNode> => {
+    const tree: HierarchyNode<EntityGraphNode> = { node: root, children: [] };
+    const path = new Set([root.id]);
+    placed.add(root.id);
+    const stack: Array<{
+      node: EntityGraphNode;
+      tree: HierarchyNode<EntityGraphNode>;
+      nextChild: number;
+    }> = [{ node: root, tree, nextChild: 0 }];
+
+    while (stack.length > 0) {
+      const current = stack[stack.length - 1];
+      const children = childrenOf.get(current.node.id) ?? [];
+      const child = children[current.nextChild];
+      if (!child) {
+        path.delete(current.node.id);
+        stack.pop();
+        continue;
+      }
+      current.nextChild += 1;
+      if (path.has(child.id)) continue;
+
+      const childTree: HierarchyNode<EntityGraphNode> = { node: child, children: [] };
+      current.tree.children.push(childTree);
+      placed.add(child.id);
+      path.add(child.id);
+      stack.push({ node: child, tree: childTree, nextChild: 0 });
+    }
+    return tree;
   };
 
   const roots = graph.nodes
     .filter((node) => !parentOf.has(node.id))
     .sort(compareEntityNodes)
-    .map((node) => {
-      const tree = build(node, new Set());
-      collectIds(tree);
-      return tree;
-    });
+    .map(build);
 
   // Cycle islands: every parent chain loops, so nothing above reached them — promote the
   // sorted-first unplaced node to a root and keep going until everything renders once.
-  let orphans = graph.nodes.filter((node) => !placed.has(node.id)).sort(compareEntityNodes);
-  while (orphans.length > 0) {
-    const tree = build(orphans[0], new Set());
-    collectIds(tree);
-    roots.push(tree);
-    orphans = orphans.filter((node) => !placed.has(node.id));
+  const orphans = graph.nodes.filter((node) => !placed.has(node.id)).sort(compareEntityNodes);
+  for (const orphan of orphans) {
+    if (placed.has(orphan.id)) continue;
+    roots.push(build(orphan));
   }
 
   return roots;

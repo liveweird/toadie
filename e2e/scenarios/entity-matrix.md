@@ -1,0 +1,55 @@
+# Entity matrix
+
+- **Spec**: [tests/entity-matrix.spec.ts](../tests/entity-matrix.spec.ts)
+- **Actors**: the seed administrator (`admin@toadie.local`) only. Blueprint creation is
+  administrator-managed; every authenticated user can read the graph and matrix.
+- **Owns** (exclusive server-side state): two `e2e-em-*` throwaway blueprints and four
+  `e2e-em-*` entities, created through the API and removed at the end. The second hierarchy
+  value is owned by global setup/teardown and read through `runHierarchy()` so this spec does
+  not race the whole-document Hierarchies writer.
+
+## Scenario: the Entity matrix aggregates descendant relations by hierarchy and drills into a cell
+
+1. The admin creates an axis blueprint with a many-valued `depends_on` self-relation and a
+   child blueprint with `composition_parent`, `deployment_parent`, and many-valued `calls`
+   relations. The first two relations map to `composition` and the run's second hierarchy.
+   - *Expected*: both blueprint creations succeed (`201`).
+2. They create axis entities A and B, plus child entities A-workload and B-workload. In
+   composition, the children sit under their same-letter axis entities. In the second
+   hierarchy, they swap parents. A-workload calls B-workload.
+   - *Expected*: all four entity creations succeed (`201`).
+3. They open **Entity matrix** from the Port sidebar and choose the axis blueprint.
+   - *Expected*: the route is `/entity-matrix`, the page has one Blueprint picker which starts
+     unselected, and the same two entities label the matrix rows and columns. The hierarchy
+     starts on `composition`; **Include descendant relations** starts enabled. Cells with counts
+     of one and three have distinct heatmap shading in light and dark modes.
+4. They open **Relation types** and turn off the axis `Depends on` relation and both hierarchy
+   relations, leaving only the child blueprint's `Calls` relation.
+   - *Expected*: each relation type is independently named with its titles and qualified
+     identifier. Containment relations remain ordinary, filterable dependencies.
+5. In `composition`, they open the A -> B cell with one dependency.
+   - *Expected*: the details drawer shows the `Calls` relationship and its concrete origin
+     A-workload and target B-workload, even though the aggregate cell is A -> B. Expanding
+     entity properties shows A-workload's `Payment consumer` value. Closing returns focus to
+     the selected cell.
+6. They switch to the run's second hierarchy.
+   - *Expected*: the same concrete relation moves to B -> A with count 1; A -> B becomes 0.
+7. They turn **Include descendant relations** off and on.
+   - *Expected*: B -> A changes to 0 while off and returns to 1 while on.
+8. They turn off the remaining `Calls` relation type.
+   - *Expected*: B -> A becomes 0, proving relation-type switches participate in the count.
+9. Run the populated matrix through the accessibility smoke check and narrow the viewport.
+   - *Expected*: the matrix passes the scoped axe scan and scrolls inside its own region at
+     375 px without widening the document.
+10. Cleanup (API): delete relation sources before targets, then the child blueprint before the
+   axis blueprint.
+
+The Playwright report attaches a light-mode overview and the dark-mode dependency drawer.
+
+## Not covered here (and why)
+
+- Matrix calculation edge cases, hierarchy cycles, ownership omission, relation-key
+  disambiguation, and count/detail parity are pure-model unit-test responsibilities.
+- Loading, empty, and error states are page-test responsibilities.
+- Larger axis windows are covered by page tests. This journey keeps a two-by-two matrix to
+  make its hierarchy semantics easy to inspect.
