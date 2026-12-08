@@ -3,11 +3,9 @@
 - **Spec**: [tests/entity-graph.spec.ts](../tests/entity-graph.spec.ts)
 - **Actors**: the seed administrator (`admin@toadie.local`) seeds the throwaway registry state
   and user; one throwaway regular user owns every layout interaction
-- **Owns** (exclusive server-side state): two throwaway blueprints (`e2e-eg-*-bp-parent`, a
-  `peer` MANY self-relation; `e2e-eg-*-bp-child`, a single `parent` relation to the first
-  flagged as the `composition` entry of its `hierarchyRelations`) created via the API, their
-  four `e2e-eg-*` entities
-  (two parents, two children, one parent Direct-owned by the throwaway team below), one
+- **Owns** (exclusive server-side state): three throwaway blueprints (`e2e-eg-*-bp-parent`,
+  `e2e-eg-*-bp-child` and `e2e-eg-*-bp-grandchild`), their five `e2e-eg-*` entities
+  (two parents, two children and one grandchild), one
   throwaway `e2e-eg-*`-marked `_team` entity (never a foreign `_team`/`_user` row — that
   system blueprint is shared workspace-wide state this spec only ever adds its own row to),
   and one throwaway user who owns `/users/{id}/entity-graph-layout` — never the seed admin's
@@ -23,49 +21,45 @@
 
 ## Scenario: the entity graph filters by blueprint, folds hierarchy, and persists a manual layout
 
-1. The admin signs in and seeds two throwaway blueprints via the API: a parent blueprint with
-   a `peer` many self-relation, and a child blueprint with a single `parent` relation to the
-   parent blueprint flagged as the `composition` entry of its `hierarchyRelations`.
-   - *Expected*: both creations succeed (`201`).
-2. The admin seeds five entities via the API: a throwaway `_team` entity, two parents (p1, p2,
+1. The admin signs in and seeds three throwaway blueprints via the API. The parent blueprint
+   has a `peer` many self-relation. The child and grandchild blueprints each have a
+   `composition` relation to the blueprint one level above.
+   - *Expected*: all three creations succeed (`201`).
+2. The admin seeds six entities via the API: a throwaway `_team` entity, two parents (p1, p2,
    with p1's `peer` relation naming p2 and its `team` naming the throwaway team), and two
-   children (c1, c2, both with `parent` naming p1).
-   - *Expected*: all five creations succeed (`201`).
+   children (c1, c2, both with `parent` naming p1), plus a grandchild (g1, with c1 as its parent).
+   - *Expected*: all six creations succeed (`201`).
 3. A throwaway user is created and signs in, then opens **Entity graph** from the nav's Port
    Ontology section.
    - *Expected*: the page renders its own heading.
 4. They expand the filter panel, set the search filter to the run's own marker, and open the
    Visibility section from its title-row toggle (the Blueprints pill row it holds starts every
-   blueprint shown, so the two throwaway blueprints plus `_team` need no picking — the run's
+   blueprint shown, so the three throwaway blueprints plus `_team` need no picking — the run's
    own search marker is what isolates this run from other specs' blueprints/entities/teams
    running in parallel).
-   - *Expected*: exactly the four seeded entities' identifiers plus the throwaway team's are
-     visible. One hierarchy frame crosses the blueprint boundary around p1 and its two child-
-     blueprint descendants and is labelled with p1's entity title. Only p1 has a **Root** badge.
-     The singleton p2 and team roots sit outside the frame.
-5. They toggle the child blueprint's pill off, then back on, in the Blueprints group, opened
-   from the title-row Visibility toggle.
-   - *Expected*: the two child entities disappear while off (the parent and team stay), and
-     reappear once the pill is back on.
-6. They toggle the `peer` relation chip off, then back on.
-   - *Expected*: the graph's edge count drops from four (p1--peer-->p2, c1--parent-->p1,
-     c2--parent-->p1, and the ownership edge p1--$team-->team) to three while the chip is off,
-     and returns to four once it is back on; the five nodes themselves are unaffected — a
-     relation chip governs edges, not entities.
-7. They toggle the `$team` relation chip off, then back on.
-   - *Expected*: the same drop from four edges to three and back, this time removing only the
-     ownership edge.
-8. They set the toolbar's Team filter to the throwaway team.
+   - *Expected*: all six entities are visible, and g1's identifier shares its row with the
+     long blueprint badge. The frame labelled with p1's title encloses p1,
+     c2 and the frame labelled with c1's title. The inner frame contains c1 and g1 and keeps
+     c1's long label inside its border. The singleton p2 and team roots sit outside both frames.
+     Only p1 has a **Root** badge. The dashed outer border and solid inner border distinguish
+     the two levels in light and dark mode.
+5. They toggle the `peer`, `parent` and `$team` relation chips off and back on in turn.
+   - *Expected*: the graph starts with five edges. Hiding `peer` or `$team` drops one edge.
+     Hiding `parent` drops all three hierarchy edges and both frames stay visible.
+6. They set the toolbar's Team filter to the throwaway team.
    - *Expected*: p1 (the entity it owns) and the team entity itself (the server's
      self-match rule) both stay visible; they clear the filter afterwards.
+7. They toggle the child blueprint's pill off, then back on.
+   - *Expected*: c1 and c2 disappear while off. p1 and g1 stay visible as isolated roots, so
+     both frames disappear. Toggling the pill back on restores the children and frames.
+8. They collapse c1 via its own fold toggle, then expand it again.
+   - *Expected*: g1 and the c1 frame disappear while c1 and the p1 frame stay visible.
+     Expanding c1 restores g1 and the inner frame.
 9. They collapse p1 via its own fold toggle, then expand it again.
-   - *Expected*: collapsing hides c1 and c2 (p1's hierarchy-relation descendants — the
-     admin-picked `parent` relation) and the pill names the hidden count (2); the throwaway
-     team stays visible throughout (ownership never nests). The **Root** badge stays clear of
-     the collapsed count button on p1. While collapsed, with the pill on
-     screen, an axe scan of the page's `<main>` (WCAG A/AA, the accessibility spec's colour-
-     contrast waiver) reports zero violations — the pill's accessible name carries the visible
-     count outside any parenthetical; expanding restores c1/c2.
+   - *Expected*: c1, c2, g1 and both frames disappear. The pill reports three hidden entities,
+     the team stays visible, and the **Root** badge stays clear of the count button. While
+     collapsed, an axe scan of `<main>` reports zero violations under the suite's WCAG A/AA
+     rules. Expanding p1 restores all descendants and both frames.
 10. They switch the layout to Manual and drag p1 to a new canvas position.
     - *Expected*: the drag produces exactly one `PUT /api/v1/users/{id}/entity-graph-layout`
       whose body's `positions` map contains the node id `<parent-blueprint>|<p1 identifier>`,
@@ -74,9 +68,8 @@
     - *Expected*: Manual stays selected and p1's dragged position is restored — both from the
       re-fetched server document, confirmed via the node's canvas transform and the raw GET
       response.
-12. Cleanup (API): the two children, then p1, then p2 (p1 is the referrer, deleted before its
-    own peer target), then the throwaway team (now unreferenced), then the child blueprint,
-    then the parent blueprint, then the throwaway user.
+12. Cleanup (API): g1, the two children, p1, p2, the team, then the three blueprints in reverse
+    order and the throwaway user.
 
 ## Scenario: a large entity graph opens folded to its top level and shows everything on request
 
@@ -92,17 +85,20 @@
      chain roots, all mounted), a "Top level" badge is shown, and neither the "Large graph"
      panel nor the empty state appears. The roots show collapsed fold pills, and an axe scan of
      `<main>` (as above) reports zero violations over exactly that state.
-3. They clear the "Top level" badge.
+3. They expand the first chain from its root in the top-level overlay.
+   - *Expected*: the 39 descendants fit below the large-graph gate, and frames reach the
+     deepest expanded branch.
+4. They clear the "Top level" badge.
    - *Expected*: the "Large graph" panel returns and names the selection (320 nodes); no canvas
      node is drawn.
-4. They click **Show everything**.
+5. They click **Show everything**.
    - *Expected*: all 320 nodes are laid out (the dagre layout ran off the main thread; the
      canvas wrapper reports 320 drawn nodes) and only those in view are mounted (at least
      one) — above the gate's 300-node limit React Flow mounts just the visible nodes. The
-     panel and the badge are gone.
+     panel, badge and hierarchy frames are gone.
    - *Expected (whole journey)*: no `PUT` of `entity-graph-layout` was ever sent — the gate's
      choices, the default overlay included, are transient view state, never persisted.
-5. Cleanup (API): every entity newest first (a referrer before its target), then the blueprint.
+6. Cleanup (API): every entity newest first (a referrer before its target), then the blueprint.
 
 ## Scenario: a flat entity graph opens folded under one group per blueprint
 
@@ -139,7 +135,7 @@
 
 - **Switching between two hierarchy selections and re-framing the same entities** — pinned by
   `EntityGraph.test.tsx`; this journey avoids replacing the workspace-wide `HIERARCHY`
-  dictionary and instead proves the selected `composition` membership across two blueprints,
+  dictionary and instead proves the selected `composition` membership across three blueprints,
   including unframed singleton roots.
 - **The full filter/graph-endpoint rule table** (the `q` substring filter, unknown-identifier
   folding to an empty graph, stale/dropped relation targets) — pinned by `EntityGraphTest` and

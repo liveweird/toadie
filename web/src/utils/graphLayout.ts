@@ -200,6 +200,7 @@ export function layoutOptions(drawnNodes: number, showAll: boolean): LayoutOptio
 export interface LayoutRequest {
   nodes: { id: string; cluster?: string }[];
   edges: { sourceId: string; targetId: string }[];
+  clusters?: { key: string; parent?: string }[];
   options?: LayoutOptions;
 }
 
@@ -220,7 +221,10 @@ export interface LayoutRequest {
  * `recursiveClusterLayout` path, which is a different and far less exercised algorithm.
  */
 export function layoutPositions(request: LayoutRequest): GraphPositions {
-  const keys = clusterKeysOf(request.nodes.map((n) => n.cluster));
+  const keys = clusterKeysOf([
+    ...request.nodes.map((n) => n.cluster),
+    ...(request.clusters?.flatMap((cluster) => [cluster.key, cluster.parent]) ?? []),
+  ]);
   // One named group plus ungrouped nodes still conveys a real grouping. One group containing
   // the whole canvas does not, and keeps the original non-compound layout cost.
   const grouped = keys.length > 1 || (keys.length === 1 && request.nodes.some((n) => n.cluster === undefined));
@@ -250,6 +254,11 @@ export function layoutPositions(request: LayoutRequest): GraphPositions {
       occupied.add(id);
       clusterNodeIds.set(key, id);
       g.setNode(id, {});
+    }
+    for (const cluster of request.clusters ?? []) {
+      const clusterId = clusterNodeIds.get(cluster.key);
+      const parentId = cluster.parent && clusterNodeIds.get(cluster.parent);
+      if (clusterId && parentId) g.setParent(clusterId, parentId);
     }
   }
   for (const n of request.nodes) {
@@ -354,6 +363,8 @@ export interface ClusterFrame {
   y: number;
   width: number;
   height: number;
+  /** Nesting level for hierarchy frames. Flat namespace frames omit it. */
+  depth?: number;
 }
 
 /** @deprecated shape kept only for [namespaceFrames]'s existing callers/tests. */
@@ -368,9 +379,9 @@ export interface NamespaceFrame {
 // Frame chrome. Kept tight on purpose: every pixel here has to be paid for by the layout's
 // cluster gap above (see the nodesep note), or neighbouring frames overlap in Auto mode.
 /** Breathing room between a frame's edge and its outermost members. */
-const FRAME_PADDING = 16;
+export const FRAME_PADDING = 16;
 /** The strip above the members that carries the cluster's label. */
-const FRAME_HEADER = 20;
+export const FRAME_HEADER = 20;
 
 /**
  * The frames to draw behind [nodes] — one per cluster key, sized to the members' CURRENT

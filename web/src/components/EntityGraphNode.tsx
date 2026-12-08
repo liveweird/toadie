@@ -9,6 +9,7 @@ import { COLLAPSED_FACE_STYLE, GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH, STATUS_STYLE
 import EntityFindingsBadge from "./EntityFindingsBadge";
 import GraphFoldToggle from "./GraphFoldToggle";
 import TierDot from "./TierDot";
+import classes from "../theme.module.css";
 
 /** What the fixed-width node cannot show: the identifier, blueprint, and icon. */
 function NodeTooltipLabel({ node }: { node: EntityGraphNodeApi }) {
@@ -96,14 +97,14 @@ function EntityGraphNode({ data }: NodeProps<LaidOutNode<EntityGraphNodeApi>>) {
           </Group>
         </Tooltip>
         <Group gap={6} wrap="nowrap" align="center" mt={2}>
-          <Text size="xs" ff="monospace" truncate style={{ flex: 1, minWidth: 0 }}>
+          <Text size="xs" ff="monospace" truncate className={classes.entityGraphIdentifier}>
             {node.identifier}
           </Text>
           <Badge
             variant="light"
             color="gray"
             size="xs"
-            style={{ flex: "0 0 auto" }}
+            className={classes.entityGraphBlueprintBadge}
             leftSection={tier === null ? undefined : <TierDot tier={tier} />}
           >
             {node.blueprintTitle}

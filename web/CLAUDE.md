@@ -392,16 +392,24 @@ Port migration phase 3 (v1.25.0): the entity counterparts of the Graph/Hierarchy
 
 **The forest is ONE named hierarchy of a blueprint's `hierarchyRelations`, not containment fields (v1.32.0).** A blueprint maps hierarchy ids — the values of the admin-curated `hierarchies` dictionary — to one of its `many: false` relations each, and every entity-graph edge carries `hierarchies: string[]`, the ids it is a parent link of (empty on ordinary and ownership edges; one relation may serve several hierarchies, so an edge may list two). `buildEntityHierarchy(graph, hierarchyId)` picks an entity's parent as the target of the FIRST shown edge in payload order whose `hierarchies` includes the SELECTED id (a self-edge is ignored; a stale array value still surfacing several such edges resolves to that first one); an entity with no shown edge for that id is a root, and cycles break exactly like `buildHierarchy` — promote the sorted-first node of an unreached island to a root (sort key blueprint → title → id, since entities carry no kind tier). Entity node ids use `"<blueprint>|<identifier>"`. Catalog node ids use `kind:namespace/name`. **Which hierarchy is shown is the viewer's pick**: `components/HierarchyPicker.tsx` (a compact Select over `useHierarchies()`, disabled with a hint while the dictionary is empty) sits in both pages' toolbars; the pick persists PER VIEW in localStorage (`useStoredState("entityHierarchy.hierarchy")` / `("entityGraph.hierarchy")` — the canvas posture: filters stay in localStorage, never the URL) and `utils/entityGraph.ts#effectiveHierarchyId(stored, values)` resolves it — the stored id if it is still a dictionary value, else the FIRST value, else `""` (every entity a root). On the Entity graph the fold containment AND the thick-solid edge style follow the SELECTED hierarchy only; style the concrete edge's own `hierarchies` membership, not its relation name (another blueprint may use the same name without mapping it to that hierarchy). Folded stand-in dashes and ownership styling retain precedence; edges of other hierarchies draw as ordinary relation edges. The per-user layout document's `collapsed` list stays ONE list applied along whichever hierarchy is selected — a node folded in one hierarchy is folded in another wherever it has descendants there (deliberate: the document is view state keyed by node id, not by hierarchy). Which relation feeds each hierarchy is admin-picked per blueprint: `utils/blueprintFormModel.ts`'s `hierarchyRelations: Record<string, string>` (emitted by `blueprintFormMapping.ts`) renders as one clearable Select PER dictionary entry in `BlueprintFormFields.tsx`'s `HierarchyFieldset` (options restricted to `singleRelationIds` — non-blank, `many === false`; a stored key the dictionary no longer holds renders as a warning row so the admin can clear it, since its PUT would otherwise 400) and follows the **"derive, don't clear"** rule per entry — an entry is emitted only while it still names a current single relation, so flipping that relation to `many` or removing it silently drops the entry from the request/preview, and the field is omitted entirely when no entry survives. `utils/ontologyExport.ts` emits the map when non-empty. **The Entity hierarchy shares the Backstage Hierarchy's flat, windowed rendering (2.20.1):** `flattenTree` (`utils/treeRows.ts`) turns the selected hierarchy's visible forest into rows (the same `pathKey` chain, so Pin/Collapse all keys are unchanged) rendered through `components/VirtualTreeList.tsx` — every row flows up to 300, only the rows in view are mounted above that; see "The hierarchy view".
 
-**Hierarchy frames.** The Entity graph derives layout clusters and frame membership from the same
-selected hierarchy forest used for folding. A tree with descendants gets one frame labelled with
-its root entity's display name, even when it is the only tree on the canvas. A frame can span
-blueprints. The root node inside the frame has a localized Root badge that stays visible when its
-descendants are folded. Isolated roots and synthetic blueprint group nodes are unframed.
-Membership comes from the graph payload after workspace filters and before relation chips and
-folding, so hiding an edge with a chip preserves tree membership. Switching the hierarchy
-recalculates both cluster layout and frame membership. Membership stays paired with the layout
-result while the worker computes a replacement. Bounds follow the drawn members' live positions,
-including manual drags. The tree-only layout above the large-graph gate uses an unframed canvas.
+**Hierarchy frames.** Every expanded branch with visible children gets a frame labelled with the
+parent entity's display name. In a domain → system → service tree, the domain frame wraps the
+system frame, and the system frame wraps the system and its services. Collapsing the system removes
+its frame and hides its descendants. Its node still belongs to the domain frame. Leaves, isolated
+roots, and synthetic blueprint group nodes have no frame of their own. The top-level tree's
+localized Root badge remains visible when that tree is folded.
+
+On the node card, the blueprint badge truncates long titles within its share of the row.
+The entity identifier keeps its own space. The node tooltip and entity page show the full text.
+
+The Entity graph derives both layout clusters and frames from the selected hierarchy and the
+nodes drawn after folding. The layout worker limits compound clustering to the first three frame
+levels to bound Dagre's work. Deeper visible branches still get frames, and automatic placement
+spaces sibling frames apart. Relation chips control edges independently of containment. Switching
+hierarchy recalculates both cluster layout and frame membership, which stays paired with the
+layout result while the worker computes a replacement. Frames use live node positions so manual
+drags resize the branch and its enclosing frames. **Show everything** above the large-graph gate
+uses the tree-only layout without frames.
 
 **Persistence.** The relation-family chips on both pages are deliberately UNPERSISTED plain `useState` (every relation starts shown — the Graph page's own posture, restated here), a separate dimension from the persisted filter state above. Layout (mode/positions/collapsed) is a SEPARATE per-user document from the Graph page's: `hooks/useGraphLayout.ts` now takes a `view: "graph" | "entityGraph"` and looks up `LAYOUT_VIEWS[view]` for its query-cache controller key (`graphLayoutController` / `entityGraphLayoutController`, one `GraphLayoutController` per `(view, userId)` pair) and its `GET`/`PUT` pair (`getGraphLayout`/`setGraphLayout` vs. `getEntityGraphLayout`/`setEntityGraphLayout` in `api/users.ts`) — the Graph page's existing call sites, key, and tests stay byte-identical since `view` defaults to `"graph"`.
 

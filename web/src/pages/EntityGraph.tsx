@@ -42,7 +42,6 @@ import TopLevelBadge from "../components/TopLevelBadge";
 import HierarchyPicker from "../components/HierarchyPicker";
 import {
   applyManualPositions,
-  clusterFrames,
   COLLAPSED_FACE_STYLE,
   FOLDED_EDGE_STYLE,
   GRAPH_MIN_ZOOM,
@@ -56,6 +55,13 @@ import {
   type GraphPositions,
   type LaidOutNode,
 } from "../utils/graphLayout";
+import {
+  hierarchyFrameLayout,
+  hierarchyFrames,
+  separateHierarchyFrameNodes,
+  type HierarchyFrameGroup,
+  type HierarchyFrameLayout,
+} from "../utils/entityHierarchyFrames";
 import {
   buildEntityHierarchy,
   entityGraphEdgeKey,
@@ -155,50 +161,18 @@ function styleEdges(edges: Edge[], selectedHierarchyEdges: ReadonlySet<string>):
     );
 }
 
-interface HierarchyGroup {
-  key: string;
-  label: string;
-}
-const EMPTY_HIERARCHY_GROUPS = new Map<string, HierarchyGroup>();
+const EMPTY_HIERARCHY_FRAME_GROUPS: HierarchyFrameGroup[] = [];
+const EMPTY_HIERARCHY_FRAME_LAYOUT: HierarchyFrameLayout = {
+  groups: EMPTY_HIERARCHY_FRAME_GROUPS,
+  rootIds: new Set<string>(),
+  clusterByNode: new Map<string, string>(),
+};
 
-function hierarchyGroupOf(node: LaidOutNode<EntityGraphNodeApi>): HierarchyGroup | undefined {
-  return node.data.hierarchyGroup as HierarchyGroup | undefined;
-}
-
-/** Flat membership in each real hierarchy tree. Isolated roots are deliberately ungrouped; a
- * folded tree keeps its root membership, so its frame remains visible around the folded face. */
-function hierarchyGroups(forest: ReturnType<typeof buildEntityHierarchy>): ReadonlyMap<string, HierarchyGroup> {
-  const groups = new Map<string, HierarchyGroup>();
-  for (const root of forest) {
-    if (root.children.length === 0) continue;
-    const group = { key: root.node.id, label: root.node.title || root.node.identifier };
-    const pending = [root];
-    while (pending.length > 0) {
-      const tree = pending.pop();
-      if (!tree) continue;
-      groups.set(tree.node.id, group);
-      for (const child of tree.children) pending.push(child);
-    }
-  }
-  return groups;
-}
-
-/** The selected hierarchy's real tree frames behind [nodes]. A tree-only layout is intentionally
- * unframed; isolated and synthetic group roots have no membership and therefore no frame. */
-function hierarchyFrames(
+function hierarchyFrameGroupsOf(
   nodes: readonly LaidOutNode<EntityGraphNodeApi>[],
-) {
-  const labelByKey = new Map(
-    nodes.flatMap((node) => {
-      const group = hierarchyGroupOf(node);
-      return group ? [[group.key, group.label] as const] : [];
-    }),
-  );
-  return clusterFrames(
-    nodes,
-    (_node, laidOutNode) => hierarchyGroupOf(laidOutNode)?.key,
-    { includeSingle: true },
-  ).map((frame) => ({ ...frame, label: labelByKey.get(frame.key) ?? frame.label }));
+): readonly HierarchyFrameGroup[] {
+  return (nodes[0]?.data.hierarchyFrameGroups as readonly HierarchyFrameGroup[] | undefined)
+    ?? EMPTY_HIERARCHY_FRAME_GROUPS;
 }
 
 /** A failed layout. Even the TREE alone failing ("Show everything" above the gate) would fail
@@ -250,19 +224,27 @@ function structuralJob(
   const treeOnly = showAll && folded.nodes.length > LARGE_GRAPH_NODES;
   // The capacity escape hatch is deliberately unframed, so do not walk a potentially 10,000-
   // entity forest just to discard its memberships after layout.
-  const groups = treeOnly ? EMPTY_HIERARCHY_GROUPS : hierarchyGroups(forest);
+  const frameLayout = treeOnly ? EMPTY_HIERARCHY_FRAME_LAYOUT : hierarchyFrameLayout(forest, folded);
   const hierarchyCluster: ClusterAccessor<EntityGraphNodeApi> = {
-    keyOf: (node) => groups.get(node.id)?.key,
+    keyOf: (node) => frameLayout.clusterByNode.get(node.id),
     nodeType: "entity",
   };
   return {
     folded,
-    groups,
+    frameLayout,
     selectedHierarchyEdges,
     treeOnly,
     request: treeOnly
       ? toTreeLayoutRequest(folded, selectedHierarchyEdges, options)
-      : toLayoutRequest(folded, hierarchyCluster, options),
+      : {
+          ...toLayoutRequest(folded, hierarchyCluster, options),
+          clusters: frameLayout.groups
+            .filter((group) => frameLayout.clusterByNode.get(group.key) === group.key)
+            .map((group) => ({
+            key: group.key,
+            ...(group.parent ? { parent: group.parent } : {}),
+            })),
+        },
   };
 }
 
@@ -408,18 +390,17 @@ export default function EntityGraph() {
       };
     }
     // The folded graph the positions were computed FOR (not the newest one, which may be pending).
-    const { folded, groups, selectedHierarchyEdges } = laid.source;
+    const { folded, frameLayout, selectedHierarchyEdges } = laid.source;
     const laidOut = materializeLayout(folded, ENTITY_NODE, laid.positions);
     const edges = styleEdges(laidOut.edges, selectedHierarchyEdges);
     const nodes = laidOut.nodes
       .map((n) => {
         const info = folded.info.get(n.id);
-        const hierarchyGroup = groups.get(n.id);
         const tiered = {
           ...n.data,
           tier: tierOf(n.data.apiNode.blueprint),
-          hierarchyGroup,
-          hierarchyRoot: hierarchyGroup?.key === n.id,
+          hierarchyRoot: frameLayout.rootIds.has(n.id),
+          hierarchyFrameGroups: frameLayout.groups,
         };
         return {
           ...n,
@@ -437,11 +418,20 @@ export default function EntityGraph() {
   const [edges, setEdges] = useEdgesState<Edge>([]);
 
   useEffect(() => {
-    setNodes(mode === "manual" ? applyManualPositions(baseLayout.nodes, positions) : baseLayout.nodes);
+    const separated = separateHierarchyFrameNodes(
+      baseLayout.nodes,
+      hierarchyFrameGroupsOf(baseLayout.nodes),
+    );
+    setNodes(
+      mode === "manual"
+        ? applyManualPositions(separated, positions)
+        : separated,
+    );
     setEdges(baseLayout.edges);
   }, [mode, baseLayout, positions, setNodes, setEdges]);
 
   const [rfInstance, setRfInstance] = useState<ReactFlowInstance<LaidOutNode<EntityGraphNodeApi>, Edge> | null>(null);
+  const liveFrameGroups = hierarchyFrameGroupsOf(nodes);
   // Keyed off the LIVE node array, not `baseLayout`: React Flow's `fitView()` is queued and
   // resolves against the nodes ITS store holds once every one of them is measured. `baseLayout`
   // changes one render before the new set reaches the `nodes` prop, so a fit queued from it
@@ -451,18 +441,19 @@ export default function EntityGraph() {
   // whose child `StoreUpdater` effect has already handed the new set to the store.
   const structureKey = useMemo(
     () => nodes
-      .map((n) => JSON.stringify([n.id, hierarchyGroupOf(n)?.key ?? ""]))
+      .map((n) => n.id)
       .sort((a, b) => a.localeCompare(b))
+      .concat(liveFrameGroups.map((group) => JSON.stringify([group.key, group.parent ?? "", group.members])))
       .join("|"),
-    [nodes],
+    [nodes, liveFrameGroups],
   );
   useEffect(() => {
     void rfInstance?.fitView();
   }, [rfInstance, structureKey]);
 
   const frames = useMemo(
-    () => hierarchyFrames(nodes),
-    [nodes],
+    () => hierarchyFrames(nodes, liveFrameGroups),
+    [nodes, liveFrameGroups],
   );
 
   function onNodesChange(changes: NodeChangeset<LaidOutNode<EntityGraphNodeApi>>) {
@@ -740,7 +731,7 @@ export default function EntityGraph() {
             edgesFocusable={false}
             proOptions={{ hideAttribution: false }}
           >
-            <ClusterFrames frames={frames} />
+            <ClusterFrames frames={frames} variant="hierarchy" />
             <Background />
             <Controls showInteractive={false} />
           </ReactFlow>

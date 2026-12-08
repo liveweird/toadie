@@ -681,28 +681,20 @@ the same commit** — this list is the coverage map, the scenario file is the de
   searches the server (`q=`), offering only the match; the blueprint registry's other in-run
   writer, alongside `blueprints.spec.ts`.
 - [`entity-graph.spec.ts`](scenarios/entity-graph.md) — the Entity graph (Port migration phase
-  3; + Phase 4 ownership edges, v1.26.0; parallel hierarchies, v1.32.0): two throwaway
-  blueprints (a parent with a `peer` many self-relation, a child whose single `parent`
-  relation is flagged as the `composition` entry of its `hierarchyRelations`), four entities,
-  and one throwaway `_team` entity owning one of the parents — all seeded via the API under
-  one shared run marker → a throwaway user narrows the graph to this run with the search
-  filter and opens the Visibility section (the Blueprints pill row it holds starts every
-  blueprint shown), sees one `composition` frame labelled by its root entity spanning the
-  parent/child blueprints, and sees the **Root** badge on the root node before and after folding.
-  The journey then toggles the child blueprint's
-  pill off and back on, toggles the `peer` AND
-  `$team` relation chips to
-  prune and restore an edge each, narrows further with the toolbar's Team filter,
-  folds/unfolds the `composition`-hierarchy parent (the owning team unaffected — it never
-  nests; an axe scan runs over the collapsed pill), and drags it in Manual mode, whose PUT is awaited by exact node id and confirmed
+  3; + Phase 4 ownership edges, v1.26.0; parallel hierarchies, v1.32.0). A throwaway user
+  narrows the graph to five seeded entities across three blueprints and their owning team.
+  The journey verifies nested `composition` frame bounds, labels, and folding at both levels.
+  The **Root** badge survives folding. Relation chips hide edges while hierarchy frames stay
+  visible, and blueprint and Team filters narrow the shown entities. An axe scan covers the
+  collapsed pill. A manual drag's PUT is awaited by exact node id and confirmed
   after a reload → cleanup. A second journey (2.20.0) seeds one more throwaway blueprint and
   320 chained entities through the batched entity import (`seedEntityChain` in `helpers.ts`)
   and opens the canvas as the seed admin: the over-the-gate graph opens folded by itself (2.22.0)
-  — the canvas reports the eight chain roots as its drawn nodes under a "Top level" badge (with their
-  collapsed fold pills, axe-scanned in place), with no "Large graph" panel — clearing the badge brings the panel back, Show everything lays all 320
-  out through the layout worker (the canvas reports 320 drawn nodes) while mounting only the
-  nodes in view (`onlyRenderVisibleElements`), and no `entity-graph-layout` PUT is ever sent
-  → cleanup. A third journey (2.51.0) seeds 320 FLAT entities of one more throwaway blueprint
+  — the canvas reports the eight chain roots under a "Top level" badge, with their collapsed
+  fold pills axe-scanned in place. Opening one chain draws frames down to its deepest branch.
+  Clearing the badge brings back the gate. Show everything lays out all 320 without frames
+  and mounts only the nodes in view (`onlyRenderVisibleElements`). No `entity-graph-layout`
+  PUT is sent. A third journey (2.51.0) seeds 320 flat entities of one more throwaway blueprint
   (`seedEntityChain` with `chainLength: 1`) and opens the canvas as the seed admin: no tree can
   fold them, so it opens on the top-level view with one group node (named "<blueprint> group,
   320 entities", axe-scanned in place, not a link), expanding it re-gates at 321 nodes and Show

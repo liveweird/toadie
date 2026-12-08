@@ -18,10 +18,10 @@ type EntityLayoutDocument = {
 };
 
 // The Entity graph (Port migration phase 3, + Phase 4 ownership edges v1.26.0; parallel
-// hierarchies v1.32.0): two throwaway blueprints seeded via the API — a parent blueprint
-// carrying a `peer` MANY self-relation, and a child blueprint carrying a single `parent`
-// relation flagged as the `composition` entry of its `hierarchyRelations` — plus two parent
-// and two child entities (p1.peer -> [p2]; c1/c2.parent -> p1) and one throwaway `_team`
+// hierarchies v1.32.0): three throwaway blueprints seeded via the API — a parent blueprint
+// carrying a `peer` MANY self-relation, and child and grandchild blueprints each carrying a
+// single `parent` relation flagged as `composition`. Two parents, two children and one
+// grandchild (p1.peer -> [p2]; c1/c2.parent -> p1; g1.parent -> c1) and one throwaway `_team`
 // entity p1 is Direct-owned by (p1.team -> [team]). Every
 // identifier shares ONE run marker so the graph can be narrowed to this run's own rows with
 // `q` even once `_team` (a workspace-wide blueprint other specs also write to) joins the
@@ -40,17 +40,21 @@ test("the entity graph filters by blueprint, folds hierarchy, and persists a man
   const run = uniqueText("e2e-eg");
   const parentBp = `${run}-bp-parent`;
   const childBp = `${run}-bp-child`;
+  const grandchildBp = `${run}-bp-grandchild`;
   const parentTitle = "E2E EG Parent Blueprint";
   const childTitle = "E2E EG Child Blueprint";
+  const grandchildTitle = "E2E EG Grandchild Blueprint for International Commerce and Settlement";
   const p1Id = `${run}-p1`;
   const p2Id = `${run}-p2`;
   const c1Id = `${run}-c1`;
   const c2Id = `${run}-c2`;
+  const g1Id = `${run}-g1`;
   const teamId = `${run}-team`;
   const p1Title = "E2E EG Parent One";
   const p2Title = "E2E EG Parent Two";
-  const c1Title = "E2E EG Child One";
+  const c1Title = "E2E EG Regional Payments and Settlement System for International Commerce and Operations";
   const c2Title = "E2E EG Child Two";
+  const g1Title = "E2E EG Grandchild";
   const teamTitle = "E2E EG Team";
 
   let user: Awaited<ReturnType<typeof createUserViaUi>> | undefined;
@@ -58,14 +62,15 @@ test("the entity graph filters by blueprint, folds hierarchy, and persists a man
   let p2EntityId: number | undefined;
   let c1EntityId: number | undefined;
   let c2EntityId: number | undefined;
+  let g1EntityId: number | undefined;
   let teamEntityId: number | undefined;
   let childBpId: number | undefined;
+  let grandchildBpId: number | undefined;
   let parentBpId: number | undefined;
 
   try {
-    // 0. Seed the two throwaway blueprints via the API: a `peer` MANY self-relation on the
-    // parent, and a single `parent` relation on the child flagged as the `composition` entry
-    // of its `hierarchyRelations`.
+    // 0. Seed the three blueprints with a peer relation on the parent and composition
+    // links from child to parent and grandchild to child.
     const parentBpResp = await page.request.post("/api/v1/blueprints", {
       headers: authHeaders,
       data: {
@@ -94,6 +99,21 @@ test("the entity graph filters by blueprint, folds hierarchy, and persists a man
     });
     expect(childBpResp.status()).toBe(201);
     childBpId = (await childBpResp.json()).id;
+
+    const grandchildBpResp = await page.request.post("/api/v1/blueprints", {
+      headers: authHeaders,
+      data: {
+        identifier: grandchildBp,
+        title: grandchildTitle,
+        schema: { properties: {}, required: [] },
+        relations: {
+          parent: { title: "Parent", target: childBp, required: false, many: false },
+        },
+        hierarchyRelations: { composition: "parent" },
+      },
+    });
+    expect(grandchildBpResp.status()).toBe(201);
+    grandchildBpId = (await grandchildBpResp.json()).id;
 
     // 1. Seed the entities: the throwaway team (p1's ownership target — `createTeamEntity`
     // satisfies whatever `_team`'s current schema requires, since an environment carrying the
@@ -136,6 +156,13 @@ test("the entity graph filters by blueprint, folds hierarchy, and persists a man
     expect(c2Resp.status()).toBe(201);
     c2EntityId = (await c2Resp.json()).id;
 
+    const g1Resp = await page.request.post("/api/v1/entities", {
+      headers: authHeaders,
+      data: { blueprint: grandchildBp, identifier: g1Id, title: g1Title, relations: { parent: c1Id } },
+    });
+    expect(g1Resp.status()).toBe(201);
+    g1EntityId = (await g1Resp.json()).id;
+
     // 2. A throwaway user owns the Entity graph's per-user layout document.
     user = await createUserViaUi(page, "E2E Entity Graph");
     const layoutPath = `/api/v1/users/${user.id}/entity-graph-layout`;
@@ -154,20 +181,26 @@ test("the entity graph filters by blueprint, folds hierarchy, and persists a man
     // Visibility toggle — open it once, up front.
     await openPills(page);
 
-    // 4. Five nodes and one hierarchy frame labelled by its root entity's title. The frame
-    // crosses blueprint boundaries (p1 contains c1/c2), while the singleton p2 and throwaway
-    // team roots are not framed. The run's `q` still narrows every node to this fixture.
+    // 4. Two named hierarchy frames cross blueprint boundaries. The inner frame contains
+    // c1 and g1, the outer frame contains it along with p1 and c2.
     await expect(page.getByText(p1Id, { exact: true })).toBeVisible();
     await expect(page.getByText(p2Id, { exact: true })).toBeVisible();
     await expect(page.getByText(c1Id, { exact: true })).toBeVisible();
     await expect(page.getByText(c2Id, { exact: true })).toBeVisible();
+    await expect(page.getByText(g1Id, { exact: true })).toBeVisible();
+    const grandchildNode = page.locator(".react-flow__node")
+      .filter({ has: page.getByText(g1Id, { exact: true }) });
+    await expect(grandchildNode.getByText(grandchildTitle, { exact: true })).toBeVisible();
     await expect(page.getByText(teamId, { exact: true })).toBeVisible();
     const frames = page.locator(".react-flow__viewport-portal");
     await expect(frames.getByText(p1Title, { exact: true })).toBeVisible();
+    await expect(frames.getByText(c1Title, { exact: true })).toBeVisible();
     await expect(frames.getByText(p2Title, { exact: true })).toHaveCount(0);
     await expect(frames.getByText(teamTitle, { exact: true })).toHaveCount(0);
     await expect(frames.getByText(parentTitle, { exact: true })).toHaveCount(0);
     await expect(frames.getByText(childTitle, { exact: true })).toHaveCount(0);
+    await expect(frames.getByText(c2Title, { exact: true })).toHaveCount(0);
+    await expect(frames.getByText(g1Title, { exact: true })).toHaveCount(0);
     const rootBadges = page.locator(".react-flow__node").getByText("Root", { exact: true });
     const rootBadge = page.locator(".react-flow__node")
       .filter({ has: page.getByText(p1Id, { exact: true }) })
@@ -175,39 +208,74 @@ test("the entity graph filters by blueprint, folds hierarchy, and persists a man
     await expect(rootBadge).toBeVisible();
     await expect(rootBadges).toHaveCount(1);
     const compositionFrame = frames.getByText(p1Title, { exact: true }).locator("..");
+    const childFrameLabel = frames.getByText(c1Title, { exact: true });
+    const childFrame = childFrameLabel.locator("..");
+    const identifiers = [p1Id, c1Id, c2Id, g1Id, p2Id, teamId];
     await expect.poll(async () => {
-      const bounds = await compositionFrame.boundingBox();
-      if (!bounds) return [];
-      return Promise.all([p1Id, c1Id, c2Id, p2Id, teamId].map(async (identifier) => {
-        const label = await page.getByText(identifier, { exact: true }).boundingBox();
-        if (!label) return null;
-        const x = label.x + label.width / 2;
-        const y = label.y + label.height / 2;
-        return x > bounds.x && x < bounds.x + bounds.width && y > bounds.y && y < bounds.y + bounds.height;
-      }));
-    }).toEqual([true, true, true, false, false]);
+      const [outer, inner] = await Promise.all([compositionFrame.boundingBox(), childFrame.boundingBox()]);
+      return outer !== null && inner !== null
+        && inner.x > outer.x && inner.y > outer.y
+        && inner.x + inner.width < outer.x + outer.width
+        && inner.y + inner.height < outer.y + outer.height;
+    }).toBe(true);
+    await expect.poll(async () => {
+      const [frame, label] = await Promise.all([childFrame.boundingBox(), childFrameLabel.boundingBox()]);
+      return frame !== null && label !== null && label.x + label.width < frame.x + frame.width;
+    }).toBe(true);
+    for (const [frame, expected] of [
+      [compositionFrame, [true, true, true, true, false, false]],
+      [childFrame, [false, true, false, true, false, false]],
+    ] as const) {
+      await expect.poll(async () => {
+        const bounds = await frame.boundingBox();
+        if (!bounds) return [];
+        return Promise.all(identifiers.map(async (identifier) => {
+          const label = await page.getByText(identifier, { exact: true }).boundingBox();
+          if (!label) return null;
+          const x = label.x + label.width / 2;
+          const y = label.y + label.height / 2;
+          return x > bounds.x && x < bounds.x + bounds.width && y > bounds.y && y < bounds.y + bounds.height;
+        }));
+      }).toEqual(expected);
+    }
+    // Both color schemes keep the hierarchy visible, with distinct outer and inner borders.
+    for (const scheme of ["dark", "light"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", scheme);
+      await expect(compositionFrame).toHaveCSS("border-top-style", "dashed");
+      await expect(childFrame).toHaveCSS("border-top-style", "solid");
+    }
 
-    // 5. Four edges total: p1--peer-->p2, c1--parent-->p1, c2--parent-->p1, and the Phase 4
+    // 5. Five edges total: p1--peer-->p2, three hierarchy edges, and the Phase 4
     // ownership edge p1--$team-->team. Toggling the "peer" relation chip off drops the p1->p2
     // edge; toggling it back restores it. The relation identifier "peer" also labels the
     // p1->p2 edge on the canvas, so scope the click to the "Relations" chip group (a
     // strict-mode ambiguity otherwise) — and click the visible label, not the Chip's
     // underlying checkbox input, which is visually hidden and not clickable.
-    await expect(page.locator(".react-flow__edge")).toHaveCount(4);
+    await expect(page.locator(".react-flow__edge")).toHaveCount(5);
     const relationsGroup = page.getByRole("group", { name: "Relations" });
     const peerChip = relationsGroup.getByText("peer", { exact: true });
     await peerChip.click();
-    await expect(page.locator(".react-flow__edge")).toHaveCount(3);
-    await peerChip.click();
     await expect(page.locator(".react-flow__edge")).toHaveCount(4);
+    await peerChip.click();
+    await expect(page.locator(".react-flow__edge")).toHaveCount(5);
+
+    // Hiding the hierarchy edges keeps both frames. Edge visibility is independent of containment.
+    const parentChip = relationsGroup.getByText("parent", { exact: true });
+    await parentChip.click();
+    await expect(page.locator(".react-flow__edge")).toHaveCount(2);
+    await expect(compositionFrame).toBeVisible();
+    await expect(childFrame).toBeVisible();
+    await parentChip.click();
+    await expect(page.locator(".react-flow__edge")).toHaveCount(5);
 
     // 5b. The ownership edge rides its own "$team" relation chip — toggling it off drops the
     // p1->team edge; toggling it back on restores it; the four nodes are unaffected either way.
     const teamChip = relationsGroup.getByText("$team", { exact: true });
     await teamChip.click();
-    await expect(page.locator(".react-flow__edge")).toHaveCount(3);
-    await teamChip.click();
     await expect(page.locator(".react-flow__edge")).toHaveCount(4);
+    await teamChip.click();
+    await expect(page.locator(".react-flow__edge")).toHaveCount(5);
 
     // 5c. Setting the toolbar's Team filter to the throwaway team narrows the graph further —
     // p1 (owned by it) and the team node itself (the server's self-match rule) both stay.
@@ -232,21 +300,34 @@ test("the entity graph filters by blueprint, folds hierarchy, and persists a man
     await expect(page.getByText(c1Id, { exact: true })).toHaveCount(0);
     await expect(page.getByText(c2Id, { exact: true })).toHaveCount(0);
     await expect(page.getByText(p1Id, { exact: true })).toBeVisible();
+    // g1 stays visible as an isolated root while its parent is filtered out.
+    await expect(page.getByText(g1Id, { exact: true })).toBeVisible();
+    await expect(compositionFrame).toHaveCount(0);
+    await expect(childFrame).toHaveCount(0);
     await childChip.click();
     await expect(page.getByText(c1Id, { exact: true })).toBeVisible();
     await expect(page.getByText(c2Id, { exact: true })).toBeVisible();
 
-    // 6. Collapse p1 via its fold toggle: c1/c2 (its hierarchy-relation descendants) hide, and
-    // the pill names the hidden count. The team node is unaffected — ownership never nests.
-    await expect(page.locator(".react-flow__node")).toHaveCount(5);
+    // 6. Collapse and reopen the nested branch, then do the same for the outer branch.
+    await page.getByRole("button", { name: `Collapse ${c1Title}` }).click();
+    await expect(page.getByText(g1Id, { exact: true })).toHaveCount(0);
+    await expect(page.getByText(c1Id, { exact: true })).toBeVisible();
+    await expect(childFrame).toHaveCount(0);
+    await expect(compositionFrame).toBeVisible();
+    await page.getByRole("button", { name: `Expand ${c1Title}, 1 hidden` }).click();
+    await expect(childFrame).toBeVisible();
+
+    await expect(page.locator(".react-flow__node")).toHaveCount(6);
     await page.getByRole("button", { name: `Collapse ${p1Title}` }).click();
     await expect(page.getByText(c1Id, { exact: true })).toHaveCount(0);
     await expect(page.getByText(c2Id, { exact: true })).toHaveCount(0);
     await expect(page.getByText(teamId, { exact: true })).toBeVisible();
     await expect(page.locator(".react-flow__node")).toHaveCount(3);
-    const expandRoot = page.getByRole("button", { name: `Expand ${p1Title}, 2 hidden` });
+    const expandRoot = page.getByRole("button", { name: `Expand ${p1Title}, 3 hidden` });
     await expect(expandRoot).toBeVisible();
     await expect(rootBadge).toBeVisible();
+    await expect(compositionFrame).toHaveCount(0);
+    await expect(childFrame).toHaveCount(0);
     await expect.poll(async () => {
       const [badge, toggle] = await Promise.all([
         rootBadge.locator("..").boundingBox(),
@@ -262,7 +343,9 @@ test("the entity graph filters by blueprint, folds hierarchy, and persists a man
     await expandRoot.click();
     await expect(page.getByText(c1Id, { exact: true })).toBeVisible();
     await expect(page.getByText(c2Id, { exact: true })).toBeVisible();
-    await expect(page.locator(".react-flow__node")).toHaveCount(5);
+    await expect(page.locator(".react-flow__node")).toHaveCount(6);
+    await expect(compositionFrame).toBeVisible();
+    await expect(childFrame).toBeVisible();
 
     // 7. Switch to Manual (the SegmentedControl input is visually hidden — click its label)
     // and drag p1; wait for the exact PUT carrying p1's node id, asserting 204 OUTSIDE the
@@ -320,9 +403,11 @@ test("the entity graph filters by blueprint, folds hierarchy, and persists a man
     expect(storedLayout.status()).toBe(200);
     expect(((await storedLayout.json()) as EntityLayoutDocument).positions[p1NodeId]).toBeDefined();
   } finally {
-    // Cleanup: the children first (they reference p1), then p1 (it references p2 AND the
-    // team), then p2, then the team (now unreferenced), then the child blueprint (it targets
-    // the parent), then the parent blueprint, then the throwaway user.
+    // Cleanup: delete entities and blueprints from the leaves up.
+    if (g1EntityId) {
+      const deleted = await page.request.delete(`/api/v1/entities/${g1EntityId}`, { headers: authHeaders });
+      expect(deleted.status()).toBe(204);
+    }
     if (c1EntityId) {
       const deleted = await page.request.delete(`/api/v1/entities/${c1EntityId}`, { headers: authHeaders });
       expect(deleted.status()).toBe(204);
@@ -342,6 +427,10 @@ test("the entity graph filters by blueprint, folds hierarchy, and persists a man
     if (teamEntityId) {
       const deleted = await page.request.delete(`/api/v1/entities/${teamEntityId}`, { headers: authHeaders });
       expect(deleted.status(), "cleanup: delete the team only after its owned entity is gone").toBe(204);
+    }
+    if (grandchildBpId) {
+      const deleted = await page.request.delete(`/api/v1/blueprints/${grandchildBpId}`, { headers: authHeaders });
+      expect(deleted.status()).toBe(204);
     }
     if (childBpId) {
       const deleted = await page.request.delete(`/api/v1/blueprints/${childBpId}`, { headers: authHeaders });
@@ -424,6 +513,13 @@ test("a large entity graph opens folded to its top level and shows everything on
     await expect(page.getByRole("button", { name: /^Expand .*, \d+ hidden$/ }).first()).toBeVisible();
     await expectNoAccessibilityViolations(page);
 
+    // Expanding one chain fits below the gate and draws all branch levels in the overlay.
+    const deepestFrame = page.locator(".react-flow__viewport-portal")
+      .getByText(`${run} ${chainLength - 2}`, { exact: true });
+    await page.getByRole("button", { name: `Expand ${run} 0, ${chainLength - 1} hidden` }).click();
+    await expect(wrapper).toHaveAttribute("data-drawn-nodes", String(roots.length + chainLength - 1));
+    await expect(deepestFrame).toBeVisible();
+
     // 2. Leaving the top-level view brings the gate panel, which names the whole selection.
     await page.getByRole("button", { name: "Leave the top-level view" }).click();
     await expect(gate).toBeVisible();
@@ -436,6 +532,7 @@ test("a large entity graph opens folded to its top level and shows everything on
     await gate.getByRole("button", { name: "Show everything" }).click();
     await expect(wrapper).toHaveAttribute("data-drawn-nodes", String(total), { timeout: 60_000 });
     await expect(page.locator(".react-flow__node").first()).toBeVisible();
+    await expect(deepestFrame).toHaveCount(0);
     await expect(gate).toHaveCount(0);
     await expect(page.getByText("Top level", { exact: true })).toHaveCount(0);
 

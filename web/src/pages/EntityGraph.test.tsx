@@ -61,6 +61,14 @@ function lastGraphQuery(mockFetch: FetchMock): string | null {
   return new URLSearchParams(url.split("?")[1] ?? "").get("query");
 }
 
+async function initialHierarchyFitCount(): Promise<number> {
+  // The graph payload can render before the hierarchy dictionary loads. Wait for the
+  // selected hierarchy's frame and its initial fit before measuring a layout interaction.
+  await screen.findByText("Platform", { exact: true });
+  await waitFor(() => expect(fitViewCalls.at(-1)).toEqual(GRAPH.nodes.map((node) => node.id).sort()));
+  return fitViewCalls.length;
+}
+
 describe("EntityGraph page", () => {
   let mockFetch: FetchMock;
 
@@ -194,7 +202,7 @@ describe("EntityGraph page", () => {
     expect(await screen.findByText("Failed to load the entity graph")).toBeInTheDocument();
   });
 
-  test("collapsing the hierarchy parent hides its child and persists at once", async () => {
+  test("collapsing the hierarchy parent hides its child and frame and persists at once", async () => {
     mockGraph(mockFetch);
     const user = userEvent.setup();
     renderPage();
@@ -203,7 +211,7 @@ describe("EntityGraph page", () => {
     await user.click(screen.getByRole("button", { name: "Collapse platform" }));
 
     expect(screen.queryByText(/checkout \[service\]/)).not.toBeInTheDocument();
-    expect(screen.getByText("Platform", { exact: true })).toBeInTheDocument();
+    expect(screen.queryByText("Platform", { exact: true })).not.toBeInTheDocument();
     expect(screen.getByTestId("node:team|platform")).toHaveAttribute("data-hierarchy-root", "true");
     // solo has no hierarchy parent (only the non-hierarchy "peer" relation) — it stays.
     expect(screen.getByText(/solo \[service\]/)).toBeInTheDocument();
@@ -237,16 +245,15 @@ describe("EntityGraph page", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await screen.findByText(/platform \[team\]/);
+    const fitsBeforeModeChange = await initialHierarchyFitCount();
     expect(screen.getByTestId("flow")).toHaveAttribute("data-draggable", "false");
-    fitViewCalls.length = 0;
     await user.click(screen.getByRole("radio", { name: "Manual" }));
 
     expect(screen.getByTestId("flow")).toHaveAttribute("data-draggable", "true");
     await waitFor(() =>
       expect(layoutPuts(mockFetch)).toEqual([{ mode: "manual", positions: {}, collapsed: [] }]),
     );
-    expect(fitViewCalls).toEqual([]);
+    expect(fitViewCalls).toHaveLength(fitsBeforeModeChange);
   });
 
   test("a drag persists the node's position, merged with the stored map", async () => {
@@ -257,8 +264,7 @@ describe("EntityGraph page", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await screen.findByText(/platform \[team\]/);
-    fitViewCalls.length = 0;
+    const fitsBeforeDrag = await initialHierarchyFitCount();
     await user.click(screen.getByTestId("drag:team|platform"));
 
     await waitFor(() =>
@@ -269,7 +275,7 @@ describe("EntityGraph page", () => {
       }),
       { timeout: 2000 },
     );
-    expect(fitViewCalls).toEqual([]);
+    expect(fitViewCalls).toHaveLength(fitsBeforeDrag);
   });
 
   test("the legend opens from the toolbar button", async () => {
@@ -387,20 +393,22 @@ describe("EntityGraph page", () => {
     expect(localStorage.getItem("toadie.viewSettings.entityGraph.hierarchy")).toBe('"cost-center"');
   });
 
-  test("switching hierarchy regroups mixed-blueprint entities under the selected tree root", async () => {
+  test("switching hierarchy replaces the expanded branches' frames and root badge", async () => {
     const graph = {
       nodes: [
         { id: "system|commerce", entityId: 1, blueprint: "system", blueprintTitle: "System", identifier: "commerce", title: "Commerce", findings: 0 },
         { id: "service|checkout", entityId: 2, blueprint: "service", blueprintTitle: "Service", identifier: "checkout", title: "Checkout", findings: 0 },
         { id: "cost-center|finance", entityId: 3, blueprint: "cost-center", blueprintTitle: "Cost center", identifier: "finance", title: "Finance", findings: 0 },
         { id: "service|solo", entityId: 4, blueprint: "service", blueprintTitle: "Service", identifier: "solo", title: "Solo", findings: 0 },
+        { id: "domain|shop", entityId: 5, blueprint: "domain", blueprintTitle: "Domain", identifier: "shop", title: "Shop", findings: 0 },
       ],
       edges: [
+        { sourceId: "system|commerce", targetId: "domain|shop", relation: "domain", hierarchies: ["composition"] },
         { sourceId: "service|checkout", targetId: "system|commerce", relation: "system", hierarchies: ["composition"] },
         { sourceId: "service|checkout", targetId: "cost-center|finance", relation: "cost-center", hierarchies: ["cost-center"] },
       ],
     };
-    const blueprints = ["system", "service", "cost-center"].map((identifier, index) =>
+    const blueprints = ["system", "service", "cost-center", "domain"].map((identifier, index) =>
       blueprintResponse({ id: index + 1, identifier, title: identifier }),
     );
     mockGraph(mockFetch, graph, 200, { mode: "auto", positions: {} }, HIERARCHIES, [], blueprints);
@@ -408,8 +416,10 @@ describe("EntityGraph page", () => {
     renderPage();
 
     await screen.findByText(/checkout \[service\]/);
+    expect(screen.getByText("Shop", { exact: true })).toBeInTheDocument();
     expect(screen.getByText("Commerce", { exact: true })).toBeInTheDocument();
-    expect(screen.getByTestId("node:system|commerce")).toHaveAttribute("data-hierarchy-root", "true");
+    expect(screen.getByTestId("node:domain|shop")).toHaveAttribute("data-hierarchy-root", "true");
+    expect(screen.getByTestId("node:system|commerce")).toHaveAttribute("data-hierarchy-root", "false");
     expect(screen.getByTestId("node:cost-center|finance")).toHaveAttribute("data-hierarchy-root", "false");
     expect(screen.queryByText("Finance", { exact: true })).not.toBeInTheDocument();
     // A flat root is still a node, but it does not claim a one-entity shaded group.
@@ -420,9 +430,10 @@ describe("EntityGraph page", () => {
     await user.click(await screen.findByRole("option", { name: "cost-center" }));
 
     await waitFor(() => expect(screen.getByText("Finance", { exact: true })).toBeInTheDocument());
-    expect(screen.getByTestId("node:system|commerce")).toHaveAttribute("data-hierarchy-root", "false");
+    expect(screen.getByTestId("node:domain|shop")).toHaveAttribute("data-hierarchy-root", "false");
     expect(screen.getByTestId("node:cost-center|finance")).toHaveAttribute("data-hierarchy-root", "true");
     await waitFor(() => expect(fitViewCalls.length).toBeGreaterThan(fitsBeforeSwitch));
+    expect(screen.queryByText("Shop", { exact: true })).not.toBeInTheDocument();
     expect(screen.queryByText("Commerce", { exact: true })).not.toBeInTheDocument();
     expect(screen.queryByText("Solo", { exact: true })).not.toBeInTheDocument();
   });

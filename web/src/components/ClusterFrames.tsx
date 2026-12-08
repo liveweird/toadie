@@ -17,14 +17,21 @@ import classes from "../theme.module.css";
  * avoid: a parent turns its members' positions parent-RELATIVE, which would silently
  * reinterpret every absolute position already stored in the per-user layout document.
  */
-export default function ClusterFrames({ frames }: { frames: ClusterFrame[] }) {
+export default function ClusterFrames({
+  frames,
+  variant = "namespace",
+}: {
+  frames: ClusterFrame[];
+  variant?: "namespace" | "hierarchy";
+}) {
   if (frames.length === 0) return null;
   return (
     <ViewportPortal>
       {frames.map((frame) => (
         <div
           key={frame.key}
-          className={classes.namespaceFrame}
+          className={variant === "hierarchy" ? classes.hierarchyFrame : classes.namespaceFrame}
+          data-depth={frame.depth}
           style={{
             position: "absolute",
             transform: `translate(${frame.x}px, ${frame.y}px)`,
@@ -33,7 +40,12 @@ export default function ClusterFrames({ frames }: { frames: ClusterFrame[] }) {
             zIndex: -1,
           }}
         >
-          <span className={classes.namespaceFrameLabel}>{frame.label}</span>
+          <span
+            className={variant === "hierarchy" ? classes.hierarchyFrameLabel : classes.namespaceFrameLabel}
+            title={frame.label}
+          >
+            {frame.label}
+          </span>
         </div>
       ))}
     </ViewportPortal>

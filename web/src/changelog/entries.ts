@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.55.0",
+    date: "2026-12-08",
+    en: `**Nested frames in the Entity graph.** In a domain → system → service hierarchy, the domain frame wraps the system frames, and each system frame encloses its services. Each expanded branch with visible children gets a frame named after its parent entity. Collapse a branch to hide its frame and descendants while keeping the parent node visible. The frames follow the selected hierarchy and resize as you move nodes in Manual mode. Entity identifiers stay visible beside long blueprint badges.`,
+    pl: `**Zagnieżdżone ramki w Grafie encji.** W hierarchii domena → system → usługa ramka domeny otacza ramki systemów, a każda ramka systemu obejmuje jego usługi. Każda rozwinięta gałąź z widocznymi elementami podrzędnymi ma ramkę z nazwą encji nadrzędnej. Zwiń gałąź, aby ukryć jej ramkę i potomków oraz zachować widoczność węzła nadrzędnego. Ramki odzwierciedlają wybraną hierarchię i zmieniają rozmiar, gdy przesuwasz węzły w trybie ręcznym. Identyfikatory encji pozostają widoczne obok odznak z długimi nazwami schematów.`,
+  },
+  {
     version: "2.54.0",
     date: "2026-12-08",
     en: `**Entity matrix.** Open the new view under Port → Ontology to compare dependencies between entities of one blueprint. Each shaded cell counts relations from its row entity to its column entity. Choose a hierarchy to include descendants at either end, or switch descendant relations off to see direct dependencies. Filter individual relation types and open a cell to inspect the original endpoints, relation definition, and entity properties.`,
