@@ -174,6 +174,11 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
   dagre its namespace clusters and every edge, and only gets the generic failure Alert. Apply the
   same tree-only layout (containment edges, one cluster) and message there.
 
+- [new] **Evaluate hierarchy frames on the Entity graph's large canvas.** Show everything above
+  300 drawn nodes uses the tree-only layout. Measure virtualized frame rendering on the capacity
+  probe's deep and wide hierarchies. Track frame count, worker time, and pan and zoom responsiveness
+  before extending frames to this view.
+
 - [new] **A workspace with no `hierarchyRelations` lays "Show everything" out as one column.** The
   tree-only layout (2.51.0) sends dagre only the selected hierarchy's edges; with none, every entity
   is a root and the canvas is a single tall column. Fall back to a cheap grid/blueprint-banded

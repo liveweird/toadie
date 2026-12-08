@@ -21,9 +21,10 @@ Port's Entity hierarchy; later visits remember your last world.
   protected `_team` and `_user` blueprints support direct and inherited ownership, which is
   informational and does not grant permissions.
 - **Parallel hierarchies and graphs:** name hierarchies such as composition, ownership, or
-  cost center, then map each to a blueprint's single-valued parent relation. Entity Graph
-  and Entity hierarchy support filtering, folding, and per-user graph layouts. Mirror,
-  jq calculation, and aggregation properties are computed on reads.
+  cost center, then map each to a blueprint's single-valued parent relation. Entity graph
+  and Entity hierarchy support filtering and folding. Entity graph shows nested frames for
+  expanded branches and saves layouts per user. Mirror, jq calculation, and aggregation
+  properties are computed on reads. See [Entity graph and hierarchy](web/CLAUDE.md#entity-graph--hierarchy-pagesentitygraphtsx-pagesentityhierarchytsx).
 - **Entity matrix:** compare directed dependency counts between entities of one blueprint.
   Switch hierarchies to see how dependencies roll up through descendants, filter by relation
   type, and open a cell to inspect its original relationships. See the [Entity matrix guide](web/CLAUDE.md#entity-matrix).

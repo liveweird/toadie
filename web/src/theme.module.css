@@ -197,7 +197,21 @@
   background-color: light-dark(rgb(0 0 0 / 2.5%), rgb(255 255 255 / 3%));
 }
 
-.namespaceFrameLabel {
+.hierarchyFrame {
+  box-sizing: border-box;
+  pointer-events: none;
+  border: 1px solid light-dark(var(--mantine-color-gray-4), var(--mantine-color-dark-3));
+  border-radius: var(--mantine-radius-md);
+  background-color: transparent;
+}
+
+.hierarchyFrame[data-depth="0"] {
+  border-style: dashed;
+  background-color: light-dark(rgb(0 0 0 / 2.5%), rgb(255 255 255 / 3%));
+}
+
+.namespaceFrameLabel,
+.hierarchyFrameLabel {
   position: absolute;
   top: 6px;
   left: 12px;
@@ -206,6 +220,13 @@
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--mantine-color-dimmed);
+}
+
+.hierarchyFrameLabel {
+  max-inline-size: calc(100% - 1.5rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* A SOFT finding on a field (the live check's verdict: unresolved reference, value outside a
