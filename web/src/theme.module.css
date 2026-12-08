@@ -229,6 +229,17 @@
   white-space: nowrap;
 }
 
+.entityGraphIdentifier {
+  flex: 1 0 4ch;
+  min-inline-size: 0;
+}
+
+.entityGraphBlueprintBadge {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 50%;
+}
+
 /* A SOFT finding on a field (the live check's verdict: unresolved reference, value outside a
    registry). Orange, not red, and deliberately so — a finding does not block the save, it
    only makes it ask for confirmation, which is the same orange the Save-anyway button and the

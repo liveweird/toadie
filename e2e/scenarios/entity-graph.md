@@ -37,7 +37,8 @@
    blueprint shown, so the three throwaway blueprints plus `_team` need no picking — the run's
    own search marker is what isolates this run from other specs' blueprints/entities/teams
    running in parallel).
-   - *Expected*: all six entities are visible. The frame labelled with p1's title encloses p1,
+   - *Expected*: all six entities are visible, and g1's identifier shares its row with the
+     long blueprint badge. The frame labelled with p1's title encloses p1,
      c2 and the frame labelled with c1's title. The inner frame contains c1 and g1 and keeps
      c1's long label inside its border. The singleton p2 and team roots sit outside both frames.
      Only p1 has a **Root** badge. The dashed outer border and solid inner border distinguish

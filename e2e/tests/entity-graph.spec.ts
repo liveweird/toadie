@@ -43,6 +43,7 @@ test("the entity graph filters by blueprint, folds hierarchy, and persists a man
   const grandchildBp = `${run}-bp-grandchild`;
   const parentTitle = "E2E EG Parent Blueprint";
   const childTitle = "E2E EG Child Blueprint";
+  const grandchildTitle = "E2E EG Grandchild Blueprint for International Commerce and Settlement";
   const p1Id = `${run}-p1`;
   const p2Id = `${run}-p2`;
   const c1Id = `${run}-c1`;
@@ -103,7 +104,7 @@ test("the entity graph filters by blueprint, folds hierarchy, and persists a man
       headers: authHeaders,
       data: {
         identifier: grandchildBp,
-        title: "E2E EG Grandchild Blueprint",
+        title: grandchildTitle,
         schema: { properties: {}, required: [] },
         relations: {
           parent: { title: "Parent", target: childBp, required: false, many: false },
@@ -187,6 +188,9 @@ test("the entity graph filters by blueprint, folds hierarchy, and persists a man
     await expect(page.getByText(c1Id, { exact: true })).toBeVisible();
     await expect(page.getByText(c2Id, { exact: true })).toBeVisible();
     await expect(page.getByText(g1Id, { exact: true })).toBeVisible();
+    const grandchildNode = page.locator(".react-flow__node")
+      .filter({ has: page.getByText(g1Id, { exact: true }) });
+    await expect(grandchildNode.getByText(grandchildTitle, { exact: true })).toBeVisible();
     await expect(page.getByText(teamId, { exact: true })).toBeVisible();
     const frames = page.locator(".react-flow__viewport-portal");
     await expect(frames.getByText(p1Title, { exact: true })).toBeVisible();

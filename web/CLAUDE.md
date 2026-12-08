@@ -399,6 +399,9 @@ its frame and hides its descendants. Its node still belongs to the domain frame.
 roots, and synthetic blueprint group nodes have no frame of their own. The top-level tree's
 localized Root badge remains visible when that tree is folded.
 
+On the node card, the blueprint badge truncates long titles within its share of the row.
+The entity identifier keeps its own space. The node tooltip and entity page show the full text.
+
 The Entity graph derives both layout clusters and frames from the selected hierarchy and the
 nodes drawn after folding. The layout worker limits compound clustering to the first three frame
 levels to bound Dagre's work. Deeper visible branches still get frames, and automatic placement
