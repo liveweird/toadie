@@ -485,7 +485,10 @@ describe("EntityGraph layout", () => {
       expect(screen.getByText("Top level")).toBeInTheDocument();
       expect(screen.getByTestId("node:group:user")).toHaveAttribute("data-node-type", "entityGroup");
       expect(screen.getByTestId("node:group:app")).toHaveAttribute("data-node-type", "entityGroup");
+      expect(screen.getByTestId("node:group:user")).toHaveAttribute("data-hierarchy-root", "false");
+      expect(screen.getByTestId("node:group:app")).toHaveAttribute("data-hierarchy-root", "false");
       expect(screen.getByTestId("node:team|alpha")).toHaveAttribute("data-node-type", "entity");
+      expect(screen.getByTestId("node:team|alpha")).toHaveAttribute("data-hierarchy-root", "true");
       // dagre never saw the 314 nodes, and the groups are not written to the layout document.
       expect(vi.mocked(layoutPositions).mock.calls.every(([request]) => request.nodes.length === 3)).toBe(true);
       expect(layoutPuts(mockFetch)).toEqual([]);
@@ -614,6 +617,7 @@ describe("EntityGraph layout", () => {
       expect(screen.queryByText("User")).not.toBeInTheDocument();
       // The real nodes only, none of the groups.
       expect(screen.queryByTestId("node:group:user")).not.toBeInTheDocument();
+      expect(screen.getByTestId("node:team|alpha")).toHaveAttribute("data-hierarchy-root", "false");
     });
 
     test("a Show everything layout that still throws says the graph is too large: same title, no Retry, a way back", async () => {

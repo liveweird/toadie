@@ -4,6 +4,7 @@
   "relationsLabel": "Relations",
   "blueprintsLabel": "Blueprints",
   "visibilityToggle": "Visibility",
+  "rootMarker": "Root",
   "filter": {
     "q": "Search",
     "clearQ": "Clear search filter",

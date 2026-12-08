@@ -92,9 +92,9 @@ import { useSessionUserId } from "../auth";
 
 const NODE_TYPES = { entity: EntityGraphNode, entityGroup: EntityGroupNode };
 
-/** One cluster per blueprint identifier, rendered as `entity` nodes. */
-const ENTITY_CLUSTER: ClusterAccessor<EntityGraphNodeApi> = {
-  keyOf: (n) => n.blueprint,
+/** Entity nodes share the common materializer; hierarchy grouping is supplied per layout job. */
+const ENTITY_NODE: ClusterAccessor<EntityGraphNodeApi> = {
+  keyOf: () => undefined,
   nodeType: "entity",
 };
 
@@ -155,15 +155,50 @@ function styleEdges(edges: Edge[], selectedHierarchyEdges: ReadonlySet<string>):
     );
 }
 
-/** The blueprint frames behind [nodes], labelled by blueprint title. A tree-only layout was not
- *  clustered, so a frame would claim a grouping it never made: none then. */
-function blueprintFrames(
+interface HierarchyGroup {
+  key: string;
+  label: string;
+}
+const EMPTY_HIERARCHY_GROUPS = new Map<string, HierarchyGroup>();
+
+function hierarchyGroupOf(node: LaidOutNode<EntityGraphNodeApi>): HierarchyGroup | undefined {
+  return node.data.hierarchyGroup as HierarchyGroup | undefined;
+}
+
+/** Flat membership in each real hierarchy tree. Isolated roots are deliberately ungrouped; a
+ * folded tree keeps its root membership, so its frame remains visible around the folded face. */
+function hierarchyGroups(forest: ReturnType<typeof buildEntityHierarchy>): ReadonlyMap<string, HierarchyGroup> {
+  const groups = new Map<string, HierarchyGroup>();
+  for (const root of forest) {
+    if (root.children.length === 0) continue;
+    const group = { key: root.node.id, label: root.node.title || root.node.identifier };
+    const pending = [root];
+    while (pending.length > 0) {
+      const tree = pending.pop();
+      if (!tree) continue;
+      groups.set(tree.node.id, group);
+      for (const child of tree.children) pending.push(child);
+    }
+  }
+  return groups;
+}
+
+/** The selected hierarchy's real tree frames behind [nodes]. A tree-only layout is intentionally
+ * unframed; isolated and synthetic group roots have no membership and therefore no frame. */
+function hierarchyFrames(
   nodes: readonly LaidOutNode<EntityGraphNodeApi>[],
-  titleByBlueprint: ReadonlyMap<string, string>,
-  treeOnly: boolean,
 ) {
-  if (treeOnly) return [];
-  return clusterFrames(nodes, ENTITY_CLUSTER.keyOf).map((f) => ({ ...f, label: titleByBlueprint.get(f.key) ?? f.label }));
+  const labelByKey = new Map(
+    nodes.flatMap((node) => {
+      const group = hierarchyGroupOf(node);
+      return group ? [[group.key, group.label] as const] : [];
+    }),
+  );
+  return clusterFrames(
+    nodes,
+    (_node, laidOutNode) => hierarchyGroupOf(laidOutNode)?.key,
+    { includeSingle: true },
+  ).map((frame) => ({ ...frame, label: labelByKey.get(frame.key) ?? frame.label }));
 }
 
 /** A failed layout. Even the TREE alone failing ("Show everything" above the gate) would fail
@@ -202,6 +237,7 @@ function withGroupFace(n: LaidOutNode<EntityGraphNodeApi>, overlayActive: boolea
 function structuralJob(
   folded: FoldedGraph<EntityGraphNodeApi>,
   graph: EntityGraph,
+  forest: ReturnType<typeof buildEntityHierarchy>,
   hierarchyId: string,
   showAll: boolean,
 ) {
@@ -212,13 +248,21 @@ function structuralJob(
   // "Show everything" above the gate lays out the selected hierarchy's TREE only (one cluster, no
   // frames, hierarchy edges alone); every edge is still drawn from `folded` by `materializeLayout`.
   const treeOnly = showAll && folded.nodes.length > LARGE_GRAPH_NODES;
+  // The capacity escape hatch is deliberately unframed, so do not walk a potentially 10,000-
+  // entity forest just to discard its memberships after layout.
+  const groups = treeOnly ? EMPTY_HIERARCHY_GROUPS : hierarchyGroups(forest);
+  const hierarchyCluster: ClusterAccessor<EntityGraphNodeApi> = {
+    keyOf: (node) => groups.get(node.id)?.key,
+    nodeType: "entity",
+  };
   return {
     folded,
+    groups,
     selectedHierarchyEdges,
     treeOnly,
     request: treeOnly
       ? toTreeLayoutRequest(folded, selectedHierarchyEdges, options)
-      : toLayoutRequest(folded, ENTITY_CLUSTER, options),
+      : toLayoutRequest(folded, hierarchyCluster, options),
   };
 }
 
@@ -229,7 +273,7 @@ function structuralJob(
  * edges client-side, containment/thick-edge styling follow ONE admin-curated hierarchy at a
  * time (`HierarchyPicker` + `buildEntityHierarchy`, persisted per view under
  * `entityGraph.hierarchy`) — an edge belonging to a DIFFERENT hierarchy still draws, just as an
- * ordinary relation edge — and blueprint frames cluster nodes the way namespace frames do.
+ * ordinary relation edge — and shaded frames group each selected hierarchy's real root tree.
  * The per-user persisted `collapsed` list is ONE list shared across every hierarchy: a node
  * folded while viewing one hierarchy stays folded when the picker switches to another it also
  * has descendants in (there is no per-hierarchy collapsed set).
@@ -292,10 +336,6 @@ export default function EntityGraph() {
   // one), so an entity stays collapsible with any chip off — the Render page's rule — along
   // the SELECTED hierarchy only; other hierarchies' edges draw as ordinary relations.
   const forest = useMemo(() => (graph ? buildEntityHierarchy(graph, hierarchyId) : []), [graph, hierarchyId]);
-  const titleByBlueprint = useMemo(
-    () => new Map((graph?.nodes ?? []).map((n) => [n.blueprint, n.blueprintTitle])),
-    [graph],
-  );
   // The collapsed ids as a Set that changes identity only when its MEMBERS do.
   const collapsedSet = useStableIdSet(collapsed);
   // Only an active Focus reads the blueprint registry for edge thinning; without one the
@@ -351,8 +391,8 @@ export default function EntityGraph() {
   // STRUCTURAL inputs only: dagre runs on exactly this memo's `request`. Tier dots, hierarchy
   // emphasis, ownership dashes and the fold toggles are decoration, applied below.
   const structural = useMemo(
-    () => (gate.folded && graph ? structuralJob(gate.folded, graph, hierarchyId, gate.showAll) : null),
-    [gate.folded, gate.showAll, graph, hierarchyId],
+    () => (gate.folded && graph ? structuralJob(gate.folded, graph, forest, hierarchyId, gate.showAll) : null),
+    [gate.folded, gate.showAll, graph, forest, hierarchyId],
   );
   // dagre runs in a worker; the previous result stays on screen while a newer layout computes.
   // A graph held back by the gate is not laid out at all.
@@ -361,16 +401,26 @@ export default function EntityGraph() {
 
   const baseLayout = useMemo(() => {
     if (!laid) {
-      return { nodes: [] as LaidOutNode<EntityGraphNodeApi>[], edges: [] as Edge[], anyCollapsed: false, treeOnly: false };
+      return {
+        nodes: [] as LaidOutNode<EntityGraphNodeApi>[],
+        edges: [] as Edge[],
+        anyCollapsed: false,
+      };
     }
     // The folded graph the positions were computed FOR (not the newest one, which may be pending).
-    const { folded, selectedHierarchyEdges, treeOnly } = laid.source;
-    const laidOut = materializeLayout(folded, ENTITY_CLUSTER, laid.positions);
+    const { folded, groups, selectedHierarchyEdges } = laid.source;
+    const laidOut = materializeLayout(folded, ENTITY_NODE, laid.positions);
     const edges = styleEdges(laidOut.edges, selectedHierarchyEdges);
     const nodes = laidOut.nodes
       .map((n) => {
         const info = folded.info.get(n.id);
-        const tiered = { ...n.data, tier: tierOf(n.data.apiNode.blueprint) };
+        const hierarchyGroup = groups.get(n.id);
+        const tiered = {
+          ...n.data,
+          tier: tierOf(n.data.apiNode.blueprint),
+          hierarchyGroup,
+          hierarchyRoot: hierarchyGroup?.key === n.id,
+        };
         return {
           ...n,
           data: info
@@ -380,7 +430,7 @@ export default function EntityGraph() {
       })
       .map((n) => withGroupFace(n, overlayActive));
     const anyCollapsed = [...folded.info.values()].some((info) => info.collapsed);
-    return { nodes, edges, anyCollapsed, treeOnly };
+    return { nodes, edges, anyCollapsed };
   }, [laid, layoutReady, overlayActive, tierOf]);
 
   const [nodes, setNodes] = useNodesState<LaidOutNode<EntityGraphNodeApi>>([]);
@@ -400,7 +450,10 @@ export default function EntityGraph() {
   // the fourth left off-canvas). Deriving the key from `nodes` runs this effect in the commit
   // whose child `StoreUpdater` effect has already handed the new set to the store.
   const structureKey = useMemo(
-    () => nodes.map((n) => n.id).sort((a, b) => a.localeCompare(b)).join("|"),
+    () => nodes
+      .map((n) => JSON.stringify([n.id, hierarchyGroupOf(n)?.key ?? ""]))
+      .sort((a, b) => a.localeCompare(b))
+      .join("|"),
     [nodes],
   );
   useEffect(() => {
@@ -408,8 +461,8 @@ export default function EntityGraph() {
   }, [rfInstance, structureKey]);
 
   const frames = useMemo(
-    () => blueprintFrames(nodes, titleByBlueprint, baseLayout.treeOnly),
-    [nodes, titleByBlueprint, baseLayout.treeOnly],
+    () => hierarchyFrames(nodes),
+    [nodes],
   );
 
   function onNodesChange(changes: NodeChangeset<LaidOutNode<EntityGraphNodeApi>>) {

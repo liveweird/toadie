@@ -122,10 +122,10 @@ export function edgeLabel(edge: LayoutEdge): string {
   return (edge.relations ?? 1) > 1 ? `${base} ×${edge.relations}` : base;
 }
 
-/** How a graph clusters its nodes for layout and framing: the grouping key per node, and the
- *  React Flow node `type` the cluster's members render as. */
+/** How a graph clusters its nodes for layout and framing: the optional grouping key per node
+ *  (undefined leaves it outside every compound group), and the React Flow node `type`. */
 export interface ClusterAccessor<N> {
-  keyOf: (node: N) => string;
+  keyOf: (node: N) => string | undefined;
   nodeType: string;
 }
 
@@ -135,8 +135,9 @@ export const NAMESPACE_CLUSTER: ClusterAccessor<GraphNode> = {
   nodeType: "catalog",
 };
 
-function clusterKeysOf(clusters: Iterable<string>): string[] {
-  return [...new Set(clusters)].sort((a, b) => a.localeCompare(b));
+function clusterKeysOf(clusters: Iterable<string | undefined>): string[] {
+  return [...new Set([...clusters].filter((cluster): cluster is string => cluster !== undefined))]
+    .sort((a, b) => a.localeCompare(b));
 }
 
 /** The manual-mode position overlay: dragged positions by node id. */
@@ -197,7 +198,7 @@ export function layoutOptions(drawnNodes: number, showAll: boolean): LayoutOptio
  * and cluster keys only, never the page's node payloads.
  */
 export interface LayoutRequest {
-  nodes: { id: string; cluster: string }[];
+  nodes: { id: string; cluster?: string }[];
   edges: { sourceId: string; targetId: string }[];
   options?: LayoutOptions;
 }
@@ -207,10 +208,10 @@ export interface LayoutRequest {
  * Pure and synchronous — the worker, the no-Worker fallback and [layoutGraph] all run exactly
  * this.
  *
- * With two or more cluster keys on the canvas the layout runs as a COMPOUND dagre graph, one
- * cluster per key, so a cluster's entities come out clumped instead of scattered through the
- * ranks (which is what makes [clusterFrames] worth drawing at all). A single cluster groups
- * nothing — clustering costs layout width for no information.
+ * With two or more cluster keys on the canvas — or one key plus ungrouped nodes — the layout
+ * runs as a COMPOUND dagre graph, one cluster per key, so members come out clumped instead of
+ * scattered through the ranks (which is what makes [clusterFrames] worth drawing at all). A
+ * single cluster containing every node groups nothing and keeps the non-compound path.
  *
  * Two dagre details are load-bearing. The graph must be built `{ compound: true }` (`setParent`
  * throws otherwise), and each cluster needs an explicit `setNode(id, {})`: `setParent` does
@@ -220,7 +221,9 @@ export interface LayoutRequest {
  */
 export function layoutPositions(request: LayoutRequest): GraphPositions {
   const keys = clusterKeysOf(request.nodes.map((n) => n.cluster));
-  const grouped = keys.length > 1;
+  // One named group plus ungrouped nodes still conveys a real grouping. One group containing
+  // the whole canvas does not, and keeps the original non-compound layout cost.
+  const grouped = keys.length > 1 || (keys.length === 1 && request.nodes.some((n) => n.cluster === undefined));
   const g = new dagre.graphlib.Graph({ compound: grouped });
   // Clustering needs room for the frame chrome between neighbouring clusters: dagre's
   // cluster gap comes out at nodesep + 40, and a frame costs FRAME_PADDING below plus
@@ -234,11 +237,27 @@ export function layoutPositions(request: LayoutRequest): GraphPositions {
     ...(request.options?.ranker ? { ranker: request.options.ranker } : {}),
   });
   g.setDefaultEdgeLabel(() => ({}));
-  // `cluster:` cannot collide with either id grammar (`kind:namespace/name`, `blueprint|identifier`).
-  if (grouped) for (const key of keys) g.setNode(`cluster:${key}`, {});
+  // Cluster ids are dagre-only nodes. Allocate them against the concrete request ids instead
+  // of prefixing a user-controlled group key: both entity blueprint and identifier grammars
+  // can contain punctuation, so no textual prefix is inherently collision-proof.
+  const clusterNodeIds = new Map<string, string>();
+  if (grouped) {
+    const occupied = new Set(request.nodes.map((node) => node.id));
+    let sequence = 0;
+    for (const key of keys) {
+      let id: string;
+      do id = `__toadie_layout_cluster_${sequence++}`; while (occupied.has(id));
+      occupied.add(id);
+      clusterNodeIds.set(key, id);
+      g.setNode(id, {});
+    }
+  }
   for (const n of request.nodes) {
     g.setNode(n.id, { width: GRAPH_NODE_WIDTH, height: GRAPH_NODE_HEIGHT });
-    if (grouped) g.setParent(n.id, `cluster:${n.cluster}`);
+    if (grouped && n.cluster !== undefined) {
+      const parentId = clusterNodeIds.get(n.cluster);
+      if (parentId) g.setParent(n.id, parentId);
+    }
   }
   for (const e of request.edges) g.setEdge(e.sourceId, e.targetId);
   dagre.layout(g, request.options?.disableOptimalOrderHeuristic ? { disableOptimalOrderHeuristic: true } : undefined);
@@ -258,7 +277,10 @@ export function toLayoutRequest<N extends { id: string }>(
   options?: LayoutOptions,
 ): LayoutRequest {
   return {
-    nodes: graph.nodes.map((n) => ({ id: n.id, cluster: cluster.keyOf(n) })),
+    nodes: graph.nodes.map((n) => {
+      const key = cluster.keyOf(n);
+      return key === undefined ? { id: n.id } : { id: n.id, cluster: key };
+    }),
     edges: graph.edges.map((e) => ({ sourceId: e.sourceId, targetId: e.targetId })),
     ...(options ? { options } : {}),
   };
@@ -359,21 +381,25 @@ const FRAME_HEADER = 20;
  * a caller wanting a different display label (e.g. a blueprint's title rather than its
  * identifier) maps over the result.
  *
- * Fewer than two clusters means no frames at all: a lone frame around the whole canvas states
- * nothing. Node status/kind is irrelevant to clustering.
+ * Fewer than two clusters means no frames by default: a lone frame around the whole canvas
+ * states nothing. A caller whose one group excludes ungrouped nodes may opt into that single
+ * frame. Nodes for which [keyOf] returns undefined are never framed. Node status/kind is
+ * irrelevant to clustering.
  */
 export function clusterFrames<N>(
   nodes: readonly LaidOutNode<N>[],
-  keyOf: (node: N) => string,
+  keyOf: (node: N, laidOutNode: LaidOutNode<N>) => string | undefined,
+  options: { includeSingle?: boolean } = {},
 ): ClusterFrame[] {
   const byKey = new Map<string, LaidOutNode<N>[]>();
   for (const n of nodes) {
-    const key = keyOf(n.data.apiNode);
+    const key = keyOf(n.data.apiNode, n);
+    if (key === undefined) continue;
     const members = byKey.get(key);
     if (members) members.push(n);
     else byKey.set(key, [n]);
   }
-  if (byKey.size < 2) return [];
+  if (byKey.size === 0 || (byKey.size < 2 && !options.includeSingle)) return [];
 
   return [...byKey.entries()]
     .map(([key, members]) => {

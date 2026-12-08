@@ -3,9 +3,9 @@ import type { ClusterFrame } from "../utils/graphLayout";
 import classes from "../theme.module.css";
 
 /**
- * The regions drawn behind the nodes, one per cluster (a namespace on the Render page, a
- * blueprint on the Entity graph page — v1.25.0's rename from `NamespaceFrames.tsx` once the
- * shaping in `utils/graphLayout.ts` generalized to `clusterFrames`).
+ * The regions drawn behind the nodes, one per cluster (a namespace on the Graph page, a
+ * selected hierarchy root tree on the Entity graph page — renamed from `NamespaceFrames.tsx`
+ * once the shaping in `utils/graphLayout.ts` generalized to `clusterFrames`).
  *
  * They live in React Flow's VIEWPORT PORTAL rather than being nodes themselves — a frame is
  * decoration, not an entity: it must not be selectable, draggable, hit-testable, or counted

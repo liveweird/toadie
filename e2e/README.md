@@ -687,7 +687,10 @@ the same commit** — this list is the coverage map, the scenario file is the de
   and one throwaway `_team` entity owning one of the parents — all seeded via the API under
   one shared run marker → a throwaway user narrows the graph to this run with the search
   filter and opens the Visibility section (the Blueprints pill row it holds starts every
-  blueprint shown), toggles the child blueprint's pill off and back on, toggles the `peer` AND
+  blueprint shown), sees one `composition` frame labelled by its root entity spanning the
+  parent/child blueprints, and sees the **Root** badge on the root node before and after folding.
+  The journey then toggles the child blueprint's
+  pill off and back on, toggles the `peer` AND
   `$team` relation chips to
   prune and restore an edge each, narrows further with the toolbar's Team filter,
   folds/unfolds the `composition`-hierarchy parent (the owning team unaffected — it never
