@@ -8,6 +8,8 @@
   "empty": "W tym schemacie nie ma encji.",
   "loadFailed": "Nie można załadować macierzy encji",
   "descendants": "Uwzględnij relacje potomków",
+  "hideEmpty": "Ukryj puste wiersze i kolumny",
+  "noFilteredDependencies": "Żadna zależność nie pasuje do bieżących filtrów.",
   "relationTypes": "Typy relacji",
   "relationLabel": "{{blueprint}} · {{relation}} ({{identifier}})",
   "noRelationTypes": "W tym zakresie nie ma typów relacji między tymi encjami.",
@@ -21,6 +23,14 @@
   "cell_many": "{{source}} → {{target}}: {{count}} zależności",
   "cell_other": "{{source}} → {{target}}: {{count}} zależności",
   "legend": "Zależności w komórce",
+  "category": {
+    "cohesion": "Spójność",
+    "coupling": "Sprzężenie"
+  },
+  "categoryDescription": {
+    "cohesion": "Spójność · Wspólna encja nadrzędna",
+    "coupling": "Sprzężenie · Brak wspólnej encji nadrzędnej"
+  },
   "details": {
     "title": "{{source}} → {{target}}",
     "summary_one": "{{count}} zależność",

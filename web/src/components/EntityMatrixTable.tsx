@@ -3,7 +3,7 @@ import { Group, Pagination, Stack, Table, Text, UnstyledButton } from "@mantine/
 import { useTranslation } from "react-i18next";
 import type { EntityGraphNode } from "../api/entities";
 import themeClasses from "../theme.module.css";
-import type { MatrixAxisGroup } from "../utils/entityMatrix";
+import type { MatrixAxisGroup, MatrixCellCategory } from "../utils/entityMatrix";
 import DataTable from "./DataTable";
 import classes from "./EntityMatrixTable.module.css";
 
@@ -14,6 +14,28 @@ const LEVELS = [
   { minimum: 4, label: "4–7" },
   { minimum: 8, label: "8+" },
 ];
+const CATEGORIES = [
+  { category: "cohesion", label: "entityMatrix.category.cohesion" },
+  { category: "coupling", label: "entityMatrix.category.coupling" },
+] as const;
+
+function HeatLegend() {
+  const { t } = useTranslation();
+  return (
+    <Group gap="sm" role="group" aria-label={t("entityMatrix.legend")}>
+      <span className={classes.legend} data-intensity={0}>{LEVELS[0].label}</span>
+      {CATEGORIES.map(({ category, label }) => (
+        <Group key={category} gap={4} wrap="nowrap" className={classes.legendScale} data-category={category}>
+          <span aria-hidden="true" className={classes.categoryMark} />
+          <Text size="xs" mr={2}>{t(label)}</Text>
+          {LEVELS.slice(1).map(({ minimum, label }) => (
+            <span key={minimum} className={classes.legend} data-intensity={minimum}>{label}</span>
+          ))}
+        </Group>
+      ))}
+    </Group>
+  );
+}
 
 function AxisPager({ label, page, total, pageSize, onChange }: {
   label: string;
@@ -76,20 +98,22 @@ function axisHeaders(groups: readonly MatrixAxisGroup[], prefix: string) {
 }
 
 export default function EntityMatrixTable({
-  controls, rowGroups, columnGroups, showParentGroups, counts, total, pageSize, rowPage, columnPage,
-  onRowPageChange, onColumnPageChange, onSelectCell,
+  controls, rowGroups, columnGroups, showParentGroups, counts, rowTotal, columnTotal, pageSize, rowPage, columnPage,
+  onRowPageChange, onColumnPageChange, categoryFor, onSelectCell,
 }: {
   controls: ReactNode;
   rowGroups: readonly MatrixAxisGroup[];
   columnGroups: readonly MatrixAxisGroup[];
   showParentGroups: boolean;
   counts: readonly number[][];
-  total: number;
+  rowTotal: number;
+  columnTotal: number;
   pageSize: number;
   rowPage: number;
   columnPage: number;
   onRowPageChange: (page: number) => void;
   onColumnPageChange: (page: number) => void;
+  categoryFor: (rowId: string, columnId: string) => MatrixCellCategory;
   onSelectCell: (rowId: string, columnId: string, trigger: HTMLButtonElement) => void;
 }) {
   const { t } = useTranslation();
@@ -105,22 +129,19 @@ export default function EntityMatrixTable({
   );
   return (
     <Stack gap="xs" miw={0} className={`${themeClasses.matrixHeat} ${classes.layout}`}>
-      <Group gap="md" className={classes.toolbar}>
+      <Group gap="md" justify="space-between" className={classes.toolbar}>
         {controls}
-        <Group gap={5}>
-          <Text size="xs" c="dimmed" mr={4}>{t("entityMatrix.legend")}</Text>
-          {LEVELS.map(({ minimum, label: level }) => (
-            <span key={minimum} className={classes.legend} data-intensity={minimum}>{level}</span>
-          ))}
-        </Group>
+        <HeatLegend />
       </Group>
-      {total > pageSize && (
+      {(rowTotal > pageSize || columnTotal > pageSize) && (
         <Group gap="sm" className={classes.toolbar}>
-          <AxisPager label={t("entityMatrix.rowAxis")} page={rowPage} total={total} pageSize={pageSize} onChange={onRowPageChange} />
-          <AxisPager label={t("entityMatrix.columnAxis")} page={columnPage} total={total} pageSize={pageSize} onChange={onColumnPageChange} />
+          {rowTotal > pageSize && <AxisPager label={t("entityMatrix.rowAxis")} page={rowPage} total={rowTotal} pageSize={pageSize} onChange={onRowPageChange} />}
+          {columnTotal > pageSize && <AxisPager label={t("entityMatrix.columnAxis")} page={columnPage} total={columnTotal} pageSize={pageSize} onChange={onColumnPageChange} />}
         </Group>
       )}
-      <Table.ScrollContainer
+      {rowTotal === 0 || columnTotal === 0 ? (
+        <Text size="sm" c="dimmed" role="status">{t("entityMatrix.noFilteredDependencies")}</Text>
+      ) : <Table.ScrollContainer
         minWidth="0rem"
         type="native"
         role="region"
@@ -173,13 +194,17 @@ export default function EntityMatrixTable({
                   {columns.map((column) => {
                     const count = counts[row.index][column.index];
                     const level = LEVELS.findLast(({ minimum }) => count >= minimum);
+                    const category = count > 0 ? categoryFor(row.entity.id, column.entity.id) : undefined;
                     const headers = showParentGroups
                       ? `${row.groupId} ${row.id} ${column.groupId} ${column.id}`
                       : `${row.id} ${column.id}`;
                     return (
-                      <Table.Td key={column.entity.id} headers={headers} className={classes.cell} data-intensity={level?.minimum}>
+                      <Table.Td key={column.entity.id} headers={headers} className={classes.cell} data-intensity={level?.minimum} data-category={category}>
                         <UnstyledButton
                           className={classes.count}
+                          aria-description={category && t(category === "cohesion"
+                            ? "entityMatrix.categoryDescription.cohesion"
+                            : "entityMatrix.categoryDescription.coupling")}
                           aria-label={t("entityMatrix.cell", {
                             count,
                             source: t("entityMatrix.namedIdentity", row.entity),
@@ -188,6 +213,7 @@ export default function EntityMatrixTable({
                           onClick={(event) => onSelectCell(row.entity.id, column.entity.id, event.currentTarget)}
                         >
                           {count}
+                          {category && <span aria-hidden="true" className={classes.categoryMark} />}
                         </UnstyledButton>
                       </Table.Td>
                     );
@@ -197,7 +223,7 @@ export default function EntityMatrixTable({
             </Table.Tbody>
           ))}
         </DataTable>
-      </Table.ScrollContainer>
+      </Table.ScrollContainer>}
     </Stack>
   );
 }

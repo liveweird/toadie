@@ -8,9 +8,11 @@ import {
   buildMatrixIndex,
   matrixAxisGroups,
   matrixAxisWindow,
+  matrixCellCategory,
   matrixCounts,
   matrixDependencies,
   matrixEntities,
+  matrixNonEmptyAxes,
   matrixRelationKeys,
 } from "../utils/entityMatrix";
 import EntityMatrixDetails from "./EntityMatrixDetails";
@@ -79,6 +81,7 @@ export default function EntityMatrixWorkspace({
 }) {
   const { t } = useTranslation();
   const [descendants, setDescendants] = useState(true);
+  const [hideEmpty, setHideEmpty] = useState(false);
   const [disabled, setDisabled] = useState<ReadonlySet<string>>(() => new Set());
   const [rowPage, setRowPage] = useState(1);
   const [columnPage, setColumnPage] = useState(1);
@@ -88,14 +91,20 @@ export default function EntityMatrixWorkspace({
   const includeDescendants = descendants && hierarchy !== "";
   const index = useMemo(() => buildMatrixIndex(graph, hierarchy), [graph, hierarchy]);
   const selectedEntities = useMemo(() => matrixEntities(graph, blueprint), [graph, blueprint]);
-  const axisGroups = useMemo(() => matrixAxisGroups(index, selectedEntities), [index, selectedEntities]);
-  const showParentGroups = axisGroups.some((group) => group.parent !== null);
+  const axes = useMemo(() => hideEmpty
+    ? matrixNonEmptyAxes(index, selectedEntities, includeDescendants, disabled)
+    : { rows: selectedEntities, columns: selectedEntities }, [index, selectedEntities, includeDescendants, disabled, hideEmpty]);
+  const rowAxisGroups = useMemo(() => matrixAxisGroups(index, axes.rows), [index, axes.rows]);
+  const columnAxisGroups = useMemo(() => axes.rows === axes.columns
+    ? rowAxisGroups
+    : matrixAxisGroups(index, axes.columns), [index, axes, rowAxisGroups]);
+  const showParentGroups = rowAxisGroups.some((group) => group.parent !== null)
+    || columnAxisGroups.some((group) => group.parent !== null);
   const relationKeys = useMemo(() => matrixRelationKeys(index, selectedEntities, includeDescendants), [index, selectedEntities, includeDescendants]);
-  const pages = Math.ceil(selectedEntities.length / PAGE_SIZE);
-  const rowOffset = (Math.min(rowPage, pages) - 1) * PAGE_SIZE;
-  const columnOffset = (Math.min(columnPage, pages) - 1) * PAGE_SIZE;
-  const rowGroups = useMemo(() => matrixAxisWindow(axisGroups, rowOffset, PAGE_SIZE), [axisGroups, rowOffset]);
-  const columnGroups = useMemo(() => matrixAxisWindow(axisGroups, columnOffset, PAGE_SIZE), [axisGroups, columnOffset]);
+  const currentRowPage = Math.min(rowPage, Math.max(1, Math.ceil(axes.rows.length / PAGE_SIZE)));
+  const currentColumnPage = Math.min(columnPage, Math.max(1, Math.ceil(axes.columns.length / PAGE_SIZE)));
+  const rowGroups = useMemo(() => matrixAxisWindow(rowAxisGroups, (currentRowPage - 1) * PAGE_SIZE, PAGE_SIZE), [rowAxisGroups, currentRowPage]);
+  const columnGroups = useMemo(() => matrixAxisWindow(columnAxisGroups, (currentColumnPage - 1) * PAGE_SIZE, PAGE_SIZE), [columnAxisGroups, currentColumnPage]);
   const rows = useMemo(() => rowGroups.flatMap((group) => group.entities), [rowGroups]);
   const columns = useMemo(() => columnGroups.flatMap((group) => group.entities), [columnGroups]);
   const counts = useMemo(() => matrixCounts(index, rows, columns, includeDescendants, disabled), [index, rows, columns, includeDescendants, disabled]);
@@ -134,18 +143,29 @@ export default function EntityMatrixWorkspace({
               onChange={(event) => setDescendants(event.currentTarget.checked)}
             />
             <RelationTypes relationKeys={relationKeys} blueprints={blueprints} disabled={disabled} onToggle={toggleRelation} />
+            <Checkbox
+              label={t("entityMatrix.hideEmpty")}
+              checked={hideEmpty}
+              onChange={(event) => {
+                setHideEmpty(event.currentTarget.checked);
+                setRowPage(1);
+                setColumnPage(1);
+              }}
+            />
           </Group>
         }
         rowGroups={rowGroups}
         columnGroups={columnGroups}
         showParentGroups={showParentGroups}
         counts={counts}
-        total={selectedEntities.length}
+        rowTotal={axes.rows.length}
+        columnTotal={axes.columns.length}
         pageSize={PAGE_SIZE}
-        rowPage={Math.min(rowPage, pages)}
-        columnPage={Math.min(columnPage, pages)}
+        rowPage={currentRowPage}
+        columnPage={currentColumnPage}
         onRowPageChange={setRowPage}
         onColumnPageChange={setColumnPage}
+        categoryFor={(rowId, columnId) => matrixCellCategory(index, rowId, columnId)}
         onSelectCell={(rowId, columnId, trigger) => {
           cellTrigger.current = trigger;
           setCell({ rowId, columnId });
@@ -155,6 +175,7 @@ export default function EntityMatrixWorkspace({
         <EntityMatrixDetails
           row={selectedRow}
           column={selectedColumn}
+          category={matrixCellCategory(index, selectedRow.id, selectedColumn.id)}
           dependencies={dependencies}
           nodesById={index.nodesById}
           blueprints={blueprints}

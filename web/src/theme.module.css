@@ -31,9 +31,10 @@
   border-bottom: 1px solid light-dark(var(--mantine-color-gray-3), var(--mantine-color-dark-4));
 }
 
-/* Matrix data shades are earthy browns. Interactive accents still use the brand palette. */
+/* Data colors for matrix dependency categories, separate from interactive accents. */
 .matrixHeat {
-  --matrix-heat-brown: light-dark(#70452f, #a3673e);
+  --matrix-heat-cohesion: light-dark(#377749, #4d895d);
+  --matrix-heat-coupling: light-dark(#ab541e, #a36536);
 }
 
 /* The shell: white (dark: dark-7) header + navbar surfaces over a faintly tinted main canvas,

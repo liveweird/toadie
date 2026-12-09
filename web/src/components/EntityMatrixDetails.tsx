@@ -21,7 +21,7 @@ import { useTranslation } from "react-i18next";
 import type { Blueprint } from "../api/blueprints";
 import { getEntity, type Entity, type EntityGraphEdge, type EntityGraphNode } from "../api/entities";
 import { computedDefinitions } from "../utils/computedProperties";
-import { matrixRelationKey } from "../utils/entityMatrix";
+import { matrixRelationKey, type MatrixCellCategory } from "../utils/entityMatrix";
 import { loadErrorMessage } from "../utils/saveError";
 import EntityComputedValue from "./EntityComputedValue";
 import EntityPropertyValue from "./EntityPropertyValue";
@@ -253,6 +253,7 @@ function DependencyGroup({
 export default function EntityMatrixDetails({
   row,
   column,
+  category,
   dependencies,
   nodesById,
   blueprints,
@@ -260,6 +261,7 @@ export default function EntityMatrixDetails({
 }: {
   row: EntityGraphNode;
   column: EntityGraphNode;
+  category: MatrixCellCategory;
   dependencies: readonly EntityGraphEdge[];
   nodesById: ReadonlyMap<string, EntityGraphNode>;
   blueprints: readonly Blueprint[];
@@ -323,7 +325,14 @@ export default function EntityMatrixDetails({
       </Text>}
     >
       <Stack gap="md">
-        <Text size="sm" c="dimmed">{t("entityMatrix.details.summary", { count: dependencies.length })}</Text>
+        <Group gap="xs">
+          <Text size="sm" c="dimmed">{t("entityMatrix.details.summary", { count: dependencies.length })}</Text>
+          {dependencies.length > 0 && (
+            <Badge variant="outline" color="gray">{t(category === "cohesion"
+              ? "entityMatrix.categoryDescription.cohesion"
+              : "entityMatrix.categoryDescription.coupling")}</Badge>
+          )}
+        </Group>
         {dependencies.length > 0 && (
           <Select
             label={t("entityMatrix.details.groupBy")}
