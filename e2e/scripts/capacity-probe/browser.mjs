@@ -124,9 +124,19 @@ export function summarizeRepetitions(repetitions) {
   return summary
 }
 
-/** Which scenarios run: core only for `--quick`; F9 needs conformance on, F10 the filler blueprints. */
-export function selectScenarios(scenarios, { quick = false, conformance = false, fillers = false } = {}) {
+/** Ordinary runs use the configured prerequisites and quick-mode core. Experiments need an explicit ID. */
+export function selectScenarios(scenarios, { quick = false, conformance = false, fillers = false, ids } = {}) {
+  if (ids) {
+    for (const id of ids) {
+      const scenario = scenarios.find((entry) => entry.id === id)
+      if (!scenario) throw new Error(`Unknown browser scenario ${id}`)
+      if (scenario.needs === 'conformance' && !conformance) throw new Error(`${id} requires --conformance on`)
+      if (scenario.needs === 'fillers' && !fillers) throw new Error(`${id} requires --filler-blueprints`)
+    }
+    return scenarios.filter(({ id }) => ids.includes(id))
+  }
   return scenarios.filter((scenario) => {
+    if (scenario.optIn) return false
     if (scenario.needs === 'conformance' && !conformance) return false
     if (scenario.needs === 'fillers' && !fillers) return false
     return quick ? scenario.core === true : true
@@ -290,6 +300,7 @@ export async function runRepetition(browser, scenario, env, { throttle = 1 } = {
   let background
   try {
     await signIn(page, env.email, env.password)
+    await scenario.setup?.({ page, env })
     const client = await context.newCDPSession(page)
     await client.send('Performance.enable')
     await client.send('HeapProfiler.enable')

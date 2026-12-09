@@ -48,6 +48,12 @@ test('invalid values are refused with the usage', () => {
   assert.throws(() => parseArgs(['--filler-blueprints', '186']), /between 0 and 185/)
   assert.throws(() => parseArgs(['--use-image', 'bad ref; rm -rf']), /local image reference/)
   assert.throws(() => parseArgs(['--seed', '']), /non-empty/)
+  assert.throws(() => parseArgs(['--browser-scenarios', 'F12,']), /comma-separated scenario IDs/)
+  assert.throws(() => parseArgs(['--browser-scenarios', 'F12', '--phases', 'backend']), /requires the browser phase/)
+})
+
+test('the browser phase allows a targeted scenario list', () => {
+  assert.deepEqual(parseArgs(['--phases', 'browser', '--browser-scenarios', 'F12,F13']).browserScenarios, ['F12', 'F13'])
 })
 
 test('--app-env cannot reach an existing database, mail server, URL or exporter', () => {

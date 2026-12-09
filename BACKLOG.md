@@ -54,13 +54,6 @@ promotes it. A finished item is removed, not ticked.
 
 ## Ontology
 
-- [new] **Measure Entity matrix interactions on dense ontologies.** Add a browser scenario to
-  the capacity probe for a blueprint with many relations and overlapping descendant scopes.
-  At the 10,000-entity rung, measure initial render, hierarchy changes, relation filters,
-  axis paging, and opening and paging large dependency groups. The deep-hierarchy regression
-  verifies counts and traversal at that size. The matrix browser journey covers grouped headers,
-  disclosures, and viewport fit on a 16-by-16 window.
-
 - [new] **Review entity history growth with real numbers.** 2.37.0 keeps `entity_events` forever
   (immutable, like `catalog_file_events`): every event is bounded (40 paths, 4,000 characters of
   values) and a no-op save mints nothing, but a write loop that really changes values, repeated syncs
@@ -176,11 +169,11 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
   dagre its namespace clusters and every edge, and only gets the generic failure Alert. Apply the
   same tree-only layout (containment edges, one cluster) and message there.
 
-- [new] **Evaluate hierarchy frames on the Entity graph's large canvas.** Show everything above
-  300 drawn nodes uses the tree-only layout, including after Zoom to level. Measure virtualized
-  frame rendering on the capacity probe's deep and wide hierarchies with all frame levels visible
-  and with one level selected. Track frame count, worker time, and pan and zoom responsiveness
-  before extending frames to this view.
+- [new] **Bound hierarchy frame placement on the Entity graph's large canvas.** The F13
+  experiment at 9,941 nodes mounted 1,517 Composition frames and placed one Service root about
+  167 million layout pixels from the origin. With all levels on, the matched viewport changes
+  exceeded the paint observation window. Profile frame separation and off-screen frame mounting,
+  then repeat F13 and F14 before enabling frames above the current 300-node gate.
 
 - [new] **A workspace with no `hierarchyRelations` lays "Show everything" out as one column.** The
   tree-only layout (2.51.0) sends dagre only the selected hierarchy's edges; with none, every entity
