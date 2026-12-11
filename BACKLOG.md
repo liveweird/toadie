@@ -12,6 +12,10 @@ promotes it. A finished item is removed, not ticked.
 
 ## Deployment
 
+- [new] **Remove the temporary glibc upgrade from the runtime image.** Once a clean Temurin base
+  for the same Java update includes the fix for CVE-2026-136270, repin its multi-arch index digest,
+  remove the pinned apt upgrade from the Dockerfile, and verify the Container image check.
+  Follow the [OS-layer rule](.claude/docs/dependency-reproducibility.md#rule-the-images-os-layer-never-an-ignore-file).
 - [new] **Replace the ingress-nginx reference with a maintained Traefik deployment.** Inventory
   other workloads using the current controller before cutover. Verify TLS, HTTP-to-HTTPS
   redirects, HSTS, forwarded-header trust and client IPs, rate limits, body limits, health

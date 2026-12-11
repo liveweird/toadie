@@ -18,9 +18,13 @@ interface ChangelogEntry {
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
     version: "2.58.0",
-    date: "2026-12-09",
-    en: `**Cohesion and coupling in the Entity matrix.** Green cells with circles mark cohesion between entities with the same immediate parent in the selected hierarchy. Orange cells with diamonds mark coupling wherever there is no shared parent. Deeper shades show more dependencies, and the details drawer names the category. Choose **Hide empty rows and columns** to focus on entities with outgoing or incoming dependencies under the active filters, including dependencies on other pages.`,
-    pl: `**Spójność i sprzężenie w Macierzy encji.** Zielone komórki z kółkami oznaczają spójność między encjami ze wspólną bezpośrednią encją nadrzędną w wybranej hierarchii. Pomarańczowe komórki z rombami oznaczają sprzężenie tam, gdzie brakuje wspólnej encji nadrzędnej. Ciemniejsze odcienie wskazują większą liczbę zależności, a panel szczegółów podaje nazwę kategorii. Zaznacz **Ukryj puste wiersze i kolumny**, aby skupić się na encjach z zależnościami wychodzącymi lub przychodzącymi przy bieżących filtrach, z uwzględnieniem zależności na innych stronach.`,
+    date: "2026-12-11",
+    en: `**Cohesion and coupling in the Entity matrix.** Green cells with circles mark cohesion between entities with the same immediate parent in the selected hierarchy. Orange cells with diamonds mark coupling wherever there is no shared parent. Deeper shades show more dependencies, and the details drawer names the category. Choose **Hide empty rows and columns** to focus on entities with outgoing or incoming dependencies under the active filters, including dependencies on other pages.
+
+**Container security.** The Ubuntu runtime includes the glibc fix for CVE-2026-136270.`,
+    pl: `**Spójność i sprzężenie w Macierzy encji.** Zielone komórki z kółkami oznaczają spójność między encjami ze wspólną bezpośrednią encją nadrzędną w wybranej hierarchii. Pomarańczowe komórki z rombami oznaczają sprzężenie tam, gdzie brakuje wspólnej encji nadrzędnej. Ciemniejsze odcienie wskazują większą liczbę zależności, a panel szczegółów podaje nazwę kategorii. Zaznacz **Ukryj puste wiersze i kolumny**, aby skupić się na encjach z zależnościami wychodzącymi lub przychodzącymi przy bieżących filtrach, z uwzględnieniem zależności na innych stronach.
+
+**Bezpieczeństwo kontenera.** Obraz uruchomieniowy oparty na Ubuntu zawiera poprawkę glibc usuwającą podatność CVE-2026-136270.`,
   },
   {
     version: "2.57.0",
