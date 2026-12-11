@@ -3,8 +3,8 @@
 # ── Stage 1: build the React SPA ──────────────────────────────────────────────
 # Both build stages run on the BUILD platform (--platform=$BUILDPLATFORM) because they produce
 # platform-independent artifacts: web/dist (static assets) and the installDist JARs. A multi-arch
-# build (linux/amd64 + linux/arm64) therefore compiles each once, natively; the runtime stage is
-# the only per-platform one, and its `RUN useradd` is the only instruction that is ever emulated.
+# build (linux/amd64 + linux/arm64) therefore compiles each once, natively; only the runtime stage's
+# RUN instructions can need emulation.
 FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS web
 RUN apk add --no-cache git
 WORKDIR /web
@@ -53,6 +53,12 @@ RUN ./gradlew :server:installDist --no-daemon
 # respin tag, which may run ahead of the JDK stage), never a runtime-only jump to a later update,
 # never an ignore file.
 FROM eclipse-temurin:21.0.13.1_2-jre@sha256:6685f53f44eb3e4878625c6995e05384066e9d400df2eb18fcc7888740492ec7 AS runtime
+# Ubuntu USN-9730-1 fixes CVE-2026-136270. Remove this layer when a clean Temurin base ships.
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --only-upgrade \
+        libc6=2.43-2ubuntu2.8 libc-bin=2.43-2ubuntu2.8 \
+        libc-gconv-modules-extra=2.43-2ubuntu2.8 locales=2.43-2ubuntu2.8 \
+    && rm -rf /var/lib/apt/lists/*
 # Non-root runtime user: the base image's default user is root, and the application never
 # needs to bind a privileged port (8081) or write outside its own install directory. Created
 # BEFORE the COPYs so `--chown` sets ownership in the copy layers themselves — a trailing

@@ -4,9 +4,11 @@ import {
   buildMatrixIndex,
   matrixAxisGroups,
   matrixAxisWindow,
+  matrixCellCategory,
   matrixCounts,
   matrixDependencies,
   matrixEntities,
+  matrixNonEmptyAxes,
   matrixRelationKey,
   matrixRelationKeys,
 } from "./entityMatrix";
@@ -153,6 +155,88 @@ describe("matrixAxisGroups", () => {
 });
 
 describe("Entity matrix dependencies", () => {
+  test("classifies cells with one shared immediate parent as cohesion", () => {
+    const parent = node("system", "checkout");
+    const otherParent = node("system", "payments");
+    const source = node("service", "checkout-api");
+    const sibling = node("service", "checkout-worker");
+    const external = node("service", "payments-api");
+    const orphan = node("service", "orphan");
+    const index = buildMatrixIndex(graph(
+      [parent, otherParent, source, sibling, external, orphan],
+      [
+        edge(source.id, parent.id, "system", ["composition"]),
+        edge(sibling.id, parent.id, "system", ["composition"]),
+        edge(external.id, otherParent.id, "system", ["composition"]),
+      ],
+    ), "composition");
+
+    expect(matrixCellCategory(index, source.id, sibling.id)).toBe("cohesion");
+    expect(matrixCellCategory(index, source.id, external.id)).toBe("coupling");
+    expect(matrixCellCategory(index, source.id, orphan.id)).toBe("coupling");
+    expect(matrixCellCategory(index, orphan.id, orphan.id)).toBe("coupling");
+  });
+
+  test("finds non-empty axes across the whole filtered matrix before paging", () => {
+    const source = node("service", "checkout");
+    const target = node("service", "payments");
+    const filteredSource = node("service", "search");
+    const empty = node("service", "empty");
+    const sourceChild = node("workload", "checkout-api");
+    const targetChild = node("workload", "payments-api");
+    const filteredChild = node("workload", "search-api");
+    const outside = node("team", "platform");
+    const dependency = edge(sourceChild.id, targetChild.id, "calls");
+    const ignored = edge(filteredChild.id, targetChild.id, "publishes");
+    const value = graph(
+      [source, target, filteredSource, empty, sourceChild, targetChild, filteredChild, outside],
+      [
+        edge(sourceChild.id, source.id, "service", ["composition"]),
+        edge(targetChild.id, target.id, "service", ["composition"]),
+        edge(filteredChild.id, filteredSource.id, "service", ["composition"]),
+        dependency,
+        ignored,
+        edge(source.id, outside.id, "owned_by"),
+        edge(outside.id, target.id, "supports"),
+      ],
+    );
+    const index = buildMatrixIndex(value, "composition");
+    const entities = matrixEntities(value, "service");
+    const disabled = new Set([
+      matrixRelationKey("workload", "service"),
+      matrixRelationKey("workload", "publishes"),
+    ]);
+
+    expect(matrixNonEmptyAxes(index, entities, true, disabled)).toEqual({
+      rows: [source],
+      columns: [target],
+    });
+    expect(matrixNonEmptyAxes(index, entities, false, disabled)).toEqual({ rows: [], columns: [] });
+  });
+
+  test("keeps every overlapping axis scope that contains a dependency endpoint", () => {
+    const source = node("service", "checkout");
+    const nestedSource = node("service", "checkout-worker");
+    const target = node("service", "payments");
+    const dependency = edge(nestedSource.id, target.id, "calls");
+    const value = graph(
+      [source, nestedSource, target],
+      [
+        edge(nestedSource.id, source.id, "parent", ["composition"]),
+        dependency,
+      ],
+    );
+    const index = buildMatrixIndex(value, "composition");
+    const entities = matrixEntities(value, "service");
+
+    expect(matrixNonEmptyAxes(
+      index,
+      entities,
+      true,
+      new Set([matrixRelationKey("service", "parent")]),
+    )).toEqual({ rows: [source, nestedSource], columns: [target] });
+  });
+
   test("counts directed relations and keeps concrete details consistent with the count", () => {
     const source = node("service", "checkout");
     const target = node("service", "payments");
@@ -286,5 +370,8 @@ describe("Entity matrix dependencies", () => {
     expect(index.subtreeRanges.size).toBe(nodes.length);
     expect(matrixDependencies(index, nodes[0].id, nodes.at(-1)!.id, true, new Set())).toEqual([]);
     expect(matrixRelationKeys(index, nodes, true)).toEqual([matrixRelationKey("service", "parent")]);
+    const nonEmpty = matrixNonEmptyAxes(index, nodes, true, new Set());
+    expect(nonEmpty.rows).toHaveLength(nodes.length);
+    expect(nonEmpty.columns).toHaveLength(nodes.length - 1);
   });
 });

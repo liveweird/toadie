@@ -461,8 +461,16 @@ subtree and change which cells count the original relation.
   with the same identifier on different blueprints have independent switches. Declared parent
   relations count as dependencies and can be filtered. Hiding them from the counts preserves
   the hierarchy used to find descendants. Synthetic `$team` ownership edges are excluded.
-- Each cell shows the exact count. Brown shading uses fixed bands of 0, 1, 2–3, 4–7, and 8 or more
-  across both axes. Vertical labels and flexible column widths keep the matrix compact.
+- Each cell shows the exact count. Green **Cohesion** cells connect axis entities with the same
+  immediate parent in the picked hierarchy. Orange **Coupling** cells have no shared parent,
+  including when either entity is parentless. The category follows the axis entities even when
+  the cell counts relations from descendants. Circles and diamonds repeat the legend's categories
+  without relying on color. Both scales use fixed bands of 1, 2–3, 4–7, and 8 or more. Zero is neutral.
+- **Hide empty rows and columns** starts off. Turn it on to remove rows with no outgoing dependencies
+  and columns with no incoming dependencies under the active relation and descendant filters.
+  The check uses the entire selected blueprint before paging, so a link outside the current window
+  keeps its source row and target column. The axes can end up with different lengths.
+- Vertical labels and flexible column widths keep the matrix compact.
   The matrix uses the space below its controls and scrolls inside its frame only along an
   axis that overflows. On short screens the page can scroll vertically to keep the controls
   and rows reachable. Column headers and both levels of row headers stay visible during

@@ -8,6 +8,8 @@
   "empty": "There are no entities for this blueprint.",
   "loadFailed": "Could not load the entity matrix",
   "descendants": "Include descendant relations",
+  "hideEmpty": "Hide empty rows and columns",
+  "noFilteredDependencies": "No dependencies match the current filters.",
   "relationTypes": "Relation types",
   "relationLabel": "{{blueprint}} · {{relation}} ({{identifier}})",
   "noRelationTypes": "There are no relation types between these entities in this scope.",
@@ -19,6 +21,14 @@
   "cell_one": "{{source}} → {{target}}: {{count}} dependency",
   "cell_other": "{{source}} → {{target}}: {{count}} dependencies",
   "legend": "Dependencies per cell",
+  "category": {
+    "cohesion": "Cohesion",
+    "coupling": "Coupling"
+  },
+  "categoryDescription": {
+    "cohesion": "Cohesion · Shared parent",
+    "coupling": "Coupling · No shared parent"
+  },
   "details": {
     "title": "{{source}} → {{target}}",
     "summary_one": "{{count}} dependency",

@@ -1,5 +1,6 @@
-// The page scenarios F1-F11 of the browser phase (plan 3.6). Each is data plus small drivers:
+// The page scenarios of the browser phase (plan 3.6). Each is data plus small drivers:
 //   url(env)        where to navigate (a full navigation: it starts the clock)
+//   setup({page, env}) optional: prepare the authenticated page before navigation and timing
 //   ready(tools)    resolves `{ marker, readyAt?, details? }` when the page is usable; `readyAt` is in
 //                   milliseconds since navigation start (the page's own clock), default "now"
 //   actions[]       `{ name, run(tools) }` -> `{ ms?, details?, skipped? }` run in order after load; an
@@ -11,6 +12,8 @@
 // the bulk change stops at Preview, and the graph's pills and folds are filters and view state.
 
 import { isEntityListRequest, quietAfter, READY_TIMEOUT_MS, summarizeRequests, visible } from './browser.mjs'
+import { ENTITY_MATRIX_SCENARIO } from './browser-matrix.mjs'
+import { DEPLOYMENT_FRAME_SCENARIO, FRAME_SCENARIO } from './browser-frames.mjs'
 
 const GRAPH_LAYOUT_FAILED = 'The graph layout did not finish'
 const GRAPH_LOAD_FAILED = 'Failed to load the entity graph'
@@ -497,7 +500,7 @@ const F11 = {
   actions: [],
 }
 
-export const SCENARIOS = [F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11]
+export const SCENARIOS = [F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, ENTITY_MATRIX_SCENARIO, FRAME_SCENARIO, DEPLOYMENT_FRAME_SCENARIO]
 
 /** The identifiers the scenarios need, resolved through the API: id, identifier and title of each anchor. */
 export async function resolveAnchors(session, truthAnchors) {

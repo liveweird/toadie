@@ -81,8 +81,8 @@ test('repetitions aggregate to first, median and worst, and failed ones are coun
   assert.deepEqual(allFailed.fields, {})
 })
 
-test('the scenario registry has F1-F11 once each, each with a url and a ready marker', () => {
-  assert.deepEqual(SCENARIOS.map((scenario) => scenario.id), ['F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11'])
+test('the scenario registry has each scenario once, with a URL and a ready marker', () => {
+  assert.deepEqual(SCENARIOS.map((scenario) => scenario.id), ['F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12', 'F13', 'F14'])
   for (const scenario of SCENARIOS) {
     assert.equal(typeof scenario.url, 'function', scenario.id)
     assert.equal(typeof scenario.ready, 'function', scenario.id)
@@ -94,10 +94,24 @@ test('the scenario registry has F1-F11 once each, each with a url and a ready ma
 test('scenario selection: --quick keeps the core ones, conformance and filler scenarios need their switches', () => {
   const ids = (options) => selectScenarios(SCENARIOS, options).map((scenario) => scenario.id).join(',')
   assert.equal(ids({ quick: true }), 'F1,F2,F3,F4,F6,F7')
-  assert.equal(ids({}), 'F1,F2,F3,F4,F5,F6,F7,F8,F11')
-  assert.equal(ids({ conformance: true }), 'F1,F2,F3,F4,F5,F6,F7,F8,F9,F11')
-  assert.equal(ids({ fillers: true, conformance: true }), 'F1,F2,F3,F4,F5,F6,F7,F8,F9,F10,F11')
+  assert.equal(ids({}), 'F1,F2,F3,F4,F5,F6,F7,F8,F11,F12')
+  assert.equal(ids({ conformance: true }), 'F1,F2,F3,F4,F5,F6,F7,F8,F9,F11,F12')
+  assert.equal(ids({ fillers: true, conformance: true }), 'F1,F2,F3,F4,F5,F6,F7,F8,F9,F10,F11,F12')
   assert.equal(ids({ quick: true, conformance: true, fillers: true }), 'F1,F2,F3,F4,F6,F7')
+})
+
+test('explicit scenario selection runs the requested scenarios and validates their prerequisites', () => {
+  assert.deepEqual(selectScenarios(SCENARIOS, { quick: true, ids: ['F7', 'F3'] }).map(({ id }) => id), ['F3', 'F7'])
+  assert.throws(() => selectScenarios(SCENARIOS, { ids: ['F99'] }), /Unknown browser scenario F99/)
+  assert.throws(() => selectScenarios(SCENARIOS, { ids: ['F9'] }), /F9 requires --conformance on/)
+  assert.throws(() => selectScenarios(SCENARIOS, { ids: ['F10'] }), /F10 requires --filler-blueprints/)
+})
+
+test('experimental scenarios run only when explicitly selected', () => {
+  const scenarios = [{ id: 'F1', core: true }, { id: 'F2', core: true, optIn: true }]
+  assert.deepEqual(selectScenarios(scenarios), [scenarios[0]])
+  assert.deepEqual(selectScenarios(scenarios, { quick: true }), [scenarios[0]])
+  assert.deepEqual(selectScenarios(scenarios, { ids: ['F2'] }), [scenarios[1]])
 })
 
 test('the init script is valid JavaScript that registers the long-task collector', () => {

@@ -15,6 +15,16 @@ export const name = 'browser'
 const ADMIN_EMAIL = 'admin@toadie.local' // the seeded administrator (the same account the probe's session signs in as)
 const FULL_REPETITIONS = 3
 
+function requestedScenarios(options) {
+  return selectScenarios(SCENARIOS, {
+    quick: options.quick, conformance: options.conformance, fillers: options.fillerBlueprints > 0, ids: options.browserScenarios,
+  })
+}
+
+export function validateOptions(options) {
+  requestedScenarios(options)
+}
+
 /** The figures a step reports beyond time: outcome, drawn nodes, selection, rows. */
 function stepNote(step) {
   const notes = []
@@ -38,7 +48,7 @@ export async function run(ctx) {
     const env = {
       baseUrl, email: ADMIN_EMAIL, password: ctx.stack.password, anchors, session: ctx.session, rung,
     }
-    const scenarios = selectScenarios(SCENARIOS, { quick, conformance: options.conformance, fillers: options.fillerBlueprints > 0 })
+    const scenarios = requestedScenarios(options)
     const repetitions = quick ? 1 : FULL_REPETITIONS
     const outcomes = []
     for (const scenario of scenarios) {

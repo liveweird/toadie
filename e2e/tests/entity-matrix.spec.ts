@@ -154,6 +154,7 @@ test("the Entity matrix aggregates descendant relations by hierarchy and drills 
         relations: {
           composition_parent: axisAIdentifier,
           deployment_parent: axisAIdentifier,
+          ...(index === 4 ? { calls: [`${run}-workload-3`] } : {}),
         },
       });
     }
@@ -174,19 +175,26 @@ test("the Entity matrix aggregates descendant relations by hierarchy and drills 
 
     const strongCell = page.getByRole("button", { name: `${aToBLabel}: 3 dependencies` });
     const weakCell = page.getByRole("button", { name: `${bToALabel}: 1 dependency` });
+    await expect(strongCell).toHaveAccessibleDescription("Coupling · No shared parent");
+    const heatLegend = page.getByRole("group", { name: "Dependencies per cell" });
     for (const scheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: scheme });
       await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", scheme);
       const strong = await cellPalette(strongCell);
       const weak = await cellPalette(weakCell);
       expect(weak.background).not.toEqual(strong.background);
-      const strongest = await cellPalette(page.getByText("8+", { exact: true }));
+      const strongest = await cellPalette(heatLegend.locator('[data-category="coupling"] [data-intensity="8"]'));
       for (const palette of [strong, weak, strongest]) {
         const [red, green, blue] = palette.background;
         expect(red).toBeGreaterThan(green);
         expect(green).toBeGreaterThan(blue);
         expect(palette.contrast).toBeGreaterThanOrEqual(4.5);
       }
+      const cohesion = await cellPalette(heatLegend.locator('[data-category="cohesion"] [data-intensity="8"]'));
+      const [red, green, blue] = cohesion.background;
+      expect(green).toBeGreaterThan(red);
+      expect(green).toBeGreaterThan(blue);
+      expect(cohesion.contrast).toBeGreaterThanOrEqual(4.5);
       if (scheme === "light") {
         await testInfo.attach("entity-matrix-overview", {
           body: await page.screenshot({ animations: "disabled" }),
@@ -260,9 +268,18 @@ test("the Entity matrix aggregates descendant relations by hierarchy and drills 
     await page.getByRole("switch", { name: "Include descendant relations" }).check();
     await expect(page.getByRole("button", { name: `${bToALabel}: 1 dependency` })).toBeVisible();
 
+    const hideEmpty = page.getByRole("checkbox", { name: "Hide empty rows and columns" });
+    await hideEmpty.check();
+    const sparseTable = page.getByRole("table", { name: "Entity dependencies" });
+    await expect(sparseTable.locator('th[scope="row"]')).toHaveCount(2);
+    await expect(sparseTable.locator('th[scope="col"]')).toHaveCount(1);
+    await expect(sparseTable.locator('th[scope="col"]')).toContainText(axisATitle);
+
     await page.getByRole("button", { name: "Relation types", exact: true }).click();
     await page.getByRole("checkbox", { name: callsLabel }).uncheck();
     await page.keyboard.press("Escape");
+    await expect(page.getByRole("status").filter({ hasText: "No dependencies match the current filters." })).toBeVisible();
+    await hideEmpty.uncheck();
     await expect(page.getByRole("button", { name: `${bToALabel}: 0 dependencies` })).toBeVisible();
 
     // Workloads have actual parent entities in this hierarchy. One service groups fifteen
@@ -271,6 +288,12 @@ test("the Entity matrix aggregates descendant relations by hierarchy and drills 
     await blueprintPicker.click();
     await page.getByRole("option", { name: `${childBlueprintTitle} (${childBlueprint})`, exact: true }).click();
     const matrixRegion = page.getByRole("region", { name: "Entity dependencies" });
+    const cohesionCell = matrixRegion.getByRole("button", {
+      name: `E2E EM Workload 4 (${run}-workload-4) → E2E EM Workload 3 (${run}-workload-3): 1 dependency`,
+    });
+    await expect(cohesionCell).toHaveAccessibleDescription("Cohesion · Shared parent");
+    const [cohesionRed, cohesionGreen] = (await cellPalette(cohesionCell)).background;
+    expect(cohesionGreen).toBeGreaterThan(cohesionRed);
     await expect(matrixRegion.locator('th[scope="colgroup"]').filter({ hasText: axisATitle })).toHaveAttribute("colspan", "15");
     await expect(matrixRegion.locator('th[scope="rowgroup"]').filter({ hasText: axisATitle })).toHaveAttribute("rowspan", "15");
     const column = matrixRegion.locator('th[scope="col"]').filter({ hasText: childATitle });

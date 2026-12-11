@@ -146,7 +146,10 @@ describe("Entity matrix", () => {
     expect(titles("row")).toEqual(titles("col"));
     expect(axisHeaders("colgroup")[0]).toHaveAttribute("colspan", "2");
     expect(axisHeaders("rowgroup")[0]).toHaveAttribute("rowspan", "2");
-    const cell = within(table).getByRole("button", { name: "Alpha (alpha) → Beta (beta): 1 dependency" }).closest("td");
+    const dependency = within(table).getByRole("button", { name: "Alpha (alpha) → Beta (beta): 1 dependency" });
+    expect(dependency).toHaveAccessibleDescription("Coupling · No shared parent");
+    const cell = dependency.closest("td");
+    expect(cell).toHaveAttribute("data-category", "coupling");
     const headerIds = cell?.getAttribute("headers")?.split(" ") ?? [];
     expect(headerIds.map((id) => document.getElementById(id)?.textContent)).toEqual([
       "Vegavega", "Alphaalpha", "Orionorion", "Betabeta",
@@ -160,6 +163,38 @@ describe("Entity matrix", () => {
     expect(titles("colgroup")).toEqual(["Vegavega", "No parent"]);
     expect(titles("rowgroup")).toEqual(["Vegavega", "No parent"]);
     expect(titles("row")).toEqual(["Alphaalpha", "Betabeta", "Gammagamma"]);
+    const cohesion = within(table).getByRole("button", { name: "Alpha (alpha) → Beta (beta): 1 dependency" });
+    expect(cohesion).toHaveAccessibleDescription("Cohesion · Shared parent");
+    expect(cohesion.closest("td")).toHaveAttribute("data-category", "cohesion");
+    await user.click(cohesion);
+    expect(within(await screen.findByRole("dialog")).getByText("Cohesion · Shared parent")).toBeVisible();
+  });
+
+  it("hides empty axes before paging and updates them when filters change", async () => {
+    const nodes = Array.from({ length: 41 }, (_, i) => {
+      const name = `Item ${String(i + 1).padStart(2, "0")}`;
+      return entity("service", `item-${i + 1}`, name, i + 1);
+    });
+    renderMatrix({ data: { nodes, edges: [{ sourceId: nodes[0].id, targetId: nodes[40].id,
+      relation: "peer", hierarchies: [], ownership: false }] } });
+    const user = userEvent.setup();
+    await chooseService(user);
+    const hideEmpty = await screen.findByRole("checkbox", { name: "Hide empty rows and columns" });
+    expect(hideEmpty).not.toBeChecked();
+    await user.click(within(screen.getByRole("navigation", { name: "Source rows" })).getByRole("button", { name: "Last page" }));
+    await user.click(hideEmpty);
+    const table = screen.getByRole("table");
+    expect([...table.querySelectorAll('th[scope="row"]')].map((header) => header.textContent)).toEqual(["Item 01item-1"]);
+    expect([...table.querySelectorAll('th[scope="col"]')].map((header) => header.textContent)).toEqual(["Item 41item-41"]);
+    expect(within(table).getByRole("button", { name: "Item 01 (item-1) → Item 41 (item-41): 1 dependency" })).toBeVisible();
+    expect(screen.queryByRole("navigation", { name: "Source rows" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Relation types" }));
+    await user.click(screen.getByRole("checkbox", { name: "Service · peer (service / peer)" }));
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("status")).toHaveTextContent("No dependencies match the current filters.");
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    await user.click(hideEmpty);
+    expect(screen.getByRole("table")).toBeVisible();
   });
 
   it("disambiguates repeated blueprint, relation and entity titles by identifier", async () => {

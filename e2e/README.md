@@ -257,7 +257,8 @@ scroll in steps, pin), F7 Errors report (scroll, class chip), F8 bulk change up 
 Confirm: it ticks whole branches until just under the 200 cap, and only the mounted rows can be
 reached, so the figure actually selected is recorded), F9 conformance page and one rule (needs
 `--conformance on`), F10 Blueprints page (needs `--filler-blueprints`), F11 graph while three API
-graph reads loop. `--quick` runs the core scenarios (F1-F4, F6, F7), one repetition; otherwise three
+graph reads loop, and F12 Entity matrix on the dense ontology. `--quick` runs the core scenarios
+(F1-F4, F6, F7), one repetition; otherwise three
 repetitions (the first, cold one reported apart) plus one at 4x CPU throttling (the main thread
 only: the layout worker is not throttled). Per repetition: time to ready (navigation start to the
 scenario's marker), time to quiet (the end of the last long task of the chain that starts within 500 ms
@@ -265,7 +266,63 @@ of the previous end), long tasks (count, longest, blocking time over 50 ms), JS 
 and DOM node count (CDP `Performance.getMetrics`), API requests (count, wire and decoded bytes, the
 largest response), and per action step its time, long tasks and outcome. A failed step, an Alert or a
 layout that does not finish is a recorded outcome (`layout-failed`, `timeout`), never a thrown error.
-`--headed` shows the window.
+`--headed` shows the window. Pass `--browser-scenarios F12` to select specific scenarios and
+override the default or core list. With `--quick` the selected scenarios still run once.
+
+F12 times the first Service matrix, independent paging of both axes, the relation and descendant
+filters, hiding empty axes, the Workload hierarchy switch, and opening and paging a dense Domain
+dependency group. It also pages to a Domain window containing overlapping ancestor and descendant
+scopes. The `browser-scenario` records include the row and column windows, nonempty cells,
+and dependency group size so the timings can be compared on the same workload.
+
+F13 and F14 are opt-in Entity graph experiments for Composition and Deployment, each in a fresh
+Chromium context. Above 300 nodes, the app normally omits frames and keeps the hierarchy-only
+layout. The probe enables frame generation in each experiment's context
+while retaining the same worker request and the real frame controls and renderer. It refuses to
+run against an asset whose compiled frame gate cannot be located unambiguously. Compare mounted
+and viewport-intersecting frames, worker compute and round-trip time, and pan and zoom with all
+frame levels and with one. Each experiment centers both samples on the same Service or Cluster
+frame root. Pan and zoom are matched, unanimated viewport changes timed inside Chromium
+through two animation-frame callbacks. A sample records when it cannot reach those callbacks
+within the observation window. Frame elements mount in React Flow's viewport portal, including
+ones outside the viewport.
+
+```bash
+cd e2e
+npm run probe:ontology -- --rungs 10000 --phases browser --browser-scenarios F12,F13,F14
+```
+
+#### Browser capacity baseline, 2026-12-09
+
+One unthrottled Chromium sample at 1440 × 900 on Apple M5 Max, with the typical profile
+and the default seed. The 10,000 rung stored 9,941 entities, including 1,279 services and
+1,987 workloads. The ladder reserves room for write probes and keeps each blueprint under
+its own cap. Interaction timings include browser automation and the paint wait.
+
+| Entity matrix interaction | Measured time |
+| --- | ---: |
+| First Service matrix, including the graph fetch | 728 ms |
+| Page source rows / target columns | 69 / 76 ms |
+| Toggle one relation type / descendant inclusion | 65–66 / 41–54 ms |
+| Hide empty axes for direct Service dependencies | 75 ms |
+| Switch Workload hierarchy from Composition to Deployment | 133 ms |
+| Open the dense Domain cell / open its largest group / page the group | 47 / 85 / 68 ms |
+
+The sparse Service view went from 1,279 × 1,279 to 845 source rows × 575 target columns.
+The final Domain windows shared two ancestor scopes on both axes. The largest visible cell
+held 5,990 dependencies, and the probe advanced from page one to page two of a 742-relation
+group. Chromium reported no main-thread task over 50 ms during the matrix scenario.
+
+With experimental Composition frames on the same 9,941-node graph, the worker took 691 ms
+and **Show everything** reached the full canvas in 3.8 s. The benchmark centered both samples
+on the same Service frame at 0.65× zoom. All levels mounted 1,517 frames, four in view. The
+Service-only setting mounted 1,231 frames, one in view. At all levels, both viewport changes
+exceeded the 500 ms paint observation window. At the Service level, pan took 64 ms and zoom
+283 ms. One Service frame root was about 167 million layout pixels from the origin.
+Deployment's worker took 335 ms and **Show everything** reached the full canvas in 3.5 s.
+It mounted 40 frames (two in view) with all levels and 35 (one in view) with only Cluster.
+Both settings exceeded the 500 ms paint observation window. The placement and paint costs
+remain open in [the backlog](../BACKLOG.md#capacity-2026-12-04-load-test).
 
 Artefacts: append-only `events.jsonl` plus `manifest.json` under `--out`, default
 `capacity-results/<id>/` (git-ignored), flushed after every record so a failed run keeps what it

@@ -32,7 +32,8 @@ const MAX_FILLERS = 185 // the registry holds 200 blueprints; the fifteen sample
 export function usage() {
   return `Usage: npm run probe:ontology -- [--rungs 1000,2500,5000,7500,10000] [--seed S] [--profile lean|typical|rich]
          [--sources none|mixed|all] [--shape file.json] [--conformance on|off] [--rules N]
-         [--filler-blueprints N] [--phases backend,query,browser,writes] [--quick] [--cpus N] [--headed]
+         [--filler-blueprints N] [--phases backend,query,browser,writes] [--browser-scenarios F12,F13,F14]
+         [--quick] [--cpus N] [--headed]
          [--out dir] [--keep] [--app-env KEY=VALUE]... [--use-image REF] [--print-plan]
 
 Grows ONE owned, disposable Compose project (random toadie-cap-* name, its own image tag, volume and
@@ -107,6 +108,10 @@ export function parseArgs(argv) {
           options.phases = phases
           break
         }
+        case '--browser-scenarios':
+          if (!/^F[1-9]\d*(,F[1-9]\d*)*$/.test(value)) throw new Error('--browser-scenarios needs comma-separated scenario IDs')
+          options.browserScenarios = value.split(',')
+          break
         case '--cpus': {
           const cpus = Number(value)
           if (!(cpus > 0 && cpus <= 64)) throw new Error(`--cpus needs a number between 0 and 64\n\n${usage()}`)
@@ -128,6 +133,7 @@ export function parseArgs(argv) {
       }
     }
   }
+  if (options.browserScenarios && !options.phases.includes('browser')) throw new Error('--browser-scenarios requires the browser phase')
   for (let index = 1; index < options.rungs.length; index += 1) {
     if (options.rungs[index] <= options.rungs[index - 1]) throw new Error(`--rungs must be strictly ascending\n\n${usage()}`)
   }
@@ -405,6 +411,7 @@ export async function main(argv = process.argv.slice(2)) {
     return
   }
   const phases = await loadPhases(options.phases)
+  for (const phase of phases) phase.validateOptions?.(options)
   const appEnv = { TELEMETRY_SAMPLE_INTERVAL_SECONDS: '60', ...options.appEnv }
   if (options.conformance) appEnv.CONFORMANCE_ENABLED = 'true'
   console.log(`${renderPrepared(prepared, options)}\n`)
@@ -419,7 +426,8 @@ export async function main(argv = process.argv.slice(2)) {
     const manifest = {
       id, startedAt: new Date().toISOString(), commit, seed: options.seed, profile: options.profile, sources: options.sources,
       rungs: options.rungs, phases: options.phases, quick: options.quick, conformance: options.conformance, rules: options.rules,
-      fillerBlueprints: options.fillerBlueprints, cpus: options.cpus ?? null, memoryLimitBytes: stack.memoryBytes,
+      fillerBlueprints: options.fillerBlueprints, browserScenarios: options.browserScenarios,
+      cpus: options.cpus ?? null, memoryLimitBytes: stack.memoryBytes,
       appEnvKeys: Object.keys(appEnv), shapeDigest: createHash('sha256').update(canonicalJson(prepared.shape)).digest('hex'),
       documentDigest: prepared.org.digest, plan: prepared.plan.rungs.map(({ requested, total, counts }) => ({ requested, total, counts })),
       node: process.version, status: 'running',

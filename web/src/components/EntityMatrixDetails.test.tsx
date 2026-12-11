@@ -51,6 +51,7 @@ function renderDetails(
       <EntityMatrixDetails
         row={ROW}
         column={COLUMN}
+        category="coupling"
         dependencies={dependencies}
         nodesById={NODES}
         blueprints={BLUEPRINTS}
