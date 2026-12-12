@@ -24,6 +24,7 @@ const applicationYamlSource = readFileSync(resolve(repoRoot, "server/src/main/re
 const openTelemetrySource = readFileSync(resolve(repoRoot, "core/src/commonMain/kotlin/OpenTelemetry.kt"), "utf8");
 const postgresDeploymentSource = readFileSync(resolve(repoRoot, "k8s/postgres-deployment.yaml"), "utf8");
 const fixupWorkflowSource = readFileSync(resolve(repoRoot, ".github/workflows/dependabot-gradle-fixup.yml"), "utf8");
+const viteConfigSource = readFileSync(resolve(repoRoot, "web/vite.config.ts"), "utf8");
 const fixupValidatorPath = resolve(repoRoot, ".github/scripts/gradle-fixup-validate.mjs");
 const fixupCliPath = resolve(repoRoot, ".github/scripts/dependabot-gradle-fixup.sh");
 
@@ -126,6 +127,24 @@ describe("deployment and verification safety defaults", () => {
       expect(dockerCopies, `Dockerfile COPY lines miss ${lock}`).toContain(lock);
     }
     expect(tripwire).toContain("gradle/verification-metadata.xml");
+  });
+
+  it("publishes one anubis-reports artifact outside the Quality gate", () => {
+    const ci = parse(ciSource);
+    const job = ci.jobs["anubis-reports"];
+    expect(job.needs).toEqual(["backend", "frontend"]);
+    expect(job.if).toBe("${{ !cancelled() }}");
+    expect(ci.jobs["quality-gate"].needs).not.toContain("anubis-reports");
+    const merge = job.steps.find((step) => step.uses?.startsWith("actions/upload-artifact/merge@"));
+    expect(merge.with).toMatchObject({ name: "anubis-reports", pattern: "anubis-reports-*", "retention-days": 14 });
+    const halves = ["backend", "frontend"].map((name) =>
+      ci.jobs[name].steps.find((step) => step.with?.name === `anubis-reports-${name}`),
+    );
+    for (const half of halves) expect(half.if).toBe("${{ !cancelled() }}");
+    expect(halves[0].with.path).toContain("server/build/reports/kover/report.xml");
+    expect(halves[0].with.path).toContain("server/build/test-results/**/*.xml");
+    expect(halves[1].with.path).toBe("web/coverage/coverage-summary.json");
+    expect(viteConfigSource).toMatch(/reporter:\s*\[[^\]]*'json-summary'/);
   });
 
   it("builds both architectures and scans the image OS layer on every run", () => {
@@ -341,7 +360,7 @@ describe("deployment and verification safety defaults", () => {
       expect(uses.length).toBeGreaterThan(0);
       for (const line of uses) {
         if (/uses:\s+\.\//.test(line)) continue;
-        expect(line).toMatch(/uses:\s+[\w.-]+\/[\w.-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/);
+        expect(line).toMatch(/uses:\s+[\w.-]+\/[\w.-]+(\/[\w.-]+)*@[0-9a-f]{40} # v\d+\.\d+\.\d+$/); // a sub-action (upload-artifact/merge) included
       }
     }
   });

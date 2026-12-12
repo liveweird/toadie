@@ -66,6 +66,17 @@ jobs:
             server/build/test-results/
             core/build/reports/
           retention-days: 7
+      # Anubis (the quality assessor) reads coverage and test times from a fixed artifact name in every
+      # repo: this half and the frontend's are merged into one `anubis-reports` by the job below.
+      - name: Upload backend reports for Anubis
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: anubis-reports-backend
+          path: |
+            server/build/reports/kover/report.xml
+            server/build/test-results/**/*.xml
+          retention-days: 1
 
   frontend:
     name: Frontend and contracts
@@ -98,6 +109,13 @@ jobs:
           name: frontend-coverage
           path: web/coverage/
           retention-days: 7
+      - name: Upload frontend coverage summary for Anubis
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: anubis-reports-frontend
+          path: web/coverage/coverage-summary.json
+          retention-days: 1
 
   gradle-vulnerability-scan:
     # Scan the resolved project and plugin classpaths (the committed lockfiles), build and test
@@ -187,6 +205,24 @@ jobs:
           path: ${{ runner.temp }}/image-vulnerabilities.json
           retention-days: 7
           if-no-files-found: ignore
+
+  anubis-reports:
+    # Reporting only, never a gate: Anubis reads the Kover XML, the JUnit XML and the vitest coverage
+    # summary from one artifact of this exact name (looked up by file name, so the layout is free).
+    # Deliberately outside the Quality gate's needs.
+    name: Anubis reports
+    if: ${{ !cancelled() }}
+    needs: [backend, frontend]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/upload-artifact/merge@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: anubis-reports
+          pattern: anubis-reports-*
+          separate-directories: true
+          delete-merged: true
+          retention-days: 14
 
   e2e:
     name: Browser journeys
