@@ -70,7 +70,8 @@
       "conversion_mappings": "Conversion mappings",
       "lenses": "Lenses",
       "entity_queries": "Saved queries",
-      "conformance_results": "Conformance results"
+      "conformance_results": "Conformance results",
+      "conformance_records": "Conformance records"
     }
   },
   "pressure": {

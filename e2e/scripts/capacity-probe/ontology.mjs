@@ -12,13 +12,14 @@ import { READ_LINE_BYTES, READ_LINE_LABEL } from './capacity-data.mjs'
 import { command, repositoryRoot } from '../graphql-smoke/support.mjs'
 import { startConformance } from './conformance.mjs'
 import { activeTotal, importDocuments } from './load.mjs'
-import { appLogMemoryErrors, appMemory, containerState } from './measure.mjs'
+import { appLogScan, appMemory, containerState } from './measure.mjs'
 import {
   canonicalJson, DEFAULT_SHAPE, fillerBlueprints, generateOrg, mergeShape, planOrg, PROFILES, readSampleBlueprints, renderPlan,
   SOURCE_MODES,
 } from './org.mjs'
 import { percentile } from './report.mjs'
 import { MAX_ENTITIES_TOTAL } from './replicate.mjs'
+import { createServerErrorLog } from './server-errors.mjs'
 import { createSession } from './session.mjs'
 import {
   errorMessage, isMain, longLivedStarts, parseAppEnv, withOwnedStack,
@@ -240,7 +241,7 @@ async function setup({ session, options, prepared, stack, record, log, baseUrl }
   if (prepared.fillers.blueprints.length > 0) {
     await importBlueprints(prepared.fillers.blueprints, 'filler')
     const imported = await importDocuments({
-      baseUrl: baseUrl(), token: await session.token(), path: '/api/v1/entities/import', field: 'documents', documents: prepared.fillers.entities,
+      baseUrl: baseUrl(), token: await session.token(), onServerError: session.serverErrors.capture, path: '/api/v1/entities/import', field: 'documents', documents: prepared.fillers.entities,
     })
     record('setup-filler-entities', { documents: prepared.fillers.entities.length, counts: imported.counts, failures: imported.failures })
   }
@@ -296,13 +297,13 @@ async function importWave({ session, wave, org, baseUrl, record, log, rung }) {
   // Planner-only dry run of the wave's first batch, compared with the real run of the same batch afterwards.
   const first = wave.batches[0]
   const dry = await importDocuments({
-    baseUrl: baseUrl(), token: await session.token(), path: '/api/v1/entities/import', field: 'documents',
+    baseUrl: baseUrl(), token: await session.token(), onServerError: session.serverErrors.capture, path: '/api/v1/entities/import', field: 'documents',
     documents: first.documents, expected: first.expect, sourceUrl: first.sourceUrl, check: true,
     onBatch: (info) => record('import-check', { rung: rung.requested, wave: wave.index, ...info, batch: first.index }),
   })
   for (const batch of wave.batches) {
     const result = await importDocuments({
-      baseUrl: baseUrl(), token: await session.token(), path: '/api/v1/entities/import', field: 'documents',
+      baseUrl: baseUrl(), token: await session.token(), onServerError: session.serverErrors.capture, path: '/api/v1/entities/import', field: 'documents',
       documents: batch.documents, expected: batch.expect, sourceUrl: batch.sourceUrl,
       onBatch: (info) => {
         const row = { rung: rung.requested, wave: wave.index, batch: batch.index, ...info, blueprints: blueprintMix(batch), sourced: Boolean(batch.sourceUrl) }
@@ -337,7 +338,7 @@ async function reimportPaths({ session, wave, baseUrl, record, log, rung }) {
   const run = async (replaceExisting) => {
     const timings = []
     const result = await importDocuments({
-      baseUrl: baseUrl(), token: await session.token(), path: '/api/v1/entities/import', field: 'documents', documents,
+      baseUrl: baseUrl(), token: await session.token(), onServerError: session.serverErrors.capture, path: '/api/v1/entities/import', field: 'documents', documents,
       sourceUrl: batch.sourceUrl, replaceExisting, onBatch: (info) => timings.push(info),
     })
     return { counts: result.counts, ms: Math.round(timings[0].ms), documents: documents.length }
@@ -353,6 +354,7 @@ async function runRung({
 }) {
   const wave = org.waves[rung.index]
   const truth = org.truth.rungs[rung.index]
+  session.serverErrors.scope({ rung: rung.requested, phase: 'ladder' })
   log(`Rung ${rung.requested} (${rung.total} entities planned, ${truth.stale.total} stale under drift)`)
   if (rung.index > 0) await applyDrift({ session, org, options, state: driftState, on: false, record, log })
 
@@ -384,13 +386,39 @@ async function runRung({
   const context = {
     session, stack, org, rung, options, record, log, baseUrl, names: stack.names, quick: options.quick, truth, setBaseUrl, conformance,
   }
-  for (const phase of phases) await phase.run(context)
+  for (const phase of phases) {
+    session.serverErrors.scope({ rung: rung.requested, phase: phase.name })
+    await phase.run(context)
+  }
+  session.serverErrors.scope({ rung: rung.requested, phase: 'ladder' })
 
   const after = { database: await databaseSnapshot(stack.names.postgres), process: await appMemory(stack.names.app) }
   const state = await containerState(stack.names.app)
-  const memoryErrors = await appLogMemoryErrors(stack.names.app)
-  record('snapshot', { rung: rung.requested, when: 'after-phases', ...after, restartCount: state.restartCount, oomKilled: state.oomKilled, memoryErrors })
+  const logScan = await appLogScan(stack.names.app)
+  const { memoryErrors } = logScan
+  record('snapshot', { rung: rung.requested, when: 'after-phases', ...after, restartCount: state.restartCount, oomKilled: state.oomKilled, memoryErrors, logScan })
+  if (logScan.unhandled > 0) log(`  app log: ${logScan.unhandled} "Unhandled exception" records (first trace kept in the artefacts)`)
   return { importSummary, before, after, state, memoryErrors }
+}
+
+/**
+ * The whole app log, read while the stack still exists (the owned stack is removed when the run ends, and a 500 with
+ * nothing else to go on is then unexplainable): counts, the requests of the "Unhandled exception" records and the first
+ * stack trace. Best effort: a failed read is a record, never a second failure.
+ */
+async function finalLogScan({ stack, record, log, serverErrors }) {
+  const counted = serverErrors.summary()
+  record('server-5xx-total', counted)
+  if (counted.total > 0) log(`5xx answers seen by the probe: ${counted.total} (${counted.recorded} recorded as server-5xx)`)
+  try {
+    const logScan = await appLogScan(stack.names.app)
+    record('log-scan', { when: 'final', logScan })
+    log(`App log at the end: ${logScan.errorRecords} ERROR records, ${logScan.unhandled} "Unhandled exception" records`)
+    if (logScan.firstUnhandled) log(`First unhandled exception (${logScan.firstUnhandled.at}):\n${logScan.firstUnhandled.lines.join('\n')}`)
+  } catch (error) {
+    record('log-scan', { when: 'final', error: errorMessage(error).slice(0, 200) })
+    log(`App log at the end: not read (${errorMessage(error).slice(0, 120)})`)
+  }
 }
 
 async function loadPhases(names) {
@@ -435,40 +463,48 @@ export async function main(argv = process.argv.slice(2)) {
     store.writeManifest(manifest)
     const record = (type, data) => store.record(type, data)
     log(`Artefacts: ${directory}`)
+    const serverErrors = createServerErrorLog({ record, log })
+    // From here on, whatever throws, the app log is read before the owned stack is removed (a 500 explained only by it).
+    try {
 
-    let currentBase = (await deployment.targets())[0]
-    const baseUrl = () => currentBase
-    const setBaseUrl = (value) => { currentBase = value }
-    const session = createSession({ baseUrl, password: deployment.password })
-    const startedAt = performance.now()
+      let currentBase = (await deployment.targets())[0]
+      const baseUrl = () => currentBase
+      const setBaseUrl = (value) => { currentBase = value }
+      const session = createSession({ baseUrl, password: deployment.password, serverErrors })
+      const startedAt = performance.now()
 
-    log('Stage: setup (dictionary, blueprints, saved queries, conversion mapping)')
-    await setup({ session, options, prepared, stack, record, log, baseUrl })
-    // Rules are ACTIVE before the first wave is imported, the way an organisation that already uses conformance grows.
-    const conformance = options.conformance
-      ? await startConformance({ session, options, prepared, record, log, baseUrl, quick: options.quick })
-      : undefined
-    const driftState = {}
-    const results = []
-    for (const rung of prepared.plan.rungs) {
-      const result = await runRung({
-        rung, org: prepared.org, options, session, stack, record, log, baseUrl, setBaseUrl, driftState, phases,
-        fillerEntities: prepared.fillers.entities.length, conformance,
-      })
-      results.push(result)
-      if (result.importSummary.unexpected > 0) failures.push(`rung ${rung.requested}: ${result.importSummary.unexpected} unexpected import rows`)
-      store.writeManifest({ ...manifest, status: 'running', completedRungs: results.length })
+      serverErrors.scope({ phase: 'setup' })
+      log('Stage: setup (dictionary, blueprints, saved queries, conversion mapping)')
+      await setup({ session, options, prepared, stack, record, log, baseUrl })
+      // Rules are ACTIVE before the first wave is imported, the way an organisation that already uses conformance grows.
+      const conformance = options.conformance
+        ? await startConformance({ session, options, prepared, record, log, baseUrl, quick: options.quick })
+        : undefined
+      const driftState = {}
+      const results = []
+      for (const rung of prepared.plan.rungs) {
+        const result = await runRung({
+          rung, org: prepared.org, options, session, stack, record, log, baseUrl, setBaseUrl, driftState, phases,
+          fillerEntities: prepared.fillers.entities.length, conformance,
+        })
+        results.push(result)
+        if (result.importSummary.unexpected > 0) failures.push(`rung ${rung.requested}: ${result.importSummary.unexpected} unexpected import rows`)
+        store.writeManifest({ ...manifest, status: 'running', completedRungs: results.length })
+      }
+      serverErrors.scope({ phase: 'teardown' })
+      await applyDrift({ session, org: prepared.org, options, state: driftState, on: false, record, log })
+      await conformance?.finish()
+      const endStarts = await longLivedStarts()
+      const unchanged = JSON.stringify(endStarts) === JSON.stringify(stack.startsBefore)
+      record('long-lived-stacks', { before: stack.startsBefore, after: endStarts, unchanged })
+      log(`Long-lived containers untouched: ${unchanged ? 'yes' : 'NO'} (${Object.keys(endStarts).length} observed)`)
+      if (!unchanged) failures.push('a long-lived container changed its start time during the run')
+      store.writeManifest({ ...manifest, status: failures.length === 0 ? 'complete' : 'complete-with-failures', failures, seconds: Math.round((performance.now() - startedAt) / 1000), completedRungs: results.length })
+      log(`\nDone: ${results.length} rung(s), artefacts in ${directory}`)
+      if (options.keep) log(`The stack is kept at ${baseUrl()} (sign in as the seeded admin); the removal commands follow.`)
+    } finally {
+      await finalLogScan({ stack, record, log, serverErrors })
     }
-    await applyDrift({ session, org: prepared.org, options, state: driftState, on: false, record, log })
-    await conformance?.finish()
-    const endStarts = await longLivedStarts()
-    const unchanged = JSON.stringify(endStarts) === JSON.stringify(stack.startsBefore)
-    record('long-lived-stacks', { before: stack.startsBefore, after: endStarts, unchanged })
-    log(`Long-lived containers untouched: ${unchanged ? 'yes' : 'NO'} (${Object.keys(endStarts).length} observed)`)
-    if (!unchanged) failures.push('a long-lived container changed its start time during the run')
-    store.writeManifest({ ...manifest, status: failures.length === 0 ? 'complete' : 'complete-with-failures', failures, seconds: Math.round((performance.now() - startedAt) / 1000), completedRungs: results.length })
-    log(`\nDone: ${results.length} rung(s), artefacts in ${directory}`)
-    if (options.keep) log(`The stack is kept at ${baseUrl()} (sign in as the seeded admin); the removal commands follow.`)
   })
   if (failures.length > 0) {
     console.error(`Run finished with problems:\n- ${failures.join('\n- ')}`)

@@ -87,10 +87,6 @@ promotes it. A finished item is removed, not ticked.
   operands) or stream the facts instead of holding them, and measure the ledger charge and the
   statement time at the new ceiling before raising it.
 
-- [new] **A row-count series for `conformance_records` in telemetry.** `telemetry/StorageCollectors.kt`
-  counts `conformance_results` only; since 2.42.1 the records table is bounded by rules x entities
-  plus the evidence-bearing rows, and a series would show whether that holds in practice.
-
 - [new] **Answer a bound `report` key's out-of-reach rows uniformly.** Since 2.45.0 a key bound to its
   check ids is refused for any other check id, but a row naming its OWN check id against any rule key
   is still judged `UNKNOWN_RULE`, `UNKNOWN_ENTITY` or `NOT_IN_SCOPE` before `MODE_MISMATCH`, so the key
@@ -201,13 +197,6 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
   stack trace) in the probe's `logs` summary, then re-run rich 10k until one is captured.
 
 ## Housekeeping
-
-- [new] **The runner-key discount e2e test fails on a reused stack.** `conformance-runner.spec.ts`
-  "an administrator discounts a runner key's results…" looks for its fresh `report` key on the first
-  page of `/integration-clients` (20 rows). On a stack that kept earlier runs' clients (125 on
-  `toadie-check`, 2026-12-05) the key can land on page 2 and the row is not found (1 of 3 repeats).
-  The test deletes its own clients; the others were left by other specs and runs. Filter the list
-  by the key's name (or page to it) instead of relying on page 1.
 
 - [new] **Bound r2dbc-postgresql's prepared-statement cache (`preparedStatementCacheQueries`, default
   unbounded).** Every request-shaped SQL text stays cached as a named prepared statement per pooled

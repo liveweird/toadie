@@ -3,6 +3,8 @@
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { renderLogScan } from './app-log.mjs'
+import { MAX_SERVER_ERRORS } from './server-errors.mjs'
 import { loadRun } from './capacity-data.mjs'
 import { candidates, predictions } from './capacity-claims.mjs'
 import {
@@ -129,6 +131,15 @@ export function renderReport({ workspace, cells, memory }) {
   lines.push(`| after reads | ${mib(memory.after.rssKb)} | ${mib(memory.after.hwmKb)} |`)
   lines.push('', `Container restarts: ${memory.restartCount}${memory.oomKilled ? ' (OOM-killed)' : ''}`, '')
   lines.push(`App log lines with OutOfMemoryError / OutOfDirectMemoryError: ${memory.memoryErrors ?? 'n/a'}`, '')
+  const failures = cells.flatMap(({ concurrency, samples }) => samples.filter((sample) => sample.failure).map((sample) => ({ concurrency, ...sample.failure })))
+  if (failures.length > 0) {
+    lines.push('### Server errors seen', '')
+    if (failures.length > MAX_SERVER_ERRORS) lines.push(`${failures.length} 5xx answers in total; the first ${MAX_SERVER_ERRORS} are listed.`, '')
+    for (const failure of failures.slice(0, MAX_SERVER_ERRORS)) lines.push(`- ${failure.at} K=${failure.concurrency} ${failure.method} ${failure.path} answered ${failure.status}: ${JSON.stringify(failure.body)}`)
+    lines.push('')
+  }
+  const logLines = renderLogScan(memory.logScan)
+  if (logLines.length > 0) lines.push('### App log', '', ...logLines, '')
   return lines.join('\n')
 }
 

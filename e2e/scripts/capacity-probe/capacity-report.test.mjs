@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { scanLogText } from './app-log.mjs'
 import { loadRun, parseEvents, runFromRecords } from './capacity-data.mjs'
 import {
   parseReportArgs, renderCapacityReport, renderCapacityReportFromRuns, reportUsage, writeCapacityReport,
@@ -173,4 +174,32 @@ test('the command line takes directories as arguments or --report lists, --out, 
   assert.throws(() => parseReportArgs(['a', '--out']), /--out needs a value/)
   assert.throws(() => parseReportArgs(['a', '--project', 'x']), /Unknown option: --project/)
   assert.match(reportUsage(), /only READS those files/)
+})
+
+test('5xx answers from every phase and the final app log scan are indexed and rendered with the first stack trace', async () => {
+  const { serverErrorLines } = await import('./capacity-sections.mjs')
+  const scan = scanLogText([
+    "2026-12-04T10:00:01.000Z ERROR 'Unhandled exception while processing GET /api/v1/entities' : 0af7651916cd43dd8448eb211c80319c b9c7c989f97918e1 [scopeInfo: a:] {exception.stacktrace=\"x.Y: boom",
+    '\tat a.B.c(B.kt:1)"}',
+  ].join('\n'))
+  const events = [
+    { type: 'server-5xx', rung: 1000, phase: 'backend', id: 'B3', variant: 'common-token', k: 20, method: 'GET', path: '/api/v1/entities', at: '2026-12-04T10:00:01.040Z', status: 500, body: '{"status":500}' },
+    { type: 'server-5xx', rung: 1000, phase: 'writes', id: 'B17', operation: 'update', k: 5, method: 'PUT', path: '/api/v1/entities/7', at: '2026-12-04T10:01:00.000Z', status: 503, body: '' },
+    { type: 'server-5xx', phase: 'setup', method: 'POST', path: '/api/v1/blueprints/import', at: '2026-12-04T09:00:00.000Z', status: 500, body: 'x' },
+    { type: 'server-5xx-total', rung: undefined, total: 120, recorded: 3 },
+    { type: 'log-scan', at: '2026-12-04T10:05:00.000Z', when: 'final', logScan: scan },
+  ]
+  const run = runFromRecords({ name: 'run-x', events })
+  assert.equal(run.serverErrors.length, 3, 'the answers of a stage with no rung are kept too')
+  assert.equal(run.serverErrorTotal.total, 120)
+  assert.equal(run.finalLogScan.unhandled, 1)
+  run.rungList = [...run.rungs.values()].map((rung) => ({ ...rung, measured: true }))
+  const text = serverErrorLines([run]).join('\n')
+  assert.match(text, /### Server errors: run-x/)
+  assert.match(text, /120 5xx answers in total; the first 3 are listed\./)
+  assert.match(text, /- rung 1,000 backend B3 common-token K=20: 2026-12-04T10:00:01\.040Z GET \/api\/v1\/entities answered 500: "\{\\"status\\":500\}"/)
+  assert.match(text, /- rung 1,000 writes B17 update K=5: 2026-12-04T10:01:00\.000Z PUT \/api\/v1\/entities\/7 answered 503/)
+  assert.match(text, /- setup: 2026-12-04T09:00:00\.000Z POST \/api\/v1\/blueprints\/import answered 500/)
+  assert.match(text, /First unhandled exception \(2026-12-04T10:00:01\.000Z\):/)
+  assert.deepEqual(serverErrorLines([runFromRecords({ name: 'quiet', events: [] })]), [], 'nothing to say, nothing rendered')
 })

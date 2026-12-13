@@ -113,8 +113,12 @@ export function runFromRecords({
 }) {
   const run = {
     name, dir, manifest, badLines, events, rungs: new Map(), rungList: [], setup: { blueprintDocuments: 0, conformance: [], labelLess: undefined, filler: undefined }, longLived: undefined,
+    serverErrors: [], serverErrorTotal: undefined,
   }
   for (const event of events) {
+    // The 5xx answers belong to the run, whichever rung or stage they came from.
+    if (event.type === 'server-5xx') { run.serverErrors.push(event); continue }
+    if (event.type === 'server-5xx-total') { run.serverErrorTotal = event; continue }
     if (typeof event.rung === 'number') {
       if (!run.rungs.has(event.rung)) run.rungs.set(event.rung, emptyRung(run, event.rung))
       absorb(run.rungs.get(event.rung), event)
@@ -128,6 +132,8 @@ export function runFromRecords({
       run.setup.labelLess = event
     } else if (event.type === 'long-lived-stacks') {
       run.longLived = event
+    } else if (event.type === 'log-scan') {
+      run.finalLogScan = event.logScan
     }
   }
   for (const entry of manifest?.plan ?? []) {
@@ -249,7 +255,7 @@ export function peakHwmKb(rung) {
   return values.length > 0 ? Math.max(...values) : undefined
 }
 
-/** `{ restartCount, oomKilled, memoryErrors }` from the rung's closing snapshot, falling back to the back-end end record. */
+/** `{ restartCount, oomKilled, memoryErrors, logs, logScan }` from the rung's closing snapshot, falling back to the back-end end record. */
 export function containerFlags(rung) {
   const after = rung.snapshots.after
   const end = rung.backend.end
@@ -258,6 +264,7 @@ export function containerFlags(rung) {
     oomKilled: after?.oomKilled ?? end?.oomKilled,
     memoryErrors: after?.memoryErrors,
     logs: end?.logs,
+    logScan: after?.logScan,
   }
 }
 

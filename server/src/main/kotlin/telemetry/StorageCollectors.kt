@@ -39,6 +39,7 @@ internal val COUNTED_TABLES: List<CountedTable> = listOf(
     CountedTable("entity_queries", activeOnly = true),
     CountedTable("entity_events", activeOnly = false),
     CountedTable("conformance_results", activeOnly = false),
+    CountedTable("conformance_records", activeOnly = false),
 )
 
 /** A belt-and-braces check on the one thing interpolated into SQL: a [COUNTED_TABLES] name, never input. */

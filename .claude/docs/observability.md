@@ -224,7 +224,7 @@ cluster section is retried in the next bucket, not the same one), because its in
 - **Workspace** (`StorageCollectors.kt`, the heavy phase): `db.size` (`pg_database_size`), `db.group.size` per hand-listed table group
   (`catalog`, `ontology`, `registries`, `views`, `accounts`, `telemetry`: the sum of `pg_total_relation_size`, heap + TOAST +
   indexes, of its tables) and `ws.rows` per table (`catalog_files`, `blueprints`, `entities`, `conversion_mappings`, `lenses`,
-  `entity_queries`: `NOT marked_as_deleted`; `catalog_file_events`, `entity_events` (V51) and `conformance_results` (V53, 2.40.0), the last two in the `ontology` group: every row). The only identifiers interpolated into SQL are the fixed
+  `entity_queries`: `NOT marked_as_deleted`; `catalog_file_events`, `entity_events` (V51), `conformance_results` (V53, 2.40.0) and `conformance_records` (V52, 2.59.0; no soft delete, so a closed record still counts, and the series shows whether the table stays bounded by rules x entities plus the evidence-bearing closed rows, see `conformance.md`), the last three in the `ontology` group: every row). The only identifiers interpolated into SQL are the fixed
   `COUNTED_TABLES` names (guarded by a plain-name check; the group names are only map lookups and labels, and `StorageCollectorsTest`
   asserts every counted table is a grouped one); `StorageCollectorsTest` fails when a `public` table (Flyway's history aside) is in no
   group or in two, so a migration that adds a table must assign it. No content column is ever selected.
