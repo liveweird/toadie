@@ -147,6 +147,16 @@ describe("deployment and verification safety defaults", () => {
     expect(viteConfigSource).toMatch(/reporter:\s*\[[^\]]*'json-summary'/);
   });
 
+  it("pulls the test PostgreSQL image before the backend build, so no test is charged the download", () => {
+    const testImage = readFileSync(resolve(repoRoot, "server/src/test/kotlin/PostgresTestSupport.kt"), "utf8")
+      .match(/const val IMAGE = "([^"]+)"/)[1];
+    const steps = parse(ciSource).jobs.backend.steps;
+    const pull = steps.findIndex((step) => step.run === `docker pull ${testImage}`);
+    const build = steps.findIndex((step) => step.run?.startsWith("./gradlew build"));
+    expect(pull).toBeGreaterThanOrEqual(0);
+    expect(pull).toBeLessThan(build);
+  });
+
   it("builds both architectures and scans the image OS layer on every run", () => {
     const ci = parse(ciSource);
     const image = ci.jobs.image;

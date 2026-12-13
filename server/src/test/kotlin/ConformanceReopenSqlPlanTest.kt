@@ -9,6 +9,7 @@ import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import org.junit.BeforeClass
 
 /**
  * The plan of the reconciler's reopen statement (`REOPEN_RECORDS_SQL`, 2.42.1) under the DEFAULT planner settings, pinned on the SHIPPED
@@ -18,6 +19,13 @@ import kotlin.test.assertTrue
  * that is rolled back (`explainOverSeededData`), under synthetic keys (`reopen...`) that cannot meet a real rule.
  */
 class ConformanceReopenSqlPlanTest {
+    companion object {
+        /** The container, Flyway and app-boot cost is the class's, not the first testcase's (`startPlanTestFixture`). */
+        @BeforeClass
+        @JvmStatic
+        fun startFixture() = startPlanTestFixture()
+    }
+
     private fun unique(prefix: String) = "$prefix-${UUID.randomUUID().toString().substring(0, 8)}"
 
     @Test

@@ -13,6 +13,7 @@ import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import org.junit.BeforeClass
 
 /**
  * The plans of the two WORKSPACE-WIDE head statements behind `$violations` (`ConformanceQueryFacts.kt`), pinned on the SHIPPED texts
@@ -24,11 +25,25 @@ import kotlin.test.assertTrue
  * ever written, and results are reached by an index-ordered top-1 per record, never a scan or a sort of them.
  */
 class ConformanceQueryFactsSqlPlanTest {
+    companion object {
+        /** The container, Flyway and app-boot cost is the class's, not the first testcase's (`startPlanTestFixture`). */
+        @BeforeClass
+        @JvmStatic
+        fun startFixture() = startPlanTestFixture()
+
+        /**
+         * Both tests read the plans of the SAME seeded data (each asserts one statement's), so the seed, the `ANALYZE` and the two
+         * `EXPLAIN`s run once per class: the second test reuses what the first read instead of paying for the skew again.
+         */
+        private var cachedPlans: Plans? = null
+    }
+
     private fun unique(prefix: String) = "$prefix-${UUID.randomUUID().toString().substring(0, 8)}"
 
     private class Plans(val manual: String, val automated: String)
 
     private suspend fun ApplicationTestBuilder.plansOverSkewedData(): Plans {
+        cachedPlans?.let { return it }
         val admin = seededClient("cf-qf-plan", UserRole.ADMIN)
         val reporter = TestUsers.seed(uniqueEmail("cf-qf-plan-rep"), "pw")
         val bp = unique("bp-cf-qfp")
@@ -110,6 +125,7 @@ class ConformanceQueryFactsSqlPlanTest {
             TestEntities.remove(*names.toTypedArray())
             TestBlueprints.remove(bp)
         }
+        cachedPlans = plans
         return plans
     }
 

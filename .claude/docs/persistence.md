@@ -89,8 +89,8 @@ The `org.postgresql:postgresql` JDBC driver is on the classpath solely for Flywa
   module loading in `withTimeout(startupTimeoutMillis)` (default 10 s). `migrate()` is a blocking call
   (`Thread.sleep` back-off), so the timeout cannot interrupt the wait; it fires at the next suspension
   point AFTER Flyway has returned and fails a boot whose database had in fact come up. Measured
-  through the real module chain (`FlywayConnectRetriesTest`, database up after 8 s, so Flyway
-  returns at about 15 s): with the 10 s default the boot dies with `TimeoutCancellationException`
+  once through the real module chain (a database up after 8 s, so Flyway returned at about 15 s):
+  with the 10 s default the boot dies with `TimeoutCancellationException`
   ("Timed out waiting for 10000 ms after 16824 ms"); with 140 000 it boots. 140 s outlasts the 103 s
   maximum wait plus boot. It is NOT a hard bound on the wait (see the Exception) and it must stay
   below the `startupProbe` (30 x 5 s = 150 s), pinned by `web/src/test/infrastructure.test.js`.
@@ -103,9 +103,12 @@ The `org.postgresql:postgresql` JDBC driver is on the classpath solely for Flywa
   `startupTimeoutMillis`); `k8s/app-deployment.yaml` (the `startupProbe`).
 - **Enforcement:** `FlywayConnectRetriesTest` — range validation (startup refuses 16), the configured
   value reaches the Flyway `configureFlyway` builds (the `(connect retries: N)` log line), a wrong
-  password is retried then fails, a REAL boot under the shipped timeout waits for a database that
-  comes up late (its Flyway returns after 15 s, so it fails if the timeout falls back to Ktor's 10 s
-  default), and the timeout covers the 103 s maximum wait + 20 s;
+  password is retried then fails, a REAL boot under the shipped configuration waits for a database
+  that is down at Flyway's first attempt (the test drops that attempt and hands the port to the
+  Testcontainer, so the boot waits one 1 s back-off instead of the 15 s of the original measurement),
+  the same boot with `ktor.application.startupTimeoutMillis` cut to 500 ms fails with
+  `TimeoutCancellationException` (the key is what lets a boot wait), and the shipped timeout covers
+  the 103 s maximum wait + 20 s (the value is pinned, not lived through);
   `web/src/test/infrastructure.test.js` — the `startupProbe` budget exceeds `startupTimeoutMillis`.
 - **Exception:** only Flyway's connect FAILURES are retried (a frozen database at boot still hangs, see
   "A hung database is bounded"). The wait is not bounded by Ktor's timeout, and an address that

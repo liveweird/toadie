@@ -12,6 +12,7 @@ import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import org.junit.BeforeClass
 
 /**
  * The plan of the history's SHIPPED count and rows statements (`HISTORY_COUNT_SQL` and `historyRowsSql`, 2.46.0, V61), which carry the
@@ -22,6 +23,13 @@ import kotlin.test.assertTrue
  * ANALYZEd and EXPLAINed in ONE rolled-back transaction (`explainOverSeededData`), under synthetic identifiers.
  */
 class ConformanceHistorySqlPlanTest {
+    companion object {
+        /** The container, Flyway and app-boot cost is the class's, not the first testcase's (`startPlanTestFixture`). */
+        @BeforeClass
+        @JvmStatic
+        fun startFixture() = startPlanTestFixture()
+    }
+
     private fun unique(prefix: String) = "$prefix-${UUID.randomUUID().toString().substring(0, 8)}"
 
     @Test
