@@ -229,7 +229,8 @@ cluster section is retried in the next bucket, not the same one), because its in
   asserts every counted table is a grouped one); `StorageCollectorsTest` fails when a `public` table (Flyway's history aside) is in no
   group or in two, so a migration that adds a table must assign it. No content column is ever selected.
 - **Pressure** (`PressureCollector.kt`): the five bounded things that answer "is Toadie near a limit?", each read through a seam
-  that only counts - `ReadLedger.snapshot()` (`ledger.in_flight`, `ledger.peak` since the previous committed interval, `ledger.refusals`, and since 2.48.0 `ledger.waited`, the times a read queued for room
+  that only counts - `ReadLedger.snapshot()` (`ledger.in_flight`, `ledger.peak` since the previous committed interval, `ledger.refusals`, and since 2.48.0 `ledger.waited`, the times a read queued for room (since 2.59.0 the catalog graph and Errors queue too — the
+  one ledger counts them all)
   (a read that grew while it waited and queued again counts twice) — a wait is not a refusal: a read that waited and then answered counts
   only there; and since 2.49.0 `ledger.shared`, the bytes of `ledger.in_flight` the shared workspace's generation holds (a PART of
   the in-flight figure, never an addition; 0 while no generation is built or after an eviction — `.claude/docs/security.md` "A long-lived

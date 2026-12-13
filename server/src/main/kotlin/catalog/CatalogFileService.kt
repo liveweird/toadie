@@ -1,8 +1,11 @@
 package ch.nokillswit.catalog
 
 import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
+import ch.nokillswit.infra.concurrency.MAX_ENTITY_READ_WAIT_MILLIS
 import ch.nokillswit.infra.concurrency.ReadLedger
+import ch.nokillswit.infra.concurrency.ReadWait
 import ch.nokillswit.infra.concurrency.throwReadBudgetHttp
+import ch.nokillswit.infra.concurrency.withWaitingReservation
 import ch.nokillswit.infra.db.FieldChange
 import ch.nokillswit.infra.db.jsonTextAt
 import ch.nokillswit.infra.db.octetLength
@@ -141,7 +144,20 @@ class CatalogFileService(
      * against — REQUIRED so the composition root passes the one shared instance (a test seam).
      */
     private val readLedger: ReadLedger,
+    /**
+     * How long a whole-workspace read ([errors]/[graph]) may WAIT, queued, for read-ledger room before its contention `429`
+     * (`catalogRead.waitMillis`, `CATALOG_READ_WAIT_MILLIS`, 2.59.0 — `.claude/docs/security.md` "Heavy reads wait briefly before a
+     * 429"). 0 (the default, the test seam) refuses at once as before; the composition root passes the configured value. [export]
+     * never waits, whatever this is (see [readWorkspace]).
+     */
+    private val readWaitMillis: Long = 0,
 ) {
+    init {
+        require(readWaitMillis in 0..MAX_ENTITY_READ_WAIT_MILLIS) {
+            "catalogRead.waitMillis must be between 0 and $MAX_ENTITY_READ_WAIT_MILLIS"
+        }
+    }
+
     object CatalogFiles : UIntIdTable("catalog_files") {
         val kind = varchar("kind", length = 63).default("Component")
         // Identity uniqueness (case-insensitive per kind+namespace, active rows only) is
@@ -534,13 +550,18 @@ class CatalogFileService(
         )
     }
 
-    /** The export payload: active documents, (namespace, name)-ordered, optionally one namespace. */
+    /**
+     * The export payload: active documents, (namespace, name)-ordered, optionally one namespace. It NEVER waits for room (2.59.0): its
+     * response is re-encoded AFTER the reservation closes, which is why it is admitted at the ×6 [CATALOG_EXPORT_FOOTPRINT_RATIO] — a ratio
+     * calibrated by the 2026-10-25 probe under refuse-at-once. A queue would grant the next export its room the moment the previous one
+     * closes, so one export's encode would overlap the next one's decode every time (×3 already ran out of heap once).
+     */
     suspend fun export(namespace: String?): ExportResponse {
         // The namespace predicate runs in SQL (stored namespaces are lowercase, so folding the
         // filter matches the case-insensitive contract) — no loading the workspace to discard it.
         var predicate: Op<Boolean> = active()
         namespace?.let { predicate = predicate and (CatalogFiles.namespace eq it.lowercase()) }
-        return readWorkspace(predicate, CATALOG_EXPORT_FOOTPRINT_RATIO) {
+        return readWorkspace(predicate, CATALOG_EXPORT_FOOTPRINT_RATIO, waitMillis = 0) {
             val files = CatalogFiles.selectAll()
                 .where { predicate }
                 .map { json.decodeFromString<CatalogFile>(it[CatalogFiles.content]) }
@@ -652,22 +673,27 @@ class CatalogFileService(
      * "Entity read memory budget"): the whole conservative estimate of the rows [predicate] matches
      * (raw bytes × [ratio]) is reserved BEFORE any `content` crosses the wire, so a workspace too
      * large on its own is a `400` and one that merely finds no room beside other in-flight reads a
-     * `429` ([throwReadBudgetHttp]). The reservation is held for the whole read and released on exit.
+     * `429` ([throwReadBudgetHttp]). Since 2.59.0 that contention may first WAIT, queued, for room
+     * within [waitMillis] ([readWaitMillis] unless the caller says otherwise — [export] passes 0)
+     * ([withWaitingReservation]): the refused attempt's transaction has already ended with the
+     * exception, so no pooled connection is held while queued, and the read runs again on the
+     * granted room. The reservation is held for the whole read and released on exit.
      */
     private suspend fun <T> readWorkspace(
         predicate: Op<Boolean>,
         ratio: Long = CATALOG_READ_FOOTPRINT_RATIO,
+        waitMillis: Long = readWaitMillis,
         block: suspend () -> T,
     ): T =
-        readLedger.open().use { reservation ->
-            try {
+        try {
+            readLedger.withWaitingReservation(ReadWait(waitMillis)) { reservation ->
                 suspendTransaction(database) {
                     reserveContent(reservation, predicate, ratio)
                     block()
                 }
-            } catch (cause: ReadBudgetExceeded) {
-                throwReadBudgetHttp(cause, "catalog")
             }
+        } catch (cause: ReadBudgetExceeded) {
+            throwReadBudgetHttp(cause, "catalog")
         }
 
     /** The predicate of the ACTIVE file holding [file]'s identity (the V5 index: kind, namespace, LOWER(name)). */

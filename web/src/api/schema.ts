@@ -862,8 +862,10 @@ export interface paths {
          *     workspace.
          *
          *     Since 2.19.0 the whole-workspace read is admitted against the process-wide read memory
-         *     budget before any document is decoded — too large on its own `400`, contention `429`;
-         *     `.claude/docs/security.md` "Entity read memory budget".
+         *     budget before any document is decoded — too large on its own `400`; since 2.59.0
+         *     contention from other in-flight reads first waits, queued, up to `CATALOG_READ_WAIT_MILLIS`
+         *     (default 3 s) for room and answers `429` with `Retry-After: 1` only when none came in time;
+         *     `.claude/docs/security.md` "Entity read memory budget", "Heavy reads wait briefly before a 429".
          */
         get: operations["getCatalogFileErrors"];
         put?: never;
@@ -937,8 +939,10 @@ export interface paths {
          *     Unpaged by design — a report-style computation over the workspace.
          *
          *     Since 2.19.0 the whole-workspace read is admitted against the process-wide read memory
-         *     budget before any document is decoded — too large on its own `400`, contention `429`;
-         *     `.claude/docs/security.md` "Entity read memory budget".
+         *     budget before any document is decoded — too large on its own `400`; since 2.59.0
+         *     contention from other in-flight reads first waits, queued, up to `CATALOG_READ_WAIT_MILLIS`
+         *     (default 3 s) for room and answers `429` with `Retry-After: 1` only when none came in time;
+         *     `.claude/docs/security.md` "Entity read memory budget", "Heavy reads wait briefly before a 429".
          */
         get: operations["getCatalogGraph"];
         put?: never;
@@ -965,8 +969,11 @@ export interface paths {
          *     report-style read of the whole workspace.
          *
          *     Since 2.19.0 the whole-workspace read is admitted against the process-wide read memory
-         *     budget before any document is decoded — too large on its own `400`, contention `429`;
-         *     `.claude/docs/security.md` "Entity read memory budget".
+         *     budget before any document is decoded — too large on its own `400`, contention `429` with
+         *     `Retry-After: 1` (since 2.48.0). Unlike the graph and the Errors report, the export never waits
+         *     for room: its response is re-encoded after the reservation closes, so a queue would overlap
+         *     one export's encode with the next one's decode; `.claude/docs/security.md` "Entity read memory
+         *     budget", "Heavy reads wait briefly before a 429".
          */
         get: operations["exportCatalogFiles"];
         put?: never;
