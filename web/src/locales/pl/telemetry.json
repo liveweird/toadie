@@ -70,7 +70,8 @@
       "conversion_mappings": "Mapowania konwersji",
       "lenses": "Soczewki",
       "entity_queries": "Zapisane zapytania",
-      "conformance_results": "Wyniki zgodności"
+      "conformance_results": "Wyniki zgodności",
+      "conformance_records": "Rekordy zgodności"
     }
   },
   "pressure": {
