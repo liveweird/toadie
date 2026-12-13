@@ -306,6 +306,10 @@ export const LOG_PATTERNS = {
   poolAcquireTimeout: 'PoolAcquireTimeoutException|has been pending for more than the acquireTimeout',
   statementTimeout: 'canceling statement due to statement timeout',
   responseDeadline: 'DatabaseResponseTimeoutException|R2dbcTimeoutException',
+  // The catch-all 500 handler's record body (plugins/ErrorHandling.kt) and every ERROR/FATAL-severity record of the OpenTelemetry
+  // console exporter (`<ISO time> ERROR '<body>' : ...`, app-log.mjs); the first stack trace is `appLogScan`'s job.
+  unhandledException: 'Unhandled exception while processing',
+  errorRecords: "^[0-9T:.Z-]+(\\[[A-Za-z0-9/_+-]+\\])? (ERROR|FATAL)[0-9]*( \\[eventName:[^]]*\\])? '",
 }
 
 /**

@@ -5,7 +5,7 @@ import YAML from 'yaml'
 import { login } from '../graphql-smoke/api-check.mjs'
 import { loadSamples } from '../graphql-smoke/orchestration.mjs'
 import { activeTotal, importDocuments } from './load.mjs'
-import { appLogMemoryErrors, appMemory, containerState, measureEndpoints } from './measure.mjs'
+import { appLogScan, appMemory, containerState, measureEndpoints } from './measure.mjs'
 import { renderReport } from './report.mjs'
 import {
   catalogReplicator, entityReplicator, GROUP, planCatalogReplicas, planEntityReplicas,
@@ -137,10 +137,10 @@ async function main() {
     const cells = await measureEndpoints({ baseUrl, token, concurrencies: options.concurrency })
     const after = await safely(() => appMemory(names.app))
     const state = await safely(() => containerState(names.app))
-    const memoryErrors = await safely(() => appLogMemoryErrors(names.app).then((count) => ({ count })))
+    const logScan = await safely(() => appLogScan(names.app))
     console.log(`\n${renderReport({
       workspace, cells, memory: { before, after, restartCount: state.restartCount ?? 'unknown', oomKilled: state.oomKilled,
-        memoryErrors: memoryErrors.count,
+        memoryErrors: logScan.memoryErrors, logScan: logScan.lines === undefined ? undefined : logScan,
       },
     })}`)
   })

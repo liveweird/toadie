@@ -31,3 +31,29 @@ test('the base URL is read per sign-in so a restarted app on another port is fol
   await session.token()
   assert.deepEqual(seen, ['http://127.0.0.1:1', 'http://127.0.0.1:2'])
 })
+
+test('a 5xx answer is captured whether the caller accepts it or the request throws, and a 2xx or 4xx is not', async () => {
+  const real = globalThis.fetch
+  const answers = { '/ok': [200, 'fine'], '/accepted': [500, '{"title":"x"}'], '/thrown': [503, 'down'], '/refused': [404, 'nope'] }
+  globalThis.fetch = async (url) => {
+    const [status, text] = answers[new URL(url).pathname]
+    return new Response(text, { status })
+  }
+  try {
+    const seen = []
+    const session = createSession({
+      baseUrl: 'http://127.0.0.1:1', password: 'p', signIn: async () => ({ value: 't' }),
+      serverErrors: { capture: (failure) => seen.push(failure) },
+    })
+    await session.get('/ok')
+    await session.get('/accepted?q=secret', { expected: [500] })
+    await assert.rejects(session.post('/thrown', {}), /returned 503/)
+    await assert.rejects(session.get('/refused'), /returned 404/)
+    assert.deepEqual(seen.map((failure) => [failure.method, failure.path, failure.status, failure.body]), [
+      ['GET', '/accepted', 500, '{"title":"x"}'], ['POST', '/thrown', 503, 'down'],
+    ])
+    assert.equal(session.serverErrors.capture.length, 1)
+  } finally {
+    globalThis.fetch = real
+  }
+})

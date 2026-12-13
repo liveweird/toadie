@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { scanLogText } from './app-log.mjs'
 import {
   countMemoryErrors,
   parseVmStatus, percentile, renderReport, statusHistogram, summarize, summarizeCell,
@@ -104,4 +105,33 @@ test('p99 appears with 200 samples and an empty cell does not divide by zero', (
   assert.equal(summarizeCell({ samples: many, elapsedMs: 1_000, concurrency: 1 }).firstTry.p99, 198)
   const none = summarizeCell({ samples: [], elapsedMs: 0, concurrency: 1 })
   assert.deepEqual({ n: none.n, share: none.firstTry.share429, failures: none.afterRetry.failureShare, rps: none.requestsPerSecond, bytes: none.bytes }, { n: 0, share: 0, failures: 0, rps: undefined, bytes: undefined })
+})
+
+test('the probe:capacity report lists every 5xx answer and the app log scan with its first stack trace', () => {
+  const log = scanLogText([
+    "2026-12-04T10:00:01.000Z ERROR 'Unhandled exception while processing GET /api/v1/entities/graph' : 0af7651916cd43dd8448eb211c80319c b9c7c989f97918e1 [scopeInfo: a:] {exception.stacktrace=\"x.Y: boom",
+    '\tat a.B.c(B.kt:1)"}',
+  ].join('\n'))
+  const failure = { method: 'GET', path: '/api/v1/entities/graph', at: '2026-12-04T10:00:01.050Z', status: 500, body: '{"title":"An unexpected error occurred"}' }
+  const markdown = renderReport({
+    workspace: { entities: 1, files: 1 },
+    cells: [{ endpoint: '/api/v1/entities/graph', concurrency: 5, samples: [{ ...sample(500, 12), failure }, sample(200, 10)] }],
+    memory: { before: {}, after: {}, restartCount: 0, oomKilled: false, memoryErrors: 0, logScan: log },
+  })
+  assert.match(markdown, /### Server errors seen\n\n- 2026-12-04T10:00:01\.050Z K=5 GET \/api\/v1\/entities\/graph answered 500: "\{\\"title\\":\\"An unexpected error occurred\\"\}"/)
+  assert.match(markdown, /### App log\n\nApp log: 1 ERROR records, 1 "Unhandled exception" records\./)
+  assert.match(markdown, /```\n2026-12-04T10:00:01\.000Z ERROR 'Unhandled exception while processing GET[^\n]*\n\tat a\.B\.c\(B\.kt:1\)"\}\n```/)
+  const quiet = renderReport({ workspace: { entities: 1, files: 1 }, cells: [], memory: { before: {}, after: {}, restartCount: 0, oomKilled: false } })
+  assert.doesNotMatch(quiet, /Server errors seen|### App log/)
+})
+
+test('the probe:capacity report lists at most 50 of the 5xx answers and says how many there were', () => {
+  const failure = (index) => ({ method: 'GET', path: `/p${index}`, at: 'T', status: 500, body: '' })
+  const samples = Array.from({ length: 60 }, (_, index) => ({ ...sample(500, 1), failure: failure(index) }))
+  const markdown = renderReport({
+    workspace: { entities: 1, files: 1 }, cells: [{ endpoint: '/e', concurrency: 20, samples }],
+    memory: { before: {}, after: {}, restartCount: 0, oomKilled: false },
+  })
+  assert.match(markdown, /60 5xx answers in total; the first 50 are listed\./)
+  assert.equal(markdown.split('\n').filter((line) => line.startsWith('- T K=20')).length, 50)
 })
