@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { runCell, runSequence, SPA_RETRY_DELAYS_MS } from './measure.mjs'
+import { EventEmitter } from 'node:events'
+import { PassThrough } from 'node:stream'
+import {
+  appLogScan, httpSender, runCell, runSequence, SPA_RETRY_DELAYS_MS,
+} from './measure.mjs'
+import { FAILURE_BODY_BYTES, serverFailure } from './server-errors.mjs'
 
 /** A fake clock: `send` and `sleep` advance it, so a "6 second" cell takes no real time. */
 function clock() {
@@ -91,4 +96,74 @@ test('a sequence sends every page once, in order, with the same 429 policy', asy
   assert.deepEqual(run.samples.map((sample) => sample.status), [200, 200, 200])
   assert.equal(run.samples[1].retries, 1)
   assert.equal(run.stopped, 'complete')
+})
+
+test('a 5xx answer keeps method, path, time, status and the first 2 KiB of its body, a 2xx keeps nothing', async () => {
+  const body = JSON.stringify({ title: 'An unexpected error occurred', detail: 'x'.repeat(5000) })
+  const real = globalThis.fetch
+  const seen = []
+  globalThis.fetch = async (url, init) => {
+    seen.push({ url, method: init.method })
+    return url.includes('/bad') ? new Response(body, { status: 500 }) : new Response('ok', { status: 200 })
+  }
+  try {
+    const send = (path) => httpSender({ baseUrl: () => 'http://127.0.0.1:1', token: async () => 't', path })
+    const good = await send('/api/v1/entities')()
+    assert.equal(good.failure, undefined)
+    const bad = await send('/api/v1/entities/bad?q=gateway&token=x')()
+    assert.equal(bad.status, 500)
+    assert.equal(bad.failure.method, 'GET')
+    assert.equal(bad.failure.path, '/api/v1/entities/bad', 'the path only: no host, no query string')
+    assert.equal(bad.failure.status, 500)
+    assert.equal(bad.failure.body.length, FAILURE_BODY_BYTES)
+    assert.equal(bad.failure.bodyBytes, body.length)
+    assert.match(bad.failure.body, /^\{"title":"An unexpected error occurred"/)
+    assert.ok(!Number.isNaN(Date.parse(bad.failure.at)))
+    assert.ok(!JSON.stringify(bad.failure).includes('127.0.0.1'))
+  } finally {
+    globalThis.fetch = real
+  }
+})
+
+test('serverFailure bounds the path and decodes the body prefix', () => {
+  const failure = serverFailure({ method: 'POST', path: `/p${'a'.repeat(500)}`, status: 503, buffer: new TextEncoder().encode('hello').buffer, at: new Date(0) })
+  assert.equal(failure.path.length, 300)
+  assert.equal(failure.body, 'hello')
+  assert.equal(failure.at, '1970-01-01T00:00:00.000Z')
+})
+
+test('a sample carries every 5xx attempt (also after a 429 retry) and a clean sample carries none', async () => {
+  const { state, now, sleep } = clock()
+  const answers = [
+    { status: 200 },
+    { status: 500, failure: { method: 'GET', path: '/a', at: 'T1', status: 500, body: 'first' } },
+    { status: 429 },
+    { status: 502, failure: { method: 'GET', path: '/a', at: 'T2', status: 502, body: 'second' } },
+  ]
+  let index = 0
+  const send = async () => { state.t += 5; return answers[index++] }
+  const cell = await runCell({ concurrency: 1, send, durationMs: 0, minSamples: 2, maxSamples: 2, warmups: 1, now, sleep })
+  assert.deepEqual(cell.samples.map((sample) => [sample.firstStatus, sample.status]), [[500, 500], [429, 502]])
+  assert.deepEqual(cell.samples[0].serverErrors.map((error) => error.body), ['first'])
+  assert.deepEqual(cell.samples[1].serverErrors.map((error) => error.body), ['second'])
+  const clean = await runCell({ concurrency: 1, send: async () => ({ status: 200 }), durationMs: 0, minSamples: 1, maxSamples: 1, warmups: 0, now, sleep })
+  assert.equal('serverErrors' in clean.samples[0], false)
+})
+
+test('the app log is scanned line by line from the container log stream and a failing docker call rejects', async () => {
+  const fake = (lines, code) => () => {
+    const child = new EventEmitter()
+    child.stdout = new PassThrough()
+    child.kill = () => {}
+    setImmediate(() => { child.stdout.end(lines.join('\n')); setImmediate(() => child.emit('close', code)) })
+    return child
+  }
+  const lines = [
+    "2026-12-04T10:00:01.000Z ERROR 'Unhandled exception while processing GET /api/v1/entities' : 0af7651916cd43dd8448eb211c80319c b9c7c989f97918e1 [scopeInfo: a:] {exception.stacktrace=\"x.Y: z",
+    '\tat a.B.c(B.kt:1)"}',
+  ]
+  const scan = await appLogScan('c', { spawnLogs: fake(lines, 0) })
+  assert.equal(scan.unhandled, 1)
+  assert.equal(scan.firstUnhandled.lines.length, 2)
+  await assert.rejects(appLogScan('c', { spawnLogs: fake(lines, 1) }), /docker logs exited with 1/)
 })

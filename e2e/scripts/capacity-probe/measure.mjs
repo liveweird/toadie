@@ -1,6 +1,10 @@
+import { spawn } from 'node:child_process'
+import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 import { command, operationSignal } from '../graphql-smoke/support.mjs'
-import { countMemoryErrors, parseVmStatus } from './report.mjs'
+import { createLogScanner } from './app-log.mjs'
+import { parseVmStatus } from './report.mjs'
+import { serverFailure } from './server-errors.mjs'
 
 /** The whole-workspace reads: every one materialises the full workspace in the app. */
 export const ENDPOINTS = [
@@ -19,7 +23,9 @@ async function timedGet(baseUrl, path, token) {
       signal: operationSignal(180_000),
     })
     const body = await response.arrayBuffer()
-    return { status: response.status, ms: performance.now() - started, bytes: body.byteLength }
+    const sample = { status: response.status, ms: performance.now() - started, bytes: body.byteLength }
+    if (response.status >= 500) sample.failure = serverFailure({ method: 'GET', path, status: response.status, buffer: body })
+    return sample
   } catch {
     return { status: 'ERR', ms: performance.now() - started, bytes: 0 }
   }
@@ -53,7 +59,9 @@ async function attemptOf(send, now) {
   const started = now()
   try {
     const answer = await send()
-    return { status: answer.status, ms: now() - started, bytes: answer.bytes ?? 0, encoding: answer.encoding ?? '' }
+    const attempt = { status: answer.status, ms: now() - started, bytes: answer.bytes ?? 0, encoding: answer.encoding ?? '' }
+    if (answer.failure) attempt.failure = answer.failure
+    return attempt
   } catch {
     return { status: 'ERR', ms: now() - started, bytes: 0, encoding: '' }
   }
@@ -65,15 +73,20 @@ async function sampleOf(send, { retryDelays, now, sleep }) {
   const begin = now() - first.ms
   let last = first
   let retries = 0
+  const serverErrors = first.failure ? [first.failure] : []
   while (last.status === 429 && retries < retryDelays.length) {
     await sleep(retryDelays[retries])
     retries += 1
     last = await attemptOf(send, now)
+    if (last.failure) serverErrors.push(last.failure)
   }
-  return {
+  const sample = {
     firstStatus: first.status, status: last.status, ms: first.ms, totalMs: now() - begin,
     bytes: last.bytes, encoding: last.encoding || first.encoding, retries,
   }
+  // Every 5xx attempt of the sample (see `httpSender`), kept so the load driver can name each one.
+  if (serverErrors.length > 0) sample.serverErrors = serverErrors
+  return sample
 }
 
 /**
@@ -135,7 +148,9 @@ export function httpSender({ baseUrl, token, method = 'GET', path, body, timeout
       method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: operationSignal(timeout),
     })
     const buffer = await response.arrayBuffer()
-    return { status: response.status, bytes: buffer.byteLength, encoding: response.headers.get('content-encoding') ?? '' }
+    const answer = { status: response.status, bytes: buffer.byteLength, encoding: response.headers.get('content-encoding') ?? '' }
+    if (response.status >= 500) answer.failure = serverFailure({ method, path, status: response.status, buffer })
+    return answer
   }
 }
 
@@ -157,8 +172,22 @@ export async function containerState(container) {
   return { restartCount: Number(restartCount), oomKilled: oomKilled === 'true' }
 }
 
-/** Heap / direct-buffer exhaustion lines in the app container's log (stdout and stderr). */
-export async function appLogMemoryErrors(container) {
-  const { stdout, stderr } = await command('docker', ['logs', container], { timeout: 60_000 })
-  return countMemoryErrors(`${stdout}\n${stderr}`)
+/**
+ * One pass over the app container's whole log (stdout and stderr, streamed line by line so a large log never sits in
+ * memory): the `createLogScanner` summary, i.e. the memory-exhaustion lines, the ERROR and "Unhandled exception"
+ * records, the requests they name and the first stack trace of each kind. `spawnLogs` is injectable for the tests.
+ */
+export function appLogScan(container, { timeoutMs = 120_000, spawnLogs = (name) => spawn('sh', ['-c', 'docker logs "$1" 2>&1', 'sh', name], { stdio: ['ignore', 'pipe', 'ignore'] }) } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawnLogs(container)
+    const scanner = createLogScanner()
+    const timer = setTimeout(() => { child.kill(); reject(new Error('reading the app log timed out')) }, timeoutMs)
+    createInterface({ input: child.stdout, crlfDelay: Infinity }).on('line', (line) => scanner.push(line))
+    child.once('error', (error) => { clearTimeout(timer); reject(error) })
+    child.once('close', (code) => {
+      clearTimeout(timer)
+      if (code === 0) resolve(scanner.finish())
+      else reject(new Error(`docker logs exited with ${code}`))
+    })
+  })
 }

@@ -80,6 +80,7 @@ export async function run(ctx) {
     for (const concurrency of concurrencies) {
       let nodes
       let edges
+      session.serverErrors?.detail({ id: template.id, k: concurrency })
       const cell = await runCell({
         attempt: exchange(session, graphPath(template.text)), concurrency, policy,
         capture: (body) => {
@@ -102,6 +103,7 @@ export async function run(ctx) {
   for (const item of checks) {
     for (const concurrency of concurrencies) {
       let diagnostics
+      session.serverErrors?.detail({ id: `check ${item.id}`, k: concurrency })
       const cell = await runCell({
         attempt: exchange(session, '/api/v1/entities/query/check', { method: 'POST', body: { query: item.text } }), concurrency, policy,
         capture: (body) => { diagnostics = JSON.parse(body).diagnostics?.length },
