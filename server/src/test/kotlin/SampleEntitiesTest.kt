@@ -165,9 +165,9 @@ class SampleEntitiesTest {
             // system), so the response captured right after an entity's own creation predates
             // its dependents. Refresh every response now that the full set is loaded, before
             // deriving/asserting any computed value.
-            responseByKey.keys.toList().forEach { key ->
-                val id = responseByKey.getValue(key).id
-                responseByKey[key] = admin.get("/api/v1/entities/$id").body<EntityResponse>()
+            val keys = responseByKey.keys.toList()
+            SampleData.getEntities(admin, keys.map { responseByKey.getValue(it).id }).forEachIndexed { index, response ->
+                responseByKey[keys[index]] = response
             }
 
             assertShowcaseCoverage(requestsByFile, blueprintRequestsByIdentifier)
@@ -185,13 +185,9 @@ class SampleEntitiesTest {
             assertTrue(sampleRows.isEmpty(), "sample entities must report no findings: $sampleRows")
         } finally {
             try {
-                TestEntities.remove(*entityIdentifiers.toTypedArray())
+                TestEntities.removeInBulk(*entityIdentifiers.toTypedArray())
                 TestBlueprints.restoreSystemBlueprints()
-                // domain <-> system form a reference cycle (domain's aggregation targets system,
-                // system's own relation targets domain back) that the plain retry-based remove()
-                // below cannot resolve on its own — see SampleData.stripAggregationsForCleanup's KDoc.
-                SampleData.stripAggregationsForCleanup(blueprintRequestsByIdentifier)
-                TestBlueprints.remove(*blueprintIdentifiers.toTypedArray())
+                TestBlueprints.removeInBulk(*blueprintIdentifiers.toTypedArray())
             } finally {
                 SampleData.restoreHierarchies(hierarchiesBefore)
             }
@@ -236,9 +232,9 @@ class SampleEntitiesTest {
                 response.results.all { it.status == OntologyImportStatus.CREATED },
                 "every row must be CREATED: ${response.results}",
             )
-            response.results.forEach { row ->
-                assertTrue(row.identifier != null, "import row ${row.index} carries no identifier")
-                val reread = admin.get("/api/v1/entities/${row.id}").body<EntityResponse>()
+            response.results.forEach { row -> assertTrue(row.identifier != null, "import row ${row.index} carries no identifier") }
+            val rereads = SampleData.getEntities(admin, response.results.map { it.id!! })
+            response.results.zip(rereads).forEach { (row, reread) ->
                 assertTrue(reread.findings.isEmpty(), "${row.blueprint}/${row.identifier} reads back with findings: ${reread.findings}")
             }
 
@@ -249,10 +245,9 @@ class SampleEntitiesTest {
             )
         } finally {
             try {
-                TestEntities.remove(*entityIdentifiers.toTypedArray())
+                TestEntities.removeInBulk(*entityIdentifiers.toTypedArray())
                 TestBlueprints.restoreSystemBlueprints()
-                SampleData.stripAggregationsForCleanup(bpRequestsByIdentifier)
-                TestBlueprints.remove(*bpRequestsByIdentifier.keys.toTypedArray())
+                TestBlueprints.removeInBulk(*bpRequestsByIdentifier.keys.toTypedArray())
             } finally {
                 SampleData.restoreHierarchies(hierarchiesBefore)
             }

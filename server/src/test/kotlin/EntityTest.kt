@@ -1445,7 +1445,8 @@ class EntityTest {
                     ),
                 ),
             )
-            childIds.forEach { id -> TestEntities.service.create(EntityRequest(blueprint = childBp, identifier = id, title = id), userId) }
+            // The subject is the aggregation READ across 200 stored targets, not their creation: one insert, not 200 locked creates.
+            TestEntities.seedBare(childBp, childIds, userId)
             val kidsValue = JsonArray(childIds.map { JsonPrimitive(it) })
             val subj = client.postJson(
                 "/api/v1/entities",
@@ -1453,7 +1454,8 @@ class EntityTest {
             ).body<EntityResponse>()
             assertEquals(JsonPrimitive(childIds.size.toLong()), subj.properties["total"])
         } finally {
-            TestEntities.remove(*(childIds + subjId).toTypedArray())
+            TestEntities.remove(subjId) // first: a relation target (the children) cannot be deleted while referenced
+            TestEntities.removeInBulk(*childIds.toTypedArray())
             TestBlueprints.remove(childBp, subjBp)
         }
     }

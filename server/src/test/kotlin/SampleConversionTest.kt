@@ -149,10 +149,9 @@ class SampleConversionTest {
         } finally {
             try {
                 mappingId?.let { admin.delete("/api/v1/conversion-mappings/$it") }
-                TestEntities.remove(*entityIdentifiers.toTypedArray())
+                TestEntities.removeInBulk(*entityIdentifiers.toTypedArray())
                 TestBlueprints.restoreSystemBlueprints()
-                SampleData.stripAggregationsForCleanup(requests)
-                TestBlueprints.remove(*requests.keys.toTypedArray())
+                TestBlueprints.removeInBulk(*requests.keys.toTypedArray())
             } finally {
                 SampleData.restoreHierarchies(hierarchiesBefore)
             }
