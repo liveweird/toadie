@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.58.1",
+    date: "2026-12-13",
+    en: `**Security and library updates.** The server's network library, Netty, moves to 4.2.22, which fixes seven published advisories in its HTTP, HTTP/2, STOMP and OCSP handling, including an HTTP request-smuggling issue. The web app picks up this week's minor library updates, among them Mantine 9.9 and Vite 8.4.2. Nothing should look or behave differently.`,
+    pl: `**Aktualizacje bezpieczeństwa i bibliotek.** Biblioteka sieciowa serwera, Netty, przechodzi na wersję 4.2.22, która usuwa siedem opublikowanych podatności w obsłudze HTTP, HTTP/2, STOMP i OCSP, w tym podatność na przemycanie żądań HTTP (request smuggling). Aplikacja webowa otrzymuje tegotygodniowe drobne aktualizacje bibliotek, m.in. Mantine 9.9 i Vite 8.4.2. Nic nie powinno wyglądać ani działać inaczej.`,
+  },
+  {
     version: "2.58.0",
     date: "2026-12-11",
     en: `**Cohesion and coupling in the Entity matrix.** Green cells with circles mark cohesion between entities with the same immediate parent in the selected hierarchy. Orange cells with diamonds mark coupling wherever there is no shared parent. Deeper shades show more dependencies, and the details drawer names the category. Choose **Hide empty rows and columns** to focus on entities with outgoing or incoming dependencies under the active filters, including dependencies on other pages.
