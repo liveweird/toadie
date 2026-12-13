@@ -19,6 +19,7 @@ const TABLE_KEYS: Record<string, ParseKeys> = {
   catalog_file_events: "telemetry.workspace.table.catalog_file_events",
   entity_events: "telemetry.workspace.table.entity_events",
   conformance_results: "telemetry.workspace.table.conformance_results",
+  conformance_records: "telemetry.workspace.table.conformance_records",
   blueprints: "telemetry.workspace.table.blueprints",
   entities: "telemetry.workspace.table.entities",
   conversion_mappings: "telemetry.workspace.table.conversion_mappings",
