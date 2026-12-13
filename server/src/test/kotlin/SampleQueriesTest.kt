@@ -162,10 +162,9 @@ class SampleQueriesTest {
         } finally {
             try {
                 queryIds.forEach { TestSavedEntityQueries.remove(it) }
-                TestEntities.remove(*entityIdentifiers.toTypedArray())
+                TestEntities.removeInBulk(*entityIdentifiers.toTypedArray())
                 TestBlueprints.restoreSystemBlueprints()
-                SampleData.stripAggregationsForCleanup(bpRequestsByIdentifier)
-                TestBlueprints.remove(*bpRequestsByIdentifier.keys.toTypedArray())
+                TestBlueprints.removeInBulk(*bpRequestsByIdentifier.keys.toTypedArray())
             } finally {
                 SampleData.restoreHierarchies(hierarchiesBefore)
             }

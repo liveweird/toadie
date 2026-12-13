@@ -125,7 +125,7 @@ class SampleImportConversionTest {
     }
 
     private suspend fun HttpClient.states(ids: Map<String, UInt>): Map<String, EntityResponse> =
-        ids.mapValues { (_, id) -> get("/api/v1/entities/$id").body<EntityResponse>() }
+        ids.keys.toList().let { keys -> keys.zip(SampleData.getEntities(this, keys.map { ids.getValue(it) })).toMap() }
 
     private fun EntityResponse.content() = listOf(title, icon, team, properties, relations)
 
@@ -272,10 +272,9 @@ class SampleImportConversionTest {
         } finally {
             try {
                 mappingId?.let { admin.delete("/api/v1/conversion-mappings/$it") }
-                TestEntities.remove(*importedIdentifiers.toTypedArray())
+                TestEntities.removeInBulk(*importedIdentifiers.toTypedArray())
                 TestBlueprints.restoreSystemBlueprints()
-                SampleData.stripAggregationsForCleanup(requests)
-                TestBlueprints.remove(*requests.keys.toTypedArray())
+                TestBlueprints.removeInBulk(*requests.keys.toTypedArray())
             } finally {
                 SampleData.restoreHierarchies(hierarchiesBefore)
             }
@@ -353,10 +352,9 @@ class SampleImportConversionTest {
         } finally {
             try {
                 mappingId?.let { admin.delete("/api/v1/conversion-mappings/$it") }
-                TestEntities.remove(*importedIdentifiers.toTypedArray())
+                TestEntities.removeInBulk(*importedIdentifiers.toTypedArray())
                 TestBlueprints.restoreSystemBlueprints()
-                SampleData.stripAggregationsForCleanup(requests)
-                TestBlueprints.remove(*requests.keys.toTypedArray())
+                TestBlueprints.removeInBulk(*requests.keys.toTypedArray())
             } finally {
                 SampleData.restoreHierarchies(hierarchiesBefore)
             }

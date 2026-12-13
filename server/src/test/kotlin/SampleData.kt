@@ -5,6 +5,7 @@ import ch.nokillswit.blueprints.BlueprintRequest
 import ch.nokillswit.blueprints.BlueprintResponse
 import ch.nokillswit.blueprints.blueprintJson
 import ch.nokillswit.blueprints.isSystemIdentifier
+import ch.nokillswit.entities.EntityResponse
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.get
@@ -16,6 +17,9 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import java.io.File
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlin.test.assertEquals
@@ -130,6 +134,21 @@ object SampleData {
             Json.decodeFromString(json.writeValueAsString(document))
         }
     }
+
+    /**
+     * `GET /api/v1/entities/{id}` for every id in [ids], issued a few at a time ([READ_CONCURRENCY]) and returned in the order of
+     * [ids] — the sample sets re-read all 76 entities after a bulk load, and doing that one request at a
+     * time was most of those tests' read time. Each response still goes through the client's status
+     * and OpenAPI-conformance checks exactly like a single `get`.
+     */
+    suspend fun getEntities(client: HttpClient, ids: List<UInt>): List<EntityResponse> =
+        // At most READ_CONCURRENCY in flight: the suite answers a read-ledger shortfall with an immediate 429 (no wait) and the
+        // 4-worker entity-jq pool drops a computed value it cannot queue, so an unbounded burst could make a read flaky.
+        ids.chunked(READ_CONCURRENCY).flatMap { chunk ->
+            coroutineScope { chunk.map { id -> async { client.get("/api/v1/entities/$id").body<EntityResponse>() } }.awaitAll() }
+        }
+
+    private const val READ_CONCURRENCY = 4
 
     val requiredHierarchies = arrayOf("composition", "deployment")
 

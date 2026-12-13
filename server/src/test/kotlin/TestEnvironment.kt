@@ -37,6 +37,7 @@ import kotlinx.serialization.json.Json
 import org.jetbrains.exposed.v1.core.*
 import org.jetbrains.exposed.v1.core.statements.StatementType
 import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabase
+import org.jetbrains.exposed.v1.r2dbc.batchInsert
 import org.jetbrains.exposed.v1.r2dbc.deleteWhere
 import org.jetbrains.exposed.v1.r2dbc.insert
 import org.jetbrains.exposed.v1.r2dbc.selectAll
@@ -1041,6 +1042,36 @@ object TestBlueprints {
         }
     }
 
+    /**
+     * Soft-deletes the active blueprints holding [identifiers], and their active entities, in ONE
+     * transaction — the bulk fixture cleanup for tests that load the whole sample ontology. [remove]
+     * loops (a `list` per pass, one locked `BlueprintService.delete` per blueprint, retrying referrer
+     * conflicts); this is the same bypass (entities soft-deleted straight off the table, as
+     * `softDeleteEntitiesOf` does) with no referrer ordering, so a reference CYCLE needs no
+     * [SampleData.stripAggregationsForCleanup]. System (`_`-prefixed) identifiers are skipped, as in
+     * [remove]; the ontology revision is bumped once, as `BlueprintService.delete` does per row.
+     * Case-insensitive; a no-op for absent identifiers.
+     */
+    suspend fun removeInBulk(vararg identifiers: String) {
+        val wanted = identifiers.filterNot { ch.nokillswit.blueprints.isSystemIdentifier(it) }.map { it.lowercase() }.toSet()
+        if (wanted.isEmpty()) return
+        val ids = rawRows()
+            .filter { !it.markedAsDeleted && it.identifier.lowercase() in wanted }
+            .map { it.id }
+        if (ids.isEmpty()) return
+        suspendTransaction(sharedTestDatabase) {
+            val entities = ch.nokillswit.entities.EntityService.Entities
+            entities.update({ (entities.blueprintId inList ids) and (entities.markedAsDeleted eq false) }) {
+                it[entities.markedAsDeleted] = true
+            }
+            val blueprints = ch.nokillswit.blueprints.BlueprintService.Blueprints
+            blueprints.update({ (blueprints.id inList ids) and (blueprints.markedAsDeleted eq false) }) {
+                it[blueprints.markedAsDeleted] = true
+            }
+            ch.nokillswit.infra.db.bumpOntologyRevision()
+        }
+    }
+
     private suspend fun softDeleteEntitiesOf(blueprintId: UInt) = suspendTransaction(sharedTestDatabase) {
         val t = ch.nokillswit.entities.EntityService.Entities
         t.update({ (t.blueprintId eq blueprintId) and (t.markedAsDeleted eq false) }) { it[t.markedAsDeleted] = true }
@@ -1142,6 +1173,37 @@ object TestEntities {
     }
 
     /**
+     * Plants [identifiers] as bare, active entities of [blueprintIdentifier] (title = identifier, no properties,
+     * relations or team; valid only for a blueprint with no required property or relation, else they read stale) in ONE
+     * transaction — the volume fixture for a test whose subject is the READ of many stored entities, not their
+     * creation (a service create is a locked transaction of a dozen statements, ~tens of milliseconds each). Bumps the ontology
+     * revision once, like a committed write; mints no history events. Pair it with [removeInBulk]; a test that is about the write
+     * path creates through [service] or the routes.
+     */
+    suspend fun seedBare(blueprintIdentifier: String, identifiers: List<String>, creatorId: UInt) {
+        suspendTransaction(sharedTestDatabase) {
+            val blueprints = ch.nokillswit.blueprints.BlueprintService.Blueprints
+            val blueprintId = blueprints.selectAll()
+                .where { (blueprints.identifier eq blueprintIdentifier) and (blueprints.markedAsDeleted eq false) }
+                .map { it[blueprints.id].value }.toList().single()
+            val empty = kotlinx.serialization.json.JsonObject(emptyMap())
+            val document = ch.nokillswit.blueprints.blueprintJson.encodeToString(ch.nokillswit.entities.EntityDocument(empty, empty))
+            val now = System.currentTimeMillis()
+            val t = ch.nokillswit.entities.EntityService.Entities
+            t.batchInsert(identifiers, shouldReturnGeneratedValues = false) { id ->
+                this[t.blueprintId] = blueprintId
+                this[t.identifier] = id
+                this[t.title] = id
+                this[t.document] = document
+                this[t.createdBy] = creatorId
+                this[t.createdAt] = now
+                this[t.updatedAt] = now
+            }
+            ch.nokillswit.infra.db.bumpOntologyRevision()
+        }
+    }
+
+    /**
      * Soft-deletes the active entities holding [identifiers] (order-independent — the
      * [TestBlueprints.remove] retry shape). Scans [rawRows] directly — the [TestBlueprints.remove]
      * unpaged idiom — rather than a single `service.list` page, so fixtures never leak once the
@@ -1167,6 +1229,32 @@ object TestEntities {
             }
             if (!progressed) return
             remaining = survivors
+        }
+    }
+
+    /**
+     * Soft-deletes the active entities holding [identifiers] in ONE statement — the bulk fixture
+     * cleanup for tests that load dozens of entities (the sample sets). [remove] walks them
+     * through [ch.nokillswit.entities.EntityService.delete], whose referrer scan decodes every
+     * candidate referrer's document per entity (and re-runs for each 409 survivor), O(n^2) work
+     * that dominated the sample tests' wall time. This is the [TestBlueprints.remove]
+     * `softDeleteEntitiesOf` bypass: no per-row referrer 409 and no per-row history event (a
+     * cleanup needs neither), but the ontology revision is bumped so a shared-workspace cache
+     * never serves a purged entity. Case-insensitive like [remove]; a no-op for absent identifiers.
+     */
+    suspend fun removeInBulk(vararg identifiers: String) {
+        val wanted = identifiers.map { it.lowercase() }.toSet()
+        if (wanted.isEmpty()) return
+        val ids = rawRows()
+            .filter { !it.markedAsDeleted && it.identifier.lowercase() in wanted }
+            .map { it.id }
+        if (ids.isEmpty()) return
+        suspendTransaction(sharedTestDatabase) {
+            val t = ch.nokillswit.entities.EntityService.Entities
+            ids.chunked(500).forEach { chunk ->
+                t.update({ (t.id inList chunk) and (t.markedAsDeleted eq false) }) { it[t.markedAsDeleted] = true }
+            }
+            ch.nokillswit.infra.db.bumpOntologyRevision()
         }
     }
 }
