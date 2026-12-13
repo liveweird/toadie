@@ -6,6 +6,7 @@ import ch.nokillswit.infra.db.readFlywayConnectRetries
 import io.ktor.server.config.MapApplicationConfig
 import io.ktor.server.testing.testApplication
 import java.net.ServerSocket
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.test.Test
@@ -13,6 +14,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.TimeoutCancellationException
 import org.flywaydb.core.api.FlywayException
 
 /**
@@ -20,8 +22,9 @@ import org.flywaydb.core.api.FlywayException
  * PostgreSQL"): Flyway retries its boot connection instead of failing at once, so a pod that starts before
  * PostgreSQL accepts connections waits rather than crash-looping (ported from Flow's test of the same name).
  * The key is read and bounds-validated, the retry setting is provably wired to Flyway, and a REAL boot through
- * the module chain waits for a database that comes up late, which only works because of the raised
- * `ktor.application.startupTimeoutMillis`. The k8s startupProbe invariant is pinned in
+ * the module chain waits for a database that is down at its first attempt, which only works because of the raised
+ * `ktor.application.startupTimeoutMillis` (the shipped value is pinned against the worst-case wait; the timing path
+ * runs scaled down, with a control that shortens the key). The k8s startupProbe invariant is pinned in
  * `web/src/test/infrastructure.test.js`.
  */
 class FlywayConnectRetriesTest {
@@ -115,42 +118,75 @@ class FlywayConnectRetriesTest {
         assertTrue(elapsedMs >= 1_000, "a rejected login is retried once after the 1 s back-off, took $elapsedMs ms")
     }
 
+    /** What [bootWithDatabaseDownForTheFirstAttempt] observed: the boot's outcome and the connection attempts the dead database saw. */
+    private class LateDatabaseBoot(val outcome: Result<Unit>, val droppedAttempts: Int, val elapsedMillis: Long)
+
     /**
-     * Boots the whole application (the shipped `application.yaml` module chain and its startup timeout) with its
-     * JDBC URL pointing at a port nothing listens on until a background thread starts a relay to the Testcontainer
-     * [databaseUpAfterMillis] later. The wall-clock delay is the point: "the database comes up late" has no event to
-     * wait on, and the boot under test is what waits for it. The R2DBC URL stays on the real container.
+     * Boots the whole application (the shipped `application.yaml` module chain, plus [overrides]) with its JDBC URL pointing at a
+     * port where PostgreSQL is "not up yet": the first connection attempt Flyway makes is accepted and dropped without a
+     * handshake (the driver fails with an `SQLException`, like a server still starting), after which the relay to the
+     * Testcontainer takes the port over, so Flyway's SECOND attempt, one back-off later (1 s), succeeds. The takeover is
+     * triggered by observing the first attempt, not by a wall-clock delay: the retry is guaranteed to have happened however long
+     * the boot took to reach Flyway, and the wait it costs is the first back-off only. The R2DBC URL stays on the real container.
      */
-    private fun bootWithDatabaseUpAfter(databaseUpAfterMillis: Long): Result<Unit> {
-        val port = ServerSocket(0).use { it.localPort }
+    private fun bootWithDatabaseDownForTheFirstAttempt(vararg overrides: Pair<String, String>): LateDatabaseBoot {
+        val listener = ServerSocket(0)
+        val port = listener.localPort
         val url = PostgresTestSupport.jdbcUrl.replace(Regex("//[^/]+/"), "//127.0.0.1:$port/")
         val (host, targetPort) = Regex("//([^:/]+):(\\d+)/").find(PostgresTestSupport.jdbcUrl)!!.destructured
         val relay = AtomicReference<FreezableRelay?>()
+        val dropped = AtomicInteger()
         val starter = thread(isDaemon = true, name = "late-database") {
-            Thread.sleep(databaseUpAfterMillis)
-            relay.set(FreezableRelay(host, targetPort.toInt(), listenPort = port))
+            val attempted = runCatching { listener.accept().close() }.isSuccess
+            if (attempted) {
+                dropped.incrementAndGet()
+                listener.close()
+                relay.set(FreezableRelay(host, targetPort.toInt(), listenPort = port))
+            }
         }
+        val startedAt = System.nanoTime()
         try {
-            return runCatching {
+            val outcome = runCatching {
                 testApplication {
-                    configureApp("postgres.jdbcUrl" to url)
+                    configureApp("postgres.jdbcUrl" to url, *overrides)
                     startApplication()
                 }
             }
+            return LateDatabaseBoot(outcome, dropped.get(), (System.nanoTime() - startedAt) / 1_000_000)
         } finally {
+            listener.close() // unblocks the starter if Flyway never connected
             starter.join()
             relay.get()?.close()
         }
     }
 
-    // The database is up after 8 s: Flyway's attempts at t = 0, 1, 3, 7 s are refused and the one at t = 15 s succeeds,
-    // i.e. the migration only returns after Ktor's 10 s default would have expired. Ktor's withTimeout cannot interrupt
-    // Flyway's blocking sleep; it fires at the next suspension point AFTER migrate() returned (measured 2026-10-25: a
-    // 10 s timeout failed this boot with TimeoutCancellationException at ~16.8 s), so this boot stays green only while
-    // the SHIPPED `ktor.application.startupTimeoutMillis` outlasts the wait.
+    // Scaled down from a boot that waited 15 s for a database that came up after 8 s. That boot proved two things: Flyway keeps
+    // retrying through refused attempts so the boot completes, and the SHIPPED `ktor.application.startupTimeoutMillis` outlasts
+    // the wait (Ktor's withTimeout cannot interrupt Flyway's blocking sleep; it fires at the next suspension point AFTER migrate()
+    // returned: measured 2026-10-25, a 10 s timeout failed that boot with TimeoutCancellationException at ~16.8 s). Now the first
+    // half runs on the shipped configuration with one dropped attempt (~1 s of back-off); the second half is the pair below
+    // (the key is effective) plus `Ktor's startup timeout outlasts the longest Flyway wait`, which pins the shipped value
+    // against the worst case Flyway wait (103 s) instead of living through a wait that long.
     @Test
-    fun `a boot with the shipped startup timeout waits for a database that comes up late`() {
-        val outcome = bootWithDatabaseUpAfter(8_000)
-        assertTrue(outcome.isSuccess, "the boot must wait for the database: ${outcome.exceptionOrNull()}")
+    fun `a boot with the shipped configuration waits for a database that is not up at the first attempt`() {
+        val boot = bootWithDatabaseDownForTheFirstAttempt()
+        assertEquals(1, boot.droppedAttempts, "the first connection attempt must have found the database down")
+        assertTrue(boot.outcome.isSuccess, "the boot must wait for the database: ${boot.outcome.exceptionOrNull()}")
+        // Flyway's own retry, not a driver-level reconnect: the second attempt comes one 1 s back-off later.
+        assertTrue(boot.elapsedMillis >= 900, "the boot must have waited out Flyway's 1 s back-off (took ${boot.elapsedMillis} ms)")
+    }
+
+    @Test
+    fun `the startup timeout bounds a boot whose Flyway wait outlasts it`() {
+        // The control of the test above: with the same late database but a startup timeout shorter than the 1 s back-off, the boot
+        // fails with Ktor's timeout, so `ktor.application.startupTimeoutMillis` is the key that bounds the boot. On a slow runner the
+        // timeout may fire before Flyway even connects, so the dropped attempt is deliberately not asserted here.
+        val boot = bootWithDatabaseDownForTheFirstAttempt("ktor.application.startupTimeoutMillis" to "500")
+        val failure = boot.outcome.exceptionOrNull()
+        assertNotNull(failure, "a 500 ms startup timeout cannot outlast a 1 s Flyway back-off")
+        assertTrue(
+            generateSequence(failure) { it.cause }.any { it is TimeoutCancellationException },
+            "expected Ktor's startup timeout, got $failure",
+        )
     }
 }

@@ -5,6 +5,7 @@ import ch.nokillswit.telemetry.MetricDef
 import ch.nokillswit.telemetry.SampleRow
 import ch.nokillswit.telemetry.TelemetryStore
 import ch.nokillswit.telemetry.insertSampleRows
+import org.jetbrains.exposed.v1.r2dbc.insertAndGetId
 
 internal const val TELE_RAW_SECONDS = 300
 internal const val TELE_MINUTE = 60_000L
@@ -39,3 +40,23 @@ internal suspend fun TelemetryStore.seedProcess(
     limitBytes: Long? = null,
     instance: String = "test-${java.util.UUID.randomUUID()}",
 ): Int = registerProcess(testIdentity(instance = instance, startedAt = startedAt), lastSeen, limitBytes)
+
+/**
+ * Registers one process per entry of [lastSeens] (each a unique instance, started an hour before it was last seen), all in ONE
+ * transaction (one commit instead of one per row); the ids come back in the order of [lastSeens]. For the test that must cross
+ * the 1 000-process cap, where a transaction per [seedProcess] dominates the run.
+ */
+internal suspend fun TelemetryStore.seedProcesses(lastSeens: List<Long>): List<Int> = transaction {
+    lastSeens.map { lastSeen ->
+        val identity = testIdentity(startedAt = lastSeen - TELE_HOUR)
+        TelemetryStore.Processes.insertAndGetId {
+            it[TelemetryStore.Processes.instance] = identity.instance
+            it[TelemetryStore.Processes.startedAt] = identity.startedAt
+            it[TelemetryStore.Processes.lastSeen] = lastSeen
+            it[TelemetryStore.Processes.buildVersion] = identity.buildVersion
+            it[TelemetryStore.Processes.buildCommit] = identity.buildCommit
+            it[TelemetryStore.Processes.processors] = identity.processors
+            it[TelemetryStore.Processes.heapMaxBytes] = identity.heapMaxBytes
+        }.value
+    }
+}

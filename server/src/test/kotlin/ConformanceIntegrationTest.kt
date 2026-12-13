@@ -27,6 +27,8 @@ import io.ktor.http.content.OutgoingContent
 import io.ktor.http.contentType
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.writeStringUtf8
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import io.ktor.server.testing.ApplicationTestBuilder
@@ -680,40 +682,32 @@ class ConformanceIntegrationTest {
         val (clientId, apiKey) = mintKey(IntegrationScope.RULES)
         val plain = jsonClient()
         val key = uniqueRuleKey()
-        try {
-            val stalled = withTimeout(8_000) {
-                plain.put("/integration/conformance/v1/rules/$key") {
-                    header(HttpHeaders.Authorization, "Bearer $apiKey")
-                    setBody(object : OutgoingContent.WriteChannelContent() {
-                        override val contentType = ContentType.Application.Json
-                        override suspend fun writeTo(channel: ByteWriteChannel) {
-                            channel.writeStringUtf8("{\"key\":")
-                            channel.flush()
-                            delay(10_000)
-                        }
-                    })
+        // A body that sends its first bytes and then stalls past the route's five-second body deadline (a constant, not a setting).
+        suspend fun stalledPut(path: String, firstBytes: String) = plain.put(path) {
+            header(HttpHeaders.Authorization, "Bearer $apiKey")
+            setBody(object : OutgoingContent.WriteChannelContent() {
+                override val contentType = ContentType.Application.Json
+                override suspend fun writeTo(channel: ByteWriteChannel) {
+                    channel.writeStringUtf8(firstBytes)
+                    channel.flush()
+                    delay(10_000)
                 }
+            })
+        }
+        try {
+            // The rule push and the waiver push have the same body deadline and are independent routes, so both stall at once and
+            // the test waits out ONE deadline (about five seconds) instead of two in a row.
+            val (stalled, stalledWaivers) = coroutineScope {
+                val rule = async { withTimeout(8_000) { stalledPut("/integration/conformance/v1/rules/$key", "{\"key\":") } }
+                val waivers = async {
+                    withTimeout(8_000) { stalledPut("/integration/conformance/v1/rules/$key/waivers", "{\"revision\":") }
+                }
+                rule.await() to waivers.await()
             }
             assertEquals(HttpStatusCode.RequestTimeout, stalled.status)
-            assertNull(TestConformance.ruleId(key))
-            // The permit came back: the next request is served.
-            assertEquals(HttpStatusCode.NotFound, plain.getRule(key, apiKey).status)
-
-            // The waiver push has the same body deadline: a stalled body is a 408 and the permit comes back too.
-            val stalledWaivers = withTimeout(8_000) {
-                plain.put("/integration/conformance/v1/rules/$key/waivers") {
-                    header(HttpHeaders.Authorization, "Bearer $apiKey")
-                    setBody(object : OutgoingContent.WriteChannelContent() {
-                        override val contentType = ContentType.Application.Json
-                        override suspend fun writeTo(channel: ByteWriteChannel) {
-                            channel.writeStringUtf8("{\"revision\":")
-                            channel.flush()
-                            delay(10_000)
-                        }
-                    })
-                }
-            }
             assertEquals(HttpStatusCode.RequestTimeout, stalledWaivers.status)
+            assertNull(TestConformance.ruleId(key))
+            // The stalled requests released their admission: the next request is served.
             assertEquals(HttpStatusCode.NotFound, plain.getRule(key, apiKey).status)
         } finally {
             TestIntegrationClients.service.revoke(clientId)

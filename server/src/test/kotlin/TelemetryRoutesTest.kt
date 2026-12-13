@@ -440,7 +440,7 @@ class TelemetryRoutesTest {
             OpenApiSpec.parsed.components.schemas.getValue("TelemetryCurrent").properties.getValue("processes").maxItems,
             "the cap and the spec's maxItems are one number",
         )
-        val ids = (0 until MAX_PROCESSES + 5).map { store.seedProcess(lastSeen = now - 10_000 - it * 1000L) }
+        val ids = store.seedProcesses((0 until MAX_PROCESSES + 5).map { now - 10_000 - it * 1000L })
         val listed = seededClient("telemetry-cap-processes", UserRole.ADMIN).current().processes.map { it.id }
 
         assertEquals(MAX_PROCESSES, listed.size)

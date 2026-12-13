@@ -10,6 +10,8 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -27,6 +29,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import org.junit.AfterClass
+import org.junit.BeforeClass
 
 /**
  * Replays the incident the hung-database bounds exist for (`.claude/docs/persistence.md` "A hung
@@ -75,15 +79,32 @@ class DatabaseHangTest {
         }?.toList()?.single()
     } ?: error("pg_backend_pid() returned no row")
 
+    companion object {
+        /** The DEDICATED container, started once per class so its start-up is class fixture, not the test's measured body. */
+        private lateinit var container: PostgreSQLContainer
+
+        @BeforeClass
+        @JvmStatic
+        fun startDedicatedContainer() {
+            container = PostgreSQLContainer(PostgresTestSupport.IMAGE).apply {
+                withDatabaseName("toadie_hang")
+                withUsername("toadie")
+                withPassword("toadie")
+                withTmpFs(PostgresTestSupport.DATA_TMPFS)
+                start()
+            }
+        }
+
+        @AfterClass
+        @JvmStatic
+        fun stopDedicatedContainer() {
+            if (::container.isInitialized) container.stop()
+        }
+    }
+
     @Test
     fun `a paused database is bounded and the pool, its slot and the table locks recover after the unpause`() {
-        val container = PostgreSQLContainer(PostgresTestSupport.IMAGE).apply {
-            withDatabaseName("toadie_hang")
-            withUsername("toadie")
-            withPassword("toadie")
-        }
         val appName = "pool-paused-${UUID.randomUUID()}"
-        container.start()
         try {
             testApplication {
                 configureApp(
@@ -94,7 +115,7 @@ class DatabaseHangTest {
                     "postgres.pool.applicationName" to appName,
                     "postgres.pool.maxSize" to "1",
                     "postgres.pool.initialSize" to "1",
-                    "postgres.pool.maxAcquireTimeSeconds" to "3",
+                    "postgres.pool.maxAcquireTimeSeconds" to "2",
                     "postgres.pool.maxValidationTimeSeconds" to "1",
                     "postgres.pool.maxCreateConnectionTimeSeconds" to "2",
                     "postgres.statementTimeoutSeconds" to "1",
@@ -135,21 +156,34 @@ class DatabaseHangTest {
                     assertTrue(inFlight.isResponseTimeout(), "expected the response-deadline failure (08006), got $inFlight")
                     assertTrue(inFlightMillis < 6_000, "responseTimeoutSeconds is 2: the in-flight statement took $inFlightMillis ms")
 
-                    val startedAt = System.nanoTime()
-                    val response = withTimeout(20_000) { client.get(CATALOG_FILES_PATH) }
-                    val elapsedMillis = (System.nanoTime() - startedAt) / 1_000_000
+                    // A request and the readiness probe against the paused database AT THE SAME TIME (the real incident's shape: a
+                    // saturated one-slot pool under a probe), each timed on its own: the pool's own bounds are shorter than the probe's
+                    // two-second deadline, so waiting for them one after the other would only add up their waits.
+                    val (response, elapsedMillis) = coroutineScope {
+                        val request = async {
+                            val startedAt = System.nanoTime()
+                            val answer = withTimeout(20_000) { client.get(CATALOG_FILES_PATH) }
+                            answer to (System.nanoTime() - startedAt) / 1_000_000
+                        }
+                        val probeRequest = async {
+                            val probeStartedAt = System.nanoTime()
+                            val status = withTimeout(20_000) { client.get("/readyz").status }
+                            val probeMillis = (System.nanoTime() - probeStartedAt) / 1_000_000
+                            assertEquals(HttpStatusCode.ServiceUnavailable, status)
+                            assertTrue(
+                                probeMillis < 5_000,
+                                "the readiness probe must answer 503 within its own deadline (took $probeMillis ms)",
+                            )
+                        }
+                        probeRequest.await()
+                        request.await()
+                    }
                     assertEquals(HttpStatusCode.InternalServerError, response.status)
                     assertEquals("An unexpected error occurred", response.body<ProblemDetail>().detail)
                     assertTrue(
                         elapsedMillis < 10_000,
                         "a paused database must fail the request within the pool bounds (took $elapsedMillis ms)",
                     )
-
-                    val probeStartedAt = System.nanoTime()
-                    val probe = withTimeout(20_000) { client.get("/readyz").status }
-                    val probeMillis = (System.nanoTime() - probeStartedAt) / 1_000_000
-                    assertEquals(HttpStatusCode.ServiceUnavailable, probe)
-                    assertTrue(probeMillis < 5_000, "the readiness probe must answer 503 within its own deadline (took $probeMillis ms)")
                 } finally {
                     watchdog.cancel()
                     runCatching { dockerClient.unpauseContainerCmd(container.containerId).exec() }
@@ -190,7 +224,6 @@ class DatabaseHangTest {
         } finally {
             // Idempotent: the inner finally already unpaused unless the test died before the pause.
             runCatching { container.dockerClient.unpauseContainerCmd(container.containerId).exec() }
-            container.stop()
         }
     }
 }

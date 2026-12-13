@@ -766,10 +766,9 @@ class QueryEvaluatorTest {
         assertEquals(setOf(k("service", "billing")), negated.keys())
     }
 
-    // A hub linking 400 spokes, every spoke linking the same 400 spokes (a `many` relation): the
+    // A hub linking [spokeCount] (400 by default) spokes, every spoke linking the same spokes (a `many` relation): at 400 the
     // two-hop block below would produce 160 000 rows, past MAX_QUERY_BINDINGS.
-    private fun hubGraph(): QueryGraph {
-        val spokeCount = 400
+    private fun hubGraph(spokeCount: Int = 400): QueryGraph {
         val nodeBp = GraphBlueprint(
             "node",
             "Node",
@@ -805,10 +804,13 @@ class QueryEvaluatorTest {
 
     @Test
     fun `a dead-end walk is refused with BINDING_LIMIT on its intermediate states, not by the deadline`() = runBlocking {
-        // 400 x 400 intermediate states, none of which survives the last node's inline map.
+        // 40 x 40 intermediate states (1 641 with the hub and the first hop) past a cap of 1 000, none of which survives the
+        // last node's inline map. Scaled down on purpose: every `b` state still lists its whole neighbourhood and tries it
+        // against the map, so at the shipped cap (400 x 400, 100 000 states) this walk costs ~40 million candidate checks
+        // (11 s); the shipped cap itself is pinned by the block-explosion test below.
         val text = "MATCH (h:node {\$identifier: 'hub'}) " +
             "WHERE EXISTS { (h)-[:links]->(a)-[:links]->(b)-[:links]->(c {\$identifier: 'nope'}) } RETURN h"
-        val ex = assertFailsWith<QueryBudgetExceeded> { run(text, hubGraph()) }
+        val ex = assertFailsWith<QueryBudgetExceeded> { run(text, hubGraph(spokeCount = 40), maxBindings = 1_000) }
         assertEquals(QueryDiagnosticCodes.BINDING_LIMIT, ex.code)
     }
 

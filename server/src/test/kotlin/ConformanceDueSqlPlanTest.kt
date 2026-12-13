@@ -10,6 +10,7 @@ import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import org.junit.BeforeClass
 
 /**
  * The plan of the shipped due statement behind `GET /integration/conformance/v1/due` (`dueSql()`, the behaviour lives in
@@ -18,6 +19,13 @@ import kotlin.test.assertTrue
  * (`explainOverSeededData`), over rows this test creates itself.
  */
 class ConformanceDueSqlPlanTest {
+    companion object {
+        /** The container, Flyway and app-boot cost is the class's, not the first testcase's (`startPlanTestFixture`). */
+        @BeforeClass
+        @JvmStatic
+        fun startFixture() = startPlanTestFixture()
+    }
+
     private fun unique(prefix: String) = "$prefix-${UUID.randomUUID().toString().substring(0, 8)}"
 
     /** V55: the records are found by `idx_conformance_records_due` (the check id), never by a scan of every record. */

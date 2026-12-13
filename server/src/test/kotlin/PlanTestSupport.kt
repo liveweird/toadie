@@ -1,5 +1,6 @@
 package ch.nokillswit
 
+import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.flow.toList
 import org.jetbrains.exposed.v1.core.statements.StatementType
 import org.jetbrains.exposed.v1.r2dbc.R2dbcTransaction
@@ -19,6 +20,14 @@ internal class PlanSession(val tx: R2dbcTransaction) {
             ?.toList().orEmpty().filterNotNull().single()
 }
 
+/**
+ * The class-level fixture of a `*SqlPlanTest` (call it from a `@BeforeClass`): the class's PostgreSQL container starts, Flyway migrates it
+ * and the seed admin and reference targets exist. That is about ten seconds of work every class pays once (`planTest` forks one JVM and one
+ * container per class), so it must not be charged to whichever testcase JUnit happens to run first. Each test's own `testApplication`
+ * then boots against the already-migrated database in a fraction of a second.
+ */
+internal fun startPlanTestFixture() = testApplication { usePostgresTestcontainer() }
+
 private class RollBackAfterPlan : RuntimeException()
 
 /**
@@ -27,7 +36,8 @@ private class RollBackAfterPlan : RuntimeException()
  * `ANALYZE` in a SEPARATE transaction happened to leave, is a flaky plan. Everything therefore happens in ONE transaction that is
  * rolled back at the end:
  *
- * 1. [seed] writes the skewed data the plan is about, from rows the test created itself (never `SELECT ... FROM entities LIMIT n`);
+ * 1. [seed] writes the skewed data the plan is about, from rows the test created itself (never `SELECT ... FROM entities LIMIT n`), with
+ *    foreign-key triggers off (`session_replication_role = replica`: bulk seeds are consistent by construction, the checks only cost time);
  * 2. `SET LOCAL default_statistics_target = 10000`, so every `ANALYZE` samples the tables completely and three runs over the same data
  *    produce identical statistics (the default target samples at random and gives a different plan input per run);
  * 3. `ANALYZE` of each of [analyze] (every table the statement reads, named by the caller);
@@ -45,7 +55,11 @@ internal suspend fun <S, R> explainOverSeededData(
         suspendTransaction(sharedDatabaseForTests()) {
             val tx = TransactionManager.current()
             result = runCatching {
+                // The seed is generated consistent, and its foreign-key triggers are most of what a 100,000-row `INSERT` costs: skipped
+                // for the seed only (the container's role is its superuser); the plan, indexes and statistics do not depend on them.
+                tx.exec("SET LOCAL session_replication_role = replica")
                 val seeded = tx.seed()
+                tx.exec("SET LOCAL session_replication_role = DEFAULT")
                 tx.exec("SET LOCAL default_statistics_target = 10000")
                 analyze.forEach { tx.exec("ANALYZE $it") }
                 PlanSession(tx).explain(seeded)

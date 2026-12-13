@@ -14,6 +14,7 @@ import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import org.junit.BeforeClass
 
 /**
  * The plans of the shipped newest-result statements (`newestAttestationSql(OPEN_MANUAL_RECORDS)`,
@@ -24,6 +25,13 @@ import kotlin.test.assertTrue
  * EXPLAINs in ONE rolled-back transaction (`explainOverSeededData`).
  */
 class ConformanceLatestHeadSqlPlanTest {
+    companion object {
+        /** The container, Flyway and app-boot cost is the class's, not the first testcase's (`startPlanTestFixture`). */
+        @BeforeClass
+        @JvmStatic
+        fun startFixture() = startPlanTestFixture()
+    }
+
     private fun unique(prefix: String) = "$prefix-${UUID.randomUUID().toString().substring(0, 8)}"
 
     @Test
