@@ -13,7 +13,7 @@ import {
   toFoldable,
   toTreeLayoutRequest,
 } from "./entityGraph";
-import { layoutPositions } from "./graphLayout";
+import { layoutOptions, layoutPositions } from "./graphLayout";
 
 let nextEntityId = 1;
 function node(blueprint: string, identifier: string, title = identifier, findings = 0): EntityGraphNode {
@@ -372,7 +372,11 @@ describe("toTreeLayoutRequest", () => {
         edge(k.id, kids[(i * 7) % kids.length].id, "peer"),
       ]),
     };
-    const positions = layoutPositions(toTreeLayoutRequest(toFoldable(big), hierarchyEdgeKeys(big, "composition")));
+    // The options EntityGraph.tsx sends on this path: the tree-only request is used only by Show
+    // everything above the gate, where layoutOptions drops the crossing-order heuristic.
+    const options = layoutOptions(big.nodes.length, true);
+    expect(options.disableOptimalOrderHeuristic).toBe(true);
+    const positions = layoutPositions(toTreeLayoutRequest(toFoldable(big), hierarchyEdgeKeys(big, "composition"), options));
     expect(Object.keys(positions)).toHaveLength(3000);
   });
 });
