@@ -87,10 +87,6 @@ promotes it. A finished item is removed, not ticked.
   operands) or stream the facts instead of holding them, and measure the ledger charge and the
   statement time at the new ceiling before raising it.
 
-- [new] **A row-count series for `conformance_records` in telemetry.** `telemetry/StorageCollectors.kt`
-  counts `conformance_results` only; since 2.42.1 the records table is bounded by rules x entities
-  plus the evidence-bearing rows, and a series would show whether that holds in practice.
-
 - [new] **Answer a bound `report` key's out-of-reach rows uniformly.** Since 2.45.0 a key bound to its
   check ids is refused for any other check id, but a row naming its OWN check id against any rule key
   is still judged `UNKNOWN_RULE`, `UNKNOWN_ENTITY` or `NOT_IN_SCOPE` before `MODE_MISMATCH`, so the key
@@ -155,10 +151,6 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
   every exported row's properties and stays at 8x: it is refused above ~8 MiB of exported rows
   (probe cell B13, rich payloads from ~7,300 entities). Encode and release one entity at a time.
 
-- [new] **Let the catalog graph, Errors and export wait like the entity reads.** The Backstage-world
-  whole-workspace reads (`catalog/CatalogFileService.kt`) keep refusing at once when the ledger is
-  full; once the entity reads wait (2.48.0), give the catalog reads the same bounded wait.
-
 - [new] **Import gets slower per document as the workspace grows.** 9.3 ms per document at ~500
   entities, 57 ms at ~8,700 (6.2x; services 7.2x), 17 documents/s at 10,000, about six minutes
   for a full load. Profile the planner and the per-document re-reads; batch the existence checks.
@@ -203,12 +195,3 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
   0.5 s, 99 generation builds) gave none. The probe removes its stack before anyone reads the app
   log and its log scan does not count "Unhandled exception" lines: count them (and keep the first
   stack trace) in the probe's `logs` summary, then re-run rich 10k until one is captured.
-
-## Housekeeping
-
-- [new] **The runner-key discount e2e test fails on a reused stack.** `conformance-runner.spec.ts`
-  "an administrator discounts a runner key's results…" looks for its fresh `report` key on the first
-  page of `/integration-clients` (20 rows). On a stack that kept earlier runs' clients (125 on
-  `toadie-check`, 2026-12-05) the key can land on page 2 and the row is not found (1 of 3 repeats).
-  The test deletes its own clients; the others were left by other specs and runs. Filter the list
-  by the key's name (or page to it) instead of relying on page 1.

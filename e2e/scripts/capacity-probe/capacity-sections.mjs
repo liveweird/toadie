@@ -8,6 +8,7 @@ import {
   MAX_ENTITIES_PER_BLUEPRINT, MAX_ENTITIES_TOTAL, memoryLimitBytes, msPerDocument, peakHwmKb, queryCell, READ_LINE_BYTES, READ_LINE_LABEL, telemetryMax,
   waveMidpoint, waveMsPerDocument, WRITE_CAP_BYTES, workspaceBytes,
 } from './capacity-data.mjs'
+import { renderLogScan } from './app-log.mjs'
 import { bestSeries, growth } from './capacity-claims.mjs'
 import {
   collectFindings, gcShare, judgeBackendCell, judgeBrowserScenario, judgeCheckCell, judgeImport, judgeQueryCell, judgeServer,
@@ -422,7 +423,7 @@ export function serverSection(runs) {
         telemetryMax(rung, 'ledgerRefusals') ?? NOT_MEASURED, telemetryMax(rung, 'queryRefusals') ?? NOT_MEASURED,
         `${telemetryMax(rung, 'jqQueued') ?? NOT_MEASURED} / ${telemetryMax(rung, 'jqQuarantined') ?? NOT_MEASURED}`,
         serverErrorsPeak(rung),
-        flags.logs ? `oom ${flags.logs.outOfMemory}, pool ${flags.logs.poolAcquireTimeout}, stmt ${flags.logs.statementTimeout}, deadline ${flags.logs.responseDeadline}` : NOT_MEASURED,
+        flags.logs ? `oom ${flags.logs.outOfMemory}, pool ${flags.logs.poolAcquireTimeout}, stmt ${flags.logs.statementTimeout}, deadline ${flags.logs.responseDeadline}, errors ${flags.logs.errorRecords ?? NOT_MEASURED}, unhandled ${flags.logs.unhandledException ?? NOT_MEASURED}` : NOT_MEASURED,
         `${flags.restartCount ?? NOT_MEASURED}${flags.oomKilled ? ' OOM-killed' : ''}`, withReasons(judged),
       ])
     }
@@ -430,6 +431,27 @@ export function serverSection(runs) {
   lines.push(...table(['Run', 'Rung', 'VmHWM MiB by phase', 'Peak % of limit', 'Heap peak', 'Old-gen peak', 'GC share', 'App CPU mean / peak', 'PostgreSQL CPU mean / peak', 'pool.pending peak', 'Connections peak', 'Ledger peak', 'Shared workspace peak', 'Ledger refusals', 'Query refusals', 'jq queued / quarantined', '5xx (60 s window)', 'Log counts', 'Restarts', 'Verdict'], rows))
   if (rows.length === 0) lines.push(NOT_MEASURED)
   lines.push('', 'CPU is `docker stats` (100% = one core) over the back-end phase; the heap and old-gen peaks come from the telemetry history, so a quick run (no wait for the last 60-second bucket) shows them as not measured; the GC share is the GC time between the first and the last telemetry reading of the phase over the elapsed time.')
+  lines.push(...serverErrorLines(runs))
+  return lines
+}
+
+/** The load driver's 5xx answers (method, path, time, body) and the app log's errors with the first stack trace, per run. */
+export function serverErrorLines(runs) {
+  const lines = []
+  for (const run of runs) {
+    const answers = run.serverErrors ?? []
+    const scan = run.finalLogScan ?? rungsOf(run).map((rung) => containerFlags(rung).logScan).filter(Boolean).at(-1)
+    const logLines = renderLogScan(scan)
+    if (answers.length === 0 && logLines.length === 0) continue
+    lines.push('', `### Server errors: ${run.name}`, '')
+    const total = run.serverErrorTotal?.total ?? answers.length
+    if (total > answers.length) lines.push(`${total} 5xx answers in total; the first ${answers.length} are listed.`, '')
+    for (const answer of answers) {
+      const where = [answer.rung === undefined ? undefined : `rung ${num(answer.rung)}`, answer.phase, answer.id, answer.variant, answer.operation, answer.k === undefined ? undefined : `K=${answer.k}`].filter(Boolean).join(' ')
+      lines.push(`- ${where}: ${answer.at} ${answer.method} ${answer.path} answered ${answer.status}: ${JSON.stringify(answer.body)}`)
+    }
+    if (logLines.length > 0) lines.push('', ...logLines)
+  }
   return lines
 }
 

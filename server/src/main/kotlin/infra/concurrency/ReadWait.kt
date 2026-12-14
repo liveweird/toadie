@@ -1,6 +1,9 @@
 package ch.nokillswit.infra.concurrency
 
-/** The upper bound of `entityRead.waitMillis` (`ENTITY_READ_WAIT_MILLIS`, 2.48.0): a user's read waits at most ten seconds. */
+/**
+ * The upper bound of `entityRead.waitMillis` (`ENTITY_READ_WAIT_MILLIS`, 2.48.0) and of `catalogRead.waitMillis`
+ * (`CATALOG_READ_WAIT_MILLIS`, 2.59.0): a user's read waits at most ten seconds.
+ */
 const val MAX_ENTITY_READ_WAIT_MILLIS = 10_000L
 
 /** The upper bound of `entityRead.integrationWaitMillis` (`INTEGRATION_READ_WAIT_MILLIS`): `CONTRACT.md` T-CR-12's two seconds. */

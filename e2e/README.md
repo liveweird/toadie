@@ -203,10 +203,29 @@ not), a `docker stats` stream of the app and PostgreSQL containers (mean and pea
 scenario), a 1 Hz count of the app's PostgreSQL connections by state (the pool-wait evidence: there is no
 server-side pool-wait timer, so look for a plateau at the pool size), java `VmRSS`/`VmHWM` after every
 scenario, PostgreSQL's W, the sync-baseline bytes and the eight largest tables, and per-phase log counts
-(out-of-memory, pool acquire timeout, statement timeout, response deadline; counted inside a shell pipe,
-no log line ever reaches an artefact). Artefact lines: `backend-start`, `backend-skipped`,
+(out-of-memory, pool acquire timeout, statement timeout, response deadline, "Unhandled exception" records and
+ERROR records, counted inside a shell pipe). Artefact lines: `backend-start`, `backend-skipped`,
 `backend-cell` (summary plus the raw samples as `[firstStatus, status, firstMs, totalMs, bytes]`),
 `backend-scenario`, `backend-group`, `backend-history`, `backend-end`.
+
+**The 5xx evidence.** The stack is removed when the run ends, so the probe keeps what a 500 needs to be explained.
+- *Answers.* Every 5xx answer the probe sees becomes a `server-5xx` artefact line: method, path (WITHOUT its query
+  string, the way the server logs it, and never the host), time, status, the first 2 KiB of the body, and where it
+  happened (`rung`, `phase`, and for the matrix and writes phases the scenario id, variant, K and operation). Covered:
+  every session request (setup, drift, the stale-count reads, the writes phase's create/update/delete and bulk change,
+  the query phase, telemetry), the backend phase's and B18's read loops, and the entity/blueprint imports. Not covered:
+  the Playwright browser phase's own requests and the conformance runner kit. At most 50 are recorded per run; a
+  `server-5xx-total` line gives the real count.
+- *App log.* The whole container log is streamed once (`app-log.mjs`) after every rung (`snapshot`, `when: after-phases`,
+  field `logScan`) and once more, whatever happens, before the stack is removed (`log-scan`, `when: final`; it covers
+  setup, every rung and the closing steps because it sits in a `finally`). **The artefacts therefore contain log text:
+  the first "Unhandled exception" record and the first other ERROR/FATAL record, each with its stack trace (at most 80
+  lines of at most 1,000 characters), and the method, path, time and trace id of up to 50 unhandled-exception
+  records.** Nothing else of the log is stored; the counts (`logs` in `backend-end`: out-of-memory, pool timeout,
+  statement timeout, response deadline, ERROR records, "Unhandled exception" records) are taken in a shell pipe.
+- *Report.* `probe:report` prints both under "Server errors" so a 500 can be matched with its log record by time, method
+  and path. The `probe:capacity` report does the same for its own 500s. A 500 with no "Unhandled exception" record is
+  a real finding: the answer did not come from the catch-all handler.
 
 `--phases writes` is B17 (create, update and delete 20 `library` entities at K = 1 and 5, each operation
 its own cell, everything deleted again), B18 (a real bulk change of 200 workloads while five virtual

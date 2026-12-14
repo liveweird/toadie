@@ -2,7 +2,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { repositoryRoot } from '../graphql-smoke/support.mjs'
 import { generateOrg, planOrg, readSampleBlueprints } from './org.mjs'
-import { libraryDocument, missingComputedShare, staleByBlueprint, writeTriplet } from './phase-writes.mjs'
+import {
+  libraryDocument, missingComputedShare, mixedBulk, staleByBlueprint, writeTriplet,
+} from './phase-writes.mjs'
+import { createServerErrorLog } from './server-errors.mjs'
 
 const root = repositoryRoot(new URL('./run.mjs', import.meta.url))
 const org = generateOrg({ blueprints: readSampleBlueprints(root), plan: planOrg({ rungs: [300] }), seed: 'writes' })
@@ -89,4 +92,32 @@ test('the jq saturation share counts rows missing either computed property', () 
   const items = [{ properties: { stack: 'a', risk: 'b' } }, { properties: { stack: 'a' } }, { properties: {} }, { properties: { stack: 'a', risk: 'b' } }]
   assert.equal(missingComputedShare(items), 0.5)
   assert.equal(missingComputedShare([]), 0)
+})
+
+test('B18 hands the 5xx answers of its read loop to the run\'s server-error log', async () => {
+  const records = []
+  const serverErrors = createServerErrorLog({ record: (type, data) => records.push({ type, ...data }) })
+  const session = {
+    serverErrors,
+    token: async () => 't',
+    get: async () => ({ json: () => ({ items: [{ id: 1, updatedAt: 1, identifier: 'w1' }], total: 1 }) }),
+    request: async () => ({ status: 200, ms: 1, text: '{"results":[]}', json: () => ({ results: [] }) }),
+  }
+  const real = globalThis.fetch
+  globalThis.fetch = async () => new Response('{"title":"An unexpected error occurred"}', { status: 500 })
+  try {
+    serverErrors.scope({ rung: 300, phase: 'writes' })
+    const settings = { durationMs: 0, maxSamples: 4, minSamples: 4, hardStopMs: 20_000, warmups: 0 }
+    await mixedBulk({ ctx: { session, baseUrl: () => 'http://127.0.0.1:1', truth: { anchors: {} } }, settings })
+  } finally {
+    globalThis.fetch = real
+  }
+  assert.equal(records.length, 4)
+  assert.deepEqual(records[0].type, 'server-5xx')
+  assert.equal(records[0].id, 'B18')
+  assert.equal(records[0].operation, 'read')
+  assert.equal(records[0].rung, 300)
+  assert.equal(records[0].phase, 'writes')
+  assert.equal(records[0].path, '/api/v1/entities', 'no query string')
+  assert.match(records[0].body, /unexpected error/)
 })

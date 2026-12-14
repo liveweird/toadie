@@ -327,7 +327,7 @@ suspend fun Application.configureDatabase() {
     val readLedger = ReadLedger()
     attributes.put(ReadLedgerKey, readLedger)
     val catalogFileEventService = CatalogFileEventService(database)
-    val catalogFileService = CatalogFileService(database, catalogFileEventService, readLedger)
+    val catalogFileService = CatalogFileService(database, catalogFileEventService, readLedger, readCatalogWaitMillis(environment.config))
     attributes.put(CatalogFileServiceKey, catalogFileService)
     attributes.put(CatalogFileEventServiceKey, catalogFileEventService)
     attributes.put(DictionaryServiceKey, DictionaryService(database))
@@ -415,3 +415,6 @@ internal fun readSharedWorkspaceSwitch(config: ApplicationConfig): Boolean {
     require(enabled != null) { "$key must be true or false (was \"$raw\")" }
     return enabled
 }
+
+/** The catalog twin of the 2.48.0 user read wait (`catalogRead.waitMillis` in application.yaml, boot-checked by `CatalogFileService`). */
+private fun readCatalogWaitMillis(config: ApplicationConfig): Long = config.property("catalogRead.waitMillis").getString().toLong()

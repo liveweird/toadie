@@ -148,6 +148,12 @@ entityRead:
   integrationWaitMillis: "$INTEGRATION_READ_WAIT_MILLIS:2000"
   sharedWorkspace: "$ENTITY_SHARED_WORKSPACE:true"
 
+# The Backstage-world twin of entityRead.waitMillis (2.59.0, same security.md section): the catalog graph and Errors report refused for
+# want of read-ledger room wait up to this long, queued (sharing the 16 places of the read-ledger queue), before the same 429 with
+# Retry-After: 1. 0..10000, 0 = refuse at once as before. The export never waits (its response is re-encoded after the reservation closes).
+catalogRead:
+  waitMillis: "$CATALOG_READ_WAIT_MILLIS:3000"
+
 jwt:
   secret: "$JWT_SECRET:secret"
   issuer: "$JWT_ISSUER:http://0.0.0.0:8081/"

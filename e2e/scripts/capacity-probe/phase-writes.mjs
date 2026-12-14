@@ -42,6 +42,7 @@ export async function writeTriplet({ ctx, k, tag }) {
   const live = new Map()
   let counter = 0
   const create = async () => {
+    ctx.session.serverErrors?.detail({ id: 'B17', operation: 'create', k })
     counter += 1
     const identifier = `cap-w-${tag}-k${k}-${counter}`
     const response = await session.request(ENTITIES, { method: 'POST', body: libraryDocument(org, rung, identifier), expected: ANY_STATUS })
@@ -54,6 +55,7 @@ export async function writeTriplet({ ctx, k, tag }) {
   }
   let updates = 0
   const update = async () => {
+    ctx.session.serverErrors?.detail({ id: 'B17', operation: 'update', k })
     const target = pool[updates % pool.length]
     updates += 1
     target.revision += 1
@@ -64,6 +66,7 @@ export async function writeTriplet({ ctx, k, tag }) {
   }
   const doomed = []
   const remove = async () => {
+    ctx.session.serverErrors?.detail({ id: 'B17', operation: 'delete', k })
     const target = doomed.shift()
     if (!target) return { status: 'ERR', bytes: 0 }
     const response = await session.request(`${ENTITIES}/${target.id}`, { method: 'DELETE', expected: ANY_STATUS })
@@ -111,8 +114,11 @@ export async function mixedBulk({ ctx, settings }) {
     if (response.status === 200) for (const row of response.json().results ?? []) statuses[row.status] = (statuses[row.status] ?? 0) + 1
     bulk = { status: response.status, ms: roundMs(response.ms), statuses, startOffsetMs: roundMs(startedAt - cellStart), endOffsetMs: roundMs(performance.now() - cellStart) }
   })()
+  session.serverErrors?.detail({ id: 'B18' })
   const cell = await runCell({ ...settings, durationMs: Math.max(settings.durationMs, 8_000), concurrency: 5, warmups: 0, send })
   await bulkRun
+  // The reads go through `httpSender` (not the session), so their 5xx answers are handed over here; the bulk change itself is a session request.
+  for (const error of cell.samples.flatMap((sample) => sample.serverErrors ?? [])) session.serverErrors.add({ id: 'B18', operation: 'read' }, error)
   const inside = cell.samples.filter((sample) => sample.at >= bulk.startOffsetMs && sample.at <= bulk.endOffsetMs)
   const outside = cell.samples.filter((sample) => sample.at < bulk.startOffsetMs || sample.at > bulk.endOffsetMs)
   const window = (samples, elapsedMs) => summarizeCell({ samples, elapsedMs, concurrency: 5 })
@@ -141,6 +147,7 @@ export function missingComputedShare(items) {
 
 async function knownAnswers(ctx) {
   const { session, rung, truth, record, log } = ctx
+  session.serverErrors?.detail({ id: 'known-answers' })
   const results = []
   const note = (check, data) => {
     results.push({ check, ...data })

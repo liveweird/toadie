@@ -171,3 +171,20 @@ test('the database snapshot parses W, the sync baseline and the tables', () => {
     tables: { entities: 9_000_000, entity_events: 3_000 }, activeEntities: 1000, workspaceBytes: 524_288, syncBaselineBytes: 1024, databaseBytes: 42_000_000,
   })
 })
+
+test('the unhandled-exception and ERROR-record patterns select exactly the exporter records they name (grep -E, as logCounts runs it)', async () => {
+  const { execFileSync } = await import('node:child_process')
+  const { LOG_PATTERNS } = await import('./signals.mjs')
+  const log = [
+    "2026-12-04T10:00:00.100Z INFO 'Application started' : 00000000000000000000000000000000 0000000000000000 [scopeInfo: a:] {}",
+    "2026-12-04T10:00:01.123456Z ERROR 'Unhandled exception while processing GET /api/v1/x' : 0af7651916cd43dd8448eb211c80319c b9c7c989f97918e1 [scopeInfo: a:] {exception.stacktrace=\"x.Y: z",
+    '\tat a.B.c(B.kt:1)", exception.type="x.Y"}',
+    "2026-12-04T10:00:02Z ERROR 'Database failure' : 00000000000000000000000000000000 0000000000000000 [scopeInfo: a:] {}",
+    "2026-12-04T10:00:02.5Z FATAL [eventName: x] 'Out of memory' : 00000000000000000000000000000000 0000000000000000 [scopeInfo: a:] {}",
+    "2026-12-04T10:00:03Z WARN 'Unhandled exception while processing is only a WARN here' : 00000000000000000000000000000000 0000000000000000 [scopeInfo: a:] {}",
+    '',
+  ].join('\n')
+  const count = (name) => Number(execFileSync('sh', ['-c', 'grep -c -E "$1" || true', 'sh', LOG_PATTERNS[name]], { input: log, encoding: 'utf8' }).trim())
+  assert.equal(count('unhandledException'), 2, 'the body prefix, whatever the severity')
+  assert.equal(count('errorRecords'), 3, 'ERROR and FATAL header lines (with or without an event name), not the stack trace lines')
+})

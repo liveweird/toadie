@@ -1,11 +1,12 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { operationSignal } from '../graphql-smoke/support.mjs'
+import { serverFailure } from './server-errors.mjs'
 
 const BATCH = 200 // the import endpoints' document cap
 const HEADERS = { 'Content-Type': 'application/json', 'X-Forwarded-Proto': 'https' }
 
 /** One POST with the server's own 429 courtesy (wait and resend); `ms` times the attempt that was answered. */
-async function post(baseUrl, path, token, body) {
+async function post(baseUrl, path, token, body, onServerError) {
   for (let attempt = 0; ; attempt += 1) {
     const started = performance.now()
     const response = await fetch(`${baseUrl}${path}`, {
@@ -21,6 +22,7 @@ async function post(baseUrl, path, token, body) {
       await sleep(1_000 * (attempt + 1))
       continue
     }
+    if (response.status >= 500) onServerError?.(serverFailure({ method: 'POST', path, status: response.status, buffer: new TextEncoder().encode(text) }))
     if (response.status !== 200) throw new Error(`${path} returned ${response.status}: ${text.slice(0, 300)}`)
     return { json: JSON.parse(text), ms, retries: attempt }
   }
@@ -39,10 +41,10 @@ const ACCEPTED = ['CREATED', 'CREATED_WITH_FINDINGS', 'EXISTS']
  * `check` (the planner-only `/import/check` dry-run), `expected` (the status each document is meant
  * to get, aligned with `documents`; a deliberately invalid row that gets its expected verdict is
  * tallied in `deliberate`, never in `failures`) and `onBatch({ index, documents, ms, retries,
- * statuses })`, called after each answered batch.
+ * statuses })`, called after each answered batch, and `onServerError(failure)` for a 5xx answer (see server-errors.mjs).
  */
 export async function importDocuments({
-  baseUrl, token, path, field, documents, sourceUrl, replaceExisting, check = false, expected, onBatch = () => {},
+  baseUrl, token, path, field, documents, sourceUrl, replaceExisting, check = false, expected, onBatch = () => {}, onServerError,
 }) {
   const counts = {}
   const deliberate = {}
@@ -55,7 +57,7 @@ export async function importDocuments({
     const body = { [field]: slice }
     if (sourceUrl) body.sourceUrl = sourceUrl
     if (replaceExisting) body.replaceExisting = true
-    const { json: report, ms, retries } = await post(baseUrl, check ? `${path}/check` : path, token, body)
+    const { json: report, ms, retries } = await post(baseUrl, check ? `${path}/check` : path, token, body, onServerError)
     const statuses = {}
     for (const row of report.results ?? []) {
       statuses[row.status] = (statuses[row.status] ?? 0) + 1

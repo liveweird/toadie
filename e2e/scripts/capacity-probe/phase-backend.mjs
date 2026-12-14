@@ -7,7 +7,8 @@
 // The artefact lines, all `type`d JSON: `backend-start`, `backend-skipped` (a scenario with no anchor at the
 // rung), `backend-cell` (one scenario at one K: the summary plus the raw samples as
 // `[firstStatus, status, firstMs, totalMs, bytes]`), `backend-scenario` (the signals after all K of one
-// variant), `backend-group` (telemetry after each B group), `backend-history` and `backend-end`.
+// variant), `backend-group` (telemetry after each B group), `backend-history` and `backend-end`. A 5xx answer is a
+// `server-5xx` line of its own (server-errors.mjs), shared with the other phases.
 
 import { setTimeout as delay } from 'node:timers/promises'
 import { appMemory, containerState, httpSender, runCell, runSequence } from './measure.mjs'
@@ -112,6 +113,10 @@ export async function run(ctx) {
         }
         const summary = summarizeCell(cell)
         cells.push(summary)
+        // Every 5xx answer (up to the run's cap) on its own `server-5xx` line, so it can be matched with the app log.
+        for (const error of cell.samples.flatMap((sample) => sample.serverErrors ?? [])) {
+          session.serverErrors.add({ id: scenario.id, variant: scenario.variant, name: scenario.name, k }, error)
+        }
         record('backend-cell', {
           rung: rung.requested, id: scenario.id, variant: scenario.variant, name: scenario.name, k, kind: scenario.kind,
           stopped: cell.stopped, elapsedMs: roundMs(cell.elapsedMs), summary, samples: cell.samples.map(compactSample),
