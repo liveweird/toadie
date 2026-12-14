@@ -47,10 +47,17 @@ import org.slf4j.LoggerFactory
 private val log = LoggerFactory.getLogger("ch.nokillswit.entities.SharedWorkspace")
 
 /**
- * `entityRead.*` as the entity service reads it: the 2.48.0 [waits] and (2.49.0) whether whole-workspace reads share one decoded
- * workspace per ontology revision ([sharedWorkspace]). Off by default — the test suite's posture (`.claude/docs/testing.md`).
+ * `entityRead.*` as the entity service reads it: the 2.48.0 [waits], (2.49.0) whether whole-workspace reads share one decoded
+ * workspace per ontology revision ([sharedWorkspace]; off by default — the test suite's posture, `.claude/docs/testing.md`) and (2.60.0)
+ * whether a list page or a single read fetches only the rows its answer consults ([narrowReads], ON by default, bounded by
+ * [narrowLimits]; off = exactly the 2.59.0 read).
  */
-class EntityReadSettings(val waits: ReadWaitSettings = ReadWaitSettings(), val sharedWorkspace: Boolean = false)
+class EntityReadSettings(
+    val waits: ReadWaitSettings = ReadWaitSettings(),
+    val sharedWorkspace: Boolean = false,
+    val narrowReads: Boolean = true,
+    val narrowLimits: NarrowReadLimits = NarrowReadLimits(),
+)
 
 private val NO_PROPERTIES = JsonObject(emptyMap())
 

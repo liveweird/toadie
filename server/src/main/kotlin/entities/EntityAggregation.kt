@@ -76,8 +76,7 @@ private fun directCandidates(
     blueprintsByIdentifier: Map<String, BlueprintDefinition>,
     index: EntityIndex,
 ): List<EntityRowView> {
-    val inboundHits = index.inbound(subject.blueprint, subject.identifier)
-        .filter { it.source.blueprint == target }
+    val inboundHits = index.inboundFrom(subject.blueprint, subject.identifier, target)
         .map { it.source }
         .take(MAX_MIRROR_FANOUT)
     val outboundHits = blueprintsByIdentifier[subject.blueprint]?.relations.orEmpty()
@@ -131,7 +130,7 @@ private fun forwardPathCandidates(
 
 /**
  * `fromBlueprint == target`: statically resolve `target -r1-> X1 ... -rn-> Xn` (must end at
- * [subject]'s own blueprint), then hop BACKWARDS from [subject] through [EntityIndex.inbound].
+ * [subject]'s own blueprint), then hop BACKWARDS from [subject] through [EntityIndex.inboundFrom].
  */
 private fun reversePathCandidates(
     subject: ComputedSubject,
@@ -157,8 +156,7 @@ private fun reversePathCandidates(
         val expectedSource = expectedBlueprints[step]
         val nextFrontier = mutableListOf<EntityRowView>()
         for (node in frontier) {
-            index.inbound(node.blueprint, node.identifier)
-                .filter { it.relationId == relationId && it.source.blueprint == expectedSource }
+            index.inboundFrom(node.blueprint, node.identifier, expectedSource, relationId)
                 .forEach { nextFrontier += it.source }
         }
         frontier = nextFrontier.take(MAX_MIRROR_FANOUT)

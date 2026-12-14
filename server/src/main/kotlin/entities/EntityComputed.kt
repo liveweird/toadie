@@ -94,6 +94,16 @@ data class Inbound(val source: EntityRowView, val relationId: String)
 interface EntityIndex {
     fun row(blueprint: String, identifier: String): EntityRowView?
     fun inbound(blueprint: String, identifier: String): List<Inbound>
+
+    /**
+     * The part of [inbound] whose SOURCE row belongs to [sourceBlueprint] (and, when given, names the current row through [relationId]),
+     * in [inbound]'s order — the one question an aggregation ever asks of the inbound index, named so an index that does not hold every
+     * source blueprint (`EntityNarrowRead.kt`, 2.60.0) can answer it from the sources it does hold.
+     */
+    fun inboundFrom(blueprint: String, identifier: String, sourceBlueprint: String, relationId: String? = null): List<Inbound> =
+        inbound(blueprint, identifier)
+            .filter { it.source.blueprint == sourceBlueprint && (relationId == null || it.relationId == relationId) }
+
     val rowLookup: RowLookup
 }
 
@@ -198,10 +208,31 @@ fun mirrorValue(
     blueprintsByIdentifier: Map<String, BlueprintDefinition>,
     index: EntityIndex,
 ): JsonElement? {
+    val landing = landMirrorPath(path, subject, blueprintsByIdentifier, index) ?: return null
+    val values = landing.rows.mapNotNull { terminalValue(landing.terminal, landing.blueprint, it, blueprintsByIdentifier, index) }
+    return if (!landing.anyMany) {
+        values.firstOrNull()
+    } else {
+        JsonArray(LinkedHashSet(values.flatMap { if (it is JsonArray) it else listOf(it) }).toList())
+    }
+}
+
+/** A mirror path walked up to its [terminal]: the [rows] of [blueprint] the hops landed on, [anyMany] when a hop fanned out. */
+internal class MirrorLanding(val terminal: String, val blueprint: String, val rows: List<EntityRowView>, val anyMany: Boolean)
+
+/**
+ * [mirrorValue]'s hop walk, shared with [probeComputedLookups] so both ask the index exactly the same questions: null (absent) when
+ * the path is blank, longer than [MAX_COMPUTED_HOPS], or a hop's relation or target blueprint is unknown.
+ */
+internal fun landMirrorPath(
+    path: String,
+    subject: ComputedSubject,
+    blueprintsByIdentifier: Map<String, BlueprintDefinition>,
+    index: EntityIndex,
+): MirrorLanding? {
     val segments = path.split('.').map { it.trim() }.filter { it.isNotEmpty() }
     if (segments.isEmpty()) return null
     val hops = segments.dropLast(1)
-    val terminal = segments.last()
     if (hops.size > MAX_COMPUTED_HOPS) return null
 
     var currentBlueprint = subject.blueprint
@@ -216,13 +247,7 @@ fun mirrorValue(
         currentRows = landHop(currentRows, segment, relation.target, relation.many, index)
         currentBlueprint = relation.target
     }
-
-    val values = currentRows.mapNotNull { terminalValue(terminal, currentBlueprint, it, blueprintsByIdentifier, index) }
-    return if (!anyMany) {
-        values.firstOrNull()
-    } else {
-        JsonArray(LinkedHashSet(values.flatMap { if (it is JsonArray) it else listOf(it) }).toList())
-    }
+    return MirrorLanding(segments.last(), currentBlueprint, currentRows, anyMany)
 }
 
 private fun terminalValue(
@@ -301,6 +326,73 @@ private fun aggregationValue(
         .filter { matchesQuery(def.query, it) }
     return applyCalculationSpec(def.calculationSpec, candidates, now)
 }
+
+// -------------------------------------------------------------------------------------------
+// Narrow reads (2.60.0, EntityNarrowRead.kt): what the computed properties will ask the index
+// -------------------------------------------------------------------------------------------
+
+/**
+ * Makes every [EntityIndex]/[RowLookup] lookup [computedProperties] would make for [subject] under [definition], and no other work: the
+ * mirror hop walk ([landMirrorPath]) plus, for a `$team` terminal, the landed rows' effective team; every aggregation's related
+ * entities ([relatedEntities]) plus each one's effective team (what `toQueryCandidate` asks). It never reads `properties`, never runs
+ * jq and never decodes a document — a narrowed read runs it against a recording index until nothing new is asked, then fetches the rows
+ * it named. [EntityProbeCompletenessTest] pins that the lookups of the real evaluation are ones this makes.
+ */
+internal fun probeComputedLookups(
+    subject: ComputedSubject,
+    definition: BlueprintDefinition,
+    blueprintsByIdentifier: Map<String, BlueprintDefinition>,
+    index: EntityIndex,
+) {
+    definition.mirrorProperties.values.forEach { mirror ->
+        val landing = landMirrorPath(mirror.path, subject, blueprintsByIdentifier, index) ?: return@forEach
+        if (landing.terminal == "\$team") landing.rows.forEach { effectiveTeamOf(it, landing.blueprint, blueprintsByIdentifier, index) }
+    }
+    definition.aggregationProperties.values.forEach { aggregation ->
+        relatedEntities(subject, aggregation, blueprintsByIdentifier, index)
+            .forEach { effectiveTeamOf(it, aggregation.target, blueprintsByIdentifier, index) }
+    }
+}
+
+/**
+ * The blueprints an aggregation of [definition] may ask [EntityIndex.inboundFrom] about — whole-blueprint sources, because "who points
+ * at this entity" cannot be answered by identity: [computedPathBlueprints] of a copy holding no mirrors and only the aggregations that
+ * can look inbound (no `pathFilter`, or an entry starting at the aggregation's own target). A forward-only aggregation is not here: its
+ * candidates are found by landing hops, one row at a time.
+ */
+internal fun inboundAggregationBlueprints(
+    definition: BlueprintDefinition,
+    blueprintsByIdentifier: Map<String, BlueprintDefinition>,
+): Set<String> {
+    val inbound = definition.aggregationProperties.filterValues { aggregation ->
+        val entries = aggregation.pathFilter.orEmpty()
+        entries.isEmpty() || entries.any { entry ->
+            (entry["fromBlueprint"] as? JsonPrimitive)?.takeIf { it.isString }?.content == aggregation.target
+        }
+    }
+    if (inbound.isEmpty()) return emptySet()
+    return computedPathBlueprints(definition.copy(mirrorProperties = emptyMap(), aggregationProperties = inbound), blueprintsByIdentifier)
+}
+
+/**
+ * The [ComputedSubject] of a stored row: its EFFECTIVE team resolved first (it feeds the response `team`, the jq input and every `$team`
+ * terminal), then the identity and document the computed properties read.
+ */
+internal fun computedSubjectOf(
+    raw: EntityService.RawEntity,
+    blueprint: EntityService.ActiveBlueprint,
+    blueprintsByIdentifier: Map<String, BlueprintDefinition>,
+    rowLookup: RowLookup,
+): ComputedSubject = ComputedSubject(
+    blueprint = blueprint.identifier,
+    identifier = raw.identifier,
+    title = raw.title,
+    icon = raw.icon,
+    team = effectiveTeam(raw.storedTeam, raw.document, blueprint.definition, blueprintsByIdentifier, rowLookup),
+    document = raw.document,
+    createdAt = raw.createdAt,
+    updatedAt = raw.updatedAt,
+)
 
 // -------------------------------------------------------------------------------------------
 // Snapshot widening — the static twin of EntityOwnership.kt's ownershipPathBlueprints

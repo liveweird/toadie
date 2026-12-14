@@ -128,16 +128,14 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
   report, queries and scope reads share one decoded workspace per ontology revision, but a `team`
   filter (graph and Errors) still takes the 2.48.0 path: its Inherited-ownership prologue is a
   database read with database-side case folding. Match it in memory over the shared generation
-  (a folded team map built with it, parity-tested against the SQL predicate).
+  (a folded team map built with it, parity-tested against the SQL predicate). The same generation-held
+  effective-team map and inbound index would also serve the narrowed list's team filter and its
+  inbound-aggregation source blueprints (2.60.0).
 
 - [new] **Entity findings are computed per read.** The shared workspace keeps relations and team
   decoded, but every Errors read and graph read still decodes each entity's properties to count its
   findings (about 17.7 MiB of short-lived garbage per typical 10,000-entity Errors read). Compute
   findings once per revision and keep them with the generation.
-
-- [new] **List and read lookups load their targets from the database.** The entity list and read
-  resolve relation targets with their own queries; serve them from the shared workspace when one
-  is held.
 
 - [new] **GraphQL and MCP `errors` read their own workspace.** They stay on the 2.48.0 path because
   their per-request document budget charges blueprint definitions and findings; move them onto the
@@ -150,11 +148,17 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
 
 - [new] **Import gets slower per document as the workspace grows.** 9.3 ms per document at ~500
   entities, 57 ms at ~8,700 (6.2x; services 7.2x), 17 documents/s at 10,000, about six minutes
-  for a full load. Profile the planner and the per-document re-reads; batch the existence checks.
+  for a full load. Profile the planner and the per-document re-reads; batch the existence checks. Create and
+  update still validate against the whole-target load (`loadReadSet`); the narrowed read of 2.60.0
+  (`entities/EntityNarrowRead.kt`: demand-driven rounds over an identity probe) is the tool to reuse for it.
 
-- [new] **List and single-GET cost grows with the blueprint, not the page.** B1 service K=1 p95
-  went from 34 ms (998 entities) to 174 ms (9,941), 707 ms at 20 in flight, and B7 all-100 to 2.8 s
-  at 20 in flight. Load only the rows a page or a GET needs (relation targets by id).
+- [new] **Aggregation pages still load their source blueprints whole.** Since 2.60.0 a list page or a
+  GET fetches only the rows its answer consults, but an aggregation that can look inbound (no
+  `pathFilter`, or an entry starting at its own target) asks "who points at this entity", which has no
+  identity to ask by: its source blueprints (`inboundAggregationBlueprints`) are loaded whole and
+  admitted up front. A `system` page with `service_count` still reads every `service`. Options: an
+  SQL inbound probe (a relations index over the JSON documents, or a `JOIN` over
+  `jsonb_array_elements` of the relation values) or a relations table kept beside the documents.
 
 - [new] **Bound hierarchy frame placement on the Entity graph's large canvas.** The F13
   experiment at 9,941 nodes mounted 1,517 Composition frames and placed one Service root about
@@ -168,7 +172,9 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
   placement, or to a bounded subset of relation edges.
 
 - [new] **The Inherited team filter costs up to 6x a plain list.** B4 workload-by-squad against B1
-  workload at the same rung. Precompute effective teams per ontology revision, or index them.
+  workload at the same rung. Precompute effective teams per ontology revision, or index them. Since 2.60.0
+  the page itself is narrowed; what remains of the 6x is the filter's whole-candidate-blueprint prologue
+  (`inheritedTeamMatches`), which a generation-held effective-team map would replace.
 
 - [new] **Memory headroom at 10,000 entities.** VmHWM peaked at 456–471 MiB of 512 (89–92%) from
   5,000 entities, heap 214 of 256 MiB; no OOM kill. Revisit the container limit or the per-read
@@ -187,5 +193,7 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
   (release tracked by #767; 1.1.3 is the newest on Central). Bump it with the lockfiles and
   verification metadata regenerated together (`.claude/docs/dependency-reproducibility.md`), keep the
   reactor-netty/Netty pin, and re-run rich 10k. Until then, options needing a decision: a one-shot
-  retry of read-only transactions on that cause chain, or narrowing `EntityService.list`'s target read
-  (5,608 rows / 8.75 MB streamed for a 20-row `service` page).
+  retry of read-only transactions on that cause chain. Since 2.60.0 the entity list and read no longer stream
+  whole target blueprints (a 20-row `service` page was 5,608 rows / 8.75 MB), which shrinks the exposure of
+  the race but does not remove it: the Entity graph, Errors and an inbound-aggregation page still read
+  long results.

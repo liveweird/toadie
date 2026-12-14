@@ -6,6 +6,7 @@ import ch.nokillswit.blueprints.SYSTEM_USER_BLUEPRINT
 import ch.nokillswit.blueprints.blueprintJson
 import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
 import ch.nokillswit.infra.concurrency.ReadLedger
+import ch.nokillswit.infra.db.quantizedForInList
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
 import kotlinx.serialization.json.Json
@@ -123,6 +124,13 @@ internal interface WorkspaceLookups {
     val targetExists: TargetExists
     val rowLookup: RowLookup
 }
+
+/**
+ * What [EntityService.list]/[EntityService.read] hand `toResponse`: both lookups a response is built from — the [EntityIndex] the
+ * computed properties walk and the [WorkspaceLookups] the findings and the effective team resolve through. [EntitySnapshot] is the
+ * whole-set implementation, `NarrowEntityIndex` (`EntityNarrowRead.kt`) the one holding only the rows a page consults.
+ */
+internal interface EntityLookupIndex : EntityIndex, WorkspaceLookups
 
 /**
  * One row loaded by [loadReadSet] — RAW only inside its own transaction, no decode
@@ -243,7 +251,7 @@ internal class EntitySnapshot(
     rows: List<WorkspaceRow>,
     blueprintsByIdentifier: Map<String, ReadActiveBlueprint>,
     private val blueprintsById: Map<UInt, ReadActiveBlueprint>,
-) : EntityIndex, WorkspaceLookups {
+) : EntityLookupIndex {
     private data class Key(val blueprintId: UInt, val identifier: String)
 
     private val rowsByKey: Map<Key, WorkspaceRow> = rows.associateBy { Key(it.blueprintId, it.identifier) }
@@ -434,3 +442,28 @@ internal suspend fun loadReadSet(
 
     return ReadSet(rows, EntitySnapshot(rows, blueprintsByIdentifier, blueprintsById))
 }
+
+/**
+ * The narrowed read's content fetch (2.60.0, `EntityNarrowRead.kt`): the active rows of [ids] — at most [NARROW_ROWS_PER_STATEMENT] per
+ * statement, so no result reaches one 256-message r2dbc batch — as raw, lazily decoded [LoadedRow]s of this request ([reservation]
+ * charges their decodes against the admission the caller already reserved), in id order. Only the columns [toWorkspaceRow] reads. The
+ * `IN` list is padded to a power of two ([quantizedForInList]) so the statement cache holds at most eight texts for it.
+ */
+internal suspend fun loadRowsById(
+    ids: List<UInt>,
+    blueprintsById: Map<UInt, ReadActiveBlueprint>,
+    reservation: ReadLedger.Reservation?,
+): List<LoadedRow> = ids.sorted().chunked(NARROW_ROWS_PER_STATEMENT).flatMap { chunk ->
+    ReadEntities
+        .select(
+            ReadEntities.id, ReadEntities.blueprintId, ReadEntities.identifier, ReadEntities.title, ReadEntities.icon,
+            ReadEntities.team, ReadEntities.document, ReadEntities.createdAt, ReadEntities.updatedAt, ReadEntities.sourceUrl,
+        )
+        .where { active() and (ReadEntities.id inList chunk.quantizedForInList(NARROW_ROWS_PER_STATEMENT)) }
+        .orderBy(ReadEntities.id, SortOrder.ASC)
+        .map { it.toWorkspaceRow(blueprintsById, emptySet(), reservation) }
+        .toList()
+}
+
+/** Rows (and identity keys) per statement of a narrowed read: every result stays below one 256-message batch. */
+internal const val NARROW_ROWS_PER_STATEMENT = 200

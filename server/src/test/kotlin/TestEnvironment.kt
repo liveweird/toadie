@@ -1045,6 +1045,28 @@ object TestBlueprints {
     }
 
     /**
+     * Plants active blueprints verbatim: [definitionJson] per identifier is the stored `blueprints.definition` text, so a definition the
+     * validators would refuse (an ownership path through a `many` relation, a chain longer than the hop budget, a mirror through an unknown
+     * relation, an aggregation naming a blueprint that is not there) can exist — the fixture of a test whose subject is how a READ treats
+     * it. One transaction; bumps the ontology revision once. Pair it with [removeInBulk].
+     */
+    suspend fun plant(definitions: Map<String, String>, creatorId: UInt) {
+        suspendTransaction(sharedTestDatabase) {
+            val t = ch.nokillswit.blueprints.BlueprintService.Blueprints
+            val now = System.currentTimeMillis()
+            t.batchInsert(definitions.entries.toList(), shouldReturnGeneratedValues = false) { (identifier, json) ->
+                this[t.identifier] = identifier
+                this[t.title] = identifier
+                this[t.definition] = json
+                this[t.createdBy] = creatorId
+                this[t.createdAt] = now
+                this[t.updatedAt] = now
+            }
+            ch.nokillswit.infra.db.bumpOntologyRevision()
+        }
+    }
+
+    /**
      * Soft-deletes the active blueprints holding [identifiers], and their active entities, in ONE
      * transaction — the bulk fixture cleanup for tests that load the whole sample ontology. [remove]
      * loops (a `list` per pass, one locked `BlueprintService.delete` per blueprint, retrying referrer
@@ -1153,6 +1175,9 @@ object TestEntities {
         readWaits: ch.nokillswit.infra.concurrency.ReadWaitSettings = ch.nokillswit.infra.concurrency.ReadWaitSettings(),
         // 2.49.0: off like the whole suite (`.claude/docs/testing.md`); the shared-workspace suites turn it on.
         sharedWorkspace: Boolean = false,
+        // 2.60.0: ON like production, so the suite exercises the narrowed read; the parity suite builds the false twin.
+        narrowReads: Boolean = true,
+        narrowLimits: ch.nokillswit.entities.NarrowReadLimits = ch.nokillswit.entities.NarrowReadLimits(),
     ): ch.nokillswit.entities.EntityService = ch.nokillswit.entities.EntityService(
         sharedTestDatabase,
         jq = jq,
@@ -1162,7 +1187,7 @@ object TestEntities {
         readLedger = readLedger,
         conformanceFacts = conformanceFacts,
         onWriteCommitted = onWriteCommitted,
-        readSettings = ch.nokillswit.entities.EntityReadSettings(readWaits, sharedWorkspace),
+        readSettings = ch.nokillswit.entities.EntityReadSettings(readWaits, sharedWorkspace, narrowReads, narrowLimits),
     )
 
     data class RawRow(val id: UInt, val identifier: String, val blueprintId: UInt, val markedAsDeleted: Boolean, val createdBy: UInt)
@@ -1200,6 +1225,45 @@ object TestEntities {
                 this[t.createdBy] = creatorId
                 this[t.createdAt] = now
                 this[t.updatedAt] = now
+            }
+            ch.nokillswit.infra.db.bumpOntologyRevision()
+        }
+    }
+
+    /** One entity [plant]ed verbatim: [documentJson] is the stored `{properties, relations}` text, [team] the stored team column text. */
+    data class Planted(
+        val blueprint: String,
+        val identifier: String,
+        val documentJson: String = "{\"properties\":{},\"relations\":{}}",
+        val team: String? = null,
+        val title: String = identifier,
+        val deleted: Boolean = false,
+    )
+
+    /**
+     * Plants [rows] exactly as given — no validation, no history event, any document text (a dangling or hostile reference, an
+     * unpaired surrogate written as its JSON escape, a team naming nobody), a soft-deleted row — in ONE transaction: the fixture of
+     * a test whose subject is how a READ treats data a write would have refused (`EntityNarrowReadParityTest`). The blueprints must
+     * be active and already exist (plant them with [TestBlueprints.plant]); bumps the ontology revision once. Pair it with
+     * [removeInBulk].
+     */
+    suspend fun plant(rows: List<Planted>, creatorId: UInt) {
+        suspendTransaction(sharedTestDatabase) {
+            val blueprints = ch.nokillswit.blueprints.BlueprintService.Blueprints
+            val idByIdentifier = blueprints.selectAll().where { blueprints.markedAsDeleted eq false }
+                .map { it[blueprints.identifier] to it[blueprints.id].value }.toList().toMap()
+            val now = System.currentTimeMillis()
+            val t = ch.nokillswit.entities.EntityService.Entities
+            t.batchInsert(rows, shouldReturnGeneratedValues = false) { row ->
+                this[t.blueprintId] = idByIdentifier.getValue(row.blueprint)
+                this[t.identifier] = row.identifier
+                this[t.title] = row.title
+                this[t.team] = row.team
+                this[t.document] = row.documentJson
+                this[t.createdBy] = creatorId
+                this[t.createdAt] = now
+                this[t.updatedAt] = now
+                this[t.markedAsDeleted] = row.deleted
             }
             ch.nokillswit.infra.db.bumpOntologyRevision()
         }

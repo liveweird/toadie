@@ -22,6 +22,8 @@ import ch.nokillswit.entities.asOwned
 import ch.nokillswit.entities.calculationValue
 import ch.nokillswit.entities.computedPathBlueprints
 import ch.nokillswit.entities.computedProperties
+import ch.nokillswit.entities.inboundAggregationBlueprints
+import ch.nokillswit.entities.probeComputedLookups
 import ch.nokillswit.entities.mirrorValue
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
@@ -380,5 +382,70 @@ class EntityComputedTest {
     @Test
     fun `computedPathBlueprints is empty for a definition with no computed properties`() {
         assertTrue(computedPathBlueprints(BlueprintDefinition(), emptyMap()).isEmpty())
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // inboundAggregationBlueprints / probeComputedLookups (2.60.0, EntityNarrowRead.kt)
+    // ---------------------------------------------------------------------------------------
+
+    private fun count(target: String, pathFilter: List<JsonObject>? = null) = AggregationPropertyDefinition(
+        title = "A", target = target, calculationSpec = AggregationCalculationSpec("entities", "count"), pathFilter = pathFilter,
+    )
+
+    private fun entry(from: String, vararg path: String) = buildJsonObject {
+        put("fromBlueprint", from)
+        put("path", JsonArray(path.map { JsonPrimitive(it) }))
+    }
+
+    @Test
+    fun `inboundAggregationBlueprints - a direct or reverse aggregation names its source blueprints, a forward-only one none`() {
+        val definitions = mapOf(
+            "svc" to BlueprintDefinition(
+                relations = mapOf("sys" to relation("sys")),
+                mirrorProperties = mapOf("m" to MirrorPropertyDefinition("M", "sys.\$title")),
+                aggregationProperties = mapOf("fwd" to count("sys", listOf(entry("svc", "sys")))),
+            ),
+            "sys" to BlueprintDefinition(relations = mapOf("dom" to relation("dom"))),
+            "dom" to BlueprintDefinition(),
+            "dep" to BlueprintDefinition(relations = mapOf("svc" to relation("svc"))),
+        )
+        val forwardOnly = definitions.getValue("svc")
+        assertTrue(inboundAggregationBlueprints(forwardOnly, definitions).isEmpty(), "a forward-only aggregation and a mirror need none")
+
+        val direct = forwardOnly.copy(aggregationProperties = mapOf("d" to count("dep")))
+        assertEquals(setOf("dep"), inboundAggregationBlueprints(direct, definitions))
+
+        val reverse = forwardOnly.copy(aggregationProperties = mapOf("r" to count("dep", listOf(entry("dep", "svc")))))
+        assertEquals(setOf("dep", "svc"), inboundAggregationBlueprints(reverse, definitions))
+
+        val mixed = forwardOnly.copy(
+            aggregationProperties = mapOf("f" to count("sys", listOf(entry("svc", "sys"))), "d" to count("dep")),
+        )
+        assertEquals(setOf("dep"), inboundAggregationBlueprints(mixed, definitions), "the forward aggregation's chain is not widened")
+    }
+
+    @Test
+    fun `probeComputedLookups - asks the index what a mirror landing and an aggregation candidate's team ask`() {
+        val seen = mutableListOf<String>()
+        val inner = FakeIndex(rows = mapOf(("sys" to "s1") to row("sys", "s1", team = JsonPrimitive("t1"))))
+        val index = object : EntityIndex by inner {
+            override fun row(blueprint: String, identifier: String) =
+                inner.row(blueprint, identifier).also { seen += "row:$blueprint:$identifier" }
+            override fun inboundFrom(blueprint: String, identifier: String, sourceBlueprint: String, relationId: String?) =
+                inner.inboundFrom(blueprint, identifier, sourceBlueprint, relationId)
+                    .also { seen += "in:$blueprint:$identifier:$sourceBlueprint" }
+            override val rowLookup: RowLookup = { bp, id -> row(bp, id)?.asOwned() }
+        }
+        val definition = BlueprintDefinition(
+            relations = mapOf("sys" to relation("sys")),
+            mirrorProperties = mapOf("m" to MirrorPropertyDefinition("M", "sys.\$team")),
+            aggregationProperties = mapOf("a" to count("dep")),
+        )
+        val definitions = mapOf("svc" to definition, "sys" to BlueprintDefinition(), "dep" to BlueprintDefinition())
+        val subject = subject("svc", document = doc(relations = buildJsonObject { put("sys", "s1") }))
+
+        probeComputedLookups(subject, definition, definitions, index)
+
+        assertEquals(listOf("row:sys:s1", "in:svc:subj:dep"), seen)
     }
 }
