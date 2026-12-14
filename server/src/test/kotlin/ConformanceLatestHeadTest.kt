@@ -149,6 +149,51 @@ class ConformanceLatestHeadTest {
         }
     }
 
+    /**
+     * The entity-level head reads pad their `r.id IN (...)` list to a power-of-two size (`quantizedForInList`, 2.59.0): the answer must
+     * be the one of the unpadded list at every bucket boundary and wherever the real ids sit (the LAST element is the one repeated), and
+     * the statement text must come in a handful of sizes, never one per record count.
+     */
+    @Test
+    fun `an entity's head reads answer the same at every padded list size and use a handful of statement texts`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = seededClient("cf-pad", UserRole.ADMIN)
+        val reporter = TestUsers.seed(uniqueEmail("cf-pad-rep"), "pw")
+        val bp = unique("bp-cf-pad")
+        val names = List(2) { unique("ent-cf-pad$it") }
+        val key = uniqueRuleKey()
+        try {
+            admin.postJson("/api/v1/blueprints", blueprint(bp))
+            val ids = names.map { admin.postJson("/api/v1/entities", entity(bp, it)).body<EntityResponse>().id }
+            TestConformance.service().pushRule(key, conformanceRule(key, manualCadence = 30), reporter)
+            ids.forEach { TestConformance.openRecord(key, it) }
+            val first = TestConformance.openRecordId(key, ids[0])
+            val second = TestConformance.openRecordId(key, ids[1])
+            val firstResult = TestConformance.result(first, reporter, "PASS", 1_000)
+            val secondResult = TestConformance.result(second, reporter, "FAIL", 2_000)
+            val real = listOf(first, second)
+            val expected = mapOf(first to firstResult, second to secondResult)
+            // Ids no record has (the sequence never reaches them), so only the real ones can answer.
+            fun fillers(n: Int) = List(n) { 2_000_000_000u - it.toUInt() }
+            for (size in listOf(2, 3, 4, 5, 7, 8, 9, 16, 17, 31, 33)) {
+                val tail = real + fillers(size - 2)
+                val head = fillers(size - 2) + real
+                val middle = fillers((size - 2) / 2) + real + fillers(size - 2 - (size - 2) / 2)
+                listOf(tail, head, middle).forEach { list ->
+                    val heads = suspendTransaction(sharedDatabaseForTests()) { latestHeadsOf(list) }
+                    assertEquals(expected, heads.mapValues { it.value.resultId }, "size $size, $list")
+                }
+            }
+            val texts = (1..1000).map { ch.nokillswit.conformance.recordIdPredicate(List(it) { i -> i.toUInt() }) }
+            assertTrue(texts.map { it.first }.toSet().size <= 11, "one text per power-of-two bucket, not one per count")
+            assertTrue(texts.all { (sql, args) -> sql.count { it == '?' } == args.size }, "one bound argument per marker")
+        } finally {
+            TestConformance.purge(key)
+            TestEntities.remove(*names.toTypedArray())
+            TestBlueprints.remove(bp)
+        }
+    }
+
     private fun blueprint(id: String) = BlueprintRequest(
         identifier = id,
         title = "T",

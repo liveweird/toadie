@@ -195,14 +195,3 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
   0.5 s, 99 generation builds) gave none. The probe removes its stack before anyone reads the app
   log and its log scan does not count "Unhandled exception" lines: count them (and keep the first
   stack trace) in the probe's `logs` summary, then re-run rich 10k until one is captured.
-
-## Housekeeping
-
-- [new] **Bound r2dbc-postgresql's prepared-statement cache (`preparedStatementCacheQueries`, default
-  unbounded).** Every request-shaped SQL text stays cached as a named prepared statement per pooled
-  connection for its whole life (30 minutes), so the quantization rule (`infra/db/MultiRowInsert.kt`,
-  `foldIdentities`' one text) is the only guard against a caller minting one cached statement per
-  size. Set a bound in `infra/db/Database.kt` and measure the re-prepare cost before shipping it.
-  The conformance `IN (?,…)` statements vary in text with the list size: the worst case is
-  `latestHeadsOf`/`latestRunnerHeadsOf` (up to `maxRules` texts each), then the page-bounded `inList`
-  reads (at most 100) and the 1000-chunk remainders; quantise them as `foldIdentities` was.

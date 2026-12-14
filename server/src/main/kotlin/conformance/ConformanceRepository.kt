@@ -4,6 +4,7 @@ import ch.nokillswit.entities.EntityService
 import ch.nokillswit.entities.stringPropertyValues
 import ch.nokillswit.infra.db.insertRowsIgnoringConflicts
 import ch.nokillswit.infra.db.lockingTransaction
+import ch.nokillswit.infra.db.quantizedForInList
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
 import org.jetbrains.exposed.v1.core.inList
@@ -154,7 +155,7 @@ internal suspend fun refreshRepositoryIndex(database: R2dbcDatabase, entities: E
         val table = ConformanceService.Repositories
         val stored = table.selectAll().map { it[table.entityId].value to it[table.repository] }.toList().toMap()
         val stale = stored.filter { (id, repository) -> wanted[id] != repository }.keys
-        stale.chunked(DELETE_CHUNK).forEach { ids -> table.deleteWhere { table.entityId inList ids } }
+        stale.chunked(DELETE_CHUNK).forEach { ids -> table.deleteWhere { table.entityId inList ids.quantizedForInList(DELETE_CHUNK) } }
         table.insertRowsIgnoringConflicts(wanted.filter { (id, repository) -> stored[id] != repository }.entries) { entry ->
             this[table.entityId] = entry.key
             this[table.repository] = entry.value

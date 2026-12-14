@@ -70,6 +70,57 @@ The `org.postgresql:postgresql` JDBC driver is on the classpath solely for Flywa
   ported the pool in v3.16.1 and added the hung-database bounds in v4.7.1; 2.20.2 ports them
   back.
 
+### Prepared statements
+
+- **Applies when:** touching `postgres.preparedStatementCacheQueries` or the `PREPARED_STATEMENT_CACHE_QUERIES` option in
+  `infra/db/Database.kt`, upgrading r2dbc-postgresql, or writing any statement whose SQL TEXT varies with the request (an `IN (?, ...)`
+  list, a multi-row `VALUES`, a spliced column list).
+- **Requirement:** r2dbc-postgresql 1.1.3 (verified from its bytecode: `StatementCache.fromPreparedStatementCacheQueries`) keeps every
+  parametrised statement's SQL text, keyed with its parameter types, as a NAMED server-side prepared statement per physical connection
+  (`S_<n>`; a statement with no parameter runs as a simple query and is never cached). Its default `-1` is UNBOUNDED (an
+  `IndefiniteStatementCache`), `0` disables the cache, and `N > 0` is a `BoundedStatementCache`: an access-ordered `LinkedHashMap`
+  (an LRU) that sends `Close` for the eldest statement as soon as it holds more than N. Toadie always sets the bound:
+  `postgres.preparedStatementCacheQueries` (`POSTGRES_PREPARED_STATEMENT_CACHE_QUERIES`, default 1024, boot-validated
+  `0..10000`; `0` = no cache; the driver's `-1` is not offered; the configured value wins over a `?preparedStatementCacheQueries=` in
+  the R2DBC URL). It is per POOLED CONNECTION, so the server holds at most `maxSize x bound` statements. Two rules keep the bound from
+  mattering: (1) a statement's text must not depend on the request's SIZE except through a quantized shape: multi-row inserts use
+  power-of-two chunks (`chunkSizes`, `MultiRowInsert.kt`), the identity fold is one JSON parameter (`foldIdentities`), and an `IN` list is
+  padded to a power-of-two size by repeating its LAST element (`quantizedForInList`, `infra/db/InListQuantization.kt`; a full
+  `IN_CHUNK` of 1000 keeps its size as the top bucket), so a list of any size from 1 to 1000 is at most eleven texts (1, 2, 4, ... 512, 1000).
+  The conformance package does this at every `IN` it builds (the head reads `latestHeadsOf`/`latestRunnerHeadsOf`/`markedRunnerHeadsOf`,
+  the report write's chunks, the reconciler's, the repository index's, the page-bounded reads); other packages' `inList` over a
+  request- or workspace-sized list (the sites named under "Why" below, the user feature lookups) are not padded and rely on the bound. (2) The default must
+  exceed the distinct parametrised texts a connection sees in steady state, so normal traffic never evicts.
+  **Measured cost of an eviction** (2026-12-14, PostgreSQL 18 in a local container, one connection, two statements alternating, 7 rounds of
+  1500 executions, median): a cached execution of the conformance newest-attestation read took 778 us, with the cache bound to 1 (every
+  execution Parse + Bind + Execute + the eldest's Close) 1114 us (+0.34 ms), with the cache off 1500 us (+0.72 ms); a wide
+  entities x blueprints page read 639, 894 (+0.26 ms) and 1119 us (+0.48 ms). A trivial `SELECT $1 + 1` is round-trip noise at this scale. So an
+  eviction costs about one extra round-trip-sized planning step (roughly 0.3 ms here, more with a remote database), paid only by a statement
+  that fell out of the cache: a miss is cheap, an unbounded cache's cost is memory that grows with the number of distinct texts for the connection's
+  30-minute life.
+  **Why 1024** (census 2026-12-14: the whole `:server:test` suite, every route and filter permutation plus its fixtures, ran with the driver's
+  `QUERY` logger collected): 697 distinct parametrised SQL texts (576 once IN-list and multi-row sizes are folded together; the rest vary by
+  the entity list/graph filter combination and by the number of bound filters), and the padded `IN` families show only power-of-two sizes
+  (`conformance_repositories ... IN` appears at 1, 2, 4, 8 parameters). That is the UNION over all connections of a whole suite; one pooled
+  connection in production sees a subset, so 1024 (about 1.5x the union) is expected not to evict in normal traffic. The census is a test suite's, not a production workload's, and
+  it cannot show the lists sized by WORKSPACE data rather than by the request, which are NOT padded and so can mint many texts in a large
+  workspace: `entities/EntityFilter.kt` (`inheritedIds`, the team filter's Inherited half), `entities/EntityService.kt` (~857 and ~897, the
+  blueprint-id lists), `entities/EntityMergeRead.kt` (~64), `entities/EntityErrors.kt` (~340) and `catalog/CatalogFileService.kt` (~582-585, the
+  identity lists). Under the bound they can churn the LRU, each miss costing about 0.3 ms (benign: a re-prepare, never an error); padding them
+  is a possible follow-up. The bound is a ceiling on server memory (`maxSize x 1024` statements at the very most; not
+  measured), where the driver's default had none. Lower it only knowing the re-prepare cost above.
+- **Reference:** `infra/db/Database.kt` (`readPoolBounds`, `connectPooled`), `infra/db/InListQuantization.kt`,
+  `infra/db/MultiRowInsert.kt` (`chunkSizes`), `conformance/ConformanceEnforcement.kt` (`foldIdentities`), `application.yaml`
+  `postgres.preparedStatementCacheQueries`.
+- **Enforcement:** `PreparedStatementCacheTest` (on a one-connection pool, `pg_prepared_statements` never exceeds the bound after more
+  distinct texts than it, the eldest is the one evicted, `0` leaves nothing prepared, the shipped default keeps 100 distinct texts, an
+  out-of-range value fails startup); `InListQuantizationTest` (the bucket sizes, the cap, the Exposed `IN` text count for every size 1..1000
+  is at most eleven, a padded list matches exactly the rows the unpadded one does); `ConformanceLatestHeadTest` (the head reads answer
+  identically at every bucket boundary and wherever the real ids sit, and the text count of the shared predicate). A NEW request-sized
+  `IN` in the conformance package is reviewed manually against rule (1).
+- **Exception:** pad ONLY a membership test (`IN`, `= ANY`): a repeated value would be counted twice in a `VALUES` join, a `UNNEST` or an
+  aggregate, so those keep their exact size (and are quantized by chunking or one JSON parameter instead).
+
 ### Cold start: Flyway waits for PostgreSQL
 
 - **Applies when:** touching `infra/db/Flyway.kt`, `postgres.connectRetries`, the boot order of

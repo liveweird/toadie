@@ -86,6 +86,9 @@ val DatabaseKey = AttributeKey<R2dbcDatabase>("Database")
  */
 val ConnectionPoolKey = AttributeKey<ConnectionPool>("ConnectionPool")
 
+/** The ceiling of `postgres.preparedStatementCacheQueries`: each cached statement is a few KB of server memory per pooled connection. */
+internal const val MAX_PREPARED_STATEMENT_CACHE_QUERIES = 10_000
+
 /**
  * The bounded pool sizing read from `postgres.pool.*` (`.claude/docs/persistence.md`
  * "Connection pool") — boot-validated the `security.passwordReset.tokenTtlSeconds` way (a
@@ -103,6 +106,7 @@ private data class PoolBounds(
     val connectTimeoutSeconds: Long,
     val statementTimeoutSeconds: Long,
     val responseTimeoutSeconds: Long,
+    val preparedStatementCacheQueries: Int,
     val applicationName: String,
 )
 
@@ -141,6 +145,14 @@ private fun readPoolBounds(config: ApplicationConfig): PoolBounds {
                     "postgres.statementTimeoutSeconds ($statementTimeoutSeconds)"
             }
         }
+    // The driver's per-connection prepared-statement cache bound (persistence.md "Prepared statements"); 0 = no cache. The driver's own
+    // -1 (unbounded, its default) is deliberately not offered: that is the state this bound exists to leave.
+    val preparedStatementCacheQueries = config.property("postgres.preparedStatementCacheQueries").getString().toInt()
+        .also {
+            require(it in 0..MAX_PREPARED_STATEMENT_CACHE_QUERIES) {
+                "postgres.preparedStatementCacheQueries must be between 0 and $MAX_PREPARED_STATEMENT_CACHE_QUERIES"
+            }
+        }
     // application_name = toadie on every pooled connection by default (deliberate — ops can
     // count Toadie's own connections in pg_stat_activity, and ConnectionPoolTest relies on
     // it); overridable per test application instance so overlapping test apps sharing the
@@ -149,7 +161,7 @@ private fun readPoolBounds(config: ApplicationConfig): PoolBounds {
     return PoolBounds(
         maxSize, initialSize, maxAcquireTimeSeconds, maxIdleTimeSeconds, maxLifeTimeSeconds, idleInTransactionTimeoutSeconds,
         maxValidationTimeSeconds, maxCreateConnectionTimeSeconds, connectTimeoutSeconds, statementTimeoutSeconds,
-        responseTimeoutSeconds, applicationName,
+        responseTimeoutSeconds, preparedStatementCacheQueries, applicationName,
     )
 }
 
@@ -231,6 +243,10 @@ private fun Application.connectPooled(): R2dbcDatabase {
         // config below.
         .option(ConnectionFactoryOptions.CONNECT_TIMEOUT, Duration.ofSeconds(bounds.connectTimeoutSeconds))
         .option(PostgresqlConnectionFactoryProvider.TCP_KEEPALIVE, true)
+        // The driver keeps every distinct parametrised SQL text as a named server-side prepared statement for the life of the connection,
+        // UNBOUNDED unless told otherwise (-1). With a bound it is an LRU: the eldest statement is closed when the cache is over it.
+        // The configured value wins over a `?preparedStatementCacheQueries=` in the URL.
+        .option(PostgresqlConnectionFactoryProvider.PREPARED_STATEMENT_CACHE_QUERIES, bounds.preparedStatementCacheQueries)
         .build()
     // BELOW the pool: the remembered statement_timeout belongs to one physical connection (StatementTimeoutCache.kt), and the
     // response deadline poisons one physical connection (ResponseDeadline.kt), outermost so it also bounds the cache's own SET.
