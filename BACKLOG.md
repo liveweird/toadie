@@ -151,10 +151,6 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
   every exported row's properties and stays at 8x: it is refused above ~8 MiB of exported rows
   (probe cell B13, rich payloads from ~7,300 entities). Encode and release one entity at a time.
 
-- [new] **Let the catalog graph, Errors and export wait like the entity reads.** The Backstage-world
-  whole-workspace reads (`catalog/CatalogFileService.kt`) keep refusing at once when the ledger is
-  full; once the entity reads wait (2.48.0), give the catalog reads the same bounded wait.
-
 - [new] **Import gets slower per document as the workspace grows.** 9.3 ms per document at ~500
   entities, 57 ms at ~8,700 (6.2x; services 7.2x), 17 documents/s at 10,000, about six minutes
   for a full load. Profile the planner and the per-document re-reads; batch the existence checks.
