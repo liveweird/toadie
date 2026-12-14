@@ -25,6 +25,7 @@ import ch.nokillswit.users.UserRole
 import io.ktor.client.call.body
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.testing.testApplication
+import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -64,7 +65,7 @@ class EntityNarrowReadBudgetTest {
     private fun planted(blueprint: String, identifier: String, document: String = document()) =
         TestEntities.Planted(blueprint, identifier, document)
 
-    private fun tag() = "nb${System.nanoTime() % 1_000_000_000}"
+    private fun tag() = "nb${UUID.randomUUID().toString().substring(0, 8)}"
 
     /** The ONE fixture of most cases: [pages] `host` rows each naming one of the `target` rows through `ref` and mirroring its `p`. */
     private class Net(val tag: String, val creator: UInt) {
@@ -233,6 +234,54 @@ class EntityNarrowReadBudgetTest {
             assertEquals(counts, wholeCounts)
         } finally {
             net.cleanUp(extra = (1..40).map { "s$it" } + (1..10).map { "a$it" })
+            TestBlueprints.removeInBulk(owner, source)
+        }
+    }
+
+    @Test
+    fun `an inbound aggregation fan-out over the lookup cap falls back with the same answer and no double booking`() = testApplication {
+        usePostgresTestcontainer()
+        val net = Net(tag(), TestUsers.seed(uniqueEmail("nb-fan"), "pw"))
+        val owner = "${net.tag}a"
+        val source = "${net.tag}s"
+        try {
+            TestBlueprints.plant(
+                mapOf(
+                    owner to json(
+                        BlueprintDefinition(
+                            aggregationProperties = mapOf(
+                                "n" to AggregationPropertyDefinition("N", source, AggregationCalculationSpec("entities", "count")),
+                            ),
+                        ),
+                    ),
+                    source to json(BlueprintDefinition(relations = mapOf("owner" to relation(owner)))),
+                ),
+                net.creator,
+            )
+            TestEntities.plant(
+                (1..10).map { TestEntities.Planted(owner, "a$it") } +
+                    (1..60).map { planted(source, "s$it", document(relations = mapOf("owner" to "a${it % 10 + 1}"))) },
+                net.creator,
+            )
+            val wholeLedger = ReadLedger(64L * 1024 * 1024)
+            val expected = blueprintJson.encodeToString(
+                itemsSerializer,
+                TestEntities.tunedService(readLedger = wholeLedger, narrowReads = false).pageOf(owner).items,
+            )
+            // Ten owners, each asking its inbound candidates: 10 questions + 60 candidates are 70 lookups, all of them over a whole
+            // blueprint (nothing is fetched by identity). A cap of 40 refuses the discovery; the default cap does not.
+            val ledger = ReadLedger(64L * 1024 * 1024)
+            val capped = TestEntities.tunedService(readLedger = ledger, narrowLimits = NarrowReadLimits(maxLookups = 40))
+            assertEquals(expected, blueprintJson.encodeToString(itemsSerializer, capped.pageOf(owner).items))
+            assertEquals(1L, capped.narrowReads.abandons(NarrowAbandon.LOOKUPS), "the wide fan-out is counted once")
+            assertEquals(1L, capped.narrowReads.totalAbandons)
+            assertEquals(0L, ledger.inFlightBytes, "nothing left booked")
+            assertTrue(ledger.peak <= wholeLedger.peak, "the abandoned attempt's room was released before the whole path's")
+            val roomy = TestEntities.tunedService(readLedger = ReadLedger(64L * 1024 * 1024))
+            assertEquals(expected, blueprintJson.encodeToString(itemsSerializer, roomy.pageOf(owner).items))
+            assertEquals(0L, roomy.narrowReads.totalAbandons, "under the default cap the same page is discovered narrowed")
+        } finally {
+            net.cleanUp(extra = (1..60).map { "s$it" } + (1..10).map { "a$it" })
             TestBlueprints.removeInBulk(owner, source)
         }
     }

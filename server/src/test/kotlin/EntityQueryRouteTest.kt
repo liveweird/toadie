@@ -744,9 +744,8 @@ class EntityQueryRouteTest {
             client.postJson("/api/v1/entities", entityRequest(bp, id))
             client.postJson("/api/v1/entities", namingFirst(bp, second, id))
             // A generous capacity with all but one byte already held by ANOTHER reservation: this
-            // request's own charge (a few KiB even with the shared container's `_team`/`_user` rows
-            // widened in) would fit an empty ledger, so the refusal is contention (429), never the
-            // own-request 400.
+            // request's own charge (the one row its mirror lands on, a few hundred bytes) would fit an
+            // empty ledger, so the refusal is contention (429), never the own-request 400.
             val capacity = 8L * 1024 * 1024
             val ledger = ReadLedger(capacity = capacity)
             val other = ledger.open().apply { reserve(capacity - 1) }

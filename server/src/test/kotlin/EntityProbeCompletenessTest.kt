@@ -48,7 +48,7 @@ class EntityProbeCompletenessTest {
     private val teamBlueprint = "_team"
     private val userBlueprint = "_user"
 
-    /** Records every question: a content lookup (`row`; an existence check is recorded as one) or an inbound read (`in`, by source). */
+    /** Records every question: a content lookup (`row`), an existence check (`exists`) or an inbound read (`in`, by source blueprint). */
     private class Recorder(private val rows: Map<Pair<String, String>, IndexedRow>) : EntityIndex {
         val asked = linkedSetOf<String>()
         private val inboundMap: Map<Pair<String, String>, List<Inbound>> by lazy { buildInbound() }
@@ -83,7 +83,7 @@ class EntityProbeCompletenessTest {
         override val rowLookup: RowLookup = { bp, id -> row(bp, id)?.asOwned() }
 
         val targetExists: (String, String) -> Boolean = { bp, id ->
-            asked += "row:$bp:$id" // existence is covered by a content lookup of the same key
+            asked += "exists:$bp:$id"
             (bp to id) in rows
         }
     }
@@ -210,7 +210,8 @@ class EntityProbeCompletenessTest {
                 probeComputedLookups(subject.copy(team = probeTeam), definition, definitions, probe)
 
                 val whole = inboundAggregationBlueprints(definition, definitions)
-                real.asked.filter { it !in probe.asked && !concernsWhole(it, whole) }.let { missed ->
+                // A probe content lookup (`row:`) may stand in for a real existence check (`exists:`) of the same key, never the reverse.
+                real.asked.filter { !covered(it, probe.asked) && !concernsWhole(it, whole) }.let { missed ->
                     assertTrue(
                         missed.isEmpty(),
                         "seed $seed ${stored.blueprint}/${stored.identifier}: the response asked ${missed.take(5)} the probe did not",
@@ -222,6 +223,9 @@ class EntityProbeCompletenessTest {
         }
         assertTrue(subjects > 1000 && asks > 1000, "the fixtures exercise the lookups ($subjects subjects, $asks asks)")
     }
+
+    private fun covered(asked: String, probeAsked: Set<String>): Boolean =
+        asked in probeAsked || (asked.startsWith("exists:") && "row:${asked.removePrefix("exists:")}" in probeAsked)
 
     /** An `in:` question concerns its SOURCE blueprint, a `row:` one its own blueprint. */
     private fun concernsWhole(asked: String, whole: Set<String>): Boolean {

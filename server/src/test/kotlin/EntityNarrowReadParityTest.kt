@@ -25,6 +25,7 @@ import ch.nokillswit.infra.paging.SortField
 import ch.nokillswit.users.UserRole
 import io.ktor.client.call.body
 import io.ktor.server.testing.testApplication
+import java.util.UUID
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -58,6 +59,9 @@ class EntityNarrowReadParityTest {
     private val whole: EntityService by lazy { TestEntities.tunedService(narrowReads = false) }
     private val narrow: EntityService by lazy { TestEntities.tunedService(narrowReads = true) }
     private val itemsSerializer = ListSerializer(EntityResponse.serializer())
+
+    /** Minted per run: the fixture names (blueprints, teams, users) never meet a leftover of an earlier or concurrent run. */
+    private val run = UUID.randomUUID().toString().substring(0, 8)
 
     private var cases = 0
 
@@ -276,9 +280,9 @@ class EntityNarrowReadParityTest {
 
     private fun fixture(seed: Int): Fixture {
         val random = Random(seed)
-        val names = (0 until 4).map { "np${seed}b$it" }
-        val teamIds = (1..3).map { "np$seed-t$it" }
-        val userIds = (1..2).map { "np$seed-u$it" }
+        val names = (0 until 4).map { "np$run${seed}b$it" }
+        val teamIds = (1..3).map { "np$run$seed-t$it" }
+        val userIds = (1..2).map { "np$run$seed-u$it" }
         val nonAscii = listOf("Ünï$seed", "ΑΣ$seed", "İstanbul$seed")
         val identifiersByBlueprint = names.associateWith { name ->
             (0 until 6 + random.nextInt(8)).map { j ->
@@ -329,7 +333,7 @@ class EntityNarrowReadParityTest {
         teamIds.forEach { entities += TestEntities.Planted("_team", it) }
         userIds.forEach { entities += TestEntities.Planted("_user", it) }
         // A soft-deleted twin of a live identifier: an absent target for the live key's spelling... and a deleted team.
-        entities += TestEntities.Planted("_team", "np$seed-gone", deleted = true)
+        entities += TestEntities.Planted("_team", "np$run$seed-gone", deleted = true)
         return Fixture(
             definitions.mapValues { blueprintJson.encodeToString(BlueprintDefinition.serializer(), it.value) },
             entities,
@@ -353,8 +357,8 @@ class EntityNarrowReadParityTest {
                     allPages(EntityFilter(bp, null), 100, label)
                     allPages(EntityFilter(bp, null), 7, label, sort = listOf(SortField("identifier", true)))
                     allPages(EntityFilter(bp, "e1"), 5, label)
-                    allPages(EntityFilter(bp, null, team = "np$seed-t1"), 5, label)
-                    allPages(EntityFilter(bp, null, team = "NP$seed-T2"), 5, label)
+                    allPages(EntityFilter(bp, null, team = "np$run$seed-t1"), 5, label)
+                    allPages(EntityFilter(bp, null, team = "NP$run$seed-T2"), 5, label)
                     everything.take(3).forEach { allPages(EntityFilter(bp, null, identifier = it.identifier), 5, label) }
                     everything.forEach { readParity(it.id, "$label ${it.blueprint}/${it.identifier}") }
                 }
@@ -386,10 +390,10 @@ class EntityNarrowReadParityTest {
     fun `randomized ontologies with hostile references answer identically and never fall back, seeds 21 to 24`() = randomParity(21..24)
 
     @Test
-    fun `hostile references in a page row are answered absent without ever reaching SQL`() = testApplication {
+    fun `hostile references in a page row are answered as the whole path answers them, without a fallback`() = testApplication {
         usePostgresTestcontainer()
         val creator = TestUsers.seed(uniqueEmail("np-hostile"), "pw")
-        val tag = "np${System.nanoTime() % 100000}"
+        val tag = "np$run"
         val target = "${tag}t"
         val source = "${tag}s"
         val definitions = mapOf(
