@@ -143,9 +143,6 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
   their per-request document budget charges blueprint definitions and findings; move them onto the
   shared workspace with the same budget verdicts.
 
-- [new] **The cached unfiltered graph body is gzipped per request.** The Compression plugin
-  compresses the ~7.3 MiB body (10,000 entities) on every response; keep a gzip variant beside it.
-
 - [new] **Stream the conversion export entity by entity.** Since 2.47.0 the Entity graph, the Errors
   report and property-free queries are admitted at 3x the workspace, but the conversion export keeps
   every exported row's properties and stays at 8x: it is refused above ~8 MiB of exported rows

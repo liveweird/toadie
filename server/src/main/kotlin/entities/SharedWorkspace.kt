@@ -5,6 +5,7 @@ import ch.nokillswit.blueprints.BlueprintService
 import ch.nokillswit.blueprints.blueprintJson
 import ch.nokillswit.entityquery.QuerySchema
 import ch.nokillswit.infra.concurrency.ChargedJsonBody
+import ch.nokillswit.infra.concurrency.GzipVariant
 import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
 import ch.nokillswit.infra.concurrency.ReadLedger
 import ch.nokillswit.infra.concurrency.ReadWait
@@ -12,14 +13,17 @@ import ch.nokillswit.infra.concurrency.ReadWaitSettings
 import ch.nokillswit.infra.concurrency.withWaitingReservation
 import ch.nokillswit.infra.db.currentOntologyRevision
 import ch.nokillswit.infra.db.ontologyReadTransaction
+import ch.nokillswit.plugins.COMPRESSION_FLOOR_BYTES
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -208,16 +212,41 @@ internal class SharedGeneration(loaded: LoadedWorkspace, val hold: ReadLedger.Sh
     /** Whether this generation keeps an encoded unfiltered graph body (a test seam). */
     internal val keepsGraphBody: Boolean get() = encodedGraph != null
 
+    /** Gzip variants compressed beside the kept body, kept or not (a test seam, the [graphBodyBuilds] idiom). */
+    internal val gzipBuilds = AtomicLong(0)
+
+    /** Set once a gzip variant is known never to fit beside this generation: later readers leave the compression to the plugin. */
+    @Volatile
+    private var gzipDeclined = false
+
     /**
      * The unfiltered Entity graph's response over this generation (2.49.0, `.claude/docs/security.md` "The response of a whole-workspace
      * read is built inside its reservation"): the kept body when there is one — the same immutable chunks, answered through a fresh
-     * `toContent` each time, so the status, headers and compression are the unshared response's. Otherwise [build] runs inside the
+     * `toContent` each time, so the status and headers are the unshared response's. Otherwise [build] runs inside the
      * caller's [reservation] under a lock taken within [wait], so readers arriving together encode it once, and the body is KEPT when the
      * generation's [widestRoom] still fits beside it with the body ([ReadLedger.fitsBeside]) and [hold] adopts its chunks from
      * [reservation] — a retired hold adopts nothing, so a body finished after its generation was retired is served and dropped. A reader
      * that does not get the lock in time builds its own response in its own room and keeps nothing.
+     *
+     * With [gzip] (the caller's request would be answered gzip by the Compression plugin) a KEPT body also gets its gzip variant
+     * ([ChargedJsonBody.gzipVariant]): compressed once, by the first such reader, under the same lock, into chunks charged to a
+     * reservation of their own and adopted by [hold] like the body's, so the plugin does not compress the same ~7 MiB on every response.
+     * A variant that cannot be had — no lock in time, no room beside the generation, a contention refusal — is simply absent: the
+     * reader gets the body and the plugin encodes it as before.
      */
     suspend fun unfilteredGraphBody(
+        ledger: ReadLedger,
+        wait: ReadWait,
+        reservation: ReadLedger.Reservation,
+        gzip: Boolean = false,
+        build: suspend () -> ChargedJsonBody,
+    ): ChargedJsonBody {
+        val body = keptOrBuilt(ledger, wait, reservation, build)
+        if (gzip) keepGzipVariant(ledger, wait, body)
+        return body
+    }
+
+    private suspend fun keptOrBuilt(
         ledger: ReadLedger,
         wait: ReadWait,
         reservation: ReadLedger.Reservation,
@@ -235,6 +264,52 @@ internal class SharedGeneration(loaded: LoadedWorkspace, val hold: ReadLedger.Sh
             return body
         } finally {
             graphBodyLock.unlock()
+        }
+    }
+
+    /**
+     * Compresses [body] once if it is the one this generation keeps. The lock is the body's own (a gzip reader and an encoding reader
+     * never overlap, and two gzip readers compress once); the bound on the room is the body's again: the variant can only be about
+     * as large as the body, so it is attempted only when a body's worth of bytes plus [widestRoom] still fits beside the hold.
+     */
+    private suspend fun keepGzipVariant(ledger: ReadLedger, wait: ReadWait, body: ChargedJsonBody) {
+        if (!wantsGzipVariant(body)) return
+        val remaining = wait.remainingMillis
+        if (!graphBodyLock.tryLock() && !(remaining > 0 && graphBodyLock.lockWithin(remaining))) return
+        try {
+            // Off the request thread: the one-off compression of several MiB is CPU-bound and blocking. The lock is held throughout.
+            if (wantsGzipVariant(body)) withContext(Dispatchers.Default) { compressBeside(ledger, body) }
+        } finally {
+            graphBodyLock.unlock()
+        }
+    }
+
+    /**
+     * [body] is the kept one, has no variant yet, none was found too large for this generation, and the plugin itself would compress it:
+     * it leaves a body under [COMPRESSION_FLOOR_BYTES] alone, so a tiny kept body (an empty workspace) answers identity as before.
+     */
+    private fun wantsGzipVariant(body: ChargedJsonBody): Boolean =
+        body === encodedGraph && body.gzipVariant == null && !gzipDeclined && body.size >= COMPRESSION_FLOOR_BYTES
+
+    /** Caller holds the body lock. A contention refusal keeps nothing: the plugin encodes this response, the next reader tries again. */
+    private fun compressBeside(ledger: ReadLedger, body: ChargedJsonBody) {
+        if (!ledger.fitsBeside(hold, body.chargedBytes + widestRoom)) {
+            gzipDeclined = true
+            return
+        }
+        gzipBuilds.incrementAndGet()
+        try {
+            ledger.open(countRefusals = false, beside = hold).use { own -> adoptGzipVariant(ledger, body, body.gzip(own), own) }
+        } catch (_: ReadBudgetExceeded) {
+            // Contention for the room: nothing was kept (the reservation's charges are released as it closes).
+        }
+    }
+
+    private fun adoptGzipVariant(ledger: ReadLedger, body: ChargedJsonBody, variant: GzipVariant, own: ReadLedger.Reservation) {
+        if (!ledger.fitsBeside(hold, variant.chargedBytes + widestRoom)) {
+            gzipDeclined = true
+        } else if (hold.adopt(own, variant.chargedBytes)) {
+            body.keepGzip(variant)
         }
     }
 
