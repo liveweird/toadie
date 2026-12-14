@@ -808,6 +808,95 @@ describe("Graph page", () => {
       expect(screen.getByTestId("flow")).toHaveAttribute("data-virtualized", "true");
       expect(screen.getByTestId("flow")).toHaveAttribute("data-drawn-nodes", "301");
     });
+
+    /** The 301-node catalog, one system moved to another namespace, plus one relation edge. */
+    function twoNamespaceCatalog() {
+      const catalog = bigCatalog(301);
+      catalog.nodes = catalog.nodes.map((n) =>
+        n.name === "sys-b" ? { ...n, id: "system:external/sys-b", namespace: "external" } : n,
+      );
+      catalog.edges = catalog.edges.map((e) =>
+        e.targetId === "system:default/sys-b" ? { ...e, targetId: "system:external/sys-b" } : e,
+      );
+      catalog.edges.push({ sourceId: "component:default/c0", targetId: "component:default/c1", field: "spec.dependsOn" });
+      return catalog;
+    }
+
+    test("Show everything lays out the containment tree only: one cluster, containment edges, no namespace frames, every edge drawn", async () => {
+      mockGraph(mockFetch, twoNamespaceCatalog());
+      const user = userEvent.setup();
+      renderPage();
+
+      await waitFor(() => expect(drawn()).toBe(2));
+      await user.click(screen.getByRole("button", { name: "Leave the top-level view" }));
+      await user.click(await screen.findByRole("button", { name: "Show everything" }));
+
+      await waitFor(() => expect(screen.getByTestId("flow")).toHaveAttribute("data-drawn-nodes", "301"));
+      const request = vi.mocked(layoutPositions).mock.calls.at(-1)?.[0];
+      expect(request?.nodes).toHaveLength(301);
+      expect(new Set(request?.nodes.map((n) => n.cluster)).size).toBe(1);
+      // 299 containment edges; the dependsOn edge never reaches dagre.
+      expect(request?.edges).toHaveLength(299);
+      expect(request?.edges.some((e) => e.sourceId === "component:default/c0" && e.targetId === "component:default/c1")).toBe(false);
+      // ... yet it is still drawn, with every containment edge.
+      expect(screen.getByTestId("edge:component:default/c0->component:default/c1:spec.dependsOn")).toBeInTheDocument();
+      expect(screen.getAllByTestId(/^edge:/)).toHaveLength(300);
+      // No namespace frames (the stub renders a frame as its label).
+      expect(screen.queryByText("default")).not.toBeInTheDocument();
+      expect(screen.queryByText("external")).not.toBeInTheDocument();
+    });
+
+    test("at or below the gate the namespace frames and the full compound request stay", async () => {
+      mockGraph(mockFetch, {
+        nodes: [
+          ...GRAPH.nodes,
+          { id: "system:external/acq", kind: "system", namespace: "external", name: "acq", title: null, fileId: 9, status: "STORED" },
+        ],
+        edges: [...GRAPH.edges, { sourceId: "component:default/a", targetId: "system:external/acq", field: "spec.system" }],
+      });
+      renderPage();
+
+      await screen.findByText(/svc-a/);
+      expect(screen.getByText("external")).toBeInTheDocument();
+      const request = vi.mocked(layoutPositions).mock.calls.at(-1)?.[0];
+      expect(new Set(request?.nodes.map((n) => n.cluster)).size).toBe(2);
+      expect(request?.edges).toHaveLength(3);
+    });
+
+    test("a Show everything layout that still throws says the graph is too large: same title, no Retry, a way back", async () => {
+      mockGraph(mockFetch, bigCatalog(301));
+      const user = userEvent.setup();
+      renderPage();
+
+      await waitFor(() => expect(drawn()).toBe(2));
+      await user.click(screen.getByRole("button", { name: "Leave the top-level view" }));
+      vi.mocked(layoutPositions).mockImplementationOnce(() => {
+        throw new RangeError("Maximum call stack size exceeded");
+      });
+      await user.click(await screen.findByRole("button", { name: "Show everything" }));
+
+      // The title the capacity probe matches stays; the Retry the generic failure offers does not.
+      expect(await screen.findByText("The graph layout did not finish")).toBeInTheDocument();
+      expect(screen.getByText(/too large to lay out/)).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+      expect(screen.queryByTestId("flow")).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Show top level" }));
+      await waitFor(() => expect(drawn()).toBe(2));
+      expect(screen.getByText("Top level")).toBeInTheDocument();
+    });
+
+    test("a layout that fails below the gate keeps the generic failure and its Retry", async () => {
+      mockGraph(mockFetch);
+      vi.mocked(layoutPositions).mockImplementationOnce(() => {
+        throw new RangeError("boom");
+      });
+      renderPage();
+
+      expect(await screen.findByText("The graph layout did not finish")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+      expect(screen.queryByText(/too large to lay out/)).not.toBeInTheDocument();
+    });
   });
 
   test("a graph spanning two namespaces draws a frame per namespace", async () => {

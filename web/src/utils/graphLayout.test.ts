@@ -15,6 +15,7 @@ import {
   layoutPositions,
   materializeLayout,
   namespaceFrames,
+  toContainmentTreeLayoutRequest,
   toLayoutRequest,
   RELATION_FAMILIES,
   type ClusterAccessor,
@@ -481,5 +482,85 @@ describe("layoutOptions", () => {
   test("the crossing heuristic is dropped only for Show everything above the gate", () => {
     expect(layoutOptions(LARGE_GRAPH_NODES + 1, true).disableOptimalOrderHeuristic).toBe(true);
     expect(layoutOptions(LARGE_GRAPH_NODES, true).disableOptimalOrderHeuristic).toBe(false);
+  });
+});
+
+describe("toContainmentTreeLayoutRequest", () => {
+  const nodes = ["a", "b", "c", "d"].map((name) => ({
+    id: `component:${name === "d" ? "other" : "default"}/${name}`,
+  }));
+  const [a, b, c, d] = nodes.map((n) => n.id);
+  const graph = {
+    nodes,
+    edges: [
+      { sourceId: a, targetId: b, field: "spec.system" },
+      { sourceId: c, targetId: b, field: "spec.subcomponentOf" },
+      // The parent-declared side is drawn parent to child.
+      { sourceId: b, targetId: d, field: "spec.children" },
+      { sourceId: a, targetId: c, field: "spec.dependsOn" },
+      { sourceId: a, targetId: d, field: "spec.owner" },
+    ],
+  };
+
+  test("keeps every node in ONE cluster (no namespace frames) and only the containment edges, all child to parent", () => {
+    const request = toContainmentTreeLayoutRequest(graph, { ranker: "tight-tree" });
+    // The namespaces differ, yet a single cluster key reaches dagre.
+    expect(new Set(request.nodes.map((n) => n.cluster)).size).toBe(1);
+    expect(request.nodes.map((n) => n.id)).toEqual([a, b, c, d]);
+    expect(request.edges).toEqual([
+      { sourceId: a, targetId: b },
+      { sourceId: c, targetId: b },
+      // `spec.children` b -> d arrives reversed: the child d points at its parent b.
+      { sourceId: d, targetId: b },
+    ]);
+    expect(request.options).toEqual({ ranker: "tight-tree" });
+    expect(request.clusters).toBeUndefined();
+  });
+
+  test("a parent's spec.children plus the child's spec.parent (or members plus memberOf) is ONE edge, never a cycle", () => {
+    const edges = [
+      { sourceId: a, targetId: b, field: "spec.parent" },
+      { sourceId: b, targetId: a, field: "spec.children" },
+      { sourceId: c, targetId: d, field: "spec.memberOf" },
+      { sourceId: d, targetId: c, field: "spec.members" },
+      { sourceId: c, targetId: d, field: "spec.memberOf" },
+    ];
+    const request = toContainmentTreeLayoutRequest({ nodes, edges });
+    expect(request.edges).toEqual([
+      { sourceId: a, targetId: b },
+      { sourceId: c, targetId: d },
+    ]);
+    // Nothing points both ways.
+    const pairs = new Set(request.edges.map((e) => `${e.sourceId}>${e.targetId}`));
+    expect(request.edges.some((e) => pairs.has(`${e.targetId}>${e.sourceId}`))).toBe(false);
+  });
+
+  test("the drawn edges are left untouched", () => {
+    const before = JSON.stringify(graph.edges);
+    toContainmentTreeLayoutRequest(graph);
+    expect(JSON.stringify(graph.edges)).toBe(before);
+  });
+
+  test("a graph without containment edges lays out with none", () => {
+    expect(toContainmentTreeLayoutRequest({ nodes, edges: graph.edges.slice(3) }).edges).toEqual([]);
+  });
+
+  test("a 3,000-node graph with namespaces and relation edges lays out as the tree", () => {
+    const root = { id: "system:ns0/root" };
+    const kids = Array.from({ length: 2999 }, (_, i) => ({ id: `component:ns${i % 7}/k${i}` }));
+    const big = {
+      nodes: [root, ...kids],
+      edges: kids.flatMap((k, i) => [
+        { sourceId: k.id, targetId: i < 50 ? root.id : kids[Math.floor(i / 3)].id, field: "spec.system" },
+        { sourceId: k.id, targetId: root.id, field: "spec.owner" },
+        { sourceId: k.id, targetId: kids[(i * 7) % kids.length].id, field: "spec.dependsOn" },
+      ]),
+    };
+    // The options Graph.tsx sends on this path: Show everything above the gate.
+    const options = layoutOptions(big.nodes.length, true);
+    expect(options.disableOptimalOrderHeuristic).toBe(true);
+    const request = toContainmentTreeLayoutRequest(big, options);
+    expect(request.edges).toHaveLength(2999);
+    expect(Object.keys(layoutPositions(request))).toHaveLength(3000);
   });
 });

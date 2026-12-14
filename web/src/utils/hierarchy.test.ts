@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { CatalogGraph, GraphNode } from "../api/catalogFiles";
-import { buildHierarchy, findPlacement, type HierarchyNode } from "./hierarchy";
+import { buildHierarchy, findPlacement, isContainmentField, type HierarchyNode } from "./hierarchy";
 
 function node(
   kind: string,
@@ -179,4 +179,26 @@ describe("findPlacement", () => {
     });
     expect(findPlacement(roots, user.id)!.path).toBe("/group:default/alpha");
   });
+});
+
+describe("isContainmentField", () => {
+  test.each([
+    "spec.subcomponentOf",
+    "spec.system",
+    "spec.subdomainOf",
+    "spec.domain",
+    "spec.parent",
+    "spec.children",
+    "spec.memberOf",
+    "spec.members",
+  ])("%s nests nodes", (field) => {
+    expect(isContainmentField(field)).toBe(true);
+  });
+
+  test.each(["spec.dependsOn", "spec.dependencyOf", "spec.providesApis", "spec.consumesApis", "spec.owner", ""])(
+    "%s never does",
+    (field) => {
+      expect(isContainmentField(field)).toBe(false);
+    },
+  );
 });

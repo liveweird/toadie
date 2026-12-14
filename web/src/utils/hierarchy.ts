@@ -41,6 +41,21 @@ const SINGLE_PARENT_PRIORITY = [
   "spec.parent",
 ] as const;
 
+/**
+ * Whether a drawn graph edge's `field` is one of the containment relations the forest nests by —
+ * the five single-parent fields plus the parent/children and memberOf/members pairs (either
+ * orientation). The Graph page's tree-only "Show everything" layout (`toContainmentTreeLayoutRequest`)
+ * sends dagre exactly these edges.
+ */
+export function isContainmentField(field: string): boolean {
+  return (
+    (SINGLE_PARENT_PRIORITY as readonly string[]).includes(field) ||
+    field === "spec.children" ||
+    field === "spec.memberOf" ||
+    field === "spec.members"
+  );
+}
+
 // The CONTAINMENT nesting rank (containers before their contents) — deliberately NOT
 // ENTITY_KINDS' display order, and lowercase because the graph endpoint spells kinds so.
 // `satisfies` pins every entry to a real kind; a NEW kind missing from this list is not

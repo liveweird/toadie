@@ -156,12 +156,6 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
   went from 34 ms (998 entities) to 174 ms (9,941), 707 ms at 20 in flight, and B7 all-100 to 2.8 s
   at 20 in flight. Load only the rows a page or a GET needs (relation targets by id).
 
-- [new] **The Graph page's "Show everything" keeps its full compound layout.** 2.51.0 lays the
-  Entity graph's Show everything out as the hierarchy tree alone (one cluster, hierarchy edges) and
-  shows a "too large to lay out" message if even that fails; the Backstage Graph page still sends
-  dagre its namespace clusters and every edge, and only gets the generic failure Alert. Apply the
-  same tree-only layout (containment edges, one cluster) and message there.
-
 - [new] **Bound hierarchy frame placement on the Entity graph's large canvas.** The F13
   experiment at 9,941 nodes mounted 1,517 Composition frames and placed one Service root about
   167 million layout pixels from the origin. With all levels on, the matched viewport changes
