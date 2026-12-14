@@ -8,6 +8,7 @@ import ch.nokillswit.infra.paging.PageResponse
 import ch.nokillswit.infra.paging.applyPaging
 import ch.nokillswit.infra.paging.inMemoryPage
 import ch.nokillswit.infra.paging.toPage
+import ch.nokillswit.infra.db.quantizedForInList
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.singleOrNull
 import kotlinx.coroutines.flow.toList
@@ -140,7 +141,7 @@ private suspend fun currentRecordCounts(ruleIds: List<UInt>): Map<UInt, Int> {
     return (stored innerJoin entities innerJoin blueprints)
         .select(stored.ruleId, perRule)
         .where {
-            (stored.ruleId inList ruleIds) and stored.leftAt.isNull() and
+            (stored.ruleId inList ruleIds.quantizedForInList()) and stored.leftAt.isNull() and
                 (entities.markedAsDeleted eq false) and (blueprints.markedAsDeleted eq false)
         }
         .groupBy(stored.ruleId)

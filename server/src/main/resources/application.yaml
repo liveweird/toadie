@@ -279,6 +279,10 @@ postgres:
   # thaw. Must exceed statementTimeoutSeconds (boot-checked) so the server's own cancel wins on a live
   # server, and a non-zero value requires a non-zero statementTimeoutSeconds; 0 = off. See persistence.md "Response deadline: every exchange below the pool".
   responseTimeoutSeconds: "$POSTGRES_RESPONSE_TIMEOUT_SECONDS:45"
+  # How many distinct parametrised SQL texts the driver keeps as named server-side prepared statements PER POOLED CONNECTION (an LRU: the
+  # eldest is closed past the bound). The driver's own default is unbounded, so every request-shaped text would stay cached for the
+  # connection's whole life. 0 = no cache (every execution parses afresh); 0..10000 — infra/db/Database.kt, persistence.md "Prepared statements".
+  preparedStatementCacheQueries: "$POSTGRES_PREPARED_STATEMENT_CACHE_QUERIES:1024"
 
 monitoring:
   # How often the Dropwizard registry is dumped to the `metrics` logger (plugins/Monitoring.kt). 0 = off (metrics are still

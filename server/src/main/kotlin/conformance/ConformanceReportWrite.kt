@@ -4,6 +4,7 @@ import ch.nokillswit.blueprints.BlueprintService
 import ch.nokillswit.entities.EntityService
 import ch.nokillswit.infra.db.insertRows
 import ch.nokillswit.infra.db.lockingTransaction
+import ch.nokillswit.infra.db.quantizedForInList
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
 import org.jetbrains.exposed.v1.core.IColumnType
@@ -32,7 +33,8 @@ import org.jetbrains.exposed.v1.r2dbc.update
  * run id), the multi-row insert
  * of the accepted rows (`insertRows`: the binary decomposition of at most 200 rows, so at most seven statements, and no `ON CONFLICT`),
  * and the discount flag read, the re-check flag read and the clear (three). Every `IN` list is chunked at [IN_CHUNK], the
- * reconciler's size.
+ * reconciler's size, and padded to a power-of-two bucket ([quantizedForInList]): at most eleven statement texts per list, whatever
+ * the batch.
  */
 
 /** Ids per `IN (...)` list: the reconciler's chunk size. A batch holds at most 200 rows, so no list reaches it today. */
@@ -189,7 +191,7 @@ private suspend fun storedRules(keys: Set<String>): Map<String, StoredRule> {
     val rules = ConformanceService.Rules
     return keys.chunked(IN_CHUNK).flatMap { chunk ->
         rules.select(rules.id, rules.key, rules.status)
-            .where { rules.key inList chunk }
+            .where { rules.key inList chunk.quantizedForInList(IN_CHUNK) }
             .map { it[rules.key] to StoredRule(it[rules.id].value, it[rules.status]) }
             .toList()
     }.toMap()
@@ -210,7 +212,7 @@ private suspend fun entitiesByIdentity(wanted: Set<Pair<String, String>>): Map<P
         (entities innerJoin blueprints)
             .select(entities.id, blueprints.identifier, entities.identifier, lowerBlueprint, lowerIdentifier)
             .where {
-                ((lowerBlueprint to lowerIdentifier) inList chunk) and
+                ((lowerBlueprint to lowerIdentifier) inList chunk.quantizedForInList(IN_CHUNK)) and
                     (entities.markedAsDeleted eq false) and (blueprints.markedAsDeleted eq false)
             }
             .map {
@@ -226,7 +228,7 @@ private suspend fun entitiesById(ids: Set<UInt>): Map<UInt, LiveEntity> {
     val entities = EntityService.Entities
     val blueprints = BlueprintService.Blueprints
     return ids.chunked(IN_CHUNK).flatMap { chunk ->
-        val wanted = chunk.map { EntityID(it, entities) }
+        val wanted = chunk.quantizedForInList(IN_CHUNK).map { EntityID(it, entities) }
         (entities innerJoin blueprints)
             .select(entities.id, blueprints.identifier, entities.identifier)
             .where { (entities.id inList wanted) and (entities.markedAsDeleted eq false) and (blueprints.markedAsDeleted eq false) }
@@ -243,7 +245,8 @@ private suspend fun entitiesById(ids: Set<UInt>): Map<UInt, LiveEntity> {
  */
 private suspend fun entitiesByRepository(addresses: Set<String>): Map<String, List<LiveEntity>> =
     addresses.chunked(IN_CHUNK).flatMap { chunk ->
-        val marks = chunk.joinToString(", ") { "?" }
+        val padded = chunk.quantizedForInList(IN_CHUNK)
+        val marks = padded.joinToString(", ") { "?" }
         val sql = """
             SELECT x.repository, x.id, x.blueprint, x.identifier
             FROM (
@@ -256,7 +259,7 @@ private suspend fun entitiesByRepository(addresses: Set<String>): Map<String, Li
             ) x
             WHERE x.n <= $MAX_ENTITIES_PER_ADDRESS
         """.trimIndent()
-        val args: List<Pair<IColumnType<*>, Any?>> = chunk.map { VarCharColumnType(MAX_REPOSITORY_LENGTH) to it }
+        val args: List<Pair<IColumnType<*>, Any?>> = padded.map { VarCharColumnType(MAX_REPOSITORY_LENGTH) to it }
         TransactionManager.current().exec(sql, args, StatementType.SELECT) { row ->
             checkNotNull(row.get(0, String::class.java)) to LiveEntity(
                 checkNotNull(row.get(1, Int::class.javaObjectType)).toUInt(),
@@ -270,7 +273,8 @@ private suspend fun entitiesByRepository(addresses: Set<String>): Map<String, Li
 private suspend fun openRecords(pairs: Set<Pair<UInt, UInt>>): Map<Pair<UInt, UInt>, OpenRecord> {
     val records = ConformanceService.Records
     return pairs.chunked(IN_CHUNK).flatMap { chunk ->
-        val wanted = chunk.map { (rule, entity) -> EntityID(rule, ConformanceService.Rules) to EntityID(entity, EntityService.Entities) }
+        val wanted = chunk.quantizedForInList(IN_CHUNK)
+            .map { (rule, entity) -> EntityID(rule, ConformanceService.Rules) to EntityID(entity, EntityService.Entities) }
         records.select(records.id, records.ruleId, records.entityId, records.mode, records.checkId)
             .where { ((records.ruleId to records.entityId) inList wanted) and records.leftAt.isNull() }
             .map {
@@ -285,7 +289,10 @@ private suspend fun recordsWithRun(reporterId: UInt, runId: String, recordIds: S
     val results = ConformanceService.Results
     return recordIds.chunked(IN_CHUNK).flatMap { chunk ->
         results.select(results.recordId)
-            .where { (results.reporterId eq reporterId) and (results.runId eq runId) and (results.recordId inList chunk) }
+            .where {
+                (results.reporterId eq reporterId) and (results.runId eq runId) and
+                    (results.recordId inList chunk.quantizedForInList(IN_CHUNK))
+            }
             .map { it[results.recordId].value }
             .toList()
     }.toSet()
@@ -336,10 +343,10 @@ private suspend fun clearRechecks(decisive: List<Pair<ValidRow, UInt>>) {
     val records = ConformanceService.Records
     val checkedAt = decisive.associate { (row, recordId) -> recordId to row.checkedAt }
     val cleared = records.select(records.id, records.recheckRequestedAt)
-        .where { (records.id inList checkedAt.keys) and records.recheckRequestedAt.isNotNull() }
+        .where { (records.id inList checkedAt.keys.quantizedForInList()) and records.recheckRequestedAt.isNotNull() }
         .map { it[records.id].value to checkNotNull(it[records.recheckRequestedAt]) }
         .toList()
         .filter { (recordId, requestedAt) -> checkedAt.getValue(recordId) >= requestedAt }
         .map { it.first }
-    if (cleared.isNotEmpty()) records.update({ records.id inList cleared }) { it[recheckRequestedAt] = null }
+    if (cleared.isNotEmpty()) records.update({ records.id inList cleared.quantizedForInList() }) { it[recheckRequestedAt] = null }
 }

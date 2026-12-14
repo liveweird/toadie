@@ -61,7 +61,8 @@ class InsertRow {
  * client-side value validation (a `varchar` length check) is NOT run: an overflow fails server-side (SQLSTATE 22001) instead.
  *
  * **Statement texts are quantized** ([chunkSizes]): the SQL text depends on the row count, and every distinct text becomes one named
- * server-side prepared statement that the driver caches per connection, so a chunk is either the table's maximum rows per statement
+ * server-side prepared statement that the driver caches per connection (an LRU bounded by `postgres.preparedStatementCacheQueries`,
+ * `.claude/docs/persistence.md` "Prepared statements"), so a chunk is either the table's maximum rows per statement
  * or a power of two - a handful of texts per table, however many rows a batch has (98 rows go out as 64 + 32 + 2).
  *
  * **Memory:** every chunk's executed statement is released as soon as it ran (`clearExecutedStatements`), so a transaction's heap

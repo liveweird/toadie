@@ -37,7 +37,8 @@ internal class OverrideRow(
 /**
  * The ONE statement that folds identity keys, whatever the number of identities: the refs travel as ONE JSON text parameter and the
  * rows come back in order (`WITH ORDINALITY`). r2dbc-postgresql caches every distinct SQL text as a named prepared statement for the life
- * of the pooled connection (an unbounded cache), so a text that grew with the size of a request (a `VALUES` list of N rows) would let a
+ * of the pooled connection (bounded since 2.59.0: `postgres.preparedStatementCacheQueries`), so a text that grew with the size of a
+ * request (a `VALUES` list of N rows) would let a
  * caller mint one cached statement per size. `ConformanceWaiversTest` pins that sizes 1, 7 and 1000 share this text.
  */
 internal const val FOLD_IDENTITIES_SQL = """

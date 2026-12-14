@@ -519,7 +519,7 @@ window or cadence. They have been validated and stored in the rule document sinc
   SQL that folds it (`foldIdentities`) and compared with `lower(...)` of the entity's own, so what is stored and what is compared are the same function
   (Kotlin's `lowercase()` differs for non-ASCII: a Greek final sigma, a dotted capital I). **One statement of ONE text, whatever the size:** the identities travel as a single JSON text
   parameter (`FOLD_IDENTITIES_SQL`, `jsonb_array_elements(...) WITH ORDINALITY`), because r2dbc-postgresql caches every distinct SQL text as a named prepared statement for the life of the pooled
-  connection (the cache is unbounded: a `BACKLOG.md` item) and a `VALUES` list of N rows would let a caller mint one cached statement per N; `ConformanceWaiversTest` pins that sizes 1, 7 and 1000
+  connection (the cache is bounded by `postgres.preparedStatementCacheQueries`, `.claude/docs/persistence.md` "Prepared statements") and a `VALUES` list of N rows would let a caller mint one cached statement per N; `ConformanceWaiversTest` pins that sizes 1, 7 and 1000
   share one text. Two spellings Kotlin keeps apart but `lower()` folds together are ONE key, and for BOTH overrides and waivers ("no entity twice") a `400` duplicate, judged by that folding
   (`requireDistinctEntities`, before the lock; the overrides' insert keeps `ON CONFLICT DO NOTHING` only as a guard). A push is never a `409` the contract does not have. V55's backfill folds with `lower` too.
 - **Accepted risk: waivers and overrides bind by identity (2.42.0).** A waiver or an override names an entity by `blueprint` + `identifier`, so any signed-in user who creates an entity, or renames
