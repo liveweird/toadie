@@ -1,7 +1,7 @@
 import type { CSSProperties } from "react";
 import type { EntityGraph, EntityGraphEdge, EntityGraphNode } from "../api/entities";
 import type { Blueprint } from "../api/blueprints";
-import type { LayoutOptions, LayoutRequest } from "./graphLayout";
+import { toTreeRequest, type LayoutOptions, type LayoutRequest } from "./graphLayout";
 import type { HierarchyNode } from "./hierarchy";
 import { relationTier, withinFocus, type Tier } from "./tiers";
 
@@ -80,9 +80,6 @@ export function hierarchyEdgeKeys(graph: EntityGraph, hierarchyId: string): Read
   );
 }
 
-/** The one cluster key of a tree-only layout request: a single key makes dagre's graph non-compound. */
-const TREE_CLUSTER = "";
-
 /**
  * The layout request of "Show everything" above the large-graph gate (2.51.0): ONLY the selected
  * hierarchy's tree reaches dagre — every node in ONE cluster (so no compound graph and no blueprint
@@ -98,13 +95,11 @@ export function toTreeLayoutRequest(
   hierarchyEdges: ReadonlySet<string>,
   options?: LayoutOptions,
 ): LayoutRequest {
-  return {
-    nodes: graph.nodes.map((n) => ({ id: n.id, cluster: TREE_CLUSTER })),
-    edges: graph.edges
-      .filter((e) => hierarchyEdges.has(entityGraphEdgeKey({ sourceId: e.sourceId, targetId: e.targetId, relation: e.field })))
-      .map((e) => ({ sourceId: e.sourceId, targetId: e.targetId })),
-    ...(options ? { options } : {}),
-  };
+  return toTreeRequest(
+    graph,
+    (e) => hierarchyEdges.has(entityGraphEdgeKey({ sourceId: e.sourceId, targetId: e.targetId, relation: e.field })),
+    options,
+  );
 }
 
 /** The entity graph's edges as `utils/graphFold.ts#foldGraph`'s generic shape — `relation`

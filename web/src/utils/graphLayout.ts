@@ -2,6 +2,7 @@ import dagre from "@dagrejs/dagre";
 import type { CSSProperties } from "react";
 import type { Edge, Node } from "@xyflow/react";
 import type { CatalogGraph, GraphNode } from "../api/catalogFiles";
+import { isContainmentField } from "./hierarchy";
 
 /**
  * Pure graph-shaping shared by the Render page and the Entity graph page (v1.25.0): relation
@@ -293,6 +294,58 @@ export function toLayoutRequest<N extends { id: string }>(
     edges: graph.edges.map((e) => ({ sourceId: e.sourceId, targetId: e.targetId })),
     ...(options ? { options } : {}),
   };
+}
+
+/** The one cluster key of a tree-only layout request: a single key makes dagre's graph non-compound. */
+const TREE_CLUSTER = "";
+
+/**
+ * The pure request of a tree-only layout ("Show everything" above the large-graph gate, both
+ * pages): every node in ONE cluster (a flat, unframed, non-compound dagre graph) and only the
+ * edges [keep] accepts, in the orientation they are drawn in. Edges left out are still DRAWN by
+ * `materializeLayout`; they merely take no part in the layout.
+ */
+export function toTreeRequest<E extends { sourceId: string; targetId: string }>(
+  graph: { nodes: readonly { id: string }[]; edges: readonly E[] },
+  keep: (edge: E) => boolean,
+  options?: LayoutOptions,
+): LayoutRequest {
+  return {
+    nodes: graph.nodes.map((n) => ({ id: n.id, cluster: TREE_CLUSTER })),
+    edges: graph.edges.filter(keep).map((e) => ({ sourceId: e.sourceId, targetId: e.targetId })),
+    ...(options ? { options } : {}),
+  };
+}
+
+/** Containment fields whose drawn edge points parent → child (the parent-declared side of a pair). */
+const PARENT_DECLARED_FIELDS: ReadonlySet<string> = new Set(["spec.children", "spec.members"]);
+
+/**
+ * The Graph page's tree-only request (2.60.0): ONLY the containment edges — the Hierarchy view's
+ * definition (`isContainmentField`) — reach dagre, every node in one cluster, so no namespace
+ * frames. Unlike the drawn edges, the LAYOUT edges all point child → parent (as the Entity graph's
+ * tree does): the parent-declared `spec.children`/`spec.members` edges are reversed, and identical
+ * (source, target) pairs are sent once, so a Group's `spec.parent` plus the parent's `spec.children`
+ * are one edge and never a two-node cycle. The drawn edges are untouched. The catalog twin of
+ * `utils/entityGraph.ts#toTreeLayoutRequest`.
+ */
+export function toContainmentTreeLayoutRequest(
+  graph: { nodes: readonly { id: string }[]; edges: readonly { sourceId: string; targetId: string; field: string }[] },
+  options?: LayoutOptions,
+): LayoutRequest {
+  const seen = new Set<string>();
+  const edges: { sourceId: string; targetId: string }[] = [];
+  for (const e of graph.edges) {
+    if (!isContainmentField(e.field)) continue;
+    const reversed = PARENT_DECLARED_FIELDS.has(e.field);
+    const sourceId = reversed ? e.targetId : e.sourceId;
+    const targetId = reversed ? e.sourceId : e.targetId;
+    const key = JSON.stringify([sourceId, targetId]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    edges.push({ sourceId, targetId });
+  }
+  return toTreeRequest({ nodes: graph.nodes, edges }, () => true, options);
 }
 
 /**

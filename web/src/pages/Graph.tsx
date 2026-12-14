@@ -41,11 +41,13 @@ import {
   FOLDED_EDGE_STYLE,
   GRAPH_MIN_ZOOM,
   isVirtualized,
+  LARGE_GRAPH_NODES,
   layoutOptions,
   materializeLayout,
   NAMESPACE_CLUSTER,
   RELATION_FAMILIES,
   STATUS_STYLE,
+  toContainmentTreeLayoutRequest,
   toLayoutRequest,
   type GraphPositions,
   type LaidOutNode,
@@ -79,6 +81,7 @@ type LayoutMode = "auto" | "manual";
 /** Stable fallbacks — a fresh `{}`/`[]` in deps would retrigger the layout sync effect every render. */
 const EMPTY_POSITIONS: GraphPositions = {};
 const EMPTY_COLLAPSED: string[] = [];
+const NO_FRAMES: ReturnType<typeof clusterFrames> = [];
 
 function toggleCollapsed(current: { collapsed: string[] }, id: string) {
   return current.collapsed.includes(id)
@@ -154,25 +157,28 @@ export default function Graph() {
   // STRUCTURAL inputs only: the graph, the relation chips, the containment forest and the fold.
   // dagre runs on exactly this memo's `request` — decoration (fold toggles, disabled state)
   // below can change without a re-layout.
-  const structural = useMemo(
-    () =>
-      gate.folded && {
-        folded: gate.folded,
-        request: toLayoutRequest(
-          gate.folded,
-          NAMESPACE_CLUSTER,
-          layoutOptions(gate.folded.nodes.length, gate.showAll),
-        ),
-      },
-    [gate.folded, gate.showAll],
-  );
+  const structural = useMemo(() => {
+    if (!gate.folded) return null;
+    const options = layoutOptions(gate.folded.nodes.length, gate.showAll);
+    // "Show everything" above the gate lays out the containment edges ONLY (one cluster, no
+    // namespace frames, containment edges alone); every edge is still drawn from `folded` by
+    // `materializeLayout`. The twin of the Entity graph's tree-only layout (2.51.0).
+    const treeOnly = gate.showAll && gate.folded.nodes.length > LARGE_GRAPH_NODES;
+    return {
+      folded: gate.folded,
+      treeOnly,
+      request: treeOnly
+        ? toContainmentTreeLayoutRequest(gate.folded, options)
+        : toLayoutRequest(gate.folded, NAMESPACE_CLUSTER, options),
+    };
+  }, [gate.folded, gate.showAll]);
   // dagre runs in a worker; the previous result stays on screen while a newer layout computes.
   // A graph held back by the gate is not laid out at all.
   const autoLayout = useGraphLayoutWorker(gate.gate === "layout" ? structural : null);
   const laid = autoLayout.result;
 
   const baseLayout = useMemo(() => {
-    if (!laid) return { nodes: [] as LaidOutNode[], edges: [] as Edge[], anyCollapsed: false };
+    if (!laid) return { nodes: [] as LaidOutNode[], edges: [] as Edge[], anyCollapsed: false, treeOnly: false };
     // The folded graph the positions were computed FOR (not the newest one, which may be pending).
     const { folded } = laid.source;
     const laidOut = materializeLayout(folded, NAMESPACE_CLUSTER, laid.positions);
@@ -187,7 +193,7 @@ export default function Graph() {
       } : n;
     });
     const anyCollapsed = [...folded.info.values()].some((info) => info.collapsed);
-    return { nodes, edges: laidOut.edges, anyCollapsed };
+    return { nodes, edges: laidOut.edges, anyCollapsed, treeOnly: laid.source.treeOnly };
   }, [laid, layoutReady, overlayActive]);
 
   const [nodes, setNodes] = useNodesState<LaidOutNode>([]);
@@ -224,7 +230,12 @@ export default function Graph() {
   // Frames come off the LIVE node array, not off baseLayout: mid-drag movement lands in
   // `nodes` through the change set, so a dragged node stretches its namespace's box as it
   // moves, which is the whole of Manual mode's re-fitting.
-  const frames = useMemo(() => clusterFrames(nodes, NAMESPACE_CLUSTER.keyOf), [nodes]);
+  // A tree-only layout (Show everything above the gate) is deliberately unframed, like the Entity graph's.
+  const treeOnlyCanvas = baseLayout.treeOnly;
+  const frames = useMemo(
+    () => (treeOnlyCanvas ? NO_FRAMES : clusterFrames(nodes, NAMESPACE_CLUSTER.keyOf)),
+    [nodes, treeOnlyCanvas],
+  );
 
   // Live drag: the change set applied to the live nodes keeps the gesture fluent — mid-drag frames never touch
   // `positions` (writing them re-ran dagre and wholesale-replaced the node array
@@ -430,6 +441,13 @@ export default function Graph() {
           canShowTopLevel={gate.canShowTopLevel}
           onShowTopLevel={gate.showTopLevel}
           onShowAll={gate.showEverything}
+        />
+      ) : autoLayout.status === "error" && structural?.treeOnly ? (
+        // Even the containment edges alone failed (Show everything above the gate): a retry would
+        // fail identically, so say the graph is too large and offer the way back.
+        <GraphLayoutGate
+          kind="tooLarge"
+          onShowTopLevel={gate.canShowTopLevel ? gate.showTopLevel : gate.leaveShowAll}
         />
       ) : autoLayout.status === "timeout" || autoLayout.status === "error" ? (
         <GraphLayoutGate kind="failed" timedOut={autoLayout.status === "timeout"} onRetry={autoLayout.retry} />
