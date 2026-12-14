@@ -221,12 +221,12 @@ private suspend fun <T> EntityService.graphRead(
  * outweighs it is refused as any other overrun (`400` alone, `429` beside a sibling). The reservation closes once the body is
  * complete. [graph] stays the in-process seam returning the DTO.
  */
-suspend fun EntityService.graphBody(filter: EntityGraphFilter, wait: ReadWait = ReadWait.NONE): ChargedJsonBody =
+suspend fun EntityService.graphBody(filter: EntityGraphFilter, wait: ReadWait = ReadWait.NONE, gzip: Boolean = false): ChargedJsonBody =
     withParsedQuery(filter.query, wait) { parsed ->
         try {
             graphRead(
                 filter, wait,
-                shared = { generation, reservation -> sharedGraphBody(generation, filter, parsed, reservation, wait) },
+                shared = { generation, reservation -> sharedGraphBody(generation, filter, parsed, reservation, wait, gzip) },
                 unshared = { reservation ->
                     val graph = buildGraph(filter, parsed, reservation)
                     reservation.recycle()
@@ -251,6 +251,7 @@ private suspend fun EntityService.sharedGraphBody(
     parsed: ParsedQuery?,
     reservation: ReadLedger.Reservation,
     wait: ReadWait,
+    gzip: Boolean,
 ): ChargedJsonBody {
     val encode: suspend () -> ChargedJsonBody = {
         val graph = sharedGraph(generation, filter, parsed, reservation)
@@ -258,7 +259,7 @@ private suspend fun EntityService.sharedGraphBody(
         reservation.charge(sharedGraphResponseEstimate(graph))
         ChargedJsonBody.encode(reservation, blueprintJson, EntityGraph.serializer(), graph)
     }
-    return if (filter.isUnfiltered) generation.unfilteredGraphBody(readLedger, wait, reservation, encode) else encode()
+    return if (filter.isUnfiltered) generation.unfilteredGraphBody(readLedger, wait, reservation, gzip, encode) else encode()
 }
 
 /**

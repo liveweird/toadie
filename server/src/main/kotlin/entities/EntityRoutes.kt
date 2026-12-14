@@ -21,6 +21,7 @@ import ch.nokillswit.infra.paging.parsePaging
 import ch.nokillswit.infra.paging.repeatedValues
 import ch.nokillswit.infra.paging.toPage
 import ch.nokillswit.infra.validation.requireNoDocumentSourceUrl
+import ch.nokillswit.plugins.picksGzip
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -154,8 +155,11 @@ fun Application.configureEntityRoutes() {
                 val query = call.request.queryParameters.optionalString("query")
                 requireQueryLength(query)
                 // The body is built and encoded inside the read reservation (`graphBody`), the same bytes `respondEntity` would send.
-                val body = entityService.graphBody(call.entityGraphFilter(query), entityService.userReadWait())
-                call.respond(body.toContent(HttpStatusCode.OK))
+                // `gzip`: the Compression plugin would answer this request gzip, so a kept unfiltered body also keeps (and is answered
+                // as) its compressed variant instead of being compressed again on every response.
+                val gzip = call.picksGzip()
+                val body = entityService.graphBody(call.entityGraphFilter(query), entityService.userReadWait(), gzip)
+                call.respond(body.toContent(HttpStatusCode.OK, gzip))
             }
             // 2.5.0: the Port-world Errors report — a pure read, never audited (the
             // `/check`/`/errors`/export rule, `.claude/docs/authorization.md`). The `query`

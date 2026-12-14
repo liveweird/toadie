@@ -643,6 +643,7 @@ one `runBlocking` thread with a gate: a reader without the body lock in time bui
 served the kept body), a body that leaves no room for the wider of a whole graph read and a scope read beside the generation
 (`widestRoom`) is served and not kept, and a body
 finished after its generation was retired is served and not kept.
+The gzip variant (`SharedGeneration.keepGzipVariant`, `ChargedJsonBody.gzipVariant`) adds, over HTTP, that two gzip requests and a mix of identity-only ones (`identity`, `gzip;q=0`, `br`) cost one compression (the variant carrying exactly one `Vary` line) and answer the identity bytes under the plugin's own label (`identity`, or none), and a battery of twenty `Accept-Encoding` values answered by the Compression plugin (the filtered graph) and by the kept variant (the unfiltered one) must name the same `Content-Encoding` and `Vary` lines (and a body under the plugin's 200-byte floor is answered identity) — the parity that pins `picksGzip` to Ktor's rule; and, on the service, one compression per revision with its bytes on the hold and gone with it, plus the hand-made-hold cases (a body under 200 bytes gets no variant, declined without room and not retried, a contention refusal keeps nothing and is retried, a retired hold drops it).
 
 **Bounded TTL store.** `BoundedTtlStoreTest` is the pure suite of the bounded TTL primitive
 (`infra/concurrency/BoundedTtlStore.kt`, injected clock, no database): `admit` reports `ADMITTED` then
