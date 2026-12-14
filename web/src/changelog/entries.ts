@@ -17,6 +17,24 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.59.0",
+    date: "2026-12-14",
+    en: `**The Backstage graph and Errors report wait instead of failing.** When several people open the Graph page or the Errors report at the same moment on a large catalog, Toadie now waits up to three seconds for the earlier requests to finish instead of asking you to try again at once, as the entity views already do. The YAML export still answers at once. For operators: CATALOG_READ_WAIT_MILLIS (default 3000, 0 restores the old behaviour) sets the wait.
+
+**A faster Entity graph for gzip clients.** The full Entity graph of a large workspace is compressed once and reused, instead of being compressed again for every browser that opens it. On a 10,000-entity workspace that takes each response from about 44 ms of compression work to under 2 ms.
+
+**Steadier database connections.** Each database connection now keeps at most 1,024 prepared statements, and the conformance queries reuse a small, fixed set of statement shapes, so a long-running server no longer accumulates them without limit. For operators: POSTGRES_PREPARED_STATEMENT_CACHE_QUERIES (default 1024, 0 turns the cache off) sets the limit.
+
+**Telemetry.** For administrators: the Workspace section of the telemetry panel now also counts conformance records.`,
+    pl: `**Graf Backstage i raport błędów czekają zamiast odmawiać.** Gdy kilka osób jednocześnie otwiera stronę grafu lub raport błędów w dużym katalogu, Toadie czeka teraz do trzech sekund, aż wcześniejsze żądania się zakończą, zamiast od razu prosić o ponowienie próby, tak jak już robią to widoki encji. Eksport YAML nadal odpowiada od razu. Dla operatorów/operatorek: CATALOG_READ_WAIT_MILLIS (domyślnie 3000, 0 przywraca dotychczasowe zachowanie) ustawia czas oczekiwania.
+
+**Szybszy graf encji dla klientów obsługujących gzip.** Pełny graf encji dużej przestrzeni roboczej jest kompresowany raz i używany ponownie, zamiast być kompresowany od nowa dla każdej przeglądarki, która go otwiera. W przestrzeni z 10 000 encji skraca to pracę kompresji przy każdej odpowiedzi z około 44 ms do poniżej 2 ms.
+
+**Stabilniejsze połączenia z bazą danych.** Każde połączenie z bazą danych przechowuje teraz najwyżej 1024 przygotowane zapytania, a zapytania zgodności korzystają z małego, stałego zestawu kształtów zapytań, więc długo działający serwer nie gromadzi ich już bez ograniczeń. Dla operatorów/operatorek: POSTGRES_PREPARED_STATEMENT_CACHE_QUERIES (domyślnie 1024, 0 wyłącza pamięć podręczną) ustawia ten limit.
+
+**Telemetria.** Dla administratorów/administratorek: sekcja Obszar roboczy w panelu telemetrii liczy teraz także rekordy zgodności.`,
+  },
+  {
     version: "2.58.1",
     date: "2026-12-13",
     en: `**Security and library updates.** The server's network library, Netty, moves to 4.2.22, which fixes seven published advisories in its HTTP, HTTP/2, STOMP and OCSP handling, including an HTTP request-smuggling issue. The web app picks up this week's minor library updates, among them Mantine 9.9 and Vite 8.4.2. Nothing should look or behave differently.`,
