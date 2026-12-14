@@ -9,6 +9,7 @@ import ch.nokillswit.infra.concurrency.ChargedJsonBody
 import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
 import ch.nokillswit.infra.concurrency.ReadLedger
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.OutgoingContent
 import io.ktor.utils.io.ByteChannel
@@ -16,10 +17,12 @@ import io.ktor.utils.io.readBuffer
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.io.readByteArray
+import java.util.zip.GZIPInputStream
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -136,5 +139,58 @@ class ChargedJsonBodyTest {
         channel.close()
         assertContentEquals(body.toByteArray(), received.await())
         assertEquals(body.size, received.await().size.toLong())
+    }
+
+    private fun ByteArray.gunzip(): ByteArray = GZIPInputStream(inputStream()).use { it.readBytes() }
+
+    @Test
+    fun `the gzip variant decompresses to the body, is charged by the chunk and answers with its own headers`() = runBlocking {
+        val value = graph(2_500) { "Usługa $it" }
+        val ledger = ReadLedger(capacity = 64L * 1024 * 1024)
+        val body = ledger.open().use { ChargedJsonBody.encode(it, blueprintJson, EntityGraph.serializer(), value) }
+        val variant = ledger.open().use { reservation ->
+            val gzipped = body.gzip(reservation)
+            assertEquals(gzipped.chargedBytes, reservation.charged, "every compressed chunk, and nothing else, is charged")
+            gzipped
+        }
+        assertEquals(0L, ledger.inFlightBytes, "released with the reservation")
+        assertContentEquals(body.toByteArray(), variant.toByteArray().gunzip())
+        assertTrue(variant.size < body.size / 4, "the JSON compresses well: ${variant.size} of ${body.size}")
+        assertNull(body.gzipVariant, "compressing does not attach: the generation books the bytes first")
+
+        // Not attached, or not asked for: the identity answer, which the Compression plugin may still encode.
+        for (content in listOf(body.toContent(HttpStatusCode.OK), body.toContent(HttpStatusCode.OK, gzip = true))) {
+            assertNull(content.headers[HttpHeaders.Vary], "the plugin adds its own Vary: a second line would double it")
+            assertNull(content.headers[HttpHeaders.ContentEncoding])
+            assertEquals(body.size, content.contentLength)
+        }
+        body.keepGzip(variant)
+        assertEquals(body.size, body.toContent(HttpStatusCode.OK).contentLength, "identity stays identity")
+        assertNull(body.toContent(HttpStatusCode.OK).headers[HttpHeaders.ContentEncoding])
+
+        val content = body.toContent(HttpStatusCode.OK, gzip = true) as OutgoingContent.WriteChannelContent
+        assertEquals(HttpStatusCode.OK, content.status)
+        assertEquals("gzip", content.headers[HttpHeaders.ContentEncoding], "the plugin skips content that names its encoding")
+        assertEquals(listOf("Accept-Encoding"), content.headers.getAll(HttpHeaders.Vary), "exactly one Vary line")
+        assertEquals(ContentType.Application.Json.withParameter("charset", "UTF-8"), content.contentType)
+        assertEquals(variant.size, content.contentLength)
+        val channel = ByteChannel()
+        val received = async { channel.readBuffer().readByteArray() }
+        content.writeTo(channel)
+        channel.close()
+        assertContentEquals(variant.toByteArray(), received.await())
+    }
+
+    @Test
+    fun `a charge refused while compressing surfaces unchanged`() {
+        val value = graph(2_500) { "Usługa $it" }
+        val body = ReadLedger(capacity = 64L * 1024 * 1024).open().use {
+            ChargedJsonBody.encode(it, blueprintJson, EntityGraph.serializer(), value)
+        }
+        val tiny = ReadLedger(capacity = CHARGED_BODY_CHUNK_BYTES.toLong() / 2)
+        tiny.open().use { reservation ->
+            assertFailsWith<ReadBudgetExceeded> { body.gzip(reservation) }
+        }
+        assertEquals(0L, tiny.inFlightBytes)
     }
 }
