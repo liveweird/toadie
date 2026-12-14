@@ -17,6 +17,16 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.60.0",
+    date: "2026-12-14",
+    en: `**Faster entity lists and entity pages.** Opening a page of the Entities list, or a single entity, used to read every entity of every blueprint the page refers to, often thousands of rows for twenty shown. Toadie now reads only the related entities the page actually needs, with exactly the same results. On a 10,000-entity workspace a page of services opens in about 17 ms instead of about 185 ms, and up to ten times faster when many people browse at once. Pages of blueprints whose aggregations count entities pointing at them improve less, because those still read their source blueprints in full. The GraphQL and MCP entity reads get the same speed-up. For operators: ENTITY_NARROW_READS (default true; false restores the previous reads) turns it off.
+
+**Show everything on the Graph page.** When the Backstage Graph page is too large to show at once and you choose Show everything, Toadie now arranges the entities by their containment hierarchy alone (systems, components, groups and their members) while still drawing every relation, as the Entity graph already does. If even that is too large to arrange, the page says so and offers the top-level view instead of a retry that cannot succeed.`,
+    pl: `**Szybsze listy encji i strony encji.** Otwarcie strony listy encji albo pojedynczej encji odczytywało dotąd wszystkie encje każdego blueprintu, do którego odwołuje się strona, często tysiące wierszy dla dwudziestu wyświetlanych. Toadie odczytuje teraz tylko te powiązane encje, których strona faktycznie potrzebuje, z dokładnie tymi samymi wynikami. W przestrzeni z 10 000 encji strona usług otwiera się w około 17 ms zamiast około 185 ms, a gdy przegląda wiele osób naraz, nawet dziesięć razy szybciej. Strony blueprintów, których agregacje liczą wskazujące na nie encje, przyspieszają mniej, bo nadal odczytują swoje blueprinty źródłowe w całości. Odczyty encji przez GraphQL i MCP przyspieszają tak samo. Dla operatorów/operatorek: ENTITY_NARROW_READS (domyślnie true; false przywraca dotychczasowe odczyty) wyłącza tę zmianę.
+
+**Pokaż wszystko na stronie grafu.** Gdy graf Backstage jest zbyt duży, by pokazać go w całości, i wybierzesz Pokaż wszystko, Toadie układa teraz encje wyłącznie według hierarchii zawierania (systemy, komponenty, grupy i ich członkowie), nadal rysując wszystkie relacje, tak jak już robi to graf encji. Jeśli nawet takiego grafu nie da się ułożyć, strona informuje o tym i proponuje widok najwyższego poziomu zamiast ponowienia, które nie może się udać.`,
+  },
+  {
     version: "2.59.0",
     date: "2026-12-14",
     en: `**The Backstage graph and Errors report wait instead of failing.** When several people open the Graph page or the Errors report at the same moment on a large catalog, Toadie now waits up to three seconds for the earlier requests to finish instead of asking you to try again at once, as the entity views already do. The YAML export still answers at once. For operators: CATALOG_READ_WAIT_MILLIS (default 3000, 0 restores the old behaviour) sets the wait.
