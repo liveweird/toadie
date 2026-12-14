@@ -184,11 +184,14 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
   entities (R2), with no value missing; the typical runs never queued. Watch it in telemetry before
   sizing the pool or caching a calculation per entity revision.
 
-- [new] **Reproduce the rare HTTP 500s under 20 in flight.** At 2,500 entities and 20 in flight one
-  B6 hub-service GET answered 500 with nothing in the app log (2.46.0). The 2.49.0 RC's rich 10k run
-  (2026-12-04, PR #251 comment) had two more, both on unshared readers: one B3 `q=gateway` list of
-  106 (before any shared generation existed) and one B13 export of 221 (the rest the expected 400).
-  A `--keep` rerun and 6,000 mixed requests at 20 in flight (half under an entity rewrite every
-  0.5 s, 99 generation builds) gave none. The probe removes its stack before anyone reads the app
-  log and its log scan does not count "Unhandled exception" lines: count them (and keep the first
-  stack trace) in the probe's `logs` summary, then re-run rich 10k until one is captured.
+- [new] **Upgrade r2dbc-postgresql to 1.1.4.RELEASE once it is on Maven Central.** The rare 500s
+  under 20 in flight are a driver race, captured 2026-12-14 by the probe's 500 capture (rich 10k, one
+  B3 `q=gateway` list at K=20): `ResponseQueueException: Response queue is full` (SQLSTATE 08006,
+  pgjdbc/r2dbc-postgresql#761) when a result longer than one 256-message batch is consumed off the
+  event loop under CPU contention, which fails every conversation on that connection; #759 then
+  leaves the backend `idle in transaction` until the 300 s timeout. Both are fixed for 1.1.4.RELEASE
+  (release tracked by #767; 1.1.3 is the newest on Central). Bump it with the lockfiles and
+  verification metadata regenerated together (`.claude/docs/dependency-reproducibility.md`), keep the
+  reactor-netty/Netty pin, and re-run rich 10k. Until then, options needing a decision: a one-shot
+  retry of read-only transactions on that cause chain, or narrowing `EntityService.list`'s target read
+  (5,608 rows / 8.75 MB streamed for a 20-row `service` page).
