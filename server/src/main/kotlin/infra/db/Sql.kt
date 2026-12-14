@@ -251,7 +251,8 @@ fun <T> T?.orVanished(resource: String, id: Any, phase: String = "between create
 /**
  * The ONE statement [lowerByDatabase] runs, whatever the number of values: they travel as ONE JSON array text parameter and come back in
  * order (`WITH ORDINALITY`), so the text never depends on the input size (r2dbc-postgresql caches every distinct SQL text as a named
- * prepared statement for the life of the pooled connection — the `FOLD_IDENTITIES_SQL` rule).
+ * prepared statement per pooled connection, bounded by `postgres.preparedStatementCacheQueries` — `.claude/docs/persistence.md`
+ * "Prepared statements", the `FOLD_IDENTITIES_SQL` rule).
  */
 internal const val LOWER_BY_DATABASE_SQL = """
     SELECT lower(t.e)

@@ -8,6 +8,7 @@ import ch.nokillswit.entities.requireEntityIdentifier
 import ch.nokillswit.infra.db.insertRows
 import ch.nokillswit.infra.db.lockingTransaction
 import ch.nokillswit.infra.validation.sanitizeSingleLine
+import ch.nokillswit.infra.db.quantizedForInList
 import io.ktor.server.plugins.BadRequestException
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.singleOrNull
@@ -235,7 +236,7 @@ internal suspend fun waiversOfEntity(entityId: UInt): Map<UInt, Pair<Long, Local
 internal suspend fun waiverDetails(rowIds: Collection<Long>): Map<Long, ConformanceWaiver> {
     if (rowIds.isEmpty()) return emptyMap()
     val waivers = ConformanceService.Waivers
-    return waivers.selectAll().where { waivers.id inList rowIds }
+    return waivers.selectAll().where { waivers.id inList rowIds.quantizedForInList() }
         .map {
             it[waivers.id].value to ConformanceWaiver(
                 waiverId = it[waivers.waiverId],

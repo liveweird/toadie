@@ -212,12 +212,3 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
   `toadie-check`, 2026-12-05) the key can land on page 2 and the row is not found (1 of 3 repeats).
   The test deletes its own clients; the others were left by other specs and runs. Filter the list
   by the key's name (or page to it) instead of relying on page 1.
-
-- [new] **Bound r2dbc-postgresql's prepared-statement cache (`preparedStatementCacheQueries`, default
-  unbounded).** Every request-shaped SQL text stays cached as a named prepared statement per pooled
-  connection for its whole life (30 minutes), so the quantization rule (`infra/db/MultiRowInsert.kt`,
-  `foldIdentities`' one text) is the only guard against a caller minting one cached statement per
-  size. Set a bound in `infra/db/Database.kt` and measure the re-prepare cost before shipping it.
-  The conformance `IN (?,…)` statements vary in text with the list size: the worst case is
-  `latestHeadsOf`/`latestRunnerHeadsOf` (up to `maxRules` texts each), then the page-bounded `inList`
-  reads (at most 100) and the 1000-chunk remainders; quantise them as `foldIdentities` was.

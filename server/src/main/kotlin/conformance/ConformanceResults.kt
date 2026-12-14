@@ -4,6 +4,7 @@ import ch.nokillswit.blueprints.BlueprintService
 import ch.nokillswit.entities.EntityService
 import ch.nokillswit.infra.db.lockingTransaction
 import ch.nokillswit.users.UserService
+import ch.nokillswit.infra.db.quantizedForInList
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.single
 import kotlinx.coroutines.flow.singleOrNull
@@ -93,13 +94,21 @@ internal suspend fun latestRunnerHeadsOfCurrentRecords(): Map<UInt, ResultHead> 
 internal suspend fun latestHeadsOfOpenRecords(ruleId: UInt): Map<UInt, ResultHead> =
     newestAttestationHeads(OPEN_MANUAL_RECORDS, listOf(IntegerColumnType() to ruleId.toInt()))
 
+/**
+ * `r.id IN (?, ...)` over [recordIds] and its bound arguments, the list padded to a power-of-two size ([quantizedForInList]): an entity's
+ * records are at most `maxRules` (1000 by default), so the three entity-level head reads share at most eleven texts each instead of one per
+ * count; with `CONFORMANCE_MAX_RULES` raised to its 10000 ceiling the top bucket is 16384, so at most fifteen.
+ */
+internal fun recordIdPredicate(recordIds: Collection<UInt>): Pair<String, List<Pair<IColumnType<*>, Any?>>> {
+    val padded = recordIds.quantizedForInList()
+    return "r.id IN (${padded.joinToString(", ") { "?" }})" to padded.map { IntegerColumnType() to it.toInt() }
+}
+
 /** The newest attestation of each record in [recordIds] (an entity's MANUAL records), keyed by record id. */
 internal suspend fun latestHeadsOf(recordIds: Collection<UInt>): Map<UInt, ResultHead> {
     if (recordIds.isEmpty()) return emptyMap()
-    return newestAttestationHeads(
-        "r.id IN (${recordIds.joinToString(", ") { "?" }})",
-        recordIds.map { IntegerColumnType() to it.toInt() },
-    )
+    val (predicate, args) = recordIdPredicate(recordIds)
+    return newestAttestationHeads(predicate, args)
 }
 
 /**
@@ -168,10 +177,8 @@ internal suspend fun latestRunnerHeadsOfOpenRecords(ruleId: UInt): Map<UInt, Res
 /** The newest runner result of each record in [recordIds] (an entity's AUTOMATED records), keyed by record id. */
 internal suspend fun latestRunnerHeadsOf(recordIds: Collection<UInt>): Map<UInt, ResultHead> {
     if (recordIds.isEmpty()) return emptyMap()
-    return headsOf(
-        newestRunnerHeadSql("r.id IN (${recordIds.joinToString(", ") { "?" }})"),
-        recordIds.map { IntegerColumnType() to it.toInt() },
-    )
+    val (predicate, args) = recordIdPredicate(recordIds)
+    return headsOf(newestRunnerHeadSql(predicate), args)
 }
 
 /**
@@ -236,10 +243,8 @@ internal suspend fun markedRunnerHeadsOfOpenRecords(ruleId: UInt): MarkedRunnerH
 /** [latestRunnerHeadsOf] with the discount marker (an entity's Rules section). */
 internal suspend fun markedRunnerHeadsOf(recordIds: Collection<UInt>): MarkedRunnerHeads {
     if (recordIds.isEmpty()) return MarkedRunnerHeads(emptyMap(), emptySet())
-    return markedHeadsOf(
-        newestRunnerHeadSql("r.id IN (${recordIds.joinToString(", ") { "?" }})", withDiscountMarker = true),
-        recordIds.map { IntegerColumnType() to it.toInt() },
-    )
+    val (predicate, args) = recordIdPredicate(recordIds)
+    return markedHeadsOf(newestRunnerHeadSql(predicate, withDiscountMarker = true), args)
 }
 
 private suspend fun markedHeadsOf(sql: String, args: List<Pair<IColumnType<*>, Any?>>): MarkedRunnerHeads {
@@ -349,7 +354,7 @@ internal suspend fun latestDetails(heads: Collection<ResultHead>): Map<UInt, Con
     val results = ConformanceService.Results
     val byResult = heads.associateBy { it.resultId }
     return results.select(results.id, results.evidenceUrl, results.reporterName)
-        .where { results.id inList byResult.keys }
+        .where { results.id inList byResult.keys.quantizedForInList() }
         .map { row ->
             val head = byResult.getValue(row[results.id].value)
             head.recordId to ConformanceLatest(head.verdict.name, head.checkedAt, row[results.evidenceUrl], row[results.reporterName])
@@ -367,7 +372,7 @@ internal suspend fun runnerMessages(resultIds: Collection<UInt>): Map<UInt, Stri
     if (resultIds.isEmpty()) return emptyMap()
     val results = ConformanceService.Results
     return results.select(results.id, results.note)
-        .where { (results.id inList resultIds) and (results.resultSource eq SOURCE_RUNNER) }
+        .where { (results.id inList resultIds.quantizedForInList()) and (results.resultSource eq SOURCE_RUNNER) }
         .toList()
         .mapNotNull { row -> row[results.note]?.let { row[results.id].value to it } }
         .toMap()

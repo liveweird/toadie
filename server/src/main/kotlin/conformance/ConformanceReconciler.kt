@@ -16,6 +16,7 @@ import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
 import ch.nokillswit.infra.db.insertRowsIgnoringConflicts
 import ch.nokillswit.infra.db.lockingTransaction
 import ch.nokillswit.plugins.safeForLog
+import ch.nokillswit.infra.db.quantizedForInList
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -543,7 +544,7 @@ class ConformanceReconciler(
         rules.select(rules.id, rules.key, rules.revision, rules.updatedAt, rules.scopeQuery)
             .where {
                 val active = (rules.status eq ACTIVE_STATUS) and (rules.deleted eq false)
-                if (only == null) active else active and (rules.key inList only)
+                if (only == null) active else active and (rules.key inList only.quantizedForInList())
             }
             .orderBy(rules.lastReconciledAt to SortOrder.ASC_NULLS_FIRST, rules.key to SortOrder.ASC)
             .map { RuleHead(it[rules.id].value, it[rules.key], it[rules.revision], it[rules.updatedAt], it[rules.scopeQuery]) }
@@ -649,7 +650,8 @@ class ConformanceReconciler(
         val memberIds = outcome.members.mapTo(HashSet()) { it.id }
 
         open.keys.filter { it !in memberIds }.chunked(ID_CHUNK).forEach { ids ->
-            records.update({ (records.ruleId eq ruleId) and records.leftAt.isNull() and (records.entityId inList ids) }) {
+            val padded = ids.quantizedForInList(ID_CHUNK)
+            records.update({ (records.ruleId eq ruleId) and records.leftAt.isNull() and (records.entityId inList padded) }) {
                 it[leftAt] = now
             }
         }
