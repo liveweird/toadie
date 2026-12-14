@@ -143,10 +143,14 @@ entityQuery:
 # sharedWorkspace (2.49.0, .claude/docs/security.md "A shared read holds only its own working set, beside the generation it leased"):
 # the Entity graph, the Errors report and the conformance scope reads share one decoded workspace per ontology revision, held in the
 # read budget; true or false (anything else refuses to start), false = exactly the 2.48.0 reads.
+# narrowReads (2.60.0, .claude/docs/security.md "A page or single read fetches only the rows its answer consults"): an entity list page
+# and a single entity read fetch (and reserve) only the rows their answer consults instead of every row of every blueprint they touch;
+# true or false (anything else refuses to start), false = exactly the 2.59.0 reads.
 entityRead:
   waitMillis: "$ENTITY_READ_WAIT_MILLIS:3000"
   integrationWaitMillis: "$INTEGRATION_READ_WAIT_MILLIS:2000"
   sharedWorkspace: "$ENTITY_SHARED_WORKSPACE:true"
+  narrowReads: "$ENTITY_NARROW_READS:true"
 
 # The Backstage-world twin of entityRead.waitMillis (2.59.0, same security.md section): the catalog graph and Errors report refused for
 # want of read-ledger room wait up to this long, queued (sharing the 16 places of the read-ledger queue), before the same 429 with

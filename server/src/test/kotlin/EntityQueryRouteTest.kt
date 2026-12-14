@@ -4,6 +4,7 @@ import ch.nokillswit.blueprints.BlueprintRequest
 import ch.nokillswit.blueprints.BlueprintResponse
 import ch.nokillswit.blueprints.BlueprintSchema
 import ch.nokillswit.blueprints.BlueprintTiers
+import ch.nokillswit.blueprints.MirrorPropertyDefinition
 import ch.nokillswit.blueprints.OwnershipDefinition
 import ch.nokillswit.blueprints.PropertyDefinition
 import ch.nokillswit.blueprints.RelationDefinition
@@ -83,6 +84,17 @@ class EntityQueryRouteTest {
 
     private fun entityRequest(blueprint: String, identifier: String) =
         EntityRequest(blueprint = blueprint, identifier = identifier, title = "Title $identifier")
+
+    /** A blueprint with a SELF relation and a mirror through it: an entity naming another reads that one's title (a content demand). */
+    private fun selfMirrorBlueprint(identifier: String) = BlueprintRequest(
+        identifier = identifier,
+        title = "T",
+        relations = mapOf("self" to RelationDefinition(title = "Self", target = identifier, required = false, many = false)),
+        mirrorProperties = mapOf("selfTitle" to MirrorPropertyDefinition(title = "Self title", path = "self.\$title")),
+    )
+
+    private fun namingFirst(blueprint: String, identifier: String, first: String) =
+        entityRequest(blueprint, identifier).copy(relations = buildJsonObject { put("self", first) })
 
     private fun teamEntity(identifier: String) =
         EntityRequest(blueprint = SYSTEM_TEAM_BLUEPRINT, identifier = identifier, title = identifier)
@@ -701,21 +713,21 @@ class EntityQueryRouteTest {
     fun `list refuses with a plain 400 when the ledger cannot fit its computed-property lookup targets`() = testApplication {
         usePostgresTestcontainer()
         val client = seededClient("ent-rb-list", UserRole.ADMIN)
-        // A SELF relation makes this blueprint's own active rows a "target" `list` widens to
-        // (`narrowTargets`), so its own page's bytes are charged against the ledger too — a
-        // blueprint with no relations at all would only widen to `_team`/`_user`, which may hold
-        // zero active rows and never trip a tiny capacity.
+        // Since 2.60.0 a page reserves only the rows its answer consults: a mirror through a SELF relation lands on the row a second
+        // entity names, so that row's bytes are charged against the ledger (a reference-free page, or one that only checks that its
+        // targets exist, reserves nothing and would never trip a tiny capacity).
         val bp = unique("bp-rb-list")
         val id = unique("ent-rb-list")
+        val second = unique("ent-rb-list2")
         try {
-            val selfRelation = RelationDefinition(title = "Self", target = bp, required = false, many = false)
-            client.createBlueprint(BlueprintRequest(identifier = bp, title = "T", relations = mapOf("self" to selfRelation)))
+            client.createBlueprint(selfMirrorBlueprint(bp))
             client.postJson("/api/v1/entities", entityRequest(bp, id))
+            client.postJson("/api/v1/entities", namingFirst(bp, second, id))
             val tuned = TestEntities.tunedService(readLedger = ReadLedger(capacity = 1))
             val filter = EntityFilter(blueprint = bp, q = null)
             assertFailsWith<BadRequestException> { tuned.list(filter, PageRequest(1, 20, emptyList())) }
         } finally {
-            TestEntities.remove(id)
+            TestEntities.remove(second, id)
             TestBlueprints.remove(bp)
         }
     }
@@ -726,14 +738,14 @@ class EntityQueryRouteTest {
         val client = seededClient("ent-rb-busy", UserRole.ADMIN)
         val bp = unique("bp-rb-busy")
         val id = unique("ent-rb-busy")
+        val second = unique("ent-rb-busy2")
         try {
-            val selfRelation = RelationDefinition(title = "Self", target = bp, required = false, many = false)
-            client.createBlueprint(BlueprintRequest(identifier = bp, title = "T", relations = mapOf("self" to selfRelation)))
+            client.createBlueprint(selfMirrorBlueprint(bp))
             client.postJson("/api/v1/entities", entityRequest(bp, id))
+            client.postJson("/api/v1/entities", namingFirst(bp, second, id))
             // A generous capacity with all but one byte already held by ANOTHER reservation: this
-            // request's own charge (a few KiB even with the shared container's `_team`/`_user` rows
-            // widened in) would fit an empty ledger, so the refusal is contention (429), never the
-            // own-request 400.
+            // request's own charge (the one row its mirror lands on, a few hundred bytes) would fit an
+            // empty ledger, so the refusal is contention (429), never the own-request 400.
             val capacity = 8L * 1024 * 1024
             val ledger = ReadLedger(capacity = capacity)
             val other = ledger.open().apply { reserve(capacity - 1) }
@@ -747,10 +759,10 @@ class EntityQueryRouteTest {
             }
             // Released, the same reads succeed and the ledger is back to zero in flight.
             val tuned = TestEntities.tunedService(readLedger = ledger)
-            assertEquals(1L, tuned.list(EntityFilter(blueprint = bp, q = null), PageRequest(1, 20, emptyList())).total)
+            assertEquals(2L, tuned.list(EntityFilter(blueprint = bp, q = null), PageRequest(1, 20, emptyList())).total)
             assertEquals(0L, ledger.inFlightBytes)
         } finally {
-            TestEntities.remove(id)
+            TestEntities.remove(second, id)
             TestBlueprints.remove(bp)
         }
     }
@@ -761,18 +773,19 @@ class EntityQueryRouteTest {
         val client = seededClient("ent-rb-writer", UserRole.ADMIN)
         val bp = unique("bp-rb-writer")
         val id = unique("ent-rb-writer")
+        val second = unique("ent-rb-writer2")
         try {
-            val selfRelation = RelationDefinition(title = "Self", target = bp, required = false, many = false)
-            client.createBlueprint(BlueprintRequest(identifier = bp, title = "T", relations = mapOf("self" to selfRelation)))
+            client.createBlueprint(selfMirrorBlueprint(bp))
             val userId = TestUsers.seed(uniqueEmail("ent-rb-writer-svc"), "pw")
             // An exhausted ledger (capacity 1) refuses every read, yet create and update — serialized
             // by the V28 lock, at most one raw candidate set at a time — pass a null reservation.
             val tuned = TestEntities.tunedService(readLedger = ReadLedger(capacity = 1))
             val created = tuned.create(entityRequest(bp, id), userId)
             assertEquals(1, tuned.update(created.id, entityRequest(bp, id).copy(title = "renamed"), userId).affected)
+            tuned.create(namingFirst(bp, second, id), userId)
             assertFailsWith<BadRequestException> { tuned.list(EntityFilter(blueprint = bp, q = null), PageRequest(1, 20, emptyList())) }
         } finally {
-            TestEntities.remove(id)
+            TestEntities.remove(second, id)
             TestBlueprints.remove(bp)
         }
     }

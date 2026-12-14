@@ -967,6 +967,38 @@ class SharedWorkspaceReadTest {
     }
 
     @Test
+    fun `the narrowed-reads switch reaches the attributed service, on by default`() {
+        testApplication {
+            lateinit var app: Application
+            configureApp()
+            application { app = this }
+            startApplication()
+            assertTrue(app.attributes[EntityServiceKey].narrowReads.enabled, "2.60.0 default")
+        }
+        testApplication {
+            lateinit var app: Application
+            configureApp("entityRead.narrowReads" to "false")
+            application { app = this }
+            startApplication()
+            assertEquals(false, app.attributes[EntityServiceKey].narrowReads.enabled, "ENTITY_NARROW_READS=false is the 2.59.0 read")
+        }
+    }
+
+    @Test
+    fun `a malformed narrowed-reads switch value refuses to start`() {
+        for (value in listOf("yes", "1", "")) {
+            testApplication {
+                configureApp("entityRead.narrowReads" to value)
+                assertStartupFails("entityRead.narrowReads") { startApplication() }
+            }
+        }
+        testApplication {
+            configureApp("entityRead.narrowReads" to "TRUE")
+            startApplication()
+        }
+    }
+
+    @Test
     fun `with the switch on the routes answer through the generation and the ledger reports shared bytes`() = testApplication {
         lateinit var app: Application
         configureApp("entityRead.sharedWorkspace" to "true")

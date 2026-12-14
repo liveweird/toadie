@@ -350,6 +350,10 @@ ch.nokillswit
 │                       functions — `graph`, `checkQuery`, the query validate/evaluate/budget
 │                       helpers and the read-budget HTTP mapping — split out of `EntityService.kt`
 │                       to keep it under detekt's `LargeClass`, the `BlueprintSync.kt` shape),
+│                       EntityNarrowRead.kt (2.60.0 — the narrowed list/read: the recording
+│                       `NarrowEntityIndex`, `loadResponseIndex`, the constant-text identity probe,
+│                       `NarrowReadLimits` and the abandon-to-whole-path fallback; `security.md` "A page
+│                       or single read fetches only the rows its answer consults"),
 │                       EntityConformanceFacts.kt (2.42.0: the `ConformanceFactsSource` seam an
 │                       entity query's `$rules`/`$violations` read through, `ConformanceFacts`, and
 │                       the re-key from entity id to the evaluator's row identity)

@@ -134,6 +134,9 @@ class EntityService(
      */
     internal val readSettings: EntityReadSettings = EntityReadSettings(),
 ) {
+    /** Whether list/read fetch only the rows their answer consults (2.60.0, `entities/EntityNarrowRead.kt`), and how often they gave up. */
+    internal val narrowReads = NarrowReads(readSettings.narrowReads, readSettings.narrowLimits)
+
     /** The one decoded workspace per ontology revision (2.49.0, `entities/SharedWorkspace.kt`), or null while the switch is off. */
     internal val sharedWorkspace: SharedWorkspace? = newSharedWorkspace()
 
@@ -263,7 +266,7 @@ class EntityService(
     private data class EntityContext(
         val blueprintsById: Map<UInt, ActiveBlueprint>,
         val definitionsByIdentifier: Map<String, BlueprintDefinition>,
-        val snapshot: EntitySnapshot,
+        val snapshot: EntityLookupIndex,
         val jq: JqEvaluator,
         val now: Long,
     )
@@ -364,18 +367,8 @@ class EntityService(
         // delete), so any active entity's blueprint is guaranteed active here.
         val blueprint = context.blueprintsById[raw.blueprintId]
             ?: error("entity ${raw.id} references blueprint ${raw.blueprintId}, which is not active")
-        val effectiveTeamValue =
-            effectiveTeam(raw.storedTeam, raw.document, blueprint.definition, context.definitionsByIdentifier, context.snapshot.rowLookup)
-        val subject = ComputedSubject(
-            blueprint = blueprint.identifier,
-            identifier = raw.identifier,
-            title = raw.title,
-            icon = raw.icon,
-            team = effectiveTeamValue,
-            document = raw.document,
-            createdAt = raw.createdAt,
-            updatedAt = raw.updatedAt,
-        )
+        val subject = computedSubjectOf(raw, blueprint, context.definitionsByIdentifier, context.snapshot.rowLookup)
+        val effectiveTeamValue = subject.team
         val computed = computedProperties(
             subject, blueprint.definition, context.definitionsByIdentifier, context.snapshot, context.jq, context.now, budget,
         )
@@ -425,43 +418,43 @@ class EntityService(
     ): EntityListResult {
         val now = System.currentTimeMillis()
         try {
-            return readLedger.withWaitingReservation(wait) { reservation ->
-                val attemptBudget = budget.forAttempt()
-                val materialized = ontologyReadTransaction(database) {
-                    val activeBlueprints = loadActiveBlueprints(attemptBudget)
-                    val blueprintsByIdentifier = activeBlueprints.associateBy { it.identifier }
-                    val blueprintsById = activeBlueprints.associateBy { it.id }
-                    val definitionsByIdentifier = activeBlueprints.associate { it.identifier to it.definition }
-                    // The list filter is the ONE case-insensitive lookup (blueprint identifiers are
-                    // unique case-insensitively); every other identifier-keyed map here (targetExists)
-                    // stays byte-exact.
-                    val blueprintsByIdentifierFolded = foldedByIdentifier(activeBlueprints)
-                    val filterBlueprint = resolveBlueprintFilter(filter.blueprint, blueprintsByIdentifierFolded)
-                    val unknownBlueprint = filter.blueprint != null && filterBlueprint == null
+            return narrowReads.withNarrowFallback { narrow ->
+                readLedger.withWaitingReservation(wait) { reservation ->
+                    val attemptBudget = budget.forAttempt()
+                    val materialized = ontologyReadTransaction(database) {
+                        val activeBlueprints = loadActiveBlueprints(attemptBudget)
+                        val blueprintsByIdentifier = activeBlueprints.associateBy { it.identifier }
+                        val blueprintsById = activeBlueprints.associateBy { it.id }
+                        val definitionsByIdentifier = activeBlueprints.associate { it.identifier to it.definition }
+                        // The list filter is the ONE case-insensitive lookup (blueprint identifiers are
+                        // unique case-insensitively); every other identifier-keyed map here (targetExists)
+                        // stays byte-exact.
+                        val blueprintsByIdentifierFolded = foldedByIdentifier(activeBlueprints)
+                        val filterBlueprint = resolveBlueprintFilter(filter.blueprint, blueprintsByIdentifierFolded)
+                        val unknownBlueprint = filter.blueprint != null && filterBlueprint == null
 
-                    var predicate: Op<Boolean> = active()
-                    filterBlueprint?.let { predicate = predicate and (Entities.blueprintId eq it.id) }
-                    filter.rowPredicate()?.let { predicate = predicate and it }
-                    if (filter.team != null && !unknownBlueprint) {
-                        val candidates = filterBlueprint?.let { listOf(it) } ?: activeBlueprints
-                        val inheritedIds = inheritedTeamMatches(filter.team, candidates, blueprintsByIdentifier, reservation)
-                        predicate = predicate and teamPredicate(filter.team, blueprintsByIdentifierFolded, inheritedIds)
+                        var predicate: Op<Boolean> = active()
+                        filterBlueprint?.let { predicate = predicate and (Entities.blueprintId eq it.id) }
+                        filter.rowPredicate()?.let { predicate = predicate and it }
+                        if (filter.team != null && !unknownBlueprint) {
+                            val candidates = filterBlueprint?.let { listOf(it) } ?: activeBlueprints
+                            val inheritedIds = inheritedTeamMatches(filter.team, candidates, blueprintsByIdentifier, reservation)
+                            predicate = predicate and teamPredicate(filter.team, blueprintsByIdentifierFolded, inheritedIds)
+                        }
+
+                        val total = if (unknownBlueprint) 0L else joined().selectAll().where { predicate }.count()
+                        val (rows, revision) = entityPageRowsWithRevision(predicate, unknownBlueprint, paging, attemptBudget)
+                        // REST bounds the page by row count; integration additionally caps decoded
+                        // page documents with budget. The rows the response consults in OTHER blueprints
+                        // (reference targets, ownership paths, computed paths) are what can scale across
+                        // the workspace: loadResponseIndex fetches only those (narrow) or all of them.
+                        val snapshot = loadResponseIndex(rows, activeBlueprints, reservation, narrowReads.limitsIf(narrow))
+                        val context = EntityContext(blueprintsById, definitionsByIdentifier, snapshot, jq, now)
+                        Materialized(Triple(rows, total, revision), context)
                     }
-
-                    val total = if (unknownBlueprint) 0L else joined().selectAll().where { predicate }.count()
-                    val (rows, revision) = entityPageRowsWithRevision(predicate, unknownBlueprint, paging, attemptBudget)
-                    // REST bounds the page by row count; integration additionally caps decoded
-                    // page documents with budget. The shared read
-                    // budget's ledger charge here covers the TARGET rows a computed property might
-                    // widen to, which is what can scale unboundedly across the workspace.
-                    val definitions = rows.mapNotNull { blueprintsById[it.blueprintId]?.definition }
-                    val targets = narrowTargets(definitions, definitionsByIdentifier, computed = true)
-                    val readSet = loadReadSet(Op.FALSE, targets, blueprintsByIdentifier, reservation, TARGETS_ONLY_ADMISSION)
-                    val context = EntityContext(blueprintsById, definitionsByIdentifier, readSet.snapshot, jq, now)
-                    Materialized(Triple(rows, total, revision), context)
+                    val (rows, total, revision) = materialized.payload
+                    EntityListResult(rows.map { toResponse(it, materialized.context, attemptBudget) }, total, revision)
                 }
-                val (rows, total, revision) = materialized.payload
-                EntityListResult(rows.map { toResponse(it, materialized.context, attemptBudget) }, total, revision)
             }
         } catch (cause: ReadBudgetExceeded) {
             throwReadBudgetHttp(cause, "entity")
@@ -471,22 +464,24 @@ class EntityService(
     suspend fun read(id: UInt, budget: OntologyReadBudget? = null, wait: ReadWait = ReadWait.NONE): EntityResponse? {
         val now = System.currentTimeMillis()
         try {
-            return readLedger.withWaitingReservation(wait) { reservation ->
-                val attemptBudget = budget.forAttempt()
-                val materialized = suspendTransaction(database) {
-                    val row = joined().selectAll().where { (Entities.id eq id) and active() }.singleOrNull()
-                        ?: return@suspendTransaction null
-                    val activeBlueprints = loadActiveBlueprints(attemptBudget)
-                    val blueprintsByIdentifier = activeBlueprints.associateBy { it.identifier }
-                    val blueprintsById = activeBlueprints.associateBy { it.id }
-                    val definitionsByIdentifier = activeBlueprints.associate { it.identifier to it.definition }
-                    val definition = blueprintsById[row[Entities.blueprintId].value]?.definition
-                    val targets = narrowTargets(listOfNotNull(definition), definitionsByIdentifier, computed = true)
-                    val readSet = loadReadSet(Op.FALSE, targets, blueprintsByIdentifier, reservation, TARGETS_ONLY_ADMISSION)
-                    val context = EntityContext(blueprintsById, definitionsByIdentifier, readSet.snapshot, jq, now)
-                    Materialized(row.toRawEntity(attemptBudget), context)
-                } ?: return@withWaitingReservation null
-                toResponse(materialized.payload, materialized.context, attemptBudget)
+            return narrowReads.withNarrowFallback { narrow ->
+                readLedger.withWaitingReservation(wait) { reservation ->
+                    val attemptBudget = budget.forAttempt()
+                    // One REPEATABLE READ snapshot, as list: the row, the definitions and every row the answer consults agree.
+                    val materialized = ontologyReadTransaction(database) {
+                        val row = joined().selectAll().where { (Entities.id eq id) and active() }.singleOrNull()
+                            ?: return@ontologyReadTransaction null
+                        val activeBlueprints = loadActiveBlueprints(attemptBudget)
+                        val raw = row.toRawEntity(attemptBudget)
+                        val snapshot = loadResponseIndex(listOf(raw), activeBlueprints, reservation, narrowReads.limitsIf(narrow))
+                        val context = EntityContext(
+                            activeBlueprints.associateBy { it.id }, activeBlueprints.associate { it.identifier to it.definition },
+                            snapshot, jq, now,
+                        )
+                        Materialized(raw, context)
+                    } ?: return@withWaitingReservation null
+                    toResponse(materialized.payload, materialized.context, attemptBudget)
+                }
             }
         } catch (cause: ReadBudgetExceeded) {
             throwReadBudgetHttp(cause, "entity")

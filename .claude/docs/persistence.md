@@ -84,7 +84,7 @@ The `org.postgresql:postgresql` JDBC driver is on the classpath solely for Flywa
   `0..10000`; `0` = no cache; the driver's `-1` is not offered; the configured value wins over a `?preparedStatementCacheQueries=` in
   the R2DBC URL). It is per POOLED CONNECTION, so the server holds at most `maxSize x bound` statements. Two rules keep the bound from
   mattering: (1) a statement's text must not depend on the request's SIZE except through a quantized shape: multi-row inserts use
-  power-of-two chunks (`chunkSizes`, `MultiRowInsert.kt`), the identity fold is one JSON parameter (`foldIdentities`), and an `IN` list is
+  power-of-two chunks (`chunkSizes`, `MultiRowInsert.kt`), the identity fold is one JSON parameter (`foldIdentities`), the narrow read's identity probe is one JSON parameter too (`ENTITY_IDENTITY_PROBE_SQL`, 2.60.0; `NarrowEntityIndexTest` pins that its text never depends on the number of identities), and an `IN` list is
   padded to a power-of-two size by repeating its LAST element (`quantizedForInList`, `infra/db/InListQuantization.kt`; a full
   `IN_CHUNK` of 1000 keeps its size as the top bucket), so a list of any size from 1 to 1000 is at most eleven texts (1, 2, 4, ... 512, 1000).
   The conformance package does this at every `IN` it builds (the head reads `latestHeadsOf`/`latestRunnerHeadsOf`/`markedRunnerHeadsOf`,
@@ -477,6 +477,8 @@ stay unbudgeted. The semantics, the ledger's capacity and the rule live in
 `.claude/docs/security.md` "Entity read memory budget"; one `ReadLedger` is built in `infra/db/
 Database.kt` and passed to both `CatalogFileService` and `EntityService`.
 
+**Narrow list and read (2.60.0).** `EntityService.list`/`read` no longer hand `loadReadSet` the whole `narrowTargets` set: `entities/EntityNarrowRead.kt`'s `loadResponseIndex` (`ENTITY_NARROW_READS` / `entityRead.narrowReads`, default `true`; `false` = the 2.59.0 read exactly) loads only the blueprints an aggregation's INBOUND question needs whole (`inboundAggregationBlueprints`, through the same `loadReadSet` + `TARGETS_ONLY_ADMISSION`) and discovers the rest inside the read transaction. The page's own pure functions run against a recording `NarrowEntityIndex` (`computedSubjectOf` for the effective team, `entityFindings` on the first pass only, `probeComputedLookups`: the mirror hop walk and `$team` terminals, and every aggregation's `relatedEntities` plus each candidate's effective team) until a pass asks nothing new; each round then resolves the keys it asked about with ONE constant-text identity probe (`ENTITY_IDENTITY_PROBE_SQL`: one JSON parameter, `jsonb_array_elements ... WITH ORDINALITY` joined LATERAL to `entities` through `uq_entities_blueprint_identifier_active`, `lower()` on both sides in PostgreSQL, no content column; the stored lengths only for the keys whose content is wanted), compares the returned identifier EXACTLY in Kotlin, reserves the content rows' `TARGETS_ONLY_ADMISSION` estimate in one all-or-nothing `reserve` BEFORE fetching them by id (`loadRowsById`: the columns `toWorkspaceRow` reads, `id IN (...)` padded by `quantizedForInList`, at most 200 per statement so no result reaches a 256-message r2dbc batch), and sorts nothing again: inbound answers come from the whole-loaded rows in id order, exactly the order the whole snapshot's index built. `loadReadSet`, `narrowTargets`, `EntitySnapshot` and every other reader (graph, Errors, scope, export, merge, bulk change, the shared workspace) are untouched; the writers keep their whole loads. A cap or an unanticipated lookup abandons the attempt (a private `NarrowReadAbandoned`, which propagates through `withWaitingReservation` and so closes the reservation) and the read re-runs once on the whole path under the same `ReadWait` with a fresh `OntologyReadBudget` attempt: `NarrowReads.abandons` is the counter. `read` moved from a plain `suspendTransaction` to `ontologyReadTransaction`, so the row, the definitions and the consulted rows are ONE REPEATABLE READ snapshot, as `list` has been since V39. The rules live in `.claude/docs/security.md` "A page or single read fetches only the rows its answer consults".
+
 **Entity graph reads.** `EntityService.graph(EntityGraphFilter)` (Phase 3, v1.25.0) is a plain
 read transaction, not a write path: `materializeGraph` calls `loadReadSet` with the `blueprint`/
 `q`/`team` filter as `shownPredicate` (the catalog graph's rule, one level down — an edge needs
@@ -642,6 +644,10 @@ concern does not apply to them. Since v1.29.0 `EntityService.toResponse` is itse
 function: each calculation is submitted to the bounded `entity-jq` worker pool
 (`.claude/docs/security.md`) and awaited on the request-handling coroutine, still entirely
 after the transaction above has closed — the transaction boundary itself is unchanged.
+
+**The one exception (2.60.0): narrowed discovery runs inside the read transaction.** `list`/`read` run the response's own PURE lookup functions (`computedSubjectOf`, `entityFindings`, `probeComputedLookups`) against a recording `NarrowEntityIndex` inside `ontologyReadTransaction`, so a pass holds a pooled connection while it walks relation values — including an aggregation's `relatedEntities` and each candidate's effective team, and the lazy inbound index over the whole-loaded source blueprints. That work is bounded and jq-free and decodes no `properties`: every answer the index gives, a whole blueprint's and each inbound candidate included, counts against `NarrowReadLimits.maxLookups` (200,000), and a page row whose pass noted no demand is not rehearsed again; over the cap the read falls back to the 2.59.0 path, whose evaluation runs outside the transaction as described above. jq calculations and the `toResponse` build still run after the transaction closes. See `.claude/docs/security.md` "A page or single read fetches only the rows its answer consults".
+
+Since 2.60.0 `list`/`read` evaluate over a `NarrowEntityIndex` (an `EntityLookupIndex`, the interface `EntitySnapshot` also implements) instead of the whole-target `EntitySnapshot`: `EntityIndex.inboundFrom(blueprint, identifier, sourceBlueprint, relationId)` is the one inbound question an aggregation asks (a default over `inbound` for every other index), and `landMirrorPath` is the mirror walk shared by `mirrorValue` and the narrow read's `probeComputedLookups`. See "Narrow list and read (2.60.0)" above.
 
 **Ontology import (phase 6, v1.28.0).** `blueprints/BlueprintImport.kt`'s and
 `entities/EntityImport.kt`'s effectful `import`/`importCheck` extensions add NO new locking
@@ -1412,6 +1418,8 @@ the counter as the FIRST statement in its one transaction instead of riding a ro
 earliest snapshot the rest of the report could have seen, not a promise it also matches the
 report's last statement. Migration checksums, including V39, are pinned in
 `MigrationChecksumTest`.
+
+Since 2.60.0 the single entity `read` runs in `ontologyReadTransaction` like `list`: its revision-bearing snapshot also covers the rows the narrowed read fetches in later rounds.
 
 **The shared workspace's validity key and consistency model (2.49.0).** `entities/SharedWorkspace.kt`
 keeps ONE decoded, immutable copy of the active workspace per revision (a "generation": every active

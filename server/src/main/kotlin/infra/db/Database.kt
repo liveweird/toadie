@@ -369,15 +369,8 @@ suspend fun Application.configureDatabase() {
             null
         },
         onWriteCommitted = wakeReconciler,
-        // The 2.48.0 read waits, boot-checked by ReadWaitSettings, and the 2.49.0 shared-workspace switch (`entityRead.*` in
-        // application.yaml).
-        readSettings = EntityReadSettings(
-            ReadWaitSettings(
-                environment.config.property("entityRead.waitMillis").getString().toLong(),
-                environment.config.property("entityRead.integrationWaitMillis").getString().toLong(),
-            ),
-            sharedWorkspace = readSharedWorkspaceSwitch(environment.config),
-        ),
+        // `entityRead.*` (application.yaml): the 2.48.0 waits, the 2.49.0 shared workspace and the 2.60.0 narrowed reads, boot-checked.
+        readSettings = entityReadSettings(environment.config),
     )
     attributes.put(EntityServiceKey, entityService)
     attributes.put(EntityEventServiceKey, entityEventService)
@@ -405,11 +398,36 @@ suspend fun Application.configureDatabase() {
 }
 
 /**
+ * `entityRead.*` as [EntityReadSettings]: the 2.48.0 waits (boot-checked by [ReadWaitSettings]), the 2.49.0 shared-workspace switch and
+ * the 2.60.0 narrowed-reads switch (each [readSharedWorkspaceSwitch]-style: anything but true/false refuses the boot, naming the key).
+ */
+private fun entityReadSettings(config: ApplicationConfig) = EntityReadSettings(
+    ReadWaitSettings(
+        config.property("entityRead.waitMillis").getString().toLong(),
+        config.property("entityRead.integrationWaitMillis").getString().toLong(),
+    ),
+    sharedWorkspace = readSharedWorkspaceSwitch(config),
+    narrowReads = readNarrowReadsSwitch(config),
+)
+
+/**
  * `entityRead.sharedWorkspace` (`ENTITY_SHARED_WORKSPACE`, 2.49.0): whether whole-workspace reads share one decoded workspace per
  * ontology revision. `true`/`false` in any letter case (the `conformance.enabled` idiom); anything else refuses the boot, naming the key.
  */
 internal fun readSharedWorkspaceSwitch(config: ApplicationConfig): Boolean {
     val key = "entityRead.sharedWorkspace"
+    val raw = config.property(key).getString()
+    val enabled = raw.lowercase().toBooleanStrictOrNull()
+    require(enabled != null) { "$key must be true or false (was \"$raw\")" }
+    return enabled
+}
+
+/**
+ * `entityRead.narrowReads` (`ENTITY_NARROW_READS`, 2.60.0): whether a list page and a single read fetch only the rows their answer
+ * consults (`entities/EntityNarrowRead.kt`). Parsed like [readSharedWorkspaceSwitch]; `false` = exactly the 2.59.0 read.
+ */
+internal fun readNarrowReadsSwitch(config: ApplicationConfig): Boolean {
+    val key = "entityRead.narrowReads"
     val raw = config.property(key).getString()
     val enabled = raw.lowercase().toBooleanStrictOrNull()
     require(enabled != null) { "$key must be true or false (was \"$raw\")" }

@@ -81,9 +81,9 @@ class OntologyIntegrationFilterBudgetTest {
                 owner,
             )
 
-            // Even an empty page reads the system team/user targets, and an Inherited `team` filter
-            // adds its prologue (rowLookupFor → loadReadSet) on the SAME reservation — for REST and
-            // integration alike (2.19.0). Measure both instead of assuming the shared workspace is empty.
+            // Since 2.60.0 a page reserves only the rows its answer consults, so the plain page may reserve nothing; an Inherited
+            // `team` filter adds its prologue (rowLookupFor → loadReadSet) on the SAME reservation — for REST and integration
+            // alike (2.19.0). Measure both instead of assuming either figure.
             val listFilter = EntityFilter(childBlueprint, null, missingTeam)
             val noTeamListLedger = ReadLedger()
             val noTeamList = EntityFilter(childBlueprint, null)

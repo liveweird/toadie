@@ -65,7 +65,7 @@
 `ch.nokillswit.telemetry.TelemetrySampler` — one WARN per failing collector per episode ("Telemetry collector <name> failed: ..."),
 one INFO when it recovers (the heavy phase's budget miss is the same kind, collector "heavy"), never a stack, at most 300 characters, a database failure rendered by class and SQLSTATE only — are
 operational signals, not audit events: the sampler reads the process's own counters and mutates no project data, so it
-emits no `audit(...)` event at all. The entity query engine's (phase 7, v2.0.0) ONE DEBUG line on
+emits no `audit(...)` event at all. The narrowed entity read's (2.60.0) ONE line on `ch.nokillswit.entities.EntityNarrowRead` per abandoned attempt — INFO for a cap (identities, identifier characters, rounds, lookups), WARN for a lookup the sealed index never saw — carries the reason and counts only, never an identifier, and the read then answers from the whole path: an operational signal, not an audit event. The entity query engine's (phase 7, v2.0.0) ONE DEBUG line on
 `ch.nokillswit.entityquery` per evaluation-budget miss — the refusal code (`DEADLINE_EXCEEDED`/
 `BINDING_LIMIT`) and the query's LENGTH, never its text, which may carry business data — is an
 operational signal, not an audit event (the text still rides the GET request line into access/

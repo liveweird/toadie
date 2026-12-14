@@ -60,6 +60,25 @@ class EntityAggregationTest {
         QueryCandidate(id, id, "bp", null, emptyList(), createdAt, updatedAt, properties)
 
     // ---------------------------------------------------------------------------------------
+    // EntityIndex.inboundFrom (2.60.0): the default is inbound() filtered by source blueprint (and relation)
+    // ---------------------------------------------------------------------------------------
+
+    @Test
+    fun `inboundFrom - keeps inbound's order and filters by source blueprint and relation`() {
+        val a1 = row("a", "a1")
+        val b1 = row("b", "b1")
+        val a2 = row("a", "a2")
+        val index = FakeIndex(
+            inboundMap = mapOf(("t" to "x") to listOf(Inbound(a1, "r1"), Inbound(b1, "r1"), Inbound(a2, "r2"))),
+        )
+        assertEquals(listOf("a1", "a2"), index.inboundFrom("t", "x", "a").map { it.source.identifier })
+        assertEquals(listOf("a2"), index.inboundFrom("t", "x", "a", "r2").map { it.source.identifier })
+        assertEquals(listOf("b1"), index.inboundFrom("t", "x", "b", "r1").map { it.source.identifier })
+        assertTrue(index.inboundFrom("t", "x", "c").isEmpty())
+        assertTrue(index.inboundFrom("t", "nobody", "a").isEmpty())
+    }
+
+    // ---------------------------------------------------------------------------------------
     // relatedEntities: direct relations (no pathFilter)
     // ---------------------------------------------------------------------------------------
 
