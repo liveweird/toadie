@@ -37,6 +37,7 @@ import enOntology from "./locales/en/ontology.json";
 import enSync from "./locales/en/sync.json";
 import enTags from "./locales/en/tags.json";
 import enTelemetry from "./locales/en/telemetry.json";
+import enTutorials from "./locales/en/tutorials.json";
 import enTypes from "./locales/en/types.json";
 import enUsers from "./locales/en/users.json";
 
@@ -105,6 +106,7 @@ export const en = {
   sync: enSync,
   tags: enTags,
   telemetry: enTelemetry,
+  tutorials: enTutorials,
   types: enTypes,
   users: enUsers,
 };

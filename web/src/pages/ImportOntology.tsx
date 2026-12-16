@@ -46,6 +46,7 @@ export default function ImportOntology() {
         description={source === "port" ? t("ontology.import.intro") : t("conversion.import.intro")}
       />
       <SegmentedControl
+        data-tour="ontology-import-source"
         aria-label={t("ontology.import.source.label")}
         value={source}
         onChange={(value) => setSource(value as ImportSourceKind)}

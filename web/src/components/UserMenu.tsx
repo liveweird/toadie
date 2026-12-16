@@ -1,3 +1,4 @@
+import { useContext, useRef } from "react";
 import { useNavigate, Link as RouterLink } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -13,7 +14,7 @@ import {
   UnstyledButton,
   useMantineColorScheme,
 } from "@mantine/core";
-import { IconActivity, IconCheck, IconChevronDown, IconHistory, IconKey, IconLogout } from "@tabler/icons-react";
+import { IconActivity, IconCheck, IconChevronDown, IconHelpCircle, IconHistory, IconKey, IconLogout } from "@tabler/icons-react";
 import { logout } from "../api/auth";
 import { getUserId, hasPassword, isAdmin } from "../api/session";
 import { getUser, setUserLanguage } from "../api/users";
@@ -21,6 +22,7 @@ import { flagSignedOut, notifyAuthChange, persistSignedOutFlag } from "../auth";
 import { asSupportedLanguage, NATIVE_LANGUAGE_NAMES, SUPPORTED_LANGUAGES } from "../i18n";
 import { useChangelogUnseen } from "../hooks/useChangelogSeen";
 import { setTelemetryPanelOpen, useTelemetryPanelOpen } from "../hooks/useTelemetryPanel";
+import { TutorialContext } from "../tutorials/context";
 import classes from "../theme.module.css";
 
 const IDENTITY_STALE_MS = 5 * 60_000;
@@ -57,6 +59,8 @@ export default function UserMenu() {
   const { colorScheme, setColorScheme } = useMantineColorScheme();
   const changelogUnseen = useChangelogUnseen();
   const telemetryOpen = useTelemetryPanelOpen();
+  const tutorials = useContext(TutorialContext);
+  const menuButton = useRef<HTMLButtonElement>(null);
   const userId = getUserId();
   const current = asSupportedLanguage(i18n.resolvedLanguage);
 
@@ -107,6 +111,8 @@ export default function UserMenu() {
           {/* The label starts with the visible name and the initials are CSS content, so the accessible
               name contains all the visible text (WCAG 2.5.3, axe label-content-name-mismatch). */}
           <UnstyledButton
+            ref={menuButton}
+            data-tour="user-menu"
             aria-label={name ? t("appShell.userMenu.openNamed", { name }) : t("appShell.userMenu.open")}
             px={4}
             py={2}
@@ -189,6 +195,11 @@ export default function UserMenu() {
         >
           {t("appShell.nav.changelog")}
         </Menu.Item>
+        {tutorials && (
+          <Menu.Item leftSection={<IconHelpCircle size={14} />} onClick={() => tutorials.openLibrary(menuButton.current)}>
+            {t("tutorials.label")}
+          </Menu.Item>
+        )}
         {isAdmin() && (
           // ADMIN only. A toggle: the check mark (and aria-current, since Mantine fixes the item's role) says it is on.
           <Menu.Item

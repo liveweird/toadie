@@ -175,14 +175,14 @@ export default function CommandPalette({ world }: { world: World }) {
     <>
       {/* No aria-label: the visible placeholder and shortcut ARE the accessible name (WCAG 2.5.3, axe
           label-content-name-mismatch); only the icon-only narrow-screen trigger below needs one. */}
-      <UnstyledButton className={classes.paletteTrigger} visibleFrom="sm" onClick={palette.open}>
+      <UnstyledButton className={classes.paletteTrigger} visibleFrom="sm" onClick={palette.open} data-tour="search">
         <IconSearch size={16} />
         <Text component="span" size="sm" inherit>
           {placeholder}
         </Text>
         <Kbd size="xs">{shortcut}</Kbd>
       </UnstyledButton>
-      <ActionIcon hiddenFrom="sm" size="lg" aria-label={t("appShell.palette.open")} onClick={palette.open}>
+      <ActionIcon hiddenFrom="sm" size="lg" aria-label={t("appShell.palette.open")} onClick={palette.open} data-tour="search">
         <IconSearch size={18} />
       </ActionIcon>
       <Spotlight

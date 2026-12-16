@@ -1,0 +1,207 @@
+{
+  "label": "Samouczki",
+  "quickTour": "Krótka prezentacja aplikacji",
+  "launch": "Jak działa ta strona",
+  "progress": "Krok {{current}} z {{total}}",
+  "close": "Zakończ samouczek",
+  "back": "Wstecz",
+  "next": "Dalej",
+  "done": "Gotowe",
+  "illustrations": {
+    "worlds": {
+      "description": "Jeden obszar roboczy Toadie zawiera dwa połączone światy produktu: katalog Backstage z deskryptorami YAML oraz ontologię Port z blueprintami i encjami.",
+      "workspace": "Obszar roboczy Toadie",
+      "backstage": "Backstage",
+      "catalog": "Katalog YAML",
+      "port": "Port",
+      "ontology": "Blueprinty + encje"
+    },
+    "hierarchy": {
+      "description": "Domena Commerce zawiera system Checkout, który zawiera usługi Checkout i Payments w zagnieżdżonych ramkach grup.",
+      "domain": "Domena · Commerce",
+      "system": "System · Checkout",
+      "checkout": "Checkout",
+      "payments": "Payments"
+    },
+    "matrix": {
+      "description": "Skierowana macierz trzech encji. Checkout i Payments należą do systemu Checkout, a Search do systemu Discovery. Od Checkout do Payments prowadzą dwie zależności spójności, od Payments do Checkout żadna, od Checkout do Search jedna zależność sprzężenia, a od Search do Checkout trzy zależności sprzężenia.",
+      "checkout": "Checkout",
+      "payments": "Payments",
+      "search": "Search",
+      "parentA": "System Checkout",
+      "parentB": "System Discovery",
+      "direction": "Od ↓ Do →",
+      "cohesion": "Spójność",
+      "coupling": "Sprzężenie"
+    },
+    "import": {
+      "description": "Port JSON trafia bezpośrednio do kontroli. Backstage YAML najpierw przechodzi przez mapowanie konwersji. Oba źródła są sprawdzane przed zapisaniem przez import.",
+      "port": "Port JSON",
+      "direct": "Bezpośrednio",
+      "backstage": "Backstage YAML",
+      "mapping": "Mapowanie",
+      "check": "Kontrola · podgląd",
+      "store": "Import · zapis"
+    },
+    "catalogFilters": {
+      "description": "Filtry rodzaju Component i cyklu production zapisano jako prywatną soczewkę Komponenty produkcyjne. Ponowne użycie soczewki pokazuje Checkout i Payments jako widoczny wycinek 2 z 18 plików katalogu.",
+      "kind": "Rodzaj · Component",
+      "lifecycle": "Cykl · production",
+      "lens": "Komponenty produkcyjne",
+      "private": "Prywatna",
+      "visible": "Widoczny wycinek katalogu",
+      "checkout": "Checkout",
+      "payments": "Payments",
+      "count": "2 z 18 plików"
+    },
+    "blueprintEntities": {
+      "description": "Blueprint Service definiuje właściwości languages i lifecycle oraz relację system. Checkout i Payments są osobnymi encjami z własnymi wartościami właściwości.",
+      "blueprint": "Blueprint · Service",
+      "properties": "Właściwości · languages, lifecycle",
+      "relation": "Relacja · system → System",
+      "checkout": "Encja · Checkout",
+      "checkoutValues": "Kotlin · production",
+      "payments": "Encja · Payments",
+      "paymentsValues": "Java · experimental"
+    },
+    "entityQuery": {
+      "description": "Zapytanie szuka encji w całym obszarze roboczym, a bieżący filtr blueprintu Service zawęża wyniki. W grafie lub hierarchii pozostają Checkout i Payments.",
+      "query": "Zapytanie o encje",
+      "match": "Checkout zależy od Payments",
+      "filters": "Bieżące filtry",
+      "blueprint": "Blueprint · Service",
+      "run": "Uruchom → filtruj wyniki",
+      "result": "Widoczne w grafie / hierarchii",
+      "checkout": "Checkout",
+      "payments": "Payments"
+    }
+  },
+  "app": {
+    "welcome": {
+      "title": "Witaj w Toadie",
+      "body": "Toadie łączy katalog Backstage i ontologię w stylu Port we wspólnym obszarze roboczym. Ta krótka prezentacja pokazuje, jak przełączać te dwa światy i docierać do każdej strony."
+    },
+    "worlds": {
+      "title": "Dwa połączone światy",
+      "body": "Backstage porządkuje pliki YAML katalogu i jego rejestry. Port modeluje blueprinty, encje, relacje, hierarchie i zgodność. Przełącznik zmienia nawigację i otwiera stronę główną wybranego świata."
+    },
+    "navigation": {
+      "title": "Strony bieżącego świata",
+      "body": "Pasek boczny zawiera widoki bieżącego świata oraz wspólne strony administracyjne. Na telefonie otworzysz go przyciskiem nawigacji. Widoczne pozycje zależą od Twojej roli i funkcji włączonych w tej instalacji."
+    },
+    "search": {
+      "title": "Znajdź strony i działania",
+      "body": "Otwórz wyszukiwanie poleceń, aby przejść do strony w bieżącym świecie lub uruchomić dostępne działanie bez przeglądania paska bocznego."
+    },
+    "account": {
+      "title": "Konto i pomoc",
+      "body": "Wybierz znak zapytania obok wyszukiwarki, aby uzyskać pomoc na bieżącej stronie. W menu konta wybierz Samouczki, aby przejrzeć przewodniki lub ponownie uruchomić prezentację. W tym menu możesz też zmienić język i motyw oraz się wylogować."
+    }
+  },
+  "features": {
+    "catalogHierarchy": {
+      "overview": { "title": "Hierarchia katalogu", "body": "Przeglądaj katalog Backstage jako drzewo domen, systemów, komponentów, API, zasobów, grup i użytkowników/użytkowniczek." },
+      "actions": { "title": "Śledź i zawężaj gałęzie", "body": "Rozwijaj i zwijaj gałęzie, przypinaj wiersz, filtruj widoczny katalog i otwieraj operacje wiersza. Filtry zmieniają widok, a odwołania nadal są rozwiązywane w całym obszarze roboczym." }
+    },
+    "catalogFiles": {
+      "overview": { "title": "Pliki katalogu", "body": "To lista zapisanych deskryptorów Backstage. Filtry, widoczność rodzajów i zapisane soczewki zawężają wyświetlane wiersze." },
+      "actions": { "title": "Zarządzaj pełnymi deskryptorami", "body": "Utwórz lub zaimportuj YAML, a następnie użyj wiersza, aby edytować, eksportować, synchronizować, nadpisywać, przeglądać historię albo usunąć cały deskryptor." }
+    },
+    "catalogErrors": {
+      "overview": { "title": "Błędy katalogu", "body": "Raport łączy problemy strukturalne, nierozwiązane odwołania, ustalenia rejestrów i przestrzeni nazw oraz problemy synchronizacji źródeł." },
+      "actions": { "title": "Popraw ustalenia u źródła", "body": "Filtruj zgłoszone pliki, sprawdzaj ustalenia i otwieraj dotknięty deskryptor. Odwołania są sprawdzane w całym obszarze roboczym katalogu." }
+    },
+    "catalogGraph": {
+      "overview": { "title": "Graf katalogu", "body": "Przeglądaj encje katalogu i ich relacje na interaktywnym obszarze. Ramki przestrzeni nazw pokazują, które widoczne węzły należą do siebie." },
+      "actions": { "title": "Kształtuj widok", "body": "Użyj filtrów i widoczności rodzajów przed zwijaniem gałęzi. Przeciągaj węzły w układzie ręcznym, rozwijaj lub zwijaj grupy i otwieraj encję bez utraty zapisanego układu." }
+    },
+    "namespaces": {
+      "overview": { "title": "Przestrzenie nazw", "body": "Przestrzenie nazw to dozwolone zakresy tożsamości katalogu. Pusta wartość jest zastępowana wpisem oznaczonym jako domyślny." },
+      "rules": { "title": "Reguła strukturalna katalogu", "body": "Każdy deskryptor musi wskazywać zarejestrowaną przestrzeń nazw. Administratorzy i administratorki utrzymują ten uporządkowany rejestr i wybierają wartość domyślną." }
+    },
+    "types": {
+      "overview": { "title": "Typy", "body": "Słowniki typów definiują dozwolone wartości spec.type osobno dla każdego używającego ich rodzaju Backstage." },
+      "rules": { "title": "Wartości zależne od rodzaju", "body": "Ten sam tekst może być poprawny dla kilku rodzajów, ale każdy rodzaj ma własny rejestr. Administratorzy i administratorki utrzymują listy, a wszyscy mogą je odczytywać." }
+    },
+    "lifecycles": {
+      "overview": { "title": "Cykle życia", "body": "Ten globalny słownik zawiera dozwolone wartości spec.lifecycle dla rodzajów katalogu, które mają pole cyklu życia." },
+      "rules": { "title": "Jeden uporządkowany słownik", "body": "Administratorzy i administratorki dodają, zmieniają nazwy, porządkują i usuwają wartości. Edytory korzystają z rejestru zamiast swobodnego tekstu." }
+    },
+    "labels": {
+      "overview": { "title": "Etykiety", "body": "Rejestr etykiet definiuje dozwolone klucze, wartości i rodzaje Backstage, do których każda etykieta ma zastosowanie." },
+      "rules": { "title": "Kontrolowane metadane katalogu", "body": "Administratorzy i administratorki utrzymują definicje. Osoby edytujące katalog wybierają zgodne klucze i wartości ze wspólnego słownika." }
+    },
+    "tags": {
+      "overview": { "title": "Tagi", "body": "Tagi są pogrupowane w wewnętrzne kategorie i ograniczone do wybranych rodzajów Backstage." },
+      "rules": { "title": "Kategorie są właścicielami tagów", "body": "Tag należy dokładnie do jednej kategorii. Administratorzy i administratorki utrzymują kategorie i wartości, a osoby edytujące katalog wybierają zgodne tagi." }
+    },
+    "annotations": {
+      "overview": { "title": "Adnotacje", "body": "Rejestr adnotacji definiuje dozwolone klucze i rodzaje Backstage, które mogą używać każdego z nich." },
+      "rules": { "title": "Zarejestrowane klucze, dowolne wartości", "body": "Administratorzy i administratorki utrzymują klucze i ich zastosowanie do rodzajów. Wartość dozwolonej adnotacji pozostaje swobodna." }
+    },
+    "blueprints": {
+      "overview": { "title": "Blueprinty", "body": "Blueprinty definiują typy encji Port, w tym właściwości, relacje, pola obliczane, własność, mapowania hierarchii i poziomy wizualne." },
+      "rules": { "title": "Definicje rządzą kolejnymi zapisami", "body": "Administratorzy/ki zarządzają definicjami. Istniejące encje pokazują ustalenia względem bieżącej definicji, a ich kolejny zapis musi poprawić nieprawidłowe wartości." }
+    },
+    "entities": {
+      "overview": { "title": "Encje", "body": "Wybierz blueprint, aby wyświetlić jego instancje. Wyszukiwanie, własność, stronicowanie i sortowanie pomagają dotrzeć do właściwej encji." },
+      "actions": { "title": "Wspólny obszar roboczy ontologii", "body": "Każda zalogowana osoba może tworzyć, edytować, importować, eksportować, synchronizować i usuwać encje. Strona tylko do odczytu daje trwały link oparty na tożsamości encji." }
+    },
+    "entityGraph": {
+      "overview": { "title": "Graf encji", "body": "Zobacz encje i rozwiązane relacje na obszarze graficznym. Wybrana hierarchia steruje krawędziami rodziców, zwijaniem, zagnieżdżonymi ramkami i przynależnością do grup." },
+      "actions": { "title": "Przechodź między poziomami", "body": "Filtruj encje i typy relacji, wybierz hierarchię, steruj poziomami ramek lub przybliż do poziomu hierarchii. Zwinięte węzły nadal reprezentują ukrytych potomków na krawędziach relacji." }
+    },
+    "entityHierarchy": {
+      "overview": { "title": "Hierarchia encji", "body": "Czytaj wybraną hierarchię Port jako drzewo. Każdy blueprint mapuje ją na jedną ze swoich relacji pojedynczych." },
+      "actions": { "title": "Przeglądaj duży las", "body": "Filtruj obszar roboczy, rozwijaj i zwijaj gałęzie oraz przypinaj wiersz dla zachowania kontekstu. Zmiana hierarchii może nadać tym samym encjom inną strukturę rodziców." }
+    },
+    "entityMatrix": {
+      "overview": { "title": "Macierz encji", "body": "Czytaj każdą komórkę od wiersza do kolumny. Liczba obejmuje rozpoznane relacje od zakresu encji w wierszu do zakresu encji w kolumnie, więc w odwrotnym kierunku wynik może być inny." },
+      "selection": { "title": "Wybierz encje do porównania", "body": "Wybierz blueprint, aby umieścić encje tego samego typu na obu osiach. Hierarchia określa, które encje mają wspólnego rodzica i których potomków można uwzględnić przy zliczaniu relacji." },
+      "reading": { "title": "Spójność i sprzężenie", "body": "Zielone koła oznaczają spójność między encjami z tym samym bezpośrednim rodzicem. Pomarańczowe romby oznaczają sprzężenie między różnymi rodzicami lub encjami bez rodzica. Wybierz niepustą komórkę, aby zobaczyć konkretne relacje." },
+      "scope": { "title": "Kontroluj zliczany zakres", "body": "Włącz relacje potomków, aby liczyć poddrzewo hierarchii każdej encji, włączaj i wyłączaj typy relacji oraz ukrywaj puste wiersze i kolumny. Osie są stronicowane niezależnie." }
+    },
+    "entityQuery": {
+      "title": "Wybierz encje za pomocą zapytania",
+      "body": "Otwórz Zapytanie i napisz wyrażenie lub skorzystaj z kreatora. Uruchomienie zapytania ograniczy widok do pasujących encji. Możesz zapisać zapytanie, a z menu encji wygenerować zapytanie o przodków lub potomków."
+    },
+    "ontologyErrors": {
+      "overview": { "title": "Błędy ontologii", "body": "Raport łączy bieżące ustalenia walidacji encji, uszkodzone odwołania, problemy własności i publiczne zapisane zapytania wybrane jako kontrole." },
+      "actions": { "title": "Prześledź dotknięty zakres", "body": "Filtruj według blueprintu, zespołu, klasy ustalenia lub zapytania. Otwórz encję do poprawy albo przenieś wynik zapisanego zapytania do Grafu encji dla szerszego kontekstu." }
+    },
+    "conformance": {
+      "overview": { "title": "Zgodność", "body": "Gdy zgodność jest włączona, ta strona pokazuje zreplikowane reguły ADR oraz bieżący status objętych nimi rekordów encji." },
+      "actions": { "title": "Zrozum każdy status", "body": "Otwórz regułę, aby sprawdzić zakres i rekordy. Reguły ręczne przyjmują poświadczenia, automatyczne wyniki wykonawców, a zatwierdzone odstępstwa mają status Wyjątek." }
+    },
+    "conversionMappings": {
+      "overview": { "title": "Mapowania konwersji", "body": "Mapowania opisują, jak blueprinty i pola Port odpowiadają rodzajom i polom deskryptorów Backstage." },
+      "rules": { "title": "Jedno mapowanie w obu kierunkach", "body": "To samo wybrane mapowanie steruje eksportem do Backstage i importem z Backstage. Administratorzy/ki utrzymują mapowania jako zwalidowany JSON." }
+    },
+    "exportBackstage": {
+      "overview": { "title": "Eksport do Backstage", "body": "Wybierz mapowanie konwersji i przefiltrowany zakres encji Port, a następnie sprawdź wygenerowane deskryptory Backstage." },
+      "actions": { "title": "Pobierz lub zapisz wynik", "body": "Pobierz przekonwertowany YAML albo utwórz i zaktualizuj pliki katalogu. Zapis zawsze wykonuje suchą kontrolę i prosi o potwierdzenie przed właściwym importem." }
+    },
+    "ontologyImport": {
+      "overview": { "title": "Import JSON ontologii", "body": "Wklej JSON lub wybierz pliki zawierające blueprinty, encje albo eksport Toadie. Pola odpowiedzi tylko do odczytu i obliczone właściwości encji są usuwane przed wysłaniem." },
+      "source": { "title": "Wybierz źródło importu", "body": "Wybierz Port JSON, aby wczytać dokumenty blueprintów i encji lub eksport Toadie. Wybierz Backstage YAML, aby przekonwertować deskryptory katalogu na encje Port za pomocą mapowania konwersji." },
+      "safety": { "title": "Sprawdź przed importem", "body": "Kontrola przewiduje każdy wynik bez zapisywania zmian. Zastępowanie istniejących definicji jest domyślnie wyłączone; włącz je tylko wtedy, gdy importowany dokument ma w całości zastąpić istniejący element." },
+      "roles": { "title": "Uprawnienia blueprintów i encji", "body": "Administratorzy/ki mogą importować blueprinty i encje. Inne zalogowane osoby mogą importować encje; dokumenty blueprintów otrzymują status braku uprawnień i są pomijane." }
+    },
+    "hierarchies": {
+      "overview": { "title": "Hierarchie", "body": "Ten uporządkowany słownik nazywa równoległe sposoby organizowania encji Port, na przykład według kompozycji, wdrożenia lub kosztów." },
+      "rules": { "title": "Blueprint dostarcza relację rodzica", "body": "Dla każdej hierarchii blueprint może wskazać jedną ze swoich relacji pojedynczych jako łącze do rodzica. Administratorzy i administratorki zarządzają tutaj nazwami i kolejnością." }
+    },
+    "users": {
+      "overview": { "title": "Użytkownicy i użytkowniczki", "body": "Administratorzy i administratorki tworzą konta, edytują tożsamość i rolę, resetują hasła oraz otwierają ustawienia funkcji danej osoby." },
+      "safety": { "title": "Dane logowania są pokazywane raz", "body": "Wygenerowane i zresetowane hasła pojawiają się tylko w oknie potwierdzenia. Skopiuj je przed zamknięciem; zmiana danych logowania unieważnia aktywne sesje tej osoby." }
+    },
+    "featureFlags": {
+      "overview": { "title": "Flagi funkcji", "body": "Administratorzy i administratorki wybierają funkcję i widzą, czy jest włączona dla każdej osoby." },
+      "actions": { "title": "Zmień jedną osobę lub przefiltrowaną grupę", "body": "Przełącz pojedynczy wiersz albo użyj działań zbiorczych dla wszystkich osób pasujących do bieżących filtrów. Potwierdzenie podaje liczbę zmienianych kont." }
+    },
+    "integrationClients": {
+      "overview": { "title": "Klienci integracji", "body": "Administratorzy i administratorki wydają poświadczenia maszynowe do odczytu, zapisu, reguł lub raportowania zgodności oraz mogą powiązać klientów raportujących z identyfikatorami kontroli." },
+      "safety": { "title": "Traktuj klucze jak dane tajne", "body": "Nowy klucz jest pokazywany raz. Skopiuj go przed zamknięciem. Unieważnienie klienta działa natychmiast, a jego wyniki raportów można też wyłączyć z oceny zgodności." }
+    }
+  }
+}

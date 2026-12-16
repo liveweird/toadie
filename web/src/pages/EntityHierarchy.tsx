@@ -219,22 +219,24 @@ export default function EntityHierarchy() {
           />
         }
       >
-        <HierarchyPicker value={hierarchyId} onChange={setStoredHierarchyId} />
-        <Tooltip label={t("entityHierarchy.expandAll")}>
-          <ActionIcon variant="default" size="md" aria-label={t("entityHierarchy.expandAll")} onClick={() => setCollapsed(new Set())}>
-            <IconChevronsDown size={16} />
-          </ActionIcon>
-        </Tooltip>
-        <Tooltip label={t("entityHierarchy.collapseAll")}>
-          <ActionIcon
-            variant="default"
-            size="md"
-            aria-label={t("entityHierarchy.collapseAll")}
-            onClick={() => setCollapsed(new Set(branchKeys(visible, basePath, [])))}
-          >
-            <IconChevronsUp size={16} />
-          </ActionIcon>
-        </Tooltip>
+        <Group gap="xs" data-tour="entity-hierarchy-controls">
+          <HierarchyPicker value={hierarchyId} onChange={setStoredHierarchyId} />
+          <Tooltip label={t("entityHierarchy.expandAll")}>
+            <ActionIcon variant="default" size="md" aria-label={t("entityHierarchy.expandAll")} onClick={() => setCollapsed(new Set())}>
+              <IconChevronsDown size={16} />
+            </ActionIcon>
+          </Tooltip>
+          <Tooltip label={t("entityHierarchy.collapseAll")}>
+            <ActionIcon
+              variant="default"
+              size="md"
+              aria-label={t("entityHierarchy.collapseAll")}
+              onClick={() => setCollapsed(new Set(branchKeys(visible, basePath, [])))}
+            >
+              <IconChevronsUp size={16} />
+            </ActionIcon>
+          </Tooltip>
+        </Group>
         {placement && (
           <Badge
             variant="light"
