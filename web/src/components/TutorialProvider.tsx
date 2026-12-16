@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, Modal, SimpleGrid, Stack, Title } from "@mantine/core";
 import { IconPlayerPlay } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
@@ -25,6 +25,7 @@ export default function TutorialProvider({ children, admin, features }: {
   const [launch, setLaunch] = useState<Launch | null>(null);
   const [locationKey, setLocationKey] = useState(location.key);
   const origin = useRef<HTMLButtonElement | null>(null);
+  const previous = useRef({ locationKey: location.key, active: false });
   const groups = WORLDS.map((world) => ({
     label: WORLD_INFO[world].label,
     leaves: sectionsFor(world, admin, features).filter((section) => section.world === world).flatMap((section) => section.items),
@@ -42,12 +43,21 @@ export default function TutorialProvider({ children, admin, features }: {
     setLaunch(launch?.awaitingNavigation && launch.path === path ? { ...launch, awaitingNavigation: false } : null);
   }
 
-  function restoreFocus() {
+  const restoreFocus = useCallback(() => {
     const trigger = origin.current;
     requestAnimationFrame(() => {
       if (trigger?.isConnected) trigger.focus({ preventScroll: true });
     });
-  }
+  }, []);
+
+  // Joyride's own focus return may point at the library button that launched it. The
+  // help or account trigger survives client-side navigation in the shared shell.
+  useEffect(() => {
+    const from = previous.current;
+    const active = libraryOpen || launch !== null;
+    previous.current = { locationKey: location.key, active };
+    if (from.locationKey !== location.key && from.active && !active) restoreFocus();
+  }, [launch, libraryOpen, location.key, restoreFocus]);
 
   function closeLibrary() {
     setLibraryOpen(false);

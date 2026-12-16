@@ -117,27 +117,27 @@
     },
     "namespaces": {
       "overview": { "title": "Przestrzenie nazw", "body": "Przestrzenie nazw to dozwolone zakresy tożsamości katalogu. Pusta wartość jest zastępowana wpisem oznaczonym jako domyślny." },
-      "rules": { "title": "Reguła strukturalna katalogu", "body": "Każdy deskryptor musi wskazywać zarejestrowaną przestrzeń nazw. Administratorzy i administratorki utrzymują ten uporządkowany rejestr i wybierają wartość domyślną." }
+      "rules": { "title": "Reguła strukturalna katalogu", "body": "Każdy deskryptor musi wskazywać zarejestrowaną przestrzeń nazw. Administratorzy/ki utrzymują ten uporządkowany rejestr i wybierają wartość domyślną." }
     },
     "types": {
       "overview": { "title": "Typy", "body": "Słowniki typów definiują dozwolone wartości spec.type osobno dla każdego używającego ich rodzaju Backstage." },
-      "rules": { "title": "Wartości zależne od rodzaju", "body": "Ten sam tekst może być poprawny dla kilku rodzajów, ale każdy rodzaj ma własny rejestr. Administratorzy i administratorki utrzymują listy, a wszyscy mogą je odczytywać." }
+      "rules": { "title": "Wartości zależne od rodzaju", "body": "Ten sam tekst może być poprawny dla kilku rodzajów, ale każdy rodzaj ma własny rejestr. Administratorzy/ki utrzymują listy, a wszyscy mogą je odczytywać." }
     },
     "lifecycles": {
       "overview": { "title": "Cykle życia", "body": "Ten globalny słownik zawiera dozwolone wartości spec.lifecycle dla rodzajów katalogu, które mają pole cyklu życia." },
-      "rules": { "title": "Jeden uporządkowany słownik", "body": "Administratorzy i administratorki dodają, zmieniają nazwy, porządkują i usuwają wartości. Edytory korzystają z rejestru zamiast swobodnego tekstu." }
+      "rules": { "title": "Jeden uporządkowany słownik", "body": "Administratorzy/ki dodają, zmieniają nazwy, porządkują i usuwają wartości. Edytory korzystają z rejestru zamiast swobodnego tekstu." }
     },
     "labels": {
       "overview": { "title": "Etykiety", "body": "Rejestr etykiet definiuje dozwolone klucze, wartości i rodzaje Backstage, do których każda etykieta ma zastosowanie." },
-      "rules": { "title": "Kontrolowane metadane katalogu", "body": "Administratorzy i administratorki utrzymują definicje. Osoby edytujące katalog wybierają zgodne klucze i wartości ze wspólnego słownika." }
+      "rules": { "title": "Kontrolowane metadane katalogu", "body": "Administratorzy/ki utrzymują definicje. Osoby edytujące katalog wybierają zgodne klucze i wartości ze wspólnego słownika." }
     },
     "tags": {
       "overview": { "title": "Tagi", "body": "Tagi są pogrupowane w wewnętrzne kategorie i ograniczone do wybranych rodzajów Backstage." },
-      "rules": { "title": "Kategorie są właścicielami tagów", "body": "Tag należy dokładnie do jednej kategorii. Administratorzy i administratorki utrzymują kategorie i wartości, a osoby edytujące katalog wybierają zgodne tagi." }
+      "rules": { "title": "Kategorie są właścicielami tagów", "body": "Tag należy dokładnie do jednej kategorii. Administratorzy/ki utrzymują kategorie i wartości, a osoby edytujące katalog wybierają zgodne tagi." }
     },
     "annotations": {
       "overview": { "title": "Adnotacje", "body": "Rejestr adnotacji definiuje dozwolone klucze i rodzaje Backstage, które mogą używać każdego z nich." },
-      "rules": { "title": "Zarejestrowane klucze, dowolne wartości", "body": "Administratorzy i administratorki utrzymują klucze i ich zastosowanie do rodzajów. Wartość dozwolonej adnotacji pozostaje swobodna." }
+      "rules": { "title": "Zarejestrowane klucze, dowolne wartości", "body": "Administratorzy/ki utrzymują klucze i ich zastosowanie do rodzajów. Wartość dozwolonej adnotacji pozostaje swobodna." }
     },
     "blueprints": {
       "overview": { "title": "Blueprinty", "body": "Blueprinty definiują typy encji Port, w tym właściwości, relacje, pola obliczane, własność, mapowania hierarchii i poziomy wizualne." },
@@ -189,18 +189,18 @@
     },
     "hierarchies": {
       "overview": { "title": "Hierarchie", "body": "Ten uporządkowany słownik nazywa równoległe sposoby organizowania encji Port, na przykład według kompozycji, wdrożenia lub kosztów." },
-      "rules": { "title": "Blueprint dostarcza relację rodzica", "body": "Dla każdej hierarchii blueprint może wskazać jedną ze swoich relacji pojedynczych jako łącze do rodzica. Administratorzy i administratorki zarządzają tutaj nazwami i kolejnością." }
+      "rules": { "title": "Blueprint dostarcza relację rodzica", "body": "Dla każdej hierarchii blueprint może wskazać jedną ze swoich relacji pojedynczych jako łącze do rodzica. Administratorzy/ki zarządzają tutaj nazwami i kolejnością." }
     },
     "users": {
-      "overview": { "title": "Użytkownicy i użytkowniczki", "body": "Administratorzy i administratorki tworzą konta, edytują tożsamość i rolę, resetują hasła oraz otwierają ustawienia funkcji danej osoby." },
+      "overview": { "title": "Użytkownicy/czki", "body": "Administratorzy/ki tworzą konta, edytują tożsamość i rolę, resetują hasła oraz otwierają ustawienia funkcji danej osoby." },
       "safety": { "title": "Dane logowania są pokazywane raz", "body": "Wygenerowane i zresetowane hasła pojawiają się tylko w oknie potwierdzenia. Skopiuj je przed zamknięciem; zmiana danych logowania unieważnia aktywne sesje tej osoby." }
     },
     "featureFlags": {
-      "overview": { "title": "Flagi funkcji", "body": "Administratorzy i administratorki wybierają funkcję i widzą, czy jest włączona dla każdej osoby." },
+      "overview": { "title": "Flagi funkcji", "body": "Administratorzy/ki wybierają funkcję i widzą, czy jest włączona dla każdej osoby." },
       "actions": { "title": "Zmień jedną osobę lub przefiltrowaną grupę", "body": "Przełącz pojedynczy wiersz albo użyj działań zbiorczych dla wszystkich osób pasujących do bieżących filtrów. Potwierdzenie podaje liczbę zmienianych kont." }
     },
     "integrationClients": {
-      "overview": { "title": "Klienci integracji", "body": "Administratorzy i administratorki wydają poświadczenia maszynowe do odczytu, zapisu, reguł lub raportowania zgodności oraz mogą powiązać klientów raportujących z identyfikatorami kontroli." },
+      "overview": { "title": "Klienci integracji", "body": "Administratorzy/ki wydają poświadczenia maszynowe do odczytu, zapisu, reguł lub raportowania zgodności oraz mogą powiązać klientów raportujących z identyfikatorami kontroli." },
       "safety": { "title": "Traktuj klucze jak dane tajne", "body": "Nowy klucz jest pokazywany raz. Skopiuj go przed zamknięciem. Unieważnienie klienta działa natychmiast, a jego wyniki raportów można też wyłączyć z oceny zgodności." }
     }
   }

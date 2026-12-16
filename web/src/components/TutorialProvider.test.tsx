@@ -2,7 +2,7 @@ import { useContext } from "react";
 import userEvent from "@testing-library/user-event";
 import { useLocation, useNavigate } from "react-router-dom";
 import { expect, test, vi } from "vitest";
-import { renderWithProviders, screen, within } from "../test/render";
+import { renderWithProviders, screen, waitFor, within } from "../test/render";
 import { TutorialContext } from "../tutorials/context";
 import type { NavFeature } from "../utils/navigation";
 import PageHeader from "./PageHeader";
@@ -59,6 +59,7 @@ test("starting a guide by route allows its launch navigation and dismisses on br
   await user.click(screen.getByRole("button", { name: "Go back" }));
   expect(screen.getByRole("heading", { name: "/changelog" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "End feature guide" })).not.toBeInTheDocument();
+  await waitFor(() => expect(within(screen.getByRole("banner")).getByRole("button", { name: "Tutorials" })).toHaveFocus());
 });
 
 test("the help button in the app header starts the current guide in place", async () => {
