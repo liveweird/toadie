@@ -33,7 +33,7 @@ export default function EntityMatrix() {
   return (
     <Stack gap="md" miw={0} className={`${themeClasses.fillPage} ${matrixClasses.page}`}>
       <PageHeader title={t("appShell.nav.entityMatrix")} description={t("entityMatrix.description")} />
-      <Group gap="sm" align="flex-start">
+      <Group gap="sm" align="flex-start" data-tour="entity-matrix-controls">
         <Select
           size="xs"
           w={220}

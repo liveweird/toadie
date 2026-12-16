@@ -602,14 +602,16 @@ export default function EntityGraph() {
           </Chip.Group>
         }
       >
-        <HierarchyPicker value={hierarchyId} onChange={setStoredHierarchyId} />
-        <EntityGraphLevelControls
-          levels={levels}
-          visibleFrameLevels={visibleFrameLevels}
-          onFrameLevelChange={levelView.changeFrameLevel}
-          zoomLevel={levelView.zoomLevel}
-          onZoomLevelChange={levelView.selectZoom}
-        />
+        <Group gap="xs" data-tour="entity-graph-controls">
+          <HierarchyPicker value={hierarchyId} onChange={setStoredHierarchyId} />
+          <EntityGraphLevelControls
+            levels={levels}
+            visibleFrameLevels={visibleFrameLevels}
+            onFrameLevelChange={levelView.changeFrameLevel}
+            zoomLevel={levelView.zoomLevel}
+            onZoomLevelChange={levelView.selectZoom}
+          />
+        </Group>
         <Group gap="xs" wrap="wrap">
           <SegmentedControl
             size="xs"

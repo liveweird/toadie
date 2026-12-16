@@ -4,6 +4,10 @@ Toadie is a shared workspace for two catalog models: **Backstage** descriptors a
 **Port-style ontology**. Switch between the two worlds in the sidebar. A fresh session opens
 Port's Entity hierarchy; later visits remember your last world.
 
+After signing in, use the question mark to the left of Search for help with the current page.
+Open **Account menu → Tutorials** for the quick app tour and guides for both worlds. You can
+replay the guides in English or Polish and follow them on an empty workspace.
+
 - **Backstage catalog:** visually create, validate, import, export, and cross-reference the
   seven `catalog-info.yaml` kinds (Component, API, System, Domain, Resource, Group, User).
   Files, Hierarchy, Graph, and Errors share filters and private/public saved lenses.

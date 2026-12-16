@@ -681,6 +681,10 @@ the same commit** — this list is the coverage map, the scenario file is the de
 - [`command-palette.spec.ts`](scenarios/command-palette.md) — Ctrl K opens the palette:
   a page name jumps there, a file name searches the catalog and opens the editor (owns one
   throwaway System in the `graph` run namespace).
+- [`tutorials.spec.ts`](scenarios/tutorials.md) — the account-menu tutorial library at phone
+  width, the replayable five-step app overview, cross-world launch into Backstage Hierarchy,
+  the contextual help icon in the shared header, and the localized matrix diagram in Polish.
+  The sampled guides preserve workspace data and restore focus.
 - [`quick-view.spec.ts`](scenarios/quick-view.md) — the quick-view drawer opens from a
   row menu, is addressed by `?file=`, survives a reload, scans clean, and hands over to the
   editor (owns one throwaway System in the `graph` run namespace).

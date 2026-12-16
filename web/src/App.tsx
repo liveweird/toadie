@@ -1,5 +1,5 @@
-import { lazy, Suspense } from "react";
-import { Anchor, AppShell, Box, Burger, Group, NavLink, ScrollArea, Text } from "@mantine/core";
+import { lazy, Suspense, useContext } from "react";
+import { Anchor, AppShell, Box, Burger, Flex, Group, NavLink, ScrollArea, Text } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import { Link as RouterLink, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -10,6 +10,8 @@ import CommandPalette from "./components/CommandPalette";
 import ConformanceGate from "./components/ConformanceGate";
 import HomeRedirect from "./components/HomeRedirect";
 import LoadingBlock from "./components/LoadingBlock";
+import TutorialButton from "./components/TutorialButton";
+import TutorialProvider from "./components/TutorialProvider";
 import UserMenu from "./components/UserMenu";
 import VersionStamp from "./components/VersionStamp";
 import WorldSwitch from "./components/WorldSwitch";
@@ -18,7 +20,8 @@ import TelemetryPanelCrash from "./components/TelemetryPanelCrash";
 import { setTelemetryPanelOpen, useTelemetryPanelOpen } from "./hooks/useTelemetryPanel";
 import { useNavFeatures } from "./hooks/useNavFeatures";
 import { useWorld } from "./hooks/useWorld";
-import { activeNavPath, hierarchyPath, homeOf, sectionsFor, type NavLeaf } from "./utils/navigation";
+import { TutorialContext } from "./tutorials/context";
+import { activeNavPath, hierarchyPath, homeOf, sectionsFor, type NavFeature, type NavLeaf } from "./utils/navigation";
 import classes from "./theme.module.css";
 
 // The ADMIN telemetry panel: a lazy chunk a non-admin never downloads (it is only mounted for an ADMIN with the panel open).
@@ -77,8 +80,19 @@ function RouteFallback() {
 }
 
 function Shell() {
+  const navFeatures = useNavFeatures();
+  return (
+    <TutorialProvider admin={isAdmin()} features={navFeatures}>
+      <ShellLayout navFeatures={navFeatures} />
+    </TutorialProvider>
+  );
+}
+
+function ShellLayout({ navFeatures }: { navFeatures: ReadonlySet<NavFeature> }) {
   const { t } = useTranslation();
   const [opened, { toggle, close }] = useDisclosure();
+  const showTourNavigation = useContext(TutorialContext)?.showTourNavigation ?? false;
+  const navbarOpened = opened || showTourNavigation;
   const { pathname } = useLocation();
   const { world, switchTo } = useWorld();
   // The telemetry panel: the stored flag is device-level, but a stored `true` shows nothing to a non-admin.
@@ -89,7 +103,6 @@ function Shell() {
   // The nav model lives in utils/navigation.ts (shared with the command palette): ONE
   // world's sections plus the global ones, admin-only leaves filtered per session (the
   // routes are guarded too), an empty section disappearing with them.
-  const navFeatures = useNavFeatures();
   const sections = sectionsFor(world, isAdmin(), navFeatures);
   const activeTo = activeNavPath(
     pathname,
@@ -116,7 +129,8 @@ function Shell() {
   return (
     <AppShell
       header={{ height: 48 }}
-      navbar={{ width: 240, breakpoint: "sm", collapsed: { mobile: !opened } }}
+      navbar={{ width: 240, breakpoint: "sm", collapsed: { mobile: !navbarOpened } }}
+      transitionDuration={showTourNavigation ? 0 : undefined}
       // 420 px beside the page from `lg` up (the content gives way: at 1200 px the 240 px navbar and the panel still leave ~540 px);
       // below it the panel covers the page edge to edge, since a pushed 420 px next to the navbar would leave a sliver.
       aside={{ width: 420, breakpoint: "lg", collapsed: { desktop: !showPanel, mobile: !showPanel } }}
@@ -126,9 +140,9 @@ function Shell() {
         <a href="#main-content" className="skip-link">
           {t("appShell.skipToContent")}
         </a>
-        <Group h={48} px="md" justify="space-between" wrap="nowrap">
+        <Group h={48} px={{ base: "xs", sm: "md" }} justify="space-between" wrap="nowrap">
           <Group gap="sm" wrap="nowrap">
-            <Burger opened={opened} onClick={toggle} hiddenFrom="sm" size="sm" />
+            <Burger opened={navbarOpened} onClick={toggle} hiddenFrom="sm" size="sm" aria-label={t("appShell.navigation")} />
             <Anchor component={RouterLink} to={homeOf(world)} underline="never" c="inherit">
               <Group gap="sm" wrap="nowrap">
                 <BrandLogo />
@@ -138,10 +152,11 @@ function Shell() {
               </Group>
             </Anchor>
           </Group>
-          <Group gap="sm" wrap="nowrap">
+          <Flex gap={{ base: "xs", sm: "sm" }} align="center" wrap="nowrap">
+            <TutorialButton />
             <CommandPalette world={world} />
             <UserMenu />
-          </Group>
+          </Flex>
         </Group>
       </AppShell.Header>
 
@@ -150,6 +165,7 @@ function Shell() {
             sections — closing the mobile drawer is the leaf-click idiom applied to a switch. */}
         <AppShell.Section
           pb="xs"
+          data-tour="world-switch"
           style={{ borderBottom: "1px solid var(--mantine-color-default-border)" }}
         >
           <WorldSwitch
@@ -162,11 +178,11 @@ function Shell() {
         </AppShell.Section>
         {/* The link list scrolls when it outgrows the viewport; the version stamp stays pinned. */}
         <AppShell.Section grow component={ScrollArea} type="hover" scrollbarSize={6} offsetScrollbars>
-          {sections.map((section) => (
+          {sections.map((section, index) => (
             // A labelled, always-open block — never a toggle, so every leaf stays in the DOM
             // for tests and deep links.
             <Box key={section.label} role="group" aria-label={t(section.label)}>
-              <Text component="div" className={classes.navSectionLabel}>
+              <Text component="div" className={classes.navSectionLabel} data-tour={index === 0 ? "navigation" : undefined}>
                 {t(section.label)}
               </Text>
               {section.items.map(renderLeaf)}

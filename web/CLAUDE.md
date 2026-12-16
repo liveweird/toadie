@@ -846,11 +846,40 @@ The ADMIN-only, hideable panel showing Toadie's own vital signs (the server side
 - **Formatting** (`utils/telemetryFormat.ts`): deterministic and language-neutral symbols (binary B/KB/MB/GB so the compose `mem_limit: 512m` reads "512 MB", ms/s/min/h/d, counts with a no-break space between thousands, `memoryLevel`); "n of N" is `usageOf` in `utils/telemetryNames.ts`.
 - **Tests**: co-located; `src/test/telemetryFixtures.ts` holds the shared `current`/`history` answers; `vi.mock("@mantine/charts")` everywhere; the panel's test rules (the chart mock, the Collapse double-mount set-of-URLs comparison, the e2e wait) live in `.claude/docs/testing.md` "Telemetry". `App.test.tsx` pins the aside (admin opens it from the menu, closes it and focus returns to the page; a stored flag never shows it to a regular user; the crash fallback), `UserMenu.test.tsx`, `CommandPalette.test.tsx`, `ErrorBoundary.test.tsx` (`fallback`) their parts; the e2e spec is `e2e/tests/telemetry.spec.ts`.
 
+## Guided tutorials
+
+**Account menu → Tutorials** opens a library grouped by Backstage, Port, and available
+administration pages. The quick app tour covers both worlds, navigation, command search, and
+the account menu while staying on the current page. The question mark to the left of Search
+(`TutorialButton`) opens the current guide where available and the tutorial library elsewhere.
+Picking a feature from the library opens its landing page before the guide starts. Every guide
+starts on demand and can be replayed. Walk through with Back and Next, or exit with Done, the close button, or
+Escape. Exiting returns keyboard focus to the launcher when it is still mounted.
+
+The authenticated `TutorialProvider` uses `sectionsFor` so the library and contextual launcher share
+the sidebar's administrator and deployment-feature gates. `tutorials/definitions.ts` describes
+the app tour and the feature steps keyed by their real landing routes. Add a guide when adding
+a navigation leaf, and update the English and Polish `tutorials.json` resources together.
+`TutorialRunner` loads React Joyride only when a guide starts. Use stable `data-tour` anchors on
+page chrome and controls. Center explanations of result tables, record actions, and other
+data-dependent UI so the guide works on a fresh installation. Set `illustration` on a step to
+show a localized example from `TutorialIllustration`. Diagrams use sample values and fit
+inside the walkthrough on narrow screens. On phones the app tour opens the sidebar to highlight
+the world switch and navigation. A feature guide waits briefly for the
+destination page heading and centers any stop whose anchor is absent or out of view. A route
+change closes the guide unless it is the launch navigation to the feature's landing page. Each
+launch starts at step one.
+
+The spotlight blocks pointer interaction with its target. Steps describe the interface and use
+the ordinary landing routes. `tutorials/definitions.test.ts` pins navigation coverage and translation
+keys. The [browser journey](../e2e/scenarios/tutorials.md) covers both header entry points,
+cross-world navigation, replay, focus, the read-only request contract, and the matrix diagram in Polish.
+
 ## Internationalization (i18n)
 
 The SPA is **N-language by architecture** via react-i18next (`src/i18n.ts`); the shipped bundles are English (THE default and fallback everywhere) and Polish. All user-facing strings go through `const { t } = useTranslation()` / `<Trans>` — **no hardcoded UI text**. Conventions:
 
-- **Resources** live in `src/locales/{en,pl}/<area>.json`, one file per area (`annotations`, `appShell`, `auth`, `blueprints`, `catalog`, `changelog`, `common`, `entities`, `entityBulk`, `entityErrors`, `entityGraph`, `entityHierarchy`, `entityQueries`, `entityQuery`, `errors`, `graph`, `hierarchies`, `hierarchy`, `integration`, `labels`, `lenses`, `lifecycles`, `namespaces`, `ontology`, `sync`, `tags`, `telemetry`, `types`, `users` today); `i18n.ts` merges them into a single `translation` namespace, so keys read `area.key` (e.g. `t("auth.signIn")`). Only EN is statically imported — its typed `en` tree is the key canon AND the runtime fallback; every other language is auto-discovered from `locales/<lang>/` via `import.meta.glob`. Bundles are eager on purpose; move non-EN to lazy loading when a 3rd language ships or a bundle grows large. **`sync` (2.13.1)** is the one cross-cutting area born from three near-identical twins: the catalog file/entity/blueprint source-sync modals shared 14 byte-identical EN+PL strings (`sync.action`, `sync.confirm`, …) that moved here from `catalog.sync.*`/`entities.sync.*`/`blueprints.sync.*`; a key moves to a shared area ONLY when its value is identical, EN and PL both, in every area that carries it — a plausible-looking twin that differs even by one word (`catalog.sync.inSync`'s "repo" vs the other two's "source") stays put, verified with a script rather than trusted by eye.
+- **Resources** live in `src/locales/{en,pl}/<area>.json`, one file per area (`annotations`, `appShell`, `auth`, `blueprints`, `catalog`, `changelog`, `common`, `entities`, `entityBulk`, `entityErrors`, `entityGraph`, `entityHierarchy`, `entityQueries`, `entityQuery`, `errors`, `graph`, `hierarchies`, `hierarchy`, `integration`, `labels`, `lenses`, `lifecycles`, `namespaces`, `ontology`, `sync`, `tags`, `telemetry`, `tutorials`, `types`, `users` today); `i18n.ts` merges them into a single `translation` namespace, so keys read `area.key` (e.g. `t("auth.signIn")`). Only EN is statically imported — its typed `en` tree is the key canon AND the runtime fallback; every other language is auto-discovered from `locales/<lang>/` via `import.meta.glob`. Bundles are eager on purpose; move non-EN to lazy loading when a 3rd language ships or a bundle grows large. **`sync` (2.13.1)** is the one cross-cutting area born from three near-identical twins: the catalog file/entity/blueprint source-sync modals shared 14 byte-identical EN+PL strings (`sync.action`, `sync.confirm`, …) that moved here from `catalog.sync.*`/`entities.sync.*`/`blueprints.sync.*`; a key moves to a shared area ONLY when its value is identical, EN and PL both, in every area that carries it — a plausible-looking twin that differs even by one word (`catalog.sync.inSync`'s "repo" vs the other two's "source") stays put, verified with a script rather than trusted by eye.
 - **Keys are typed**: `src/i18next.d.ts` augments i18next's `CustomTypeOptions` with `typeof en` from `i18n.ts` (the `@public`-tagged export — knip can't trace the d.ts consumer), so every `t()` call and `i18nKey` is compile-checked against the EN tree — a typo or removed key fails `tsc`/`npm run build`. Fields holding a key are typed `ParseKeys` (from `i18next`), never `string` (the `NavLeaf` `label` pattern in `utils/navigation.ts`); functions taking a translator take `TFunction`, never a hand-written `(key: string) => string`.
 - **`common.*` is the shared source**: actions, field labels, shared vocabulary. Reuse it instead of duplicating; build Mantine `Select` option labels from `t()` at render so they translate.
 - **Keep key parity vs EN for every shipped language** — a shipped bundle is all-or-nothing: every English key must exist in each `locales/<lang>/` (language-specific plural variants are expected), enforced by `locales/parity.test.ts` (auto-discovers language folders; also pins folders == `SUPPORTED_LANGUAGES`). Use i18next interpolation (`{{name}}`) and plural keys rather than string concatenation.

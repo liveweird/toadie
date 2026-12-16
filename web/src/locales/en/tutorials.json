@@ -1,0 +1,207 @@
+{
+  "label": "Tutorials",
+  "quickTour": "Quick app tour",
+  "launch": "How this page works",
+  "progress": "Step {{current}} of {{total}}",
+  "close": "Exit tutorial",
+  "back": "Back",
+  "next": "Next",
+  "done": "Done",
+  "illustrations": {
+    "worlds": {
+      "description": "One Toadie workspace contains two connected product worlds: a Backstage catalog of YAML descriptors and a Port ontology of blueprints and entities.",
+      "workspace": "Toadie workspace",
+      "backstage": "Backstage",
+      "catalog": "YAML catalog",
+      "port": "Port",
+      "ontology": "Blueprints + entities"
+    },
+    "hierarchy": {
+      "description": "A Commerce domain contains a Checkout system, which contains Checkout and Payments services in nested group frames.",
+      "domain": "Domain · Commerce",
+      "system": "System · Checkout",
+      "checkout": "Checkout",
+      "payments": "Payments"
+    },
+    "matrix": {
+      "description": "A directed three-by-three entity matrix. Checkout and Payments belong to the Checkout system, while Search belongs to the Discovery system. Checkout to Payments has two cohesion dependencies, Payments to Checkout has none, Checkout to Search has one coupling dependency, and Search to Checkout has three coupling dependencies.",
+      "checkout": "Checkout",
+      "payments": "Payments",
+      "search": "Search",
+      "parentA": "Checkout system",
+      "parentB": "Discovery system",
+      "direction": "From ↓ To →",
+      "cohesion": "Cohesion",
+      "coupling": "Coupling"
+    },
+    "import": {
+      "description": "Port JSON goes directly to Check. Backstage YAML first passes through a conversion mapping. Both are checked before Import stores them.",
+      "port": "Port JSON",
+      "direct": "Direct",
+      "backstage": "Backstage YAML",
+      "mapping": "Mapping",
+      "check": "Check · preview",
+      "store": "Import · store"
+    },
+    "catalogFilters": {
+      "description": "Component and production filters are saved as the private Production components lens. Reusing the lens shows Checkout and Payments as a visible slice of 2 out of 18 catalog files.",
+      "kind": "Kind · Component",
+      "lifecycle": "Lifecycle · production",
+      "lens": "Production components",
+      "private": "Private",
+      "visible": "Visible catalog slice",
+      "checkout": "Checkout",
+      "payments": "Payments",
+      "count": "2 of 18 files"
+    },
+    "blueprintEntities": {
+      "description": "A Service blueprint defines languages and lifecycle properties plus a system relation. Checkout and Payments are separate entity instances with their own property values.",
+      "blueprint": "Blueprint · Service",
+      "properties": "Properties · languages, lifecycle",
+      "relation": "Relation · system → System",
+      "checkout": "Entity · Checkout",
+      "checkoutValues": "Kotlin · production",
+      "payments": "Entity · Payments",
+      "paymentsValues": "Java · experimental"
+    },
+    "entityQuery": {
+      "description": "Run finds entities across the workspace, then the current Service blueprint filter narrows the matches. Checkout and Payments remain visible in the graph or hierarchy.",
+      "query": "Entity query",
+      "match": "Checkout depends on Payments",
+      "filters": "Current filters",
+      "blueprint": "Blueprint · Service",
+      "run": "Run → filter matches",
+      "result": "Visible in graph / hierarchy",
+      "checkout": "Checkout",
+      "payments": "Payments"
+    }
+  },
+  "app": {
+    "welcome": {
+      "title": "Welcome to Toadie",
+      "body": "Toadie keeps a Backstage catalog and a Port-style ontology in one workspace. This short tour shows where to switch between them and how to reach any page."
+    },
+    "worlds": {
+      "title": "Two connected worlds",
+      "body": "Backstage organizes catalog YAML and its registries. Port models blueprints, entities, relations, hierarchies, and conformance. The switch changes the navigation and opens that world's home page."
+    },
+    "navigation": {
+      "title": "Pages in the current world",
+      "body": "The sidebar lists the current world's views and shared administration pages. On a phone, use the navigation button to open it. Your role and enabled deployment features determine which entries appear."
+    },
+    "search": {
+      "title": "Find pages and actions",
+      "body": "Open command search to jump to pages in the current world or run available actions without scanning the sidebar."
+    },
+    "account": {
+      "title": "Your account and help",
+      "body": "Select the question mark next to Search for help with the current page. Use Tutorials in the account menu to browse guides or replay this tour. The account menu also holds language, theme, and sign-out controls."
+    }
+  },
+  "features": {
+    "catalogHierarchy": {
+      "overview": { "title": "Catalog hierarchy", "body": "Browse the Backstage catalog as a tree built from domains, systems, components, APIs, resources, groups, and users." },
+      "actions": { "title": "Follow and focus branches", "body": "Expand or collapse branches, pin a row, filter the visible catalog, and open a row's operations. Filtering changes what is shown while references are still resolved against the full workspace." }
+    },
+    "catalogFiles": {
+      "overview": { "title": "Catalog files", "body": "This is the list of stored Backstage descriptors. Filters, kind visibility, and saved lenses narrow the rows you see." },
+      "actions": { "title": "Manage complete descriptors", "body": "Create or import YAML, then use a row to edit, export, synchronize, overwrite, inspect history, or delete its complete descriptor." }
+    },
+    "catalogErrors": {
+      "overview": { "title": "Catalog errors", "body": "The report brings together structural problems, unresolved references, registry findings, namespace findings, and source synchronization problems." },
+      "actions": { "title": "Fix findings at their source", "body": "Filter the reported files, inspect each finding, and open the affected descriptor. Reference checks still use the full catalog workspace." }
+    },
+    "catalogGraph": {
+      "overview": { "title": "Catalog graph", "body": "Explore catalog entities and their relationships on an interactive canvas. Namespace frames show which visible nodes belong together." },
+      "actions": { "title": "Shape the view", "body": "Use filters and kind visibility before folding branches. Drag nodes in manual layout, expand or collapse groups, and open an entity without losing the saved canvas posture." }
+    },
+    "namespaces": {
+      "overview": { "title": "Namespaces", "body": "Namespaces are the allowed catalog identity scopes. A blank namespace resolves to the entry marked as default." },
+      "rules": { "title": "A structural catalog rule", "body": "Every descriptor must resolve to a registered namespace. Administrators maintain this ordered registry and choose its default." }
+    },
+    "types": {
+      "overview": { "title": "Types", "body": "Type dictionaries define the allowed spec.type values separately for each Backstage kind that uses them." },
+      "rules": { "title": "Kind-specific values", "body": "The same text may be valid for several kinds, but each kind has its own registry. Administrators maintain the lists; everyone can read them." }
+    },
+    "lifecycles": {
+      "overview": { "title": "Lifecycles", "body": "This global dictionary contains the allowed spec.lifecycle values for catalog kinds that expose lifecycle." },
+      "rules": { "title": "One ordered vocabulary", "body": "Administrators add, rename, reorder, and remove lifecycle values. Editors use this registry instead of free text." }
+    },
+    "labels": {
+      "overview": { "title": "Labels", "body": "The label registry defines allowed keys, allowed values, and the Backstage kinds to which each label applies." },
+      "rules": { "title": "Constrained catalog metadata", "body": "Administrators maintain label definitions. Catalog editors pick compatible keys and values from this shared vocabulary." }
+    },
+    "tags": {
+      "overview": { "title": "Tags", "body": "Tags are organized into internal categories and limited to selected Backstage kinds." },
+      "rules": { "title": "Categories own their tags", "body": "A tag belongs to exactly one category. Administrators maintain categories and their values; catalog editors choose compatible tags." }
+    },
+    "annotations": {
+      "overview": { "title": "Annotations", "body": "The annotation registry defines the allowed annotation keys and the Backstage kinds that may use each key." },
+      "rules": { "title": "Registered keys, flexible values", "body": "Administrators maintain keys and kind applicability. The value of a permitted annotation remains free-form." }
+    },
+    "blueprints": {
+      "overview": { "title": "Blueprints", "body": "Blueprints define Port entity types, including properties, relations, computed fields, ownership, hierarchy mappings, and visual tiers." },
+      "rules": { "title": "Definitions govern future writes", "body": "Administrators manage definitions. Existing entities show findings against the current definition, and their next save must resolve invalid values." }
+    },
+    "entities": {
+      "overview": { "title": "Entities", "body": "Choose a blueprint to list its instances. Search, ownership, paging, and sorting help you reach the entity you need." },
+      "actions": { "title": "A shared ontology workspace", "body": "Every signed-in user can create, edit, import, export, synchronize, and delete entities. Open an entity's read-only page when you need a stable identity link." }
+    },
+    "entityGraph": {
+      "overview": { "title": "Entity graph", "body": "See entities and resolved relations on a canvas. The selected hierarchy controls parent edges, folding, nested frames, and group membership." },
+      "actions": { "title": "Move between levels", "body": "Filter entities and relation types, choose a hierarchy, control visible frame levels, or zoom to a hierarchy level. Collapsed nodes continue to represent their hidden descendants on relation edges." }
+    },
+    "entityHierarchy": {
+      "overview": { "title": "Entity hierarchy", "body": "Read the selected Port hierarchy as a tree. Each blueprint maps that hierarchy to one of its own single-valued relations." },
+      "actions": { "title": "Inspect a large forest", "body": "Filter the workspace, expand or collapse branches, and pin a row for context. Changing the hierarchy can give the same entities a different parent structure." }
+    },
+    "entityMatrix": {
+      "overview": { "title": "Entity matrix", "body": "Read each cell from row to column. Its count covers resolved relations from the row entity's scope to the column entity's scope, so reversing the direction can give a different count." },
+      "selection": { "title": "Choose what to compare", "body": "Choose a blueprint to populate both axes with the same type of entity. The hierarchy determines which entities share a parent and which descendants can contribute relations." },
+      "reading": { "title": "Cohesion and coupling", "body": "Green circles show cohesion between entities with the same immediate parent. Orange diamonds show coupling across different parents or parentless entities. Select a non-empty cell to inspect the concrete relations." },
+      "scope": { "title": "Control what counts", "body": "Include descendant relations to count each entity's hierarchy subtree, switch relation types on or off, and hide empty rows and columns. Axis paging remains independent." }
+    },
+    "entityQuery": {
+      "title": "Select entities with a query",
+      "body": "Open Query and write an expression or start with the guided builder. Run applies it to the canvas. Save queries for reuse and use the actions on an entity to generate ancestor or descendant queries."
+    },
+    "ontologyErrors": {
+      "overview": { "title": "Ontology errors", "body": "This report combines current entity validation findings, broken references, ownership problems, and selected public saved queries used as checks." },
+      "actions": { "title": "Trace the affected scope", "body": "Filter by blueprint, team, finding class, or query. Open an entity for repair or move a saved-query result into the Entity graph for context." }
+    },
+    "conformance": {
+      "overview": { "title": "Conformance", "body": "When conformance is enabled, this page shows mirrored ADR rules and the current status of their in-scope entity records." },
+      "actions": { "title": "Understand each status", "body": "Open a rule to inspect scope and records. Manual rules accept attestations; automated rules receive runner results, and approved waivers appear as Exempt." }
+    },
+    "conversionMappings": {
+      "overview": { "title": "Conversion mappings", "body": "Mappings describe how Port blueprints and fields correspond to Backstage kinds and descriptor fields." },
+      "rules": { "title": "One mapping for both directions", "body": "The same selected mapping drives export to Backstage and import from Backstage. Administrators maintain mappings as validated JSON." }
+    },
+    "exportBackstage": {
+      "overview": { "title": "Export to Backstage", "body": "Select a conversion mapping and a filtered Port entity scope, then preview the Backstage descriptors produced from it." },
+      "actions": { "title": "Download or store the result", "body": "Download the converted YAML, or create and update catalog files. Storing files always runs a dry check and asks for confirmation before the real import." }
+    },
+    "ontologyImport": {
+      "overview": { "title": "Import ontology JSON", "body": "Paste JSON or select files containing blueprints, entities, or a Toadie export. Read-only response fields and computed entity properties are removed before submission." },
+      "source": { "title": "Choose an import source", "body": "Choose Port JSON for blueprint and entity documents or Toadie exports. Choose Backstage YAML to convert catalog descriptors into Port entities using a conversion mapping." },
+      "safety": { "title": "Check before importing", "body": "Check predicts each result without storing changes. Replace existing definitions is off by default; enable it only when the imported document should fully replace an existing item." },
+      "roles": { "title": "Blueprint and entity permissions", "body": "Administrators can import blueprints and entities. Other signed-in users can import entities; blueprint documents are reported as forbidden and skipped." }
+    },
+    "hierarchies": {
+      "overview": { "title": "Hierarchies", "body": "This ordered dictionary names parallel ways to organize Port entities, such as composition, deployment, or cost allocation." },
+      "rules": { "title": "Blueprints supply the parent relation", "body": "For each hierarchy, a blueprint may map one of its own single-valued relations as the parent link. Administrators manage names and ordering here." }
+    },
+    "users": {
+      "overview": { "title": "Users", "body": "Administrators create accounts, edit identity and role, reset passwords, and open a user's feature settings." },
+      "safety": { "title": "Credentials are revealed once", "body": "Generated and reset passwords appear only in the confirmation dialog. Copy them before closing; changing credentials invalidates the user's active sessions." }
+    },
+    "featureFlags": {
+      "overview": { "title": "Feature flags", "body": "Administrators choose a feature and see whether it is enabled for each user." },
+      "actions": { "title": "Change one user or a filtered set", "body": "Toggle an individual row, or use the bulk actions for every user matching the current filters. A confirmation states how many accounts will change." }
+    },
+    "integrationClients": {
+      "overview": { "title": "Integration clients", "body": "Administrators issue machine credentials for read, write, rule, or conformance-report access and can bind report clients to check identifiers." },
+      "safety": { "title": "Treat keys as secrets", "body": "A new key is shown once. Copy it before closing. Revoking a client takes effect immediately; report results can also be excluded from conformance status." }
+    }
+  }
+}

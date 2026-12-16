@@ -1,0 +1,474 @@
+.figure {
+  margin: 0;
+  padding: 10px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
+  background: light-dark(var(--mantine-color-gray-0), var(--mantine-color-dark-7));
+  font-size: 11px;
+  line-height: 1.25;
+  overflow: hidden;
+}
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.worlds {
+  display: grid;
+  gap: 7px;
+}
+
+.workspace {
+  justify-self: center;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--mantine-color-toadie-light);
+  color: var(--mantine-color-toadie-light-color);
+  font-weight: 700;
+}
+
+.workspace::after,
+.sourceRow::after {
+  content: "";
+  position: absolute;
+  inset-inline: 25%;
+  inset-block-end: -7px;
+  height: 7px;
+  border-inline: 1px solid var(--mantine-color-default-border);
+  border-block-start: 1px solid var(--mantine-color-default-border);
+}
+
+.workspace,
+.sourceRow {
+  position: relative;
+}
+
+.worldCards,
+.sourceRow {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.worldCard,
+.source {
+  display: grid;
+  align-content: center;
+  gap: 2px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
+  text-align: center;
+}
+
+.worldCard span,
+.source span {
+  color: var(--mantine-color-dimmed);
+}
+
+.hierarchy {
+  max-width: 270px;
+  margin-inline: auto;
+}
+
+.frame {
+  position: relative;
+  padding: 7px;
+  border: 1px solid light-dark(var(--mantine-color-toadie-6), var(--mantine-color-toadie-5));
+  border-radius: var(--mantine-radius-sm);
+  background: light-dark(var(--mantine-color-toadie-0), color-mix(in srgb, var(--mantine-color-toadie-9) 22%, transparent));
+}
+
+.frameLabel {
+  display: block;
+  margin-block-end: 5px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.systemFrame {
+  border-color: light-dark(var(--mantine-color-gray-5), var(--mantine-color-dark-3));
+  background: light-dark(var(--mantine-color-white), var(--mantine-color-dark-6));
+}
+
+.services {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.node {
+  min-width: 0;
+  padding: 5px 3px;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
+  background: var(--mantine-color-body);
+  text-align: center;
+}
+
+.matrixWrap {
+  display: grid;
+  gap: 7px;
+}
+
+.matrix {
+  display: grid;
+  grid-template-columns: minmax(32px, 1.15fr) repeat(3, minmax(28px, 1fr));
+  gap: 3px;
+}
+
+.matrixRow {
+  display: contents;
+}
+
+.matrixHeading,
+.matrixCell,
+.matrixDirection {
+  display: grid;
+  min-width: 0;
+  min-height: 27px;
+  place-items: center;
+  padding: 3px;
+  overflow: hidden;
+  border-radius: 3px;
+  text-align: center;
+  text-overflow: ellipsis;
+}
+
+.matrixDirection {
+  color: var(--mantine-color-dimmed);
+  font-size: 8px;
+  font-weight: 600;
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+
+.matrixHeading {
+  color: var(--mantine-color-dimmed);
+  font-size: 10px;
+  line-height: 1.15;
+}
+
+.matrixHeading strong,
+.matrixHeading small {
+  display: block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.matrixHeading small {
+  font-size: 8px;
+  font-weight: 400;
+}
+
+.matrixCell {
+  border: 1px solid var(--mantine-color-default-border);
+  background: var(--mantine-color-body);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cohesion {
+  color: var(--mantine-color-text);
+}
+
+.matrixCell.cohesion {
+  background: color-mix(in oklab, var(--matrix-heat-cohesion) 23%, var(--mantine-color-body));
+}
+
+.coupling {
+  color: var(--mantine-color-text);
+}
+
+.matrixCell.coupling {
+  background: color-mix(in oklab, var(--matrix-heat-coupling) 23%, var(--mantine-color-body));
+}
+
+.zero {
+  color: var(--mantine-color-dimmed);
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.legend .cohesion,
+.legend .coupling {
+  padding: 2px 5px;
+  border-radius: 3px;
+}
+
+.legend .cohesion {
+  background: color-mix(in oklab, var(--matrix-heat-cohesion) 23%, var(--mantine-color-body));
+}
+
+.legend .coupling {
+  background: color-mix(in oklab, var(--matrix-heat-coupling) 23%, var(--mantine-color-body));
+}
+
+.importFlow {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+}
+
+.sourceRow {
+  width: 100%;
+  margin-block-end: 4px;
+}
+
+.source {
+  min-height: 48px;
+}
+
+.source .mapping {
+  justify-self: center;
+  padding: 1px 5px;
+  border: 1px dashed light-dark(var(--mantine-color-toadie-7), var(--mantine-color-toadie-4));
+  border-radius: 999px;
+  color: light-dark(var(--mantine-color-toadie-9), var(--mantine-color-toadie-3));
+  font-size: 10px;
+}
+
+.downArrow {
+  color: var(--mantine-color-dimmed);
+  font-weight: 700;
+  line-height: 1;
+}
+
+.flowStep {
+  width: min(160px, 80%);
+  padding: 5px 8px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
+  background: var(--mantine-color-body);
+  text-align: center;
+  font-weight: 700;
+}
+
+.importStep {
+  border-color: light-dark(var(--mantine-color-toadie-7), var(--mantine-color-toadie-4));
+  background: var(--mantine-color-toadie-light);
+  color: var(--mantine-color-toadie-light-color);
+}
+
+.catalogFilters,
+.blueprintEntities,
+.entityQuery {
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+}
+
+.filterChips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+}
+
+.filterChips span {
+  padding: 3px 6px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: 999px;
+  background: var(--mantine-color-body);
+  overflow-wrap: anywhere;
+}
+
+.savedLens {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  width: min(230px, 100%);
+  gap: 5px;
+  padding: 5px 7px;
+  border: 1px solid light-dark(var(--mantine-color-toadie-6), var(--mantine-color-toadie-5));
+  border-radius: var(--mantine-radius-sm);
+  background: var(--mantine-color-toadie-light);
+}
+
+.savedLens strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.savedLens small {
+  padding: 1px 4px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.reuseMark {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.visibleSlice {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: min(230px, 100%);
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
+  background: var(--mantine-color-body);
+}
+
+.visibleSlice strong,
+.visibleSlice small {
+  grid-column: 1 / -1;
+  text-align: center;
+}
+
+.visibleSlice span {
+  min-width: 0;
+  padding: 4px;
+  border-radius: 3px;
+  background: light-dark(var(--mantine-color-gray-1), var(--mantine-color-dark-5));
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.visibleSlice small {
+  color: var(--mantine-color-dimmed);
+  font-size: 10px;
+}
+
+.blueprintCard {
+  display: grid;
+  width: min(230px, 100%);
+  gap: 3px;
+  padding: 6px 8px;
+  border: 1px solid light-dark(var(--mantine-color-toadie-6), var(--mantine-color-toadie-5));
+  border-radius: var(--mantine-radius-sm);
+  background: var(--mantine-color-toadie-light);
+  text-align: center;
+}
+
+.blueprintCard span {
+  color: var(--mantine-color-dimmed);
+  overflow-wrap: anywhere;
+}
+
+.forkArrow {
+  color: var(--mantine-color-dimmed);
+  font-weight: 700;
+  letter-spacing: 0.35em;
+}
+
+.entityInstances {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+  gap: 6px;
+}
+
+.entityCard {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  padding: 6px 4px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
+  background: var(--mantine-color-body);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.entityCard span {
+  color: var(--mantine-color-dimmed);
+}
+
+.queryInputs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+  gap: 6px;
+}
+
+.queryCard {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  padding: 6px 4px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
+  background: var(--mantine-color-body);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.queryCard span {
+  color: var(--mantine-color-dimmed);
+}
+
+.runFlow {
+  display: grid;
+  justify-items: center;
+  gap: 1px;
+  color: var(--mantine-color-dimmed);
+  line-height: 1;
+}
+
+.runFlow strong {
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: light-dark(var(--mantine-color-toadie-7), var(--mantine-color-toadie-8));
+  color: var(--mantine-color-white);
+  line-height: 1.2;
+}
+
+.queryResult {
+  display: grid;
+  width: min(230px, 100%);
+  gap: 5px;
+  padding: 6px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
+  background: var(--mantine-color-body);
+}
+
+.queryResult small {
+  color: var(--mantine-color-dimmed);
+  font-size: 10px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.resultNodes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 4px;
+}
+
+.resultNodes span {
+  min-width: 0;
+  padding: 5px 3px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: 3px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.resultNodes b {
+  color: var(--mantine-color-dimmed);
+}
