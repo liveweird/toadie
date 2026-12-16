@@ -17,6 +17,16 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.61.0",
+    date: "2026-12-16",
+    en: `**Guided tutorials.** Select the question mark to the left of Search for a guide to the current page. Open **Account menu → Tutorials** for the quick app tour and guides to Backstage, Port, and the administration pages you can access.
+
+Diagrams illustrate saved catalog lenses, blueprint instances, nested hierarchy frames, directed dependencies, entity queries, and the import preview. The walkthroughs are replayable and available in English and Polish, including the diagram labels and descriptions.`,
+    pl: `**Samouczki.** Wybierz znak zapytania po lewej stronie wyszukiwarki, aby otworzyć przewodnik po bieżącej stronie. Wybierz **Menu konta → Samouczki**, aby uruchomić krótką prezentację aplikacji lub przejrzeć przewodniki po Backstage, Port i dostępnych dla Ciebie stronach administracyjnych.
+
+Diagramy przedstawiają zapisane soczewki katalogu, instancje blueprintów, zagnieżdżone ramki hierarchii, kierunek zależności, zapytania o encje i podgląd importu. Samouczki można powtarzać, a ich treść, etykiety i opisy diagramów są dostępne po angielsku i po polsku.`,
+  },
+  {
     version: "2.60.0",
     date: "2026-12-14",
     en: `**Faster entity lists and entity pages.** Opening a page of the Entities list, or a single entity, used to read every entity of every blueprint the page refers to, often thousands of rows for twenty shown. Toadie now reads only the related entities the page actually needs, with exactly the same results. On a 10,000-entity workspace a page of services opens in about 17 ms instead of about 185 ms, and up to ten times faster when many people browse at once. Pages of blueprints whose aggregations count entities pointing at them improve less, because those still read their source blueprints in full. The GraphQL and MCP entity reads get the same speed-up. For operators: ENTITY_NARROW_READS (default true; false restores the previous reads) turns it off.
