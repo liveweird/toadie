@@ -129,6 +129,14 @@
       "many": false
     }
   },
+  "calculationProperties": {
+    "hypatia": {
+      "title": "Hypatia",
+      "type": "string",
+      "format": "url",
+      "calculation": "\"http://localhost:8092/toadie/resource/\" + (.identifier | @uri)"
+    }
+  },
   "ownership": {
     "type": "Direct",
     "title": "Owned by"

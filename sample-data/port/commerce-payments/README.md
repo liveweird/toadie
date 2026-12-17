@@ -129,7 +129,7 @@ the matching definitions; reimporting unchanged entities with replacement disabl
 | `api_adoption` | 4 declared API consumptions, one contract-version-less |
 | `dataset_adoption` | 3 declared dataset consumptions, one contract-version-less |
 
-Ten blueprints define twenty-one computed properties evaluated on reads:
+Eleven blueprints define twenty-four computed properties evaluated on reads:
 
 | Blueprint | Computed properties |
 |---|---|
@@ -137,9 +137,10 @@ Ten blueprints define twenty-one computed properties evaluated on reads:
 | `domain` | aggregation `critical_systems` (the domain's own critical systems plus its direct sub-domains') |
 | `product` | aggregations `system_count`, `critical_systems`, `service_count` (a shared system's services count once per product) |
 | `system` | aggregations `service_count`, `cif_services`, `cash_flow_services` |
-| `dataset` | aggregations `producer_count`, `adoption_count`; calculation `covenant_contract` |
+| `resource` | calculation `hypatia` |
+| `dataset` | aggregations `producer_count`, `adoption_count`; calculations `covenant_contract`, `hypatia` |
 | `api` | aggregation `adoption_count`; calculation `covenant_contract` |
-| `service` | mirror `domain_title`; calculations `stack`, `risk` |
+| `service` | mirror `domain_title`; calculations `stack`, `risk`, `hypatia` |
 | `workload` | mirrors `service_lifecycle`, `env_type`, `languages` |
 | `api_adoption` | mirror `api_lifecycle` |
 | `dataset_adoption` | mirror `dataset_lifecycle` |

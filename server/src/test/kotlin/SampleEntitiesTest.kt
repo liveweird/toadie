@@ -578,6 +578,23 @@ class SampleEntitiesTest {
             )
         }
 
+        // resource/dataset/service.hypatia: the same shape, to Hypatia's page for the entity.
+        assertEquals(
+            JsonPrimitive("http://localhost:8092/toadie/dataset/payments-ledger"),
+            propertiesOf("dataset", "payments-ledger")["hypatia"],
+            "dataset/payments-ledger.hypatia",
+        )
+        listOf("resource" to byBlueprint("resource"), "dataset" to datasets, "service" to services).forEach { (blueprint, entities) ->
+            assertTrue(entities.isNotEmpty(), "the sample has a $blueprint")
+            entities.forEach { entity ->
+                assertEquals(
+                    JsonPrimitive("http://localhost:8092/toadie/$blueprint/${entity.identifier}"),
+                    propertiesOf(blueprint, entity.identifier)["hypatia"],
+                    "$blueprint/${entity.identifier}.hypatia",
+                )
+            }
+        }
+
         // api_adoption.api_lifecycle / dataset_adoption.dataset_lifecycle: single-hop mirrors (2.13.0).
         apiAdoptions.forEach { adoption ->
             val apiIdentifier = (adoption.relations.getValue("api") as JsonPrimitive).content
