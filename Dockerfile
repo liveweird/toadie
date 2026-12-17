@@ -52,12 +52,14 @@ RUN ./gradlew :server:installDist --no-daemon
 # the OS-layer scan goes red, move to the newest clean base for this update (a new digest or a later
 # respin tag, which may run ahead of the JDK stage), never a runtime-only jump to a later update,
 # never an ignore file.
-FROM eclipse-temurin:21.0.13.1_2-jre@sha256:6685f53f44eb3e4878625c6995e05384066e9d400df2eb18fcc7888740492ec7 AS runtime
-# Ubuntu USN-9730-1 fixes CVE-2026-136270. Remove this layer when a clean Temurin base ships.
+FROM eclipse-temurin:21.0.13.1_2-jre@sha256:29a28010cbba870b62ada5c495c258393aef8476c9ba886059de4901024bbd6b AS runtime
+# Ubuntu USN-9730-1 fixes CVE-2026-136270 (libc6 and its companions), and login.defs and passwd fix
+# CVE-2026-150246. Remove this layer when a clean Temurin base ships.
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --only-upgrade \
         libc6=2.43-2ubuntu2.8 libc-bin=2.43-2ubuntu2.8 \
         libc-gconv-modules-extra=2.43-2ubuntu2.8 locales=2.43-2ubuntu2.8 \
+        login.defs=1:4.17.4-2ubuntu3.2 passwd=1:4.17.4-2ubuntu3.2 \
     && rm -rf /var/lib/apt/lists/*
 # Non-root runtime user: the base image's default user is root, and the application never
 # needs to bind a privileged port (8081) or write outside its own install directory. Created
