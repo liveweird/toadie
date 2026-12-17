@@ -103,8 +103,8 @@
       "format": "url",
       "calculation": "\"http://localhost:8082/toadie/dataset/\" + (.identifier | @uri)"
     },
-    "hypatia": {
-      "title": "Hypatia",
+    "hypatia_schema": {
+      "title": "Hypatia schema",
       "type": "string",
       "format": "url",
       "calculation": "\"http://localhost:8092/toadie/dataset/\" + (.identifier | @uri)"

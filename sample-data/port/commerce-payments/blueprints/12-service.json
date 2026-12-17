@@ -243,8 +243,8 @@
       "colorized": true,
       "colors": { "high": "red", "medium": "yellow", "low": "green" }
     },
-    "hypatia": {
-      "title": "Hypatia",
+    "hypatia_schema": {
+      "title": "Hypatia schema",
       "type": "string",
       "format": "url",
       "calculation": "\"http://localhost:8092/toadie/service/\" + (.identifier | @uri)"

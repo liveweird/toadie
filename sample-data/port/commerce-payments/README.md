@@ -137,10 +137,10 @@ Eleven blueprints define twenty-four computed properties evaluated on reads:
 | `domain` | aggregation `critical_systems` (the domain's own critical systems plus its direct sub-domains') |
 | `product` | aggregations `system_count`, `critical_systems`, `service_count` (a shared system's services count once per product) |
 | `system` | aggregations `service_count`, `cif_services`, `cash_flow_services` |
-| `resource` | calculation `hypatia` |
-| `dataset` | aggregations `producer_count`, `adoption_count`; calculations `covenant_contract`, `hypatia` |
+| `resource` | calculation `hypatia_schema` |
+| `dataset` | aggregations `producer_count`, `adoption_count`; calculations `covenant_contract`, `hypatia_schema` |
 | `api` | aggregation `adoption_count`; calculation `covenant_contract` |
-| `service` | mirror `domain_title`; calculations `stack`, `risk`, `hypatia` |
+| `service` | mirror `domain_title`; calculations `stack`, `risk`, `hypatia_schema` |
 | `workload` | mirrors `service_lifecycle`, `env_type`, `languages` |
 | `api_adoption` | mirror `api_lifecycle` |
 | `dataset_adoption` | mirror `dataset_lifecycle` |

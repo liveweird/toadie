@@ -578,19 +578,19 @@ class SampleEntitiesTest {
             )
         }
 
-        // resource/dataset/service.hypatia: the same shape, to Hypatia's page for the entity.
+        // resource/dataset/service.hypatia_schema: the same shape, to Hypatia's page for the entity.
         assertEquals(
             JsonPrimitive("http://localhost:8092/toadie/dataset/payments-ledger"),
-            propertiesOf("dataset", "payments-ledger")["hypatia"],
-            "dataset/payments-ledger.hypatia",
+            propertiesOf("dataset", "payments-ledger")["hypatia_schema"],
+            "dataset/payments-ledger.hypatia_schema",
         )
         listOf("resource" to byBlueprint("resource"), "dataset" to datasets, "service" to services).forEach { (blueprint, entities) ->
             assertTrue(entities.isNotEmpty(), "the sample has a $blueprint")
             entities.forEach { entity ->
                 assertEquals(
                     JsonPrimitive("http://localhost:8092/toadie/$blueprint/${entity.identifier}"),
-                    propertiesOf(blueprint, entity.identifier)["hypatia"],
-                    "$blueprint/${entity.identifier}.hypatia",
+                    propertiesOf(blueprint, entity.identifier)["hypatia_schema"],
+                    "$blueprint/${entity.identifier}.hypatia_schema",
                 )
             }
         }
