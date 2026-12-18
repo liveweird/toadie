@@ -182,8 +182,8 @@
       "actions": { "title": "Download or store the result", "body": "Download the converted YAML, or create and update catalog files. Storing files always runs a dry check and asks for confirmation before the real import." }
     },
     "entitySources": {
-      "overview": { "title": "Source locations", "body": "Every address that entities were imported or synced from, one row per address, with how many entities share it and when they were last synced. Nothing here contacts the address." },
-      "rows": { "title": "One row per address", "body": "Open a row for its details: the entities linked to it, the newest and oldest sync, and whether the address is a file in a GitHub or GitLab repository." },
+      "overview": { "title": "Source locations", "body": "Every address that entities were imported or synced from, one row per address, with how many entities share it, when they were last synced and, for GitHub and GitLab files, when the file last changed in its repository. The address itself is never opened; Toadie only reads the provider's public commit date." },
+      "rows": { "title": "One row per address", "body": "Open a row for its details: the entities linked to it, the newest and oldest sync, and whether the address is a file in a GitHub or GitLab repository. Check now asks the provider again." },
       "export": { "title": "Export one location", "body": "Export JSON downloads the entities of a location as one file the Import page accepts back. A location with more than 2,000 entities is refused instead of exported in part." }
     },
     "ontologyImport": {

@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes, useLocation } from "react-router-dom";
 import EntitySources from "./EntitySources";
-import { blueprintResponse, entityResponse, entitySourceResponse, pageOf } from "../test/fixtures";
+import { blueprintResponse, entityResponse, entitySourceRemoteStateResponse, entitySourceResponse, pageOf } from "../test/fixtures";
 import { mockFetch } from "../test/http";
 import { renderWithProviders } from "../test/render";
 
@@ -39,10 +39,15 @@ const SOURCES = [
   entitySourceResponse({ key: OTHER_KEY, sourceUrl: "javascript:alert(1)", entityCount: 2, neverSyncedCount: 2 }),
 ];
 
-type Routes_ = { sources?: (url: string) => Response; members?: (url: string) => Response };
+type Routes_ = {
+  sources?: (url: string) => Response;
+  members?: (url: string) => Response;
+  remote?: (url: string) => Response;
+};
 
-function renderPage({ sources, members }: Routes_ = {}) {
+function renderPage({ sources, members, remote }: Routes_ = {}) {
   const stub = mockFetch([
+    { match: /\/remote-state/, respond: remote ?? (() => Response.json(entitySourceRemoteStateResponse())) },
     { match: "/api/v1/entity-sources", respond: sources ?? (() => Response.json(pageOf(SOURCES))) },
     { match: "/api/v1/entities", respond: members ?? (() => Response.json(pageOf([entityResponse()]))) },
     { match: "/api/v1/blueprints", respond: () => Response.json(pageOf([blueprintResponse()])) },
@@ -75,7 +80,7 @@ describe("EntitySources page", () => {
     const file = (await screen.findByRole("link", { name: "https://github.com/acme/catalog/blob/main/services.json" })).closest("tr")!;
     expect(file).toHaveTextContent("GitHub");
     expect(within(file).getByText("3")).toBeInTheDocument();
-    expect(within(file).getByText("Repository file")).toBeInTheDocument();
+    expect(await within(file).findByText("Up to date")).toBeInTheDocument();
     expect(within(file).getByText("1 entity never synced")).toBeInTheDocument();
     expect(within(file).getByRole("link", { name: "Open the address on github.com in a new tab" })).toHaveAttribute("rel", "noreferrer");
 
@@ -149,5 +154,115 @@ describe("EntitySources page", () => {
   test("a failed load is reported inline", async () => {
     renderPage({ sources: () => Response.json({ type: "about:blank", title: "Boom", status: 500, detail: "x" }, { status: 500 }) });
     expect(await screen.findByText("Could not load the source locations")).toBeInTheDocument();
+  });
+
+  describe("remote state (2.64.0)", () => {
+    const remoteCalls = (stub: ReturnType<typeof renderPage>) =>
+      stub.mock.calls.map(([url]) => String(url)).filter((url) => url.includes("/remote-state"));
+
+    test("only a repository FILE asks for its remote state, by key, once, never with the address", async () => {
+      const stub = renderPage();
+      await screen.findByRole("link", { name: "https://github.com/acme/catalog" });
+      await screen.findByText("Up to date");
+      expect(remoteCalls(stub)).toEqual([`/api/v1/entity-sources/${GITHUB_KEY}/remote-state`]);
+      expect(stub.mock.calls.every(([url]) => !String(url).includes("acme"))).toBe(true);
+    });
+
+    test("shows when the file was last modified in the repository, with the short commit id", async () => {
+      renderPage({ remote: () => Response.json(entitySourceRemoteStateResponse({ committedAt: Date.now() - 3 * 86_400_000 })) });
+      const file = (await screen.findByRole("link", { name: "https://github.com/acme/catalog/blob/main/services.json" })).closest("tr")!;
+      expect(await within(file).findByText("3 days ago")).toBeInTheDocument();
+      expect(within(file).getByText("0123456")).toBeInTheDocument();
+      // The other two rows are not repository files: no date, an em dash.
+      const repo = screen.getByRole("link", { name: "https://github.com/acme/catalog" }).closest("tr")!;
+      expect(within(repo).getByText("—")).toBeInTheDocument();
+    });
+
+    test("a file changed after the import is an orange, worded Changed in repository", async () => {
+      renderPage({ remote: () => Response.json(entitySourceRemoteStateResponse({ change: "CHANGED" })) });
+      expect(await screen.findByText("Changed in repository")).toBeInTheDocument();
+    });
+
+    test("a verdict by commit date says so, in both directions", async () => {
+      renderPage({ remote: () => Response.json(entitySourceRemoteStateResponse({ change: "UNCHANGED", changeBasis: "DATE" })) });
+      expect(await screen.findByText("Up to date (by commit date)")).toBeInTheDocument();
+    });
+
+    test("a never-synced entity makes the verdict Cannot tell, with the reason", async () => {
+      renderPage({ remote: () => Response.json(entitySourceRemoteStateResponse({ change: "UNKNOWN", changeBasis: null })) });
+      expect(await screen.findByText("Cannot tell if it changed")).toBeInTheDocument();
+      expect(screen.getByText("Some entities were never synced from this file.")).toBeInTheDocument();
+    });
+
+    test.each([
+      ["NOT_FOUND", { status: "NOT_FOUND", committedAt: null, revision: null }, /Not found, or no access/],
+      ["FORBIDDEN", { status: "FORBIDDEN", committedAt: null, revision: null }, /Not found, or no access/],
+      ["PINNED", { status: "PINNED", committedAt: null, revision: null }, /Pinned to a commit/],
+      ["RATE_LIMITED", { status: "RATE_LIMITED", committedAt: null, revision: null, retryAt: Date.now() + 600_000 }, /^Next check /],
+      ["UNAVAILABLE", { status: "UNAVAILABLE", committedAt: null, revision: null }, /Could not check the repository/],
+    ] as const)("%s reads in words", async (_status, state, text) => {
+      renderPage({ remote: () => Response.json(entitySourceRemoteStateResponse({ ...state })) });
+      expect(await screen.findByText(text)).toBeInTheDocument();
+    });
+
+    test("a failed check keeps the last good commit, dimmed, with when it was read", async () => {
+      renderPage({
+        remote: () => Response.json(entitySourceRemoteStateResponse({ status: "UNAVAILABLE", committedAt: Date.now() - 2 * 86_400_000 })),
+      });
+      expect(await screen.findByText("2 days ago")).toBeInTheDocument();
+      expect(screen.getByText(/^Read /)).toBeInTheDocument();
+      expect(screen.getByText("Could not check the repository")).toBeInTheDocument();
+    });
+
+    test.each([
+      ["RATE_LIMITED", "Rate limit reached"],
+      ["UNAVAILABLE", "Could not check the repository"],
+      ["NOT_FOUND", "Not found, or no access"],
+    ] as const)("a change already known stays visible when a later check answers %s", async (status, words) => {
+      renderPage({ remote: () => Response.json(entitySourceRemoteStateResponse({ status, change: "CHANGED" })) });
+      expect(await screen.findByText("Changed in repository")).toBeInTheDocument();
+      expect(screen.getByText(words)).toBeInTheDocument();
+    });
+
+    test("a transport failure of the check is a worded gray state, not a broken page", async () => {
+      renderPage({ remote: () => Response.json({ type: "about:blank", title: "Boom", status: 500, detail: "x" }, { status: 500 }) });
+      expect(await screen.findByText("Could not check the repository")).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "https://github.com/acme/catalog" })).toBeInTheDocument();
+    });
+
+    test("Check now is offered for a file only, and asks again with refresh=true, replacing the answer", async () => {
+      const user = userEvent.setup();
+      let answers = 0;
+      const stub = renderPage({
+        remote: (url) => {
+          answers += 1;
+          return Response.json(entitySourceRemoteStateResponse(url.includes("refresh=true") ? { change: "CHANGED" } : {}));
+        },
+      });
+      await screen.findByText("Up to date");
+      await user.click(screen.getByRole("button", { name: "Operations for https://github.com/acme/catalog" }));
+      expect(screen.queryByRole("menuitem", { name: "Check now" })).toBeNull();
+      await user.keyboard("{Escape}");
+      await user.click(screen.getByRole("button", { name: "Operations for https://github.com/acme/catalog/blob/main/services.json" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Check now" }));
+      expect(await screen.findByText("Changed in repository")).toBeInTheDocument();
+      expect(remoteCalls(stub).at(-1)).toBe(`/api/v1/entity-sources/${GITHUB_KEY}/remote-state?refresh=true`);
+      expect(answers).toBe(2);
+    });
+
+    test("a failed Check now says so inline and keeps the earlier answer", async () => {
+      const user = userEvent.setup();
+      renderPage({
+        remote: (url) =>
+          url.includes("refresh=true")
+            ? Response.json({ type: "about:blank", title: "Boom", status: 500, detail: "x" }, { status: 500 })
+            : Response.json(entitySourceRemoteStateResponse()),
+      });
+      await screen.findByText("Up to date");
+      await user.click(screen.getByRole("button", { name: "Operations for https://github.com/acme/catalog/blob/main/services.json" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Check now" }));
+      expect(await screen.findByText("The check failed. Try again.")).toBeInTheDocument();
+      expect(screen.getByText("Up to date")).toBeInTheDocument();
+    });
   });
 });

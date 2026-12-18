@@ -1,7 +1,7 @@
 {
   "title": "Lokalizacje źródeł",
   "detailsTitle": "Lokalizacja źródła",
-  "intro": "Adresy, z których zaimportowano lub zsynchronizowano encje — jeden wiersz na adres. Nic na tej stronie nie łączy się z adresem.",
+  "intro": "Adresy, z których zaimportowano lub zsynchronizowano encje — jeden wiersz na adres. Dla plików z GitHuba i GitLaba serwer pyta publiczne API dostawcy, kiedy plik ostatnio zmieniono; sam adres nigdy nie jest otwierany.",
   "empty": "Żadna encja nie jest jeszcze powiązana z adresem źródła",
   "loadFailed": "Nie udało się wczytać lokalizacji źródeł",
   "membersFailed": "Nie udało się wczytać encji tej lokalizacji",
@@ -25,7 +25,8 @@
     "source": "Źródło",
     "entities": "Encje",
     "lastSynced": "Ostatnia synchronizacja",
-    "status": "Status"
+    "status": "Status",
+    "modified": "Ostatnia zmiana w repozytorium"
   },
   "member": {
     "identifier": "Encja",
@@ -34,7 +35,8 @@
     "lastSync": "Ostatnia synchronizacja"
   },
   "action": {
-    "details": "Szczegóły"
+    "details": "Szczegóły",
+    "checkNow": "Sprawdź teraz"
   },
   "provider": {
     "github": "GitHub",
@@ -51,5 +53,23 @@
     "tooLarge": "Ta lokalizacja ma {{total}} encji; eksport jest ograniczony do {{max}}. Nie pobrano żadnego pliku.",
     "changed": "Encje tej lokalizacji zmieniły się podczas eksportu. Nie pobrano żadnego pliku. Spróbuj ponownie.",
     "failed": "Nie udało się wyeksportować encji tej lokalizacji. Nie pobrano żadnego pliku."
+  },
+  "reviewed": "Uzgodnione z plikiem",
+  "neverReviewed": "Nigdy",
+  "remote": {
+    "checking": "Sprawdzanie repozytorium",
+    "changed": "Zmienione w repozytorium",
+    "byDate": "Według daty commita",
+    "upToDate": "Aktualne",
+    "upToDateByDate": "Aktualne (według daty commita)",
+    "unknown": "Nie wiadomo, czy się zmieniło",
+    "unknownHint": "Część encji nigdy nie była synchronizowana z tego pliku.",
+    "pinned": "Przypięte do commita",
+    "notFound": "Nie znaleziono albo brak dostępu",
+    "rateLimited": "Osiągnięto limit zapytań",
+    "nextCheck": "Następne sprawdzenie {{when}}",
+    "unavailable": "Nie udało się sprawdzić repozytorium",
+    "checkFailed": "Sprawdzenie nie powiodło się. Spróbuj ponownie.",
+    "readAt": "Odczytano {{when}}"
   }
 }

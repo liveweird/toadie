@@ -367,4 +367,105 @@ describe("ImportOntology page", () => {
     fireEvent.change(screen.getByLabelText("JSON content"), { target: { value: JSON.stringify([ENTITY_DOC]) } });
     expect(screen.queryByText(new RegExp(url))).not.toBeInTheDocument();
   });
+
+  describe("recording the review after a clean URL import (2.64.0)", () => {
+    const url = "https://raw.githubusercontent.com/acme/service/main/entity.json";
+    const KEY = "f".repeat(64);
+    const REVISION = "0123456789abcdef0123456789abcdef01234567";
+    const SOURCE = { key: KEY, provider: "GITHUB", revision: REVISION, committedAt: 1_700_000_000_000 };
+
+    function routes(rowStatus: string | string[], review: (init?: RequestInit) => Response, source: unknown = SOURCE) {
+      const results = [rowStatus]
+        .flat()
+        .map((status, index) => ({ index, blueprint: "service", identifier: index === 0 ? "checkout" : `row-${index}`, status, id: 20 + index }));
+      const documents = results.map(({ identifier }) => ({ ...ENTITY_DOC, identifier }));
+      baseRoutes(mockFetch, {
+        "POST /api/v1/entities/fetch": () =>
+          jsonResponse(200, { content: JSON.stringify(documents.length === 1 ? documents[0] : documents), source }),
+        "POST /api/v1/entities/import": () => jsonResponse(200, { results }),
+        "POST /api/v1/entities/import/check": () =>
+          jsonResponse(200, { results: [{ index: 0, blueprint: "service", identifier: "checkout", status: "CREATED" }] }),
+        [`PUT /api/v1/entity-sources/${KEY}/review`]: review,
+      });
+    }
+
+    const reviews = () => mockFetch.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "PUT");
+
+    async function fetchThen(action: string) {
+      const user = userEvent.setup();
+      renderWithProviders(<ImportOntology />);
+      await user.type(screen.getByLabelText("Fetch from URL"), url);
+      await user.click(screen.getByRole("button", { name: "Fetch" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: action })).toBeEnabled());
+      return user;
+    }
+
+    test("a clean import of the fetched file records the review at the commit the content was read at", async () => {
+      routes("CREATED", () => jsonResponse(200, { key: KEY }));
+      const user = await fetchThen("Import");
+      await user.click(screen.getByRole("button", { name: "Import" }));
+      await waitFor(() => expect(reviews()).toHaveLength(1));
+      expect(bodyOf(reviews()[0][1] as RequestInit)).toEqual({ revision: REVISION });
+      // The key, never the address, reaches the path.
+      expect(String(reviews()[0][0])).not.toContain("githubusercontent");
+    });
+
+    test("an import with a skipped row records nothing — the entities are not all the file's", async () => {
+      routes("EXISTS", () => jsonResponse(200, { key: KEY }));
+      const user = await fetchThen("Import");
+      await user.click(screen.getByRole("button", { name: "Import" }));
+      await screen.findAllByText(/checkout/);
+      expect(reviews()).toHaveLength(0);
+    });
+
+    test("one skipped row among stored ones is enough to record nothing", async () => {
+      routes(["CREATED", "EXISTS"], () => jsonResponse(200, { key: KEY }));
+      const user = await fetchThen("Import");
+      await user.click(screen.getByRole("button", { name: "Import" }));
+      await screen.findAllByText(/row-1/);
+      expect(reviews()).toHaveLength(0);
+    });
+
+    test("a file whose commit could not be read is still recorded, without a revision", async () => {
+      routes("UPDATED", () => jsonResponse(200, { key: KEY }), { key: KEY, provider: "GITHUB" });
+      const user = await fetchThen("Import");
+      await user.click(screen.getByRole("button", { name: "Import" }));
+      await waitFor(() => expect(reviews()).toHaveLength(1));
+      expect(bodyOf(reviews()[0][1] as RequestInit)).toEqual({});
+    });
+
+    test("a dry run records nothing", async () => {
+      routes("CREATED", () => jsonResponse(200, { key: KEY }));
+      const user = await fetchThen("Check");
+      await user.click(screen.getByRole("button", { name: "Check" }));
+      await screen.findAllByText(/checkout/);
+      expect(reviews()).toHaveLength(0);
+    });
+
+    test("a fetch that carried no source (another host, a pinned commit) records nothing", async () => {
+      routes("CREATED", () => jsonResponse(200, { key: KEY }), null);
+      const user = await fetchThen("Import");
+      await user.click(screen.getByRole("button", { name: "Import" }));
+      await screen.findAllByText(/checkout/);
+      expect(reviews()).toHaveLength(0);
+    });
+
+    test("editing the fetched text drops the source, so the import records nothing", async () => {
+      routes("CREATED", () => jsonResponse(200, { key: KEY }));
+      const user = await fetchThen("Import");
+      fireEvent.change(screen.getByLabelText("JSON content"), { target: { value: JSON.stringify([ENTITY_DOC]) } });
+      await user.click(screen.getByRole("button", { name: "Import" }));
+      await screen.findAllByText(/checkout/);
+      expect(reviews()).toHaveLength(0);
+    });
+
+    test("a failed review never fails the import: the report stays and no error banner appears", async () => {
+      routes("CREATED", () => jsonResponse(500, { title: "Boom", status: 500, detail: "x" }));
+      const user = await fetchThen("Import");
+      await user.click(screen.getByRole("button", { name: "Import" }));
+      await waitFor(() => expect(reviews()).toHaveLength(1));
+      expect((await screen.findAllByText(/checkout/)).length).toBeGreaterThan(0);
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+  });
 });

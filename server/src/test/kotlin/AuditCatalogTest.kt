@@ -49,6 +49,7 @@ class AuditCatalogTest {
         "blueprint.",
         "conversion_mapping.",
         "entity.",
+        "entity_source.",
         "entity_types.",
         "authz.",
         "integration.",

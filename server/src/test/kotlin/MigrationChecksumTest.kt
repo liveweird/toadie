@@ -82,6 +82,7 @@ class MigrationChecksumTest {
         "V60__entity_query_checks.sql" to 1091872580,
         "V61__entities_deleted_identity_index.sql" to -1572727380,
         "V62__conformance_not_applicable.sql" to 45099561,
+        "V63__create_entity_sources.sql" to 400352562,
     )
 
     @Test

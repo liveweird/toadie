@@ -2,6 +2,7 @@ package ch.nokillswit.entities
 
 import ch.nokillswit.infra.fetch.SourceProvider
 import ch.nokillswit.infra.fetch.SourceReference
+import ch.nokillswit.infra.fetch.SourceRemoteStatus
 import ch.nokillswit.infra.paging.PageResponse
 import kotlinx.serialization.Serializable
 import org.jetbrains.exposed.v1.core.CustomFunction
@@ -38,9 +39,47 @@ data class EntitySourceResponse(
     val oldestSyncedAt: Long,
     val neverSyncedCount: Long,
     val reference: EntitySourceReferenceResponse,
+    /** 2.64.0: when the location was last recorded as reconciled with the file (`PUT …/review`), or null when never. */
+    val reviewedAt: Long? = null,
 )
 
 typealias EntitySourcePageResponse = PageResponse<EntitySourceResponse>
+
+/**
+ * The review record of one location (V63): the epoch millis it was recorded at and the repository [revision] it was recorded
+ * against (null when unknown). Internal to the change verdict; only `reviewedAt` is part of the response.
+ */
+internal data class SourceReview(val reviewedAt: Long, val revision: String?)
+
+/** `PUT /api/v1/entity-sources/{key}/review`: [revision] is the commit id the entities were reconciled against, if the client knows it. */
+@Serializable
+data class EntitySourceReviewRequest(val revision: String? = null)
+
+/** The revision shape a review accepts: a FULL lowercase hex commit id, 40 or 64 characters — the verdict compares ids for equality. */
+internal val REVIEW_REVISION = Regex("^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+
+/** Whether the remote file changed after the entities were imported or synced, and on what evidence. */
+@Serializable
+enum class EntitySourceChange { CHANGED, UNCHANGED, UNKNOWN }
+
+/** `REVISION`: a recorded commit id against the remote's. `DATE`: the remote's commit date against the review or the oldest sync. */
+@Serializable
+enum class EntitySourceChangeBasis { REVISION, DATE }
+
+/**
+ * `GET /api/v1/entity-sources/{key}/remote-state` (2.64.0). [committedAt] and [revision] describe the last commit that touched the
+ * file — read at [checkedAt], which on a failed check is when the last GOOD answer was read. [retryAt] only for `RATE_LIMITED`.
+ */
+@Serializable
+data class EntitySourceRemoteStateResponse(
+    val status: SourceRemoteStatus,
+    val committedAt: Long?,
+    val revision: String?,
+    val checkedAt: Long,
+    val retryAt: Long?,
+    val change: EntitySourceChange,
+    val changeBasis: EntitySourceChangeBasis?,
+)
 
 /** [EntitySourceService.list]'s outcome: the page and the number of locations before pagination. */
 data class EntitySourceListResult(val items: List<EntitySourceResponse>, val total: Long)
