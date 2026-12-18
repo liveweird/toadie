@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.62.1",
+    date: "2026-12-18",
+    en: `**One file, one source address.** When you enter a GitHub or GitLab page link as an entity's **Source URL**, Toadie now saves the address of the raw file behind it, the same address an import from that link uses. Saving an entity without touching its Source URL leaves the address and the last synced date as they were.`,
+    pl: `**Jeden plik, jeden adres źródła.** Gdy wpiszesz link do strony GitHuba lub GitLaba jako **Adres URL źródła** encji, Toadie zapisze teraz adres samego pliku, ten sam, którego używa import z tego linku. Zapisanie encji bez zmiany adresu źródła pozostawia bez zmian zarówno adres, jak i datę ostatniej synchronizacji.`,
+  },
+  {
     version: "2.62.0",
     date: "2026-12-18",
     en: `**Resources, datasets and services in the commerce-payments demo now link to their page in Hypatia.** Hypatia is Toadie's companion catalog of database schemas. Every resource, dataset and service in the demo gets a new computed *Hypatia schema* property, a link to the Hypatia page that lists the databases, schemas and tables linked to that entity, or says that none is linked yet. Toadie stores nothing about those links; it only builds the address. An administrator changes the Hypatia address for a deployment by editing the property's calculation in the Resource, Dataset and Service blueprints.

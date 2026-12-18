@@ -245,6 +245,11 @@ Port migration phase 2 (v1.24.0): instances of a blueprint, under the same **Ont
 
 ## Entity source & sync (`components/SyncEntityModal.tsx`, 2.9.0)
 
+`useEntitySave` stores a newly entered GitHub/GitLab browser link in its raw spelling
+(`normalizeSourceUrl`), the one an import from a URL stores, so one file is one source location. An
+UNTOUCHED reference is sent back verbatim (`storedSourceUrl`): respelling it would count as a new
+reference and reset the sync state. The blueprint and catalog editors still store what was typed.
+
 The catalog file's source reference & repo-sync feature (above), ported one level up to Port
 entities (`.claude/docs/persistence.md` "V37", `.claude/docs/port-data-model.md` "Toadie
 extensions"): an optional `sourceUrl` on the entity (the editor's Source fieldset) and re-sync

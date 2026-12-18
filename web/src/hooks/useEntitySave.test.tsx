@@ -21,11 +21,18 @@ function PathProbe() {
   return <div data-testid="probe">{location.pathname + location.search}</div>;
 }
 
-function Harness({ saveRequest }: { saveRequest: (body: unknown) => Promise<unknown> }) {
-  const save = useEntitySave({ blueprint: BLUEPRINT, saveRequest: saveRequest as never, toastKey: "entities.toast.created" });
+type SourceCase = { typed?: string; stored?: string };
+
+function Harness({ saveRequest, source }: { saveRequest: (body: unknown) => Promise<unknown>; source: SourceCase }) {
+  const save = useEntitySave({
+    blueprint: BLUEPRINT,
+    saveRequest: saveRequest as never,
+    toastKey: "entities.toast.created",
+    storedSourceUrl: source.stored,
+  });
   return (
     <div>
-      <button onClick={() => void save.onSubmit(emptyEntityForm(BLUEPRINT))}>submit</button>
+      <button onClick={() => void save.onSubmit({ ...emptyEntityForm(BLUEPRINT), sourceUrl: source.typed ?? "" })}>submit</button>
       {save.submitting && <span data-testid="submitting" />}
       {save.error && <span data-testid="error">{save.error}</span>}
       <span data-testid="findings">{JSON.stringify(save.findings)}</span>
@@ -33,10 +40,10 @@ function Harness({ saveRequest }: { saveRequest: (body: unknown) => Promise<unkn
   );
 }
 
-function renderHarness(saveRequest: (body: unknown) => Promise<unknown>) {
+function renderHarness(saveRequest: (body: unknown) => Promise<unknown>, source: SourceCase = {}) {
   return renderWithProviders(
     <Routes>
-      <Route path="/entities/new" element={<Harness saveRequest={saveRequest} />} />
+      <Route path="/entities/new" element={<Harness saveRequest={saveRequest} source={source} />} />
       <Route path="/entities" element={<PathProbe />} />
     </Routes>,
     { route: "/entities/new" },
@@ -61,6 +68,25 @@ describe("useEntitySave", () => {
 
     await waitFor(() => expect(screen.getByTestId("probe")).toHaveTextContent("/entities?blueprint=service"));
     expect(saveRequest).toHaveBeenCalledOnce();
+  });
+
+  const BLOB = "https://github.com/acme/service/blob/main/entities.json";
+  const RAW = "https://raw.githubusercontent.com/acme/service/main/entities.json";
+  test.each([
+    ["a newly entered browser link is stored in its raw spelling", { typed: ` ${BLOB} ` }, RAW],
+    ["a changed reference is stored in its raw spelling", { typed: BLOB, stored: "https://example.com/old.json" }, RAW],
+    // Respelling an untouched reference would read as a new one and reset the sync state.
+    ["an untouched browser link is sent back verbatim", { typed: BLOB, stored: BLOB }, BLOB],
+    ["a cleared reference is omitted", { typed: "", stored: RAW }, undefined],
+  ])("%s", async (_name, source, expected) => {
+    const saveRequest = vi.fn().mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    renderHarness(saveRequest, source);
+
+    await user.click(screen.getByRole("button", { name: "submit" }));
+
+    await waitFor(() => expect(saveRequest).toHaveBeenCalledOnce());
+    expect((saveRequest.mock.calls[0][0] as { sourceUrl?: string }).sourceUrl).toBe(expected);
   });
 
   test("a 409 renders the fixed conflict message inline and stays on the page", async () => {

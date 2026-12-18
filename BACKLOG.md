@@ -76,6 +76,9 @@ promotes it. A finished item is removed, not ticked.
   long reconciler write each pin one connection; revisit if reconciliation of a large scope gets slow
   (a shorter lock, or a bounded queue for the write).
 
+- [new] **Store raw source links from the blueprint and catalog editors too.** Since 2.62.1 the entity
+  editor saves a newly entered GitHub/GitLab browser link in its raw spelling; the blueprint and
+  catalog file editors still store what was typed, so one file can appear under two addresses.
 - [new] **Bulk change over more than 200 entities.** 2.38.0 caps one bulk change at 200
   entities in one request (the import's cap) and disables Confirm above it. Larger selections would
   need client-side chunking into 200-entity requests with progress and partial-failure reporting.

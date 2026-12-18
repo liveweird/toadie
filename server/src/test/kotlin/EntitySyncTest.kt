@@ -6,6 +6,11 @@ import ch.nokillswit.blueprints.BlueprintSchema
 import ch.nokillswit.blueprints.PropertyDefinition
 import ch.nokillswit.blueprints.RelationDefinition
 import ch.nokillswit.blueprints.blueprintJson
+import ch.nokillswit.entities.EntityBulkChangeRequest
+import ch.nokillswit.entities.EntityBulkChangeResponse
+import ch.nokillswit.entities.EntityBulkOperation
+import ch.nokillswit.entities.EntityBulkStatus
+import ch.nokillswit.entities.EntityBulkTarget
 import ch.nokillswit.entities.EntityImportRequest
 import ch.nokillswit.entities.EntityImportResponse
 import ch.nokillswit.entities.EntityInvalidProblem
@@ -35,6 +40,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
@@ -723,6 +729,76 @@ class EntitySyncTest {
 
             val updatedReferrer = client.get("/api/v1/entities/${referrer.id}").body<EntityResponse>()
             assertEquals(newId, updatedReferrer.relations.getValue("target").jsonPrimitive.content)
+        } finally {
+            TestEntities.remove(oldId, newId, referrerEnt)
+            TestBlueprints.remove(targetBp, referrerBp)
+        }
+    }
+
+    /** The stored source state: the reference, the sync stamp and the baseline travel together. */
+    private suspend fun HttpClient.sourceState(id: UInt) = get("/api/v1/entities/$id/sync").body<EntitySyncStateResponse>()
+
+    @Test
+    fun `a bulk change keeps the reference, the sync stamp and the baseline`() = testApplication {
+        usePostgresTestcontainer()
+        val client = seededClient("esync-bulk-keep", UserRole.ADMIN)
+        val bpId = unique("bp-esync-bulk-keep")
+        val entId = unique("ent-esync-bulk-keep")
+        try {
+            client.createBlueprint(
+                simpleBlueprint(bpId).copy(
+                    schema = BlueprintSchema(properties = mapOf("language" to PropertyDefinition(type = "string", title = "Language"))),
+                ),
+            )
+            val created = client.postJson("/api/v1/entities", entityRequest(bpId, entId, sourceUrl(entId))).body<EntityResponse>()
+            client.postJson("/api/v1/entities/${created.id}/sync", SyncEntityRequest(document = entityRequest(bpId, entId)))
+            val before = client.sourceState(created.id)
+            assertNotNull(before.syncedDocument)
+
+            val result = client.postJson(
+                "/api/v1/entities/bulk-change",
+                EntityBulkChangeRequest(
+                    bpId, "properties.language", EntityBulkOperation.SET, JsonPrimitive("kotlin"), listOf(EntityBulkTarget(created.id)),
+                ),
+            ).body<EntityBulkChangeResponse>()
+            assertEquals(EntityBulkStatus.UPDATED, result.results.single().status)
+            assertEquals(before, client.sourceState(created.id))
+        } finally {
+            TestEntities.remove(entId)
+            TestBlueprints.remove(bpId)
+        }
+    }
+
+    @Test
+    fun `renaming a target keeps its referrer's reference, sync stamp and baseline`() = testApplication {
+        usePostgresTestcontainer()
+        val client = seededClient("esync-cascade-keep", UserRole.ADMIN)
+        val targetBp = unique("bp-esync-cascade-target")
+        val referrerBp = unique("bp-esync-cascade-referrer")
+        val oldId = unique("ent-esync-cascade-old")
+        val newId = unique("ent-esync-cascade-new")
+        val referrerEnt = unique("ent-esync-cascade-referrer")
+        try {
+            client.createBlueprint(simpleBlueprint(targetBp))
+            client.createBlueprint(
+                simpleBlueprint(referrerBp).copy(
+                    relations = mapOf("target" to RelationDefinition(title = "Target", target = targetBp, required = false, many = false)),
+                ),
+            )
+            val target = client.postJson("/api/v1/entities", entityRequest(targetBp, oldId)).body<EntityResponse>()
+            val document = entityRequest(referrerBp, referrerEnt).copy(relations = buildJsonObject { put("target", oldId) })
+            val referrer = client.postJson("/api/v1/entities", document.copy(sourceUrl = sourceUrl(referrerEnt))).body<EntityResponse>()
+            client.postJson("/api/v1/entities/${referrer.id}/sync", SyncEntityRequest(document = document))
+            val before = client.sourceState(referrer.id)
+            assertNotNull(before.syncedDocument)
+
+            assertEquals(
+                HttpStatusCode.NoContent,
+                client.putJson("/api/v1/entities/${target.id}", entityRequest(targetBp, newId)).status,
+            )
+            val cascaded = client.get("/api/v1/entities/${referrer.id}").body<EntityResponse>()
+            assertEquals(newId, cascaded.relations.getValue("target").jsonPrimitive.content)
+            assertEquals(before, client.sourceState(referrer.id))
         } finally {
             TestEntities.remove(oldId, newId, referrerEnt)
             TestBlueprints.remove(targetBp, referrerBp)
