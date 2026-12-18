@@ -163,6 +163,7 @@
     "updatedCascade": "Zaktualizowano encję po zmianie nazwy z „{{from}}” na „{{to}}” ({{blueprint}}): {{fields}}.",
     "synced": "Zsynchronizowano ze źródła — bez zmian.",
     "syncedChanges": "Zsynchronizowano ze źródła: {{fields}}.",
+    "syncedKeptLocal": "Zostawiono wersję z Toadie; zmiana w pliku źródłowym nie została zastosowana.",
     "deleted": "Usunięto encję."
   },
   "history": {

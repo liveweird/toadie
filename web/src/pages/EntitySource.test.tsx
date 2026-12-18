@@ -82,6 +82,54 @@ describe("EntitySource details page", () => {
     expect(JSON.parse(text) as unknown[]).toHaveLength(2);
   });
 
+  test("Sync from source and Delete are in the header and open their dialogs", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("link", { name: "checkout" });
+    await user.click(screen.getByRole("button", { name: "Sync from source" }));
+    expect(await screen.findByRole("dialog", { name: "Sync from source" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    expect(await screen.findByRole("dialog", { name: "Remove this source location?" })).toBeInTheDocument();
+  });
+
+  test("the delete result stays on screen when the last entity is unlinked and the location stops existing", async () => {
+    const user = userEvent.setup();
+    let gone = false;
+    const stub = mockFetch([
+      { match: `/api/v1/entity-sources/${KEY}/remote-state`, respond: () => Response.json(entitySourceRemoteStateResponse()) },
+      {
+        method: "POST",
+        match: `/api/v1/entity-sources/${KEY}/sync`,
+        respond: (_url, init) => {
+          gone = true;
+          const body = JSON.parse(init?.body as string) as { rows: unknown[] };
+          return Response.json({ syncId: "s", rows: body.rows.map((_, index) => ({ index, status: "UNLINKED", identifier: "checkout", blueprint: "service" })) });
+        },
+      },
+      {
+        match: `/api/v1/entity-sources/${KEY}`,
+        respond: () => (gone ? jsonResponse(404, { type: "about:blank", title: "Not Found", status: 404 }) : Response.json(LOCATION)),
+      },
+      { match: "/api/v1/entities", respond: () => Response.json(pageOf(gone ? [] : [entityResponse({ identifier: "checkout" })])) },
+      { match: "/api/v1/blueprints", respond: () => Response.json(pageOf([blueprintResponse()])) },
+    ]);
+    vi.stubGlobal("fetch", stub);
+    renderWithProviders(
+      <Routes>
+        <Route path="/ontology/sources/:key" element={<EntitySource />} />
+      </Routes>,
+      { route: `/ontology/sources/${KEY}` },
+    );
+    await screen.findByRole("link", { name: "checkout" });
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    await user.click(await screen.findByRole("button", { name: "Unlink entities" }));
+    expect(await screen.findByRole("table", { name: "Sync results" })).toBeInTheDocument();
+    expect(await screen.findByText(/no longer exists/)).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "Sync results" })).toBeInTheDocument();
+  });
+
   test("a location no entity is linked to any more reads as gone, with the way back", async () => {
     renderPage(() => jsonResponse(404, { type: "about:blank", title: "Not Found", status: 404, detail: "Source location not found" }));
     expect(await screen.findByText(/no longer exists/)).toBeInTheDocument();

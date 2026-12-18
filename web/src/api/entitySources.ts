@@ -5,7 +5,7 @@
 // carry query-string credentials and would reach trace spans from a path or a query string. Thin wrappers: transport in ./http,
 // types from ./schema.
 
-import { ALL_ENTITIES_MAX, ALL_ENTITIES_PAGE_SIZE, listEntities, type Entity } from "./entities";
+import { ALL_ENTITIES_MAX, ALL_ENTITIES_PAGE_SIZE, listEntities, type Entity, type EntityFinding } from "./entities";
 import { buildQuery, jsonRequest } from "./http";
 import type { components } from "./schema";
 
@@ -97,4 +97,103 @@ export async function listAllEntitiesOfSource(key: string): Promise<Entity[]> {
     }
     if (complete) return [...items.values()];
   }
+}
+
+// -- Smart sync of one location (2.65.0). LOCAL types for the server contract (`POST …/{key}/sync/check` and `POST …/{key}/sync`)
+// until the generated schema carries them; the key rides the path, the address never does.
+
+export type EntitySourceSyncStatus =
+  | "AMBIGUOUS"
+  | "INVALID"
+  | "DUPLICATE"
+  | "IN_SYNC"
+  | "REMOTE_CHANGED"
+  | "LOCAL_CHANGED"
+  | "CONFLICT"
+  | "CONVERGED"
+  | "UNTRACKED_SAME"
+  | "UNTRACKED_DIFFERENT"
+  | "NEW"
+  | "MISSING"
+  | "UNLINKED"
+  | "LINKED_ELSEWHERE"
+  | "STALE";
+
+/** One row of the check: a document of the file (`index`, its position among the documents sent) or a linked entity the file no longer names. */
+export type EntitySourceSyncCheckRow = {
+  index?: number;
+  id?: number;
+  blueprint?: string;
+  identifier?: string;
+  status: EntitySourceSyncStatus;
+  updatedAt?: number;
+  linkedSourceUrl?: string;
+  sameContent?: boolean;
+  order?: number;
+  message?: string;
+  findings?: EntityFinding[];
+};
+
+export type EntitySourceSyncCheckResponse = { rows: EntitySourceSyncCheckRow[] };
+
+type EntitySourceSyncAction = "TAKE_REMOTE" | "CREATE" | "KEEP_LOCAL" | "UNLINK" | "DELETE";
+
+export type EntitySourceSyncApplyRow = {
+  action: EntitySourceSyncAction;
+  /** The file's document: written by TAKE_REMOTE and CREATE, recorded as the declined copy by KEEP_LOCAL. */
+  document?: Record<string, unknown>;
+  id?: number;
+  /** The stamp the check returned: a changed entity comes back STALE instead of being overwritten. */
+  expectedUpdatedAt?: number;
+};
+
+export type EntitySourceSyncResultStatus =
+  | "CREATED"
+  | "UPDATED"
+  | "KEPT"
+  | "UNLINKED"
+  | "DELETED"
+  | "UNCHANGED"
+  | "INVALID"
+  | "STALE"
+  | "REFERENCED"
+  | "CONFLICT"
+  | "ERROR";
+
+export type EntitySourceSyncResult = {
+  /** The position in the request. */
+  index: number;
+  id?: number;
+  blueprint?: string;
+  identifier?: string;
+  status: EntitySourceSyncResultStatus;
+  message?: string;
+  findings?: EntityFinding[];
+  /** `blueprint/identifier` of the entities that still point at a REFERENCED one. */
+  referrers?: string[];
+};
+
+export type EntitySourceSyncApplyResponse = { syncId: string; rows: EntitySourceSyncResult[] };
+
+/** The most documents one check takes, and the most rows one apply takes. */
+export const SOURCE_SYNC_MAX_DOCUMENTS = 2000;
+export const SOURCE_SYNC_APPLY_CHUNK = 200;
+
+/** Classifies the file's entity documents against what the location holds. Nothing is written; no document comes back. */
+export async function checkEntitySourceSync(key: string, documents: readonly Record<string, unknown>[]): Promise<EntitySourceSyncCheckResponse> {
+  return jsonRequest<EntitySourceSyncCheckResponse>(`/api/v1/entity-sources/${encodeURIComponent(key)}/sync/check`, {
+    method: "POST",
+    body: JSON.stringify({ documents }),
+  });
+}
+
+/** Applies the user's decisions (1 to 200 rows). The result rows carry the request position as `index`. */
+export async function applyEntitySourceSync(
+  key: string,
+  rows: readonly EntitySourceSyncApplyRow[],
+): Promise<EntitySourceSyncApplyResponse> {
+  return jsonRequest<EntitySourceSyncApplyResponse>(`/api/v1/entity-sources/${encodeURIComponent(key)}/sync`, {
+    method: "POST",
+    body: JSON.stringify({ rows }),
+  });
 }
