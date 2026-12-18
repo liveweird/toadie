@@ -5301,6 +5301,11 @@ export interface components {
         EntitySourceReviewRequest: {
             /** @description The FULL repository commit id the file was read at (lowercase hex, 40 or 64 characters), when the client knows it; absent or null records the review without one. */
             revision?: string | null;
+            /**
+             * Format: int64
+             * @description How many milliseconds before this request the file was read (2.65.0; absent or null = just now). `reviewedAt` is dated by the read, so a commit made while a person was still deciding reads as a change.
+             */
+            readMillisAgo?: number | null;
         };
         EntitySourceRemoteState: {
             /**

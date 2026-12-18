@@ -18,6 +18,7 @@ import {
   type OntologyResultRow,
 } from "../utils/ontologyImport";
 import { FETCH_URL_ERROR_KEYS, saveErrorMessage } from "../utils/saveError";
+import { millisSince } from "../utils/entitySourceSync";
 import { normalizeSourceUrl } from "../utils/sourceUrl";
 import { useBlueprints } from "../hooks/useBlueprints";
 import { ENTITY_SOURCE_REMOTE } from "../hooks/useEntitySources";
@@ -79,7 +80,7 @@ function PortJsonImport() {
   const [fetchedFrom, setFetchedFrom] = useState<string | null>(null);
   // What the server knew about the repository file at fetch time (2.64.0): the location key and the commit read BEFORE the
   // download. Lives and dies with `fetchedFrom` — the moment the text stops being the fetched file there is nothing to record.
-  const [fetchedSource, setFetchedSource] = useState<FetchEntityUrlResult["source"] | null>(null);
+  const [fetchedSource, setFetchedSource] = useState<(NonNullable<FetchEntityUrlResult["source"]> & { readAt: number }) | null>(null);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [replaceExisting, setReplaceExisting] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -114,9 +115,9 @@ function PortJsonImport() {
   }
 
   // Best effort: a failed review leaves the location's earlier record in place (it may keep reading "changed"), never the import.
-  async function recordReview(source: NonNullable<FetchEntityUrlResult["source"]>) {
+  async function recordReview(source: NonNullable<typeof fetchedSource>) {
     try {
-      await reviewEntitySource(source.key, source.revision);
+      await reviewEntitySource(source.key, source.revision, millisSince(source.readAt));
     } catch {
       // The import itself succeeded; nothing to undo or report.
     }
@@ -144,11 +145,12 @@ function PortJsonImport() {
     setFetchError(null);
     try {
       const normalized = normalizeSourceUrl(url);
+      const readAt = Date.now();
       const fetched = await fetchEntityUrl(normalized);
       setText(fetched.content);
       setFiles([]);
       setFetchedFrom(normalized);
-      setFetchedSource(fetched.source ?? null);
+      setFetchedSource(fetched.source ? { ...fetched.source, readAt } : null);
       clearResults();
     } catch (err) {
       setFetchError(saveErrorMessage(err, t, FETCH_URL_ERROR_KEYS));

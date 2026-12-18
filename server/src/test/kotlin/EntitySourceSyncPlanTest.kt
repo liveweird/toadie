@@ -341,6 +341,13 @@ class EntitySourceSyncPlanTest {
     }
 
     @Test
+    fun `a misspelled blueprint accounts for the linked entity with that identifier - never MISSING`() {
+        val misspelled = buildJsonObject { put("blueprint", "bpp"); put("identifier", "x"); put("title", "t") }
+        val plan = plan(listOf(misspelled), listOf(stored(1u, v1, v1)))
+        assertEquals(listOf(EntitySourceSyncStatus.INVALID), statuses(plan))
+    }
+
+    @Test
     fun `a document that names no identity at all cannot account for anyone, so the linked entity is MISSING`() {
         val nothing = buildJsonObject { put("title", 5) }
         val plan = plan(listOf(nothing), listOf(stored(1u, v1, v1)))

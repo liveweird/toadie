@@ -4,6 +4,7 @@ import { ApiError } from "../api/http";
 import { blueprintResponse } from "../test/fixtures";
 import {
   additionDiff,
+  changedFields,
   applyWrites,
   choicesFor,
   entityName,
@@ -34,6 +35,21 @@ describe("prepareSourceFile", () => {
     const prepared = prepareSourceFile(text, blueprints);
     expect(prepared).toMatchObject({ ok: true, blueprintCount: 1 });
     if (prepared.ok) expect(prepared.documents.map((d) => d.identifier)).toEqual(["a", "b"]);
+  });
+
+  test("a document without a blueprint is sent to the check, not mistaken for a blueprint", () => {
+    const file = JSON.stringify([{ blueprint: "service", identifier: "a" }, { identifier: "b", title: "B" }]);
+    expect(prepareSourceFile(file, [])).toMatchObject({
+      ok: true,
+      documents: [{ blueprint: "service", identifier: "a" }, { identifier: "b", title: "B" }],
+      blueprintCount: 0,
+    });
+  });
+
+  test("a blueprint inside the file never changes what its entities are compared by", () => {
+    const redefined = { identifier: "service", schema: { properties: {} }, calculationProperties: { risk: { calculation: "1", type: "number" } } };
+    const file = JSON.stringify([redefined, { blueprint: "service", identifier: "a", properties: { risk: 3 } }]);
+    expect(prepareSourceFile(file, [])).toMatchObject({ ok: true, documents: [{ properties: { risk: 3 } }], blueprintCount: 1 });
   });
 
   test("refuses text that is not JSON, items that are not objects, and files without entities", () => {
@@ -240,6 +256,15 @@ describe("applyWrites", () => {
         (["CREATED", "UPDATED", "KEPT", "UNLINKED", "DELETED", "UNCHANGED", "STALE", "REFERENCED", "INVALID", null] as const).map(outcome),
       ),
     ).toEqual({ written: 2, kept: 1, unlinked: 1, deleted: 1, unchanged: 1, failed: 3, notSent: 1 });
+  });
+});
+
+describe("changedFields", () => {
+  test("names the fields that differ; an absent field, null and an empty section are the same", () => {
+    const before = { blueprint: "service", identifier: "a", title: "A", icon: null, properties: { tier: "gold", tags: ["x"] } };
+    const after = { blueprint: "service", identifier: "A", title: "B", properties: { tags: ["x"], cost: 1 }, relations: { system: "s" } };
+    expect(changedFields(before, after)).toEqual(["title", "properties.tier", "properties.cost", "relations.system"]);
+    expect(changedFields(before, { title: "A", properties: before.properties, relations: {} })).toEqual([]);
   });
 });
 

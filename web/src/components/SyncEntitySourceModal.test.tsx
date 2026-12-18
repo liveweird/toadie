@@ -34,6 +34,7 @@ type Handlers = {
   check?: (body: { documents: unknown[] }) => Response;
   apply?: (body: { rows: Record<string, unknown>[] }) => Response;
   detail?: () => Response;
+  state?: () => Response;
   review?: () => Response;
   source?: { key: string; provider: "GITHUB"; revision?: string };
 };
@@ -61,6 +62,10 @@ function setup(handlers: Handlers = {}) {
         )(JSON.parse(init?.body as string)),
     },
     { method: "PUT", match: `/api/v1/entity-sources/${KEY}/review`, respond: handlers.review ?? (() => Response.json({ key: KEY })) },
+    {
+      match: /\/api\/v1\/entities\/\d+\/sync$/,
+      respond: handlers.state ?? (() => Response.json({ sourceUrl: ADDRESS, lastSyncedAt: 1, syncedDocument: doc("checkout", "Checkout") })),
+    },
     {
       match: /\/api\/v1\/entities\/\d+$/,
       respond: handlers.detail ?? (() => Response.json(entityResponse({ id: 2, identifier: "checkout", title: "Checkout (Toadie)" }))),
@@ -149,7 +154,7 @@ describe("SyncEntitySourceModal", () => {
       { action: "UNLINK", id: 4, expectedUpdatedAt: 400 },
     ]);
     await waitFor(() => expect(callsTo(stub, "PUT", "/review")).toHaveLength(1));
-    expect(bodyOf(callsTo(stub, "PUT", "/review")[0])).toEqual({ revision: REVISION });
+    expect(bodyOf(callsTo(stub, "PUT", "/review")[0])).toEqual({ revision: REVISION, readMillisAgo: expect.any(Number) });
   });
 
   test("a failed or changed row keeps the location unrecorded and says why", async () => {
@@ -247,13 +252,25 @@ describe("SyncEntitySourceModal", () => {
     expect(callsTo(stub, "POST", "/entities/fetch")).toHaveLength(2);
   });
 
-  test("a request the server refused says so and does not claim some changes may be saved", async () => {
-    setup({ apply: () => jsonResponse(400, { title: "Bad Request", status: 400 }) });
+  test("a request the server refused saved nothing: the decisions stay and can be sent again", async () => {
+    let refuse = true;
+    const stub = setup({
+      apply: () =>
+        refuse ? jsonResponse(429, { title: "Too Many Requests", status: 429 }) : Response.json({ syncId: "s", rows: [] }),
+    });
     const user = userEvent.setup();
     open();
-    await screen.findByRole("group", { name: "Needs your decision" });
+    const decide = await screen.findByRole("group", { name: "Needs your decision" });
+    await user.click(within(decide).getByRole("radio", { name: "Keep Toadie version" }));
     await user.click(screen.getByRole("button", { name: "Apply sync" }));
-    expect(await screen.findByText(/The server refused the request/)).toBeInTheDocument();
+    expect(await screen.findByText(/nothing was saved\. Your choices are kept/)).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Keep Toadie version" })).toBeChecked();
+    refuse = false;
+    await user.click(screen.getByRole("button", { name: "Apply sync" }));
+    await screen.findByRole("table", { name: "Sync results" });
+    const sent = callsTo(stub, "POST", "/sync").map(bodyOf);
+    expect(sent[1]).toEqual(sent[0]);
+    expect(callsTo(stub, "POST", "/entities/fetch")).toHaveLength(1);
   });
 
   test("after any write the entity reads and the remote states are refreshed, without fetching the file again", async () => {
@@ -283,6 +300,37 @@ describe("SyncEntitySourceModal", () => {
     expect(screen.getByText(/Lines marked − are the Toadie version/)).toBeInTheDocument();
     await user.click(within(decide).getByRole("button", { name: "Hide differences" }));
     expect(screen.queryByRole("group", { name: "Differences for service/checkout" })).not.toBeInTheDocument();
+  });
+
+  test("a conflict says which side changed which fields, and the diff stands without it", async () => {
+    setup();
+    const user = userEvent.setup();
+    const first = open();
+    const decide = await screen.findByRole("group", { name: "Needs your decision" });
+    await user.click(within(decide).getByRole("button", { name: "Show differences" }));
+    expect(await screen.findByText(/^Changed in Toadie since the last sync: title/)).toBeInTheDocument();
+    expect(screen.getByText("Changed in the file since the last sync: title")).toBeInTheDocument();
+    first.unmount();
+
+    setup({ state: () => jsonResponse(500, { status: 500 }) });
+    open();
+    await user.click(within(await screen.findByRole("group", { name: "Needs your decision" })).getByRole("button", { name: "Show differences" }));
+    expect(await screen.findByRole("group", { name: "Differences for service/checkout" })).toBeInTheDocument();
+    expect(screen.queryByText(/since the last sync/)).not.toBeInTheDocument();
+  });
+
+  test("the review is dated by when the file was read, however long the decisions took", async () => {
+    const missing = DEFAULT_ROWS[DEFAULT_ROWS.length - 1];
+    const stub = setup({ check: () => Response.json({ rows: [missing] }) });
+    const user = userEvent.setup();
+    open();
+    const finish = await screen.findByRole("button", { name: "Keep them and finish" });
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 20 * 60_000);
+    await user.click(finish);
+    await waitFor(() => expect(callsTo(stub, "PUT", "/review")).toHaveLength(1));
+    clock.mockRestore();
+    expect(bodyOf(callsTo(stub, "PUT", "/review")[0]).readMillisAgo).toBeGreaterThanOrEqual(20 * 60_000);
   });
 
   test("a new document's differences are the document itself, without asking for a stored side", async () => {
@@ -331,7 +379,7 @@ describe("SyncEntitySourceModal", () => {
     open();
     expect(await screen.findByText("Everything is up to date.")).toBeInTheDocument();
     await waitFor(() => expect(callsTo(stub, "PUT", "/review")).toHaveLength(1));
-    expect(bodyOf(callsTo(stub, "PUT", "/review")[0])).toEqual({ revision: REVISION });
+    expect(bodyOf(callsTo(stub, "PUT", "/review")[0])).toEqual({ revision: REVISION, readMillisAgo: expect.any(Number) });
     expect(screen.getByRole("button", { name: "Apply sync" })).toBeDisabled();
   });
 
@@ -345,7 +393,7 @@ describe("SyncEntitySourceModal", () => {
     expect(callsTo(stub, "PUT", "/review")).toHaveLength(0);
     await user.click(finish);
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(bodyOf(callsTo(stub, "PUT", "/review")[0])).toEqual({ revision: REVISION });
+    expect(bodyOf(callsTo(stub, "PUT", "/review")[0])).toEqual({ revision: REVISION, readMillisAgo: expect.any(Number) });
     expect(callsTo(stub, "POST", "/sync")).toHaveLength(0);
   });
 
@@ -357,7 +405,7 @@ describe("SyncEntitySourceModal", () => {
     open();
     await screen.findByText("Everything is up to date.");
     await waitFor(() => expect(callsTo(stub, "PUT", "/review")).toHaveLength(1));
-    expect(bodyOf(callsTo(stub, "PUT", "/review")[0])).toEqual({});
+    expect(bodyOf(callsTo(stub, "PUT", "/review")[0])).toEqual({ readMillisAgo: expect.any(Number) });
   });
 
   test("a failed review never fails the sync", async () => {
@@ -422,6 +470,7 @@ describe("SyncEntitySourceModal", () => {
     const user = userEvent.setup();
     open();
     await screen.findByRole("group", { name: "Needs your decision" });
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onClose).toHaveBeenCalled();
   });

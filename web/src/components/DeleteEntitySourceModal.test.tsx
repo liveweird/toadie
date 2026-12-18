@@ -54,12 +54,26 @@ describe("DeleteEntitySourceModal", () => {
     expect(screen.getByRole("button", { name: "Delete entities" })).toBeInTheDocument();
   });
 
+  test("it shows and acts on the entities it read when it opened, not on the page's count or a later list", async () => {
+    let entities = [...ENTITIES, entityResponse({ id: 3, identifier: "new", updatedAt: 33 })];
+    const stub = setup({ list: () => Response.json(pageOf(entities, { pageSize: 100 })) });
+    const user = userEvent.setup();
+    open();
+    await user.click(await screen.findByRole("radio", { name: "Also delete the 3 entities" }));
+    entities = [...entities, entityResponse({ id: 4, identifier: "later", updatedAt: 44 })];
+    await user.click(screen.getByRole("button", { name: "Delete entities" }));
+    await screen.findByRole("table", { name: "Sync results" });
+    const sent = JSON.parse((applied(stub)[0][1] as RequestInit).body as string).rows;
+    expect(sent.map((row: { id: number; expectedUpdatedAt: number }) => [row.id, row.expectedUpdatedAt])).toEqual([[1, 11], [2, 22], [3, 33]]);
+  });
+
   test("unlinking sends one UNLINK per entity with the stamp it just read, by key", async () => {
     const stub = setup();
     const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
     const user = userEvent.setup();
     open();
-    await user.click(await screen.findByRole("button", { name: "Unlink entities" }));
+    await screen.findByRole("radiogroup");
+    await user.click(screen.getByRole("button", { name: "Unlink entities" }));
     await screen.findByRole("table", { name: "Sync results" });
     expect(JSON.parse((applied(stub)[0][1] as RequestInit).body as string)).toEqual({
       rows: [
@@ -102,10 +116,9 @@ describe("DeleteEntitySourceModal", () => {
 
   test("a location with more entities than one request group handles is refused before anything is written", async () => {
     const stub = setup({ list: () => Response.json(pageOf([], { total: 5000 })) });
-    const user = userEvent.setup();
     open();
-    await user.click(await screen.findByRole("button", { name: "Unlink entities" }));
     expect(await screen.findByText("This location holds 5000 entities. At most 2000 can be handled at once.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Unlink entities" })).toBeDisabled();
     expect(applied(stub)).toHaveLength(0);
   });
 
@@ -113,13 +126,13 @@ describe("DeleteEntitySourceModal", () => {
     setup({ list: () => jsonResponse(500, { status: 500 }) });
     const user = userEvent.setup();
     const first = open();
-    await user.click(await screen.findByRole("button", { name: "Unlink entities" }));
     expect(await screen.findByText("Could not read the entities of this location.")).toBeInTheDocument();
     first.unmount();
 
     setup({ apply: () => jsonResponse(503, { status: 503 }) });
     open();
-    await user.click(await screen.findByRole("button", { name: "Unlink entities" }));
+    await screen.findByRole("radiogroup");
+    await user.click(screen.getByRole("button", { name: "Unlink entities" }));
     expect(await screen.findByText(/The result of the last request is unknown/)).toBeInTheDocument();
   });
 

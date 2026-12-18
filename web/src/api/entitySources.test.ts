@@ -70,18 +70,18 @@ describe("entity sources API wrappers", () => {
     expect(urls().at(-1)).toBe(`/api/v1/entity-sources/${KEY}/remote-state?refresh=true`);
   });
 
-  test("a review is a PUT by key whose body carries the revision only when known", async () => {
+  test("a review is a PUT by key whose body carries the age of the read, and the revision only when known", async () => {
     mockFetch.mockImplementation(() => Promise.resolve(jsonResponse(200, { key: KEY })));
-    await reviewEntitySource(KEY, "abcdef1");
+    await reviewEntitySource(KEY, "abcdef1", 1500);
     expect(urls().at(-1)).toBe(`/api/v1/entity-sources/${KEY}/review`);
-    expect(mockFetch.mock.calls.at(-1)?.[1]).toMatchObject({ method: "PUT", body: JSON.stringify({ revision: "abcdef1" }) });
-    await reviewEntitySource(KEY);
-    expect(mockFetch.mock.calls.at(-1)?.[1]).toMatchObject({ method: "PUT", body: "{}" });
+    expect(mockFetch.mock.calls.at(-1)?.[1]).toMatchObject({ method: "PUT", body: JSON.stringify({ revision: "abcdef1", readMillisAgo: 1500 }) });
+    await reviewEntitySource(KEY, undefined, 0);
+    expect(mockFetch.mock.calls.at(-1)?.[1]).toMatchObject({ method: "PUT", body: '{"readMillisAgo":0}' });
   });
 
   test("a review of a vanished location is the typed 404", async () => {
     mockFetch.mockResolvedValue(jsonResponse(404, { type: "about:blank", title: "Not Found", status: 404, detail: "Source location not found" }));
-    await expect(reviewEntitySource(KEY)).rejects.toMatchObject({ status: 404 });
+    await expect(reviewEntitySource(KEY, undefined, 0)).rejects.toMatchObject({ status: 404 });
   });
 
   describe("listAllEntitiesOfSource", () => {

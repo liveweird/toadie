@@ -576,6 +576,29 @@ class EntitySourceSyncTest {
     // ---- ownership by location, stale and race cases -----------------------------------------------------------------------
 
     @Test
+    fun `keeping the Toadie version is recorded even when the declined document refers to something nobody added`() = testApplication {
+        val fx = fixture()
+        try {
+            val entity = fx.linked(fx.id("declined"))
+            val edited = fx.edit(entity, "bronze")
+            val remote = fx.doc(entity.identifier, "silver", parent = fx.id("not-added"))
+            val stored = fx.user.entity(entity.id)
+            assertEquals(EntitySourceSyncResultStatus.INVALID, fx.apply(take(remote, edited)).rows.single().status, "a take stays strict")
+            assertEquals(EntitySourceSyncResultStatus.KEPT, fx.apply(keep(remote, edited)).rows.single().status)
+            val kept = fx.user.entity(entity.id)
+            assertEquals(stored.properties, kept.properties)
+            assertEquals(EntitySourceSyncResultStatus.UNCHANGED, fx.apply(keep(remote, kept)).rows.single().status, "recorded once")
+            // A document of another entity is still refused.
+            assertEquals(
+                EntitySourceSyncResultStatus.INVALID,
+                fx.apply(keep(fx.doc(fx.id("other"), "silver", parent = fx.id("not-added")), kept)).rows.single().status,
+            )
+        } finally {
+            fx.cleanup()
+        }
+    }
+
+    @Test
     fun `unlink, delete and keep touch only an entity linked to this location, and a take re-links by design`() = testApplication {
         val fx = fixture()
         try {
@@ -634,8 +657,13 @@ class EntitySourceSyncTest {
                 keep(fx.doc(gone.identifier, "silver"), gone),
                 unlink(gone),
                 delete(gone),
+                // The entity exists and is linked here, only its stamp moved.
+                keep(fx.doc(moved.identifier, "silver"), moved),
+                unlink(moved),
+                delete(moved),
             ).map { fx.apply(it).rows.single() }
-            assertEquals(List(6) { EntitySourceSyncResultStatus.STALE }, rows.map { it.status }, rows.toString())
+            assertEquals(List(9) { EntitySourceSyncResultStatus.STALE }, rows.map { it.status }, rows.toString())
+            assertEquals(fx.loc, raw(moved.id).sourceUrl, "an entity edited after the check stays, and stays linked")
             rows.forEach { assertFalse("convert again" in it.message.orEmpty(), it.message) }
             assertEquals("bronze", (fx.user.entity(moved.id).properties["tier"] as JsonPrimitive).content)
             assertEquals(edited.updatedAt, raw(moved.id).updatedAt)

@@ -16,6 +16,7 @@ import {
 } from "../api/entitySources";
 import type { Blueprint } from "../api/blueprints";
 import { isOutcomeUnknown } from "./entityBulk";
+import { canonicalEntityDocumentJson } from "./entitySync";
 import { chunked, parseOntologySources } from "./ontologyImport";
 import { YAML_DIFF_CHARACTER_LIMIT, YAML_DIFF_LINE_LIMIT, type YamlDiff } from "./yamlDiff";
 
@@ -32,12 +33,13 @@ export type PreparedFile =
   | { ok: false; reason: "notJson" | "badItems" | "noEntities" | "onlyBlueprints" | "tooMany"; count?: number };
 
 /**
- * Parses the fetched text exactly as the ontology import does and keeps its entity documents. A syntax error or an item that is
+ * Parses the fetched text as the ontology import does and keeps its entity documents. A document that names no blueprint is one of
+ * them (the server fills the blueprint in or calls it ambiguous). A syntax error or an item that is
  * not an object refuses the WHOLE file: a document silently dropped here would make its linked entity look like it vanished from
  * the file, and "no longer in the file" offers a delete.
  */
 export function prepareSourceFile(text: string, blueprints: readonly Blueprint[]): PreparedFile {
-  const parsed = parseOntologySources([{ label: "file", text }], blueprints);
+  const parsed = parseOntologySources([{ label: "file", text }], blueprints, { forSync: true });
   if (parsed.errors.length > 0) {
     const syntax = parsed.errors.some((error) => error.index === undefined);
     return { ok: false, reason: syntax ? "notJson" : "badItems", count: parsed.errors.length };
@@ -231,7 +233,7 @@ export async function applyWrites(
   let done = 0;
   let failure: ApplyRun["failure"] = null;
 
-  async function run(positions: readonly number[]) {
+  async function run(positions: readonly number[], first: boolean) {
     for (const chunk of chunked(positions, SOURCE_SYNC_APPLY_CHUNK)) {
       let response: EntitySourceSyncApplyResponse;
       try {
@@ -244,6 +246,8 @@ export async function applyWrites(
         const result = response.rows.find((row) => row.index === index) ?? { index, status: "ERROR" as const };
         outcomes[position] = { ...outcomes[position], result };
       });
+      // A retried delete was counted the first time.
+      if (!first) continue;
       done += chunk.length;
       onProgress?.(done, writes.length);
     }
@@ -255,11 +259,11 @@ export async function applyWrites(
       outcome.write.request.action === "DELETE" && outcome.result?.status === "REFERENCED" ? [position] : [],
     );
 
-  await run(outcomes.map((_, position) => position));
+  await run(outcomes.map((_, position) => position), true);
   let progress = deleted() > 0;
   while (failure === null && progress && referenced().length > 0) {
     const before = deleted();
-    await run(referenced());
+    await run(referenced(), false);
     progress = deleted() > before;
   }
   return { outcomes, failure };
@@ -339,6 +343,33 @@ export function leavesNothingOpen(
 /** The check found nothing to do and nothing open: the location can be recorded without an apply. */
 export function isAlreadyReconciled(rows: readonly EntitySourceSyncCheckRow[]): boolean {
   return rows.every((row) => row.status === "IN_SYNC" || row.status === "LOCAL_CHANGED") && leavesNothingOpen(rows, initialChoices(rows), null);
+}
+
+/** The first request was refused outright: nothing was saved, so the decisions and their stamps are still good. */
+export function nothingWasSaved(run: ApplyRun): boolean {
+  return run.failure !== null && !run.failure.unknown && run.outcomes.every((outcome) => outcome.result === null);
+}
+
+/** How long ago `at` (a `Date.now()` value) was, as a review takes it: never negative, at most a day. */
+export function millisSince(at: number): number {
+  return Math.min(Math.max(Date.now() - at, 0), 86_400_000);
+}
+
+/**
+ * The fields two versions of one entity differ in, as the history names them: `title`, `properties.tier`, `relations.system`. An
+ * absent field and an empty section are the same thing.
+ */
+export function changedFields(before: Record<string, unknown>, after: Record<string, unknown>): string[] {
+  const same = (a: unknown, b: unknown) => canonicalEntityDocumentJson({ value: a }) === canonicalEntityDocumentJson({ value: b });
+  const differing = (a: Record<string, unknown>, b: Record<string, unknown>, prefix = "") =>
+    [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((key) => !same(a[key], b[key])).map((key) => prefix + key);
+  const section = (doc: Record<string, unknown>, key: string) => (doc[key] ?? {}) as Record<string, unknown>;
+  const top = (doc: Record<string, unknown>) =>
+    Object.fromEntries(Object.entries(doc).filter(([key, value]) => !["blueprint", "identifier", "properties", "relations"].includes(key) && value !== null));
+  return [
+    ...differing(top(before), top(after)),
+    ...["properties", "relations"].flatMap((key) => differing(section(before, key), section(after, key), `${key}.`)),
+  ];
 }
 
 /** `blueprint/identifier`, the way the server names an entity in a message. */

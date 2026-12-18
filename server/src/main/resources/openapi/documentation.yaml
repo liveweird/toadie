@@ -8289,6 +8289,15 @@ components:
           description: >-
             The FULL repository commit id the file was read at (lowercase hex, 40 or 64 characters), when the client knows it; absent or
             null records the review without one.
+        readMillisAgo:
+          type: integer
+          format: int64
+          nullable: true
+          minimum: 0
+          maximum: 86400000
+          description: >-
+            How many milliseconds before this request the file was read (2.65.0; absent or null = just now). `reviewedAt` is dated by
+            the read, so a commit made while a person was still deciding reads as a change.
 
     EntitySourceRemoteState:
       type: object
@@ -8493,7 +8502,7 @@ components:
         status: { $ref: '#/components/schemas/EntitySourceSyncResultStatus' }
         message:
           type: string
-          description: Present on every status except a clean write.
+          description: Why the row was refused or left alone; absent on a clean write and on `UNCHANGED`.
         findings:
           type: array
           items: { $ref: '#/components/schemas/EntityFinding' }

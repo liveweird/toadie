@@ -21,6 +21,8 @@ import {
   isAlreadyReconciled,
   isDestructive,
   leavesNothingOpen,
+  millisSince,
+  nothingWasSaved,
   planWrites,
   prepareSourceFile,
   undecidedCount,
@@ -62,6 +64,8 @@ type RunData = {
   rows: EntitySourceSyncCheckRow[];
   /** The repository revision the file was read at, only when the fetch named THIS location. */
   revision: string | undefined;
+  /** When the file was asked for: the review is dated by it, however long the decisions took. */
+  readAt: number;
 };
 
 /**
@@ -97,6 +101,7 @@ function SyncBody({ target, onBusyChange, onClose }: { target: SourceLocationTar
     queryKey: ["entitySourceSyncRun", target.key, runId],
     queryFn: async () => {
       let fetched: Awaited<ReturnType<typeof fetchEntityUrl>>;
+      const readAt = Date.now();
       try {
         fetched = await fetchEntityUrl(normalizeSourceUrl(target.sourceUrl));
       } catch (err) {
@@ -111,6 +116,7 @@ function SyncBody({ target, onBusyChange, onClose }: { target: SourceLocationTar
           blueprintCount: prepared.blueprintCount,
           rows: check.rows,
           revision: fetched.source?.key === target.key ? fetched.source.revision : undefined,
+          readAt,
         };
       } catch (err) {
         throw new StepError("check", err);
@@ -145,7 +151,8 @@ function SyncBody({ target, onBusyChange, onClose }: { target: SourceLocationTar
     if (failure instanceof StepError && failure.step === "fetch") return saveErrorMessage(failure.original, t, FETCH_URL_ERROR_KEYS);
     return t("entitySources.sync.error.check");
   }
-  const problem = failureText();
+  // Once the rows are shown, a blueprint refetch that fails must not take the decisions or the result away.
+  const problem = run.data ? null : failureText();
 
   return (
     <Stack gap="sm">
@@ -211,6 +218,11 @@ function SyncReview({
   const [overrides, setOverrides] = useState<Record<string, SyncChoice>>({});
   const [applying, setApplying] = useState<{ done: number; total: number } | null>(null);
   const [applied, setApplied] = useState<ApplyRun | null>(null);
+  const [refused, setRefused] = useState(false);
+  const [finishing, setFinishing] = useState(false);
+  // The dialog opened on a loader, so the focus trap had nothing to give the initial focus to.
+  const cancel = useRef<HTMLButtonElement>(null);
+  useEffect(() => cancel.current?.focus(), []);
   const choices = useMemo(() => ({ ...initialChoices(rows), ...overrides }), [rows, overrides]);
   const writes = useMemo(() => planWrites(rows, choices, documents), [rows, choices, documents]);
   const undecided = undecidedCount(rows, choices);
@@ -224,7 +236,7 @@ function SyncReview({
   /** Best effort, like the import's: a failed record never fails or alters the sync. */
   async function recordReview() {
     try {
-      await reviewEntitySource(target.key, data.revision);
+      await reviewEntitySource(target.key, data.revision, millisSince(data.readAt));
     } catch {
       // The location simply stays "not reconciled"; the next sync records it.
     }
@@ -239,17 +251,18 @@ function SyncReview({
     recorded.current = true;
     void (async () => {
       try {
-        await reviewEntitySource(target.key, data.revision);
+        await reviewEntitySource(target.key, data.revision, millisSince(data.readAt));
       } catch {
         // See recordReview.
       }
       void queryClient.invalidateQueries({ queryKey: ["entities"] });
       void queryClient.invalidateQueries({ queryKey: ENTITY_SOURCE_REMOTE });
     })();
-  }, [alreadyReconciled, target.key, data.revision, queryClient]);
+  }, [alreadyReconciled, target.key, data.revision, data.readAt, queryClient]);
 
   async function onApply() {
     if (writes.length === 0 || applying !== null) return;
+    setRefused(false);
     setApplying({ done: 0, total: writes.length });
     onBusyChange(true);
     const outcome = await applyWrites(
@@ -257,9 +270,13 @@ function SyncReview({
       (chunk) => applyEntitySourceSync(target.key, chunk),
       (done, total) => setApplying({ done, total }),
     );
-    setApplied(outcome);
     setApplying(null);
     onBusyChange(false);
+    if (nothingWasSaved(outcome)) {
+      setRefused(true);
+      return;
+    }
+    setApplied(outcome);
     // Refresh after ANY write, also after a failure that may have stored some rows.
     refreshReads();
     if (outcome.failure === null && leavesNothingOpen(rows, choices, outcome.outcomes)) await recordReview();
@@ -295,6 +312,7 @@ function SyncReview({
   const keepAndFinish = writes.length === 0 && !alreadyReconciled && leavesNothingOpen(rows, choices, null);
   async function onConfirm() {
     if (!keepAndFinish) return onApply();
+    setFinishing(true);
     await recordReview();
     onClose();
   }
@@ -342,14 +360,19 @@ function SyncReview({
           </>
         )}
       </div>
+      {refused && (
+        <Alert color="red" variant="light" role="alert">
+          {t("entitySources.sync.error.nothingSaved")}
+        </Alert>
+      )}
       <Group justify="flex-end" gap="sm">
-        <Button variant="default" onClick={onClose} disabled={applying !== null} data-autofocus>
+        <Button variant="default" onClick={onClose} disabled={applying !== null} ref={cancel}>
           {t("common.action.cancel")}
         </Button>
         <Button
           color={destructive ? "red" : undefined}
           onClick={() => void onConfirm()}
-          loading={applying !== null}
+          loading={applying !== null || finishing}
           disabled={writes.length === 0 && !keepAndFinish}
         >
           {t(keepAndFinish ? "entitySources.sync.keepAndFinish" : "entitySources.sync.apply")}

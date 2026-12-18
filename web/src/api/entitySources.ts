@@ -46,13 +46,14 @@ export async function getEntitySourceRemoteState(
 }
 
 /**
- * Records the location as reconciled with its file now (2.64.0, V63), against the repository `revision` the file was read at
- * when the client knows it. Called after a clean import from the URL; a single entity's sync never calls it.
+ * Records the location as reconciled with its file (2.64.0, V63) as it was read `readMillisAgo` before now, against the repository
+ * `revision` it was read at when the client knows it. Called after a clean import from the URL and after a source sync that left
+ * nothing open; a single entity's sync never calls it.
  */
-export async function reviewEntitySource(key: string, revision?: string): Promise<EntitySource> {
+export async function reviewEntitySource(key: string, revision: string | undefined, readMillisAgo: number): Promise<EntitySource> {
   return jsonRequest<EntitySource>(`/api/v1/entity-sources/${encodeURIComponent(key)}/review`, {
     method: "PUT",
-    body: JSON.stringify(revision === undefined ? {} : { revision }),
+    body: JSON.stringify({ revision, readMillisAgo }),
   });
 }
 

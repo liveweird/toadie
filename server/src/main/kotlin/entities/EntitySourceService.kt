@@ -100,14 +100,19 @@ class EntitySourceService(
     }
 
     /**
-     * Records the location with [key] as reconciled with its file NOW, against the commit [revision] when the caller knows it
-     * (V63): an upsert, latest wins. Null when no ACTIVE entity carries an address that hashes to the key — nothing is written
-     * for a location that does not exist. The check and the write share one transaction; an entity deleted in the instant between
-     * them leaves one orphan row, which nothing reads (the list is derived from the entities' side).
+     * Records the location with [key] as reconciled with its file as it was [readMillisAgo] before now, against the commit
+     * [revision] when the caller knows it (V63): an upsert, latest wins. Null when no ACTIVE entity carries an address that
+     * hashes to the key — nothing is written for a location that does not exist. The check and the write share one transaction; an
+     * entity deleted in the instant between them leaves one orphan row, which nothing reads (the list is derived from the
+     * entities' side).
      */
-    internal suspend fun review(key: String, revision: String?): EntitySourceResponse? = suspendTransaction(database) {
+    internal suspend fun review(
+        key: String,
+        revision: String?,
+        readMillisAgo: Long = 0,
+    ): EntitySourceResponse? = suspendTransaction(database) {
         val (location, _) = locate(key) ?: return@suspendTransaction null
-        val now = clock()
+        val now = clock() - readMillisAgo
         EntitySources.upsert {
             it[sourceKey] = key
             it[sourceUrl] = location.sourceUrl

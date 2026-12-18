@@ -86,7 +86,8 @@
       "tooMany": "W pliku jest {{count}} encji. Naraz można zsynchronizować najwyżej {{max}}.",
       "check": "Toadie nie mógł porównać pliku. Spróbuj ponownie.",
       "applyUnknown": "Wynik ostatniego żądania jest nieznany, więc część zmian mogła zostać zapisana. Sprawdź ponownie, zanim zastosujesz cokolwiek jeszcze.",
-      "applyRefused": "Serwer odrzucił żądanie. Sprawdź ponownie, zanim zastosujesz cokolwiek jeszcze."
+      "applyRefused": "Serwer odrzucił żądanie. Sprawdź ponownie, zanim zastosujesz cokolwiek jeszcze.",
+      "nothingSaved": "Serwer odrzucił żądanie, więc nic nie zostało zapisane. Twoje decyzje zostały zachowane. Spróbuj ponownie za chwilę."
     },
     "blueprintsIgnored_one": "{{count}} blueprint w pliku jest pomijany. Blueprinty nie są tu nigdy synchronizowane.",
     "blueprintsIgnored_few": "{{count}} blueprinty w pliku są pomijane. Blueprinty nie są tu nigdy synchronizowane.",
@@ -159,7 +160,9 @@
       "failed": "Nie udało się wczytać wersji tej encji z Toadie.",
       "label": "Różnice dla {{name}}",
       "legendChange": "Wiersze z − to wersja z Toadie. Wiersze z + to wersja z pliku.",
-      "legendNew": "Wiersze z + to dokument z pliku."
+      "legendNew": "Wiersze z + to dokument z pliku.",
+      "changedInToadie": "Zmienione w Toadie od ostatniej synchronizacji: {{fields}}",
+      "changedInFile": "Zmienione w pliku od ostatniej synchronizacji: {{fields}}"
     },
     "undecided_one": "{{count}} encja czeka jeszcze na decyzję. Zostanie pominięta, a Toadie zapyta o nią następnym razem.",
     "undecided_few": "{{count}} encje czekają jeszcze na decyzję. Zostaną pominięte, a Toadie zapyta o nie następnym razem.",

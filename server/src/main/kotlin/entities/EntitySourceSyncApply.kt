@@ -136,20 +136,44 @@ private class SyncClassifier(
         }
     }
 
+    /**
+     * The declined document never goes live, so it only has to be readable and name the entity: findings (it may refer to something the
+     * user declined too) and the byte budget do not refuse it.
+     */
     private fun keep(index: Int, row: EntitySourceSyncApplyRow, plan: EntitySourceSyncRow): SyncStep {
-        refusal(index, plan)?.let { return it }
-        val entity = planned.storedById[plan.id]
+        val declined = planned.storedById[row.id]?.takeIf { plan.status == EntitySourceSyncStatus.INVALID && names(plan, it) }
+        if (declined == null) refusal(index, plan)?.let { return it }
+        val entity = declined ?: planned.storedById[plan.id]
         return when {
-            plan.status == EntitySourceSyncStatus.NEW || plan.id != row.id || entity == null ->
+            plan.status == EntitySourceSyncStatus.NEW || (declined == null && plan.id != row.id) || entity == null ->
                 finishedStale(index, row.id, if (entity == null) SYNC_NO_LONGER_ACTIVE else NOT_NAMED_ANYMORE, plan)
             entity.sourceUrl != location -> finishedStale(index, row.id, NOT_LINKED_HERE, plan)
             entity.updatedAt != row.expectedUpdatedAt -> finishedStale(index, row.id, STALE_CHANGED, plan)
             // The baseline already says what the file says: there is nothing to record (and no history event to mint).
             plan.status == EntitySourceSyncStatus.IN_SYNC || plan.status == EntitySourceSyncStatus.LOCAL_CHANGED ->
                 finished(index, EntitySourceSyncResultStatus.UNCHANGED, plan = plan)
-            else -> keptBaseline(prepared(row, plan), entity.document)?.let { SyncStep.Keep(index, entity, it, entity.updatedAt) }
-                ?: finished(index, EntitySourceSyncResultStatus.INVALID, plan = plan, message = UNDECODABLE)
+            else -> record(index, row, plan, entity)
         }
+    }
+
+    private fun record(index: Int, row: EntitySourceSyncApplyRow, plan: EntitySourceSyncRow, entity: SyncStoredEntity): SyncStep {
+        val identity = plan.copy(blueprint = entity.document.blueprint, identifier = entity.document.identifier)
+        val baseline = keptBaseline(prepared(row, identity), entity.document)
+        val known = entity.baseline
+        return when {
+            baseline == null ->
+                refusal(index, plan) ?: finished(index, EntitySourceSyncResultStatus.INVALID, plan = plan, message = UNDECODABLE)
+            known != null && decodeSyncBaseline(baseline)?.let { sameSyncDocument(it, known) } == true ->
+                finished(index, EntitySourceSyncResultStatus.UNCHANGED, plan = identity.copy(id = entity.id))
+            else -> SyncStep.Keep(index, entity, baseline, entity.updatedAt)
+        }
+    }
+
+    private fun names(plan: EntitySourceSyncRow, entity: SyncStoredEntity): Boolean {
+        val identifier = plan.identifier ?: return false
+        val snapshot = planned.read.snapshot
+        return plan.blueprint == entity.document.blueprint &&
+            snapshot.identityKey(identifier) == snapshot.identityKey(entity.document.identifier)
     }
 
     /** The entity a row names, when it is still linked to THIS location; null otherwise (the row is then `STALE`). */
@@ -288,7 +312,8 @@ private suspend fun EntityService.runImports(
     steps.forEachIndexed { position, step ->
         val result = importResult(step, rows?.getOrNull(position), committed)
         results[step.row] = result
-        if (result.status == EntitySourceSyncResultStatus.UPDATED) step.movedFrom?.let(moved::add)
+        // Also after a failed row: its first pass may have moved the entity, and pruning only ever removes a record nobody needs.
+        step.movedFrom?.let(moved::add)
     }
 }
 

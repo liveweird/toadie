@@ -84,7 +84,8 @@
       "tooMany": "The file holds {{count}} entities. At most {{max}} can be synced at once.",
       "check": "Toadie could not compare the file. Try again.",
       "applyUnknown": "The result of the last request is unknown, so some changes may have been saved. Check again before applying anything else.",
-      "applyRefused": "The server refused the request. Check again before applying anything else."
+      "applyRefused": "The server refused the request. Check again before applying anything else.",
+      "nothingSaved": "The server refused the request, so nothing was saved. Your choices are kept. Try again in a moment."
     },
     "blueprintsIgnored_one": "{{count}} blueprint in the file is ignored. Blueprints are never synced here.",
     "blueprintsIgnored_other": "{{count}} blueprints in the file are ignored. Blueprints are never synced here.",
@@ -153,7 +154,9 @@
       "failed": "Could not load the Toadie version of this entity.",
       "label": "Differences for {{name}}",
       "legendChange": "Lines marked − are the Toadie version. Lines marked + are the file's version.",
-      "legendNew": "Lines marked + are the document from the file."
+      "legendNew": "Lines marked + are the document from the file.",
+      "changedInToadie": "Changed in Toadie since the last sync: {{fields}}",
+      "changedInFile": "Changed in the file since the last sync: {{fields}}"
     },
     "undecided_one": "{{count}} entity is still undecided. It is left alone and asked about again next time.",
     "undecided_other": "{{count}} entities are still undecided. They are left alone and asked about again next time.",

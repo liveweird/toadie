@@ -4,12 +4,13 @@ import { IconChevronRight } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { Blueprint } from "../api/blueprints";
-import { getEntity } from "../api/entities";
+import { getEntity, getEntitySyncState } from "../api/entities";
 import type { EntitySourceSyncCheckRow } from "../api/entitySources";
 import LoadingBlock from "./LoadingBlock";
 import YamlDiffView from "./YamlDiffView";
 import {
   additionDiff,
+  changedFields,
   choicesFor,
   entityName,
   groupRows,
@@ -49,14 +50,30 @@ function RowDiff({ row, document, blueprints }: { row: EntitySourceSyncCheckRow;
     queryFn: () => getEntity(id ?? 0),
     enabled: id !== undefined,
   });
+  // Both sides changed: the version of the last sync tells whose change is whose. Best effort, the diff stands without it.
+  const lastSynced = useQuery({
+    queryKey: ["entities", "syncState", id],
+    queryFn: () => getEntitySyncState(id ?? 0),
+    enabled: id !== undefined && row.status === "CONFLICT",
+  });
   const name = entityName(row);
   const remote = canonicalEntityDocumentJson(document);
+  const local = useMemo(() => {
+    const blueprint = blueprints.find((candidate) => candidate.identifier === stored.data?.blueprint);
+    return stored.data && blueprint ? entityExportDocument(stored.data, blueprint) : null;
+  }, [stored.data, blueprints]);
   const diff = useMemo(() => {
     if (id === undefined) return additionDiff(remote);
-    const blueprint = blueprints.find((candidate) => candidate.identifier === stored.data?.blueprint);
-    if (!stored.data || !blueprint) return null;
-    return diffLines(canonicalEntityDocumentJson(entityExportDocument(stored.data, blueprint)), remote);
-  }, [id, remote, stored.data, blueprints]);
+    return local === null ? null : diffLines(canonicalEntityDocumentJson(local), remote);
+  }, [id, remote, local]);
+  const baseline = row.status === "CONFLICT" ? lastSynced.data?.syncedDocument : undefined;
+  const changes =
+    baseline && local
+      ? ([
+          ["entitySources.sync.details.changedInToadie", changedFields(baseline as Record<string, unknown>, local)],
+          ["entitySources.sync.details.changedInFile", changedFields(baseline as Record<string, unknown>, document)],
+        ] as const)
+      : [];
   if (id !== undefined && stored.isPending) return <LoadingBlock py="xs" />;
   if (diff === null) {
     return (
@@ -67,6 +84,11 @@ function RowDiff({ row, document, blueprints }: { row: EntitySourceSyncCheckRow;
   }
   return (
     <Stack gap={4}>
+      {changes.map(([label, fields]) => (
+        <Text size="xs" key={label} style={{ overflowWrap: "anywhere" }}>
+          {t(label, { fields: fields.join(", ") })}
+        </Text>
+      ))}
       <Text size="xs" c="dimmed">
         {t(id === undefined ? "entitySources.sync.details.legendNew" : "entitySources.sync.details.legendChange")}
       </Text>

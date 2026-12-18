@@ -122,7 +122,11 @@ fun Application.configureEntitySourceRoutes() {
                 if (revision != null && !REVIEW_REVISION.matches(revision)) {
                     throw BadRequestException("revision must be a lowercase hexadecimal commit id of 40 or 64 characters")
                 }
-                val location = service.review(checkNotNull(key), revision).orNotFound("Source location")
+                val readMillisAgo = request.readMillisAgo ?: 0
+                if (readMillisAgo !in 0..MAX_REVIEW_READ_AGE_MILLIS) {
+                    throw BadRequestException("readMillisAgo must be between 0 and $MAX_REVIEW_READ_AGE_MILLIS")
+                }
+                val location = service.review(checkNotNull(key), revision, readMillisAgo).orNotFound("Source location")
                 audit(
                     "entity_source.reviewed",
                     "byUserId" to caller.userId.toLong(),

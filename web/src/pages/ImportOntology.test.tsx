@@ -405,7 +405,7 @@ describe("ImportOntology page", () => {
       const user = await fetchThen("Import");
       await user.click(screen.getByRole("button", { name: "Import" }));
       await waitFor(() => expect(reviews()).toHaveLength(1));
-      expect(bodyOf(reviews()[0][1] as RequestInit)).toEqual({ revision: REVISION });
+      expect(bodyOf(reviews()[0][1] as RequestInit)).toEqual({ revision: REVISION, readMillisAgo: expect.any(Number) });
       // The key, never the address, reaches the path.
       expect(String(reviews()[0][0])).not.toContain("githubusercontent");
     });
@@ -431,7 +431,7 @@ describe("ImportOntology page", () => {
       const user = await fetchThen("Import");
       await user.click(screen.getByRole("button", { name: "Import" }));
       await waitFor(() => expect(reviews()).toHaveLength(1));
-      expect(bodyOf(reviews()[0][1] as RequestInit)).toEqual({});
+      expect(bodyOf(reviews()[0][1] as RequestInit)).toEqual({ readMillisAgo: expect.any(Number) });
     });
 
     test("a dry run records nothing", async () => {

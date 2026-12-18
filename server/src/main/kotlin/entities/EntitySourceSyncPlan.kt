@@ -239,7 +239,15 @@ fun planEntitySourceSync(
         }
     }
     // Every entity a document names, valid or not, is accounted for: only the unnamed linked ones are missing from the file.
-    prepared.values.forEach { document -> document.claimedBy(snapshot)?.let(claimed::add) }
+    // A broken document whose blueprint does not resolve (a typo) still accounts for the linked entities carrying its identifier.
+    prepared.forEach { (index, document) ->
+        val named = document.claimedBy(snapshot)
+        if (named != null) {
+            claimed += named
+        } else if (rows[index]?.status == EntitySourceSyncStatus.INVALID) {
+            linkedMatches(document, linked, snapshot).forEach { claimed += it.id }
+        }
+    }
     val missing = linked.filter { it.id !in claimed }
         .sortedWith(compareBy({ it.document.blueprint }, { it.document.identifier }))
         .map { missingRow(it) }
