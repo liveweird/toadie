@@ -688,10 +688,11 @@ class EntityService(
         kind: EntityWriteKind = EntityWriteKind.EDIT,
         bulkId: String? = null,
         clear: UndeclaredClear? = null,
+        expectedSourceUrl: String? = null,
     ): EntityUpdateResult = writeTransaction {
         val row = Entities.selectAll().where { (Entities.id eq id) and active() }.singleOrNull()
             ?: return@writeTransaction EntityUpdateResult(0, emptyList(), null)
-        applyUpdate(id, row, request, actingUserId, source, expectedUpdatedAt, kind, bulkId, clear)
+        applyUpdate(id, row, request, actingUserId, source, expectedUpdatedAt, kind, bulkId, clear, expectedSourceUrl)
     }
 
     /**
@@ -721,6 +722,7 @@ class EntityService(
         kind: EntityWriteKind = EntityWriteKind.EDIT,
         bulkId: String? = null,
         clear: UndeclaredClear? = null,
+        expectedSourceUrl: String? = null,
     ): EntityUpdateResult {
         require((kind == EntityWriteKind.BULK_CLEAR_UNDECLARED) == (clear != null)) { "an undeclared clear names its key, and only it" }
         require((kind == EntityWriteKind.SYNC_KEPT_LOCAL) == (source is SourceWrite.Reviewed)) {
@@ -733,6 +735,8 @@ class EntityService(
             throw EntityStaleException(STALE_CHANGED)
         }
         if (source is SourceWrite.Reviewed) requireExpectedSourceUrl(source.sourceUrl, row[Entities.sourceUrl])
+        // The source sync's ownership rule (2.65.0): an unlink touches only an entity still linked to the location the user chose.
+        if (expectedSourceUrl != null && row[Entities.sourceUrl] != expectedSourceUrl) throw EntityStaleException(STALE_CHANGED)
         validateEntityRequest(request) // re-checked service-side so direct callers stay guarded
         val activeBlueprints = loadActiveBlueprints()
         val blueprintsByIdentifier = activeBlueprints.associateBy { it.identifier }
@@ -878,12 +882,19 @@ class EntityService(
      * blueprint, plus — for `_team`/`_user` (Phase 4) — the `team` column / `format: team|user`
      * property values; a self-reference never blocks. [expectedUpdatedAt] (2.65.0, the source sync's delete of a missing entity) is the
      * write-version the caller read: compared against the row under the lock BEFORE the referrer scan and refused with
-     * [EntityStaleException] when it moved; null = unguarded, exactly as before.
+     * [EntityStaleException] when it moved; null = unguarded, exactly as before. [expectedSourceUrl] likewise guards the reference.
      */
-    suspend fun delete(id: UInt, actingUserId: UInt, expectedUpdatedAt: Long? = null): EntityDeleteResult = writeTransaction {
+    suspend fun delete(
+        id: UInt,
+        actingUserId: UInt,
+        expectedUpdatedAt: Long? = null,
+        expectedSourceUrl: String? = null,
+    ): EntityDeleteResult = writeTransaction {
         val row = Entities.selectAll().where { (Entities.id eq id) and active() }.singleOrNull()
             ?: return@writeTransaction EntityDeleteResult(0, null, null)
         if (expectedUpdatedAt != null && row[Entities.updatedAt] != expectedUpdatedAt) throw EntityStaleException(STALE_CHANGED)
+        // [expectedSourceUrl] (2.65.0): the source sync deletes only an entity still linked to ITS location (else the same STALE).
+        if (expectedSourceUrl != null && row[Entities.sourceUrl] != expectedSourceUrl) throw EntityStaleException(STALE_CHANGED)
         val activeBlueprints = loadActiveBlueprints()
         val blueprintsById = activeBlueprints.associateBy { it.id }
         val blueprintId = row[Entities.blueprintId].value

@@ -262,7 +262,7 @@ private fun linkedMatches(document: JsonObject, linked: List<SyncStoredEntity>, 
 }
 
 /** A document's identity: decoded and sanitized as the import will, else its raw strings; null when it names no blueprint or identifier. */
-private fun identityOf(document: JsonObject): Pair<String, String>? {
+internal fun identityOf(document: JsonObject): Pair<String, String>? {
     val decoded = decodeDocument<EntityRequest>(document)
     if (decoded != null) {
         try {

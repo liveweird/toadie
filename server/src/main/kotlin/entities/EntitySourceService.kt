@@ -20,9 +20,11 @@ import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.count
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.isNotNull
+import org.jetbrains.exposed.v1.core.notExists
 import org.jetbrains.exposed.v1.core.longLiteral
 import org.jetbrains.exposed.v1.core.max
 import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabase
+import org.jetbrains.exposed.v1.r2dbc.deleteWhere
 import org.jetbrains.exposed.v1.r2dbc.select
 import org.jetbrains.exposed.v1.r2dbc.selectAll
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
@@ -113,6 +115,20 @@ class EntitySourceService(
             it[reviewedRevision] = revision
         }
         location.copy(reviewedAt = now)
+    }
+
+    /**
+     * Removes the V63 review record of the location at [sourceUrl] when NO active entity carries it any more (2.65.0: the source sync's
+     * unlink, delete and move-away), so a later re-link of the same address never reads "changed" against a review nobody can see. One
+     * statement — the `NOT EXISTS` and the delete share a snapshot — so an entity linked in the same instant at worst loses an
+     * advisory record (the badge then falls back to the entities' own stamps); never a record a live entity still needs. True when a
+     * row was removed.
+     */
+    internal suspend fun pruneReview(sourceUrl: String): Boolean = suspendTransaction(database) {
+        EntitySources.deleteWhere {
+            (sourceKey eq sourceLocationKey(sourceUrl)) and
+                notExists(Entities.select(Entities.id).where { (Entities.sourceUrl eq sourceUrl) and (Entities.markedAsDeleted eq false) })
+        } > 0
     }
 
     private suspend fun locate(key: String): Pair<EntitySourceResponse, SourceReview?>? {

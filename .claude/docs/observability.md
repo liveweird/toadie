@@ -49,6 +49,15 @@
   provider/project/revisionRecorded — `PUT /api/v1/entity-sources/{key}/review` recorded the location as reconciled, V63; a refused
   review — 404, 400 — emits nothing). Both are bookkeeping around a location, never an entity mutation, so no `entity.*` event and no
   history event accompanies them,
+- **Smart source sync (2.65.0).** `POST /api/v1/entity-sources/{key}/sync` emits, for every row it COMMITS, the ordinary event of the write
+  with `sourceSync: true` and the run's `syncId` (a server-minted UUID, also the response's `syncId`) added: `entity.created` / `entity.updated`
+  with `import: true` for a `CREATE` / `TAKE_REMOTE` row (the import engine's shape, `auditImportedEntityMutation`), `entity.updated`
+  (`byUserId`/`entityId`/`blueprint`/`identifier`, no `import`) for a `KEEP_LOCAL` or `UNLINK` row, and `entity.deleted` for a `DELETE` row
+  (`entities/EntityAudit.kt` `auditSyncCommit`, from the per-row commit callback, outside the storage classification). NEVER the address,
+  the location key, a document or a value; the location is identified by nothing but the run. A `STALE`/`INVALID`/`UNCHANGED`/`REFERENCED`/
+  `CONFLICT`/`ERROR` row emits nothing, there is no run-summary event, and `POST …/sync/check` (a read) never audits. Its WARNs on
+  `ch.nokillswit.entities.EntitySourceSync` and `…EntitySourceRoutes` (a row or the import failing, a review prune failing) carry the entity id
+  and the exception CLASS only,
 - `entity_types.created` (byUserId/entityTypesId/kind/types count) / `entity_types.updated` (same fields) / `entity_types.deleted` (byUserId/entityTypesId) — every type-dictionary mutation; a rejected save emits nothing,
 - `authz.denied` (every 403, from the `ForbiddenException` handler in `plugins/ErrorHandling.kt`, with method/path/byUserId/detail — the path without its query string, see "A logged request location is its path" below),
 - `integration_client.created` (byUserId/clientId/name/scope/serviceUserId/checkIds — 2.15.0 adds the immutable key scope and the paired service account's user id; 2.45.0 adds the COUNT of a `report` key's check ids, null on any other scope) / `integration_client.revoked` (byUserId/clientId/serviceUserId — the paired service account soft-deleted with it, null for a pre-2.15.0 row) / `integration_client.check_ids_changed` (byUserId/clientId/before/after/added/removed — 2.45.0, `PUT /api/v1/integration-clients/{id}/check-ids`, comma-joined sorted check ids, `before` null for a key that was unrestricted; emitted on a REAL change only, never for an unchanged list, a refusal or a `409`) / `integration_client.results_discounted` and `integration_client.results_counted` (byUserId/clientId/serviceUserId — 2.45.0, `PUT /api/v1/integration-clients/{id}/results-discount` setting or clearing a `report` key's results discount, V59; a real change only),
