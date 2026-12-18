@@ -36,7 +36,9 @@
   },
   "action": {
     "details": "Szczegóły",
-    "checkNow": "Sprawdź teraz"
+    "checkNow": "Sprawdź teraz",
+    "sync": "Synchronizuj ze źródła",
+    "delete": "Usuń"
   },
   "provider": {
     "github": "GitHub",
@@ -71,5 +73,154 @@
     "unavailable": "Nie udało się sprawdzić repozytorium",
     "checkFailed": "Sprawdzenie nie powiodło się. Spróbuj ponownie.",
     "readAt": "Odczytano {{when}}"
+  },
+  "sync": {
+    "title": "Synchronizacja ze źródła",
+    "loading": "Odczytuję plik i porównuję go z Toadie",
+    "errorTitle": "Nie udało się porównać pliku",
+    "error": {
+      "notJson": "Plik nie jest poprawnym JSON-em.",
+      "badItems": "W pliku są elementy, które nie są encjami. Popraw plik i spróbuj ponownie.",
+      "noEntities": "W pliku nie ma żadnych encji.",
+      "onlyBlueprints": "W pliku są tylko blueprinty. Blueprinty nie są tu nigdy synchronizowane.",
+      "tooMany": "W pliku jest {{count}} encji. Naraz można zsynchronizować najwyżej {{max}}.",
+      "check": "Toadie nie mógł porównać pliku. Spróbuj ponownie.",
+      "applyUnknown": "Wynik ostatniego żądania jest nieznany, więc część zmian mogła zostać zapisana. Sprawdź ponownie, zanim zastosujesz cokolwiek jeszcze.",
+      "applyRefused": "Serwer odrzucił żądanie. Sprawdź ponownie, zanim zastosujesz cokolwiek jeszcze."
+    },
+    "blueprintsIgnored_one": "{{count}} blueprint w pliku jest pomijany. Blueprinty nie są tu nigdy synchronizowane.",
+    "blueprintsIgnored_few": "{{count}} blueprinty w pliku są pomijane. Blueprinty nie są tu nigdy synchronizowane.",
+    "blueprintsIgnored_many": "{{count}} blueprintów w pliku jest pomijanych. Blueprinty nie są tu nigdy synchronizowane.",
+    "blueprintsIgnored_other": "{{count}} blueprintu w pliku jest pomijane. Blueprinty nie są tu nigdy synchronizowane.",
+    "fileCount_one": "{{count}} encja w pliku",
+    "fileCount_few": "{{count}} encje w pliku",
+    "fileCount_many": "{{count}} encji w pliku",
+    "fileCount_other": "{{count}} encji w pliku",
+    "group": {
+      "decide": "Wymaga Twojej decyzji",
+      "updates": "Zmiany z pliku",
+      "added": "Nowe w pliku",
+      "localOnly": "Zmienione tylko w Toadie",
+      "missing": "Nie ma ich już w pliku",
+      "notLinked": "Są w Toadie, ale bez powiązania z tym plikiem",
+      "cannot": "Nie da się zsynchronizować",
+      "unchanged": "Bez zmian"
+    },
+    "groupHint": {
+      "decide": "Zmienione w obu miejscach albo nigdy nie synchronizowane. Nic nie jest wybrane za Ciebie.",
+      "updates": "Zmienione tylko w pliku. Zostaną wzięte z pliku, chyba że wybierzesz inaczej.",
+      "added": "Są w pliku, a w Toadie jeszcze ich nie ma. Zostaną dodane, chyba że wybierzesz inaczej.",
+      "localOnly": "Plik ich nie zmienił. Zostają wersje z Toadie.",
+      "missing": "Powiązane z tym plikiem, ale w pliku już ich nie ma. Zostają, chyba że wybierzesz inaczej.",
+      "notLinked": "Są w Toadie bez powiązania z tym plikiem. Zostają bez zmian, chyba że wybierzesz inaczej.",
+      "cannot": "Te dokumenty są pomijane. Popraw je w pliku.",
+      "unchanged": "Takie same w pliku i w Toadie."
+    },
+    "status": {
+      "CONFLICT": "Zmienione w obu miejscach",
+      "UNTRACKED_DIFFERENT": "Różni się od pliku, nigdy nie synchronizowane",
+      "REMOTE_CHANGED": "Zmienione w pliku",
+      "CONVERGED": "Takie samo w obu miejscach",
+      "UNTRACKED_SAME": "Takie samo jak w pliku, nigdy nie synchronizowane",
+      "NEW": "Nowe w pliku",
+      "LOCAL_CHANGED": "Zmienione w Toadie",
+      "MISSING": "Nie ma już w pliku",
+      "UNLINKED": "Bez powiązania z żadnym plikiem",
+      "LINKED_ELSEWHERE": "Powiązane z innym plikiem",
+      "AMBIGUOUS": "Nie wiadomo, o którą encję chodzi",
+      "INVALID": "Nie przechodzi kontroli",
+      "DUPLICATE": "Występuje w pliku więcej niż raz",
+      "STALE": "Zmienione w Toadie od czasu sprawdzenia",
+      "IN_SYNC": "Aktualne"
+    },
+    "choice": {
+      "takeRemote": "Weź wersję z pliku",
+      "keepToadie": "Zostaw wersję z Toadie",
+      "decideLater": "Zdecyduję później",
+      "create": "Dodaj do Toadie",
+      "skipNew": "Nie dodawaj",
+      "leave": "Zostaw bez zmian",
+      "keepLinked": "Zostaw, nadal powiązana",
+      "unlink": "Odłącz od tego pliku",
+      "delete": "Usuń z Toadie",
+      "overwriteLink": "Nadpisz i powiąż z tym plikiem",
+      "overwriteMove": "Nadpisz i przenieś do tego pliku",
+      "markUpToDate": "Oznacz jako aktualne",
+      "aria": "Decyzja dla {{name}}",
+      "undecided": "Jeszcze bez decyzji"
+    },
+    "keepAll": "Zostaw wszystkie wersje z Toadie",
+    "takeAll": "Weź wszystkie wersje z pliku",
+    "showMore": "Pokaż więcej (zostało {{left}})",
+    "linkedTo": "Powiązane z: {{address}}",
+    "details": {
+      "show": "Pokaż różnice",
+      "hide": "Ukryj różnice",
+      "failed": "Nie udało się wczytać wersji tej encji z Toadie.",
+      "label": "Różnice dla {{name}}",
+      "legendChange": "Wiersze z − to wersja z Toadie. Wiersze z + to wersja z pliku.",
+      "legendNew": "Wiersze z + to dokument z pliku."
+    },
+    "undecided_one": "{{count}} encja czeka jeszcze na decyzję. Zostanie pominięta, a Toadie zapyta o nią następnym razem.",
+    "undecided_few": "{{count}} encje czekają jeszcze na decyzję. Zostaną pominięte, a Toadie zapyta o nie następnym razem.",
+    "undecided_many": "{{count}} encji czeka jeszcze na decyzję. Zostaną pominięte, a Toadie zapyta o nie następnym razem.",
+    "undecided_other": "{{count}} encji czeka jeszcze na decyzję. Zostaną pominięte, a Toadie zapyta o nie następnym razem.",
+    "apply": "Zastosuj synchronizację",
+    "nothingToApply": "Przy obecnych wyborach nie ma nic do zastosowania.",
+    "allUpToDate": "Wszystko jest aktualne.",
+    "overwriteWarning": "Zastosowanie nadpisze lub usunie encje w Toadie.",
+    "progress": "Wysyłanie: {{done}} z {{total}}",
+    "keepAndFinish": "Zostaw je i zakończ",
+    "checkAgain": "Sprawdź ponownie",
+    "result": {
+      "title": "Wynik",
+      "tableLabel": "Wyniki synchronizacji",
+      "summary": "Dodano lub zmieniono: {{written}}. Zostawiono wersję z Toadie: {{kept}}. Odłączono: {{unlinked}}. Usunięto: {{deleted}}. Bez zmian: {{unchanged}}. Nie powiodło się: {{failed}}.",
+      "notSent": "Nie wysłano: {{count}}. Wcześniejsze żądanie się nie powiodło.",
+      "notSentStatus": "Nie wysłano",
+      "stale": "Zmieniło się w Toadie od czasu podglądu. Sprawdź ponownie.",
+      "referencedBy": "Nadal odwołują się do niej: {{list}}",
+      "referencedNoList": "Inne encje nadal się do niej odwołują.",
+      "column": {
+        "entity": "Encja",
+        "result": "Wynik",
+        "detail": "Szczegóły"
+      },
+      "status": {
+        "CREATED": "Dodano",
+        "UPDATED": "Zmieniono",
+        "KEPT": "Zostawiono wersję z Toadie",
+        "UNLINKED": "Odłączono",
+        "DELETED": "Usunięto",
+        "UNCHANGED": "Bez zmian",
+        "INVALID": "Nie przyjęto",
+        "STALE": "Zmienione od czasu sprawdzenia",
+        "REFERENCED": "Nadal używana",
+        "CONFLICT": "Konflikt",
+        "ERROR": "Nie powiodło się"
+      }
+    }
+  },
+  "delete": {
+    "title": "Usunąć tę lokalizację źródła?",
+    "intro": "Wybierz, co się stanie z encjami powiązanymi z tą lokalizacją.",
+    "groupLabel": "Co się stanie z encjami",
+    "unlink_one": "Tylko odłącz: zostaw {{count}} encję i wyczyść jej powiązanie ze źródłem",
+    "unlink_few": "Tylko odłącz: zostaw {{count}} encje i wyczyść ich powiązanie ze źródłem",
+    "unlink_many": "Tylko odłącz: zostaw {{count}} encji i wyczyść ich powiązanie ze źródłem",
+    "unlink_other": "Tylko odłącz: zostaw {{count}} encji i wyczyść ich powiązanie ze źródłem",
+    "removeAll_one": "Usuń też {{count}} encję",
+    "removeAll_few": "Usuń też {{count}} encje",
+    "removeAll_many": "Usuń też {{count}} encji",
+    "removeAll_other": "Usuń też {{count}} encji",
+    "warning": "Usunięte encje znikają z Toadie. Encji, do których nadal odwołują się inne encje, nie da się usunąć. Pokażemy je po zakończeniu.",
+    "confirmUnlink": "Odłącz encje",
+    "confirmDelete": "Usuń encje",
+    "resultTitle": "Wynik",
+    "error": {
+      "loadFailed": "Nie udało się odczytać encji tej lokalizacji.",
+      "tooLarge": "W tej lokalizacji jest {{count}} encji. Naraz można obsłużyć najwyżej {{max}}.",
+      "changed": "Encje tej lokalizacji zmieniły się w trakcie odczytu. Spróbuj ponownie."
+    }
   }
 }

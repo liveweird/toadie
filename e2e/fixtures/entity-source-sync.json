@@ -1,0 +1,23 @@
+[
+  {
+    "blueprint": "e2e_source_sync_fixture",
+    "identifier": "e2e-source-sync-updated",
+    "title": "Updated in the file",
+    "properties": { "label": "from the file" },
+    "relations": {}
+  },
+  {
+    "blueprint": "e2e_source_sync_fixture",
+    "identifier": "e2e-source-sync-conflict",
+    "title": "Changed in both places",
+    "properties": { "label": "from the file" },
+    "relations": {}
+  },
+  {
+    "blueprint": "e2e_source_sync_fixture",
+    "identifier": "e2e-source-sync-new",
+    "title": "New in the file",
+    "properties": { "label": "from the file" },
+    "relations": {}
+  }
+]

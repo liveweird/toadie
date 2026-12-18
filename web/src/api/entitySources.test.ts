@@ -7,6 +7,8 @@ import {
   getEntitySourceRemoteState,
   listAllEntitiesOfSource,
   listEntitySources,
+  applyEntitySourceSync,
+  checkEntitySourceSync,
   reviewEntitySource,
   SourceExportChangedError,
   SourceExportTooLargeError,
@@ -48,6 +50,16 @@ describe("entity sources API wrappers", () => {
     mockFetch.mockResolvedValue(jsonResponse(404, { type: "about:blank", title: "Not Found", status: 404, detail: "Source location not found" }));
     await expect(getEntitySource(KEY)).rejects.toMatchObject({ status: 404 });
     await expect(getEntitySource(KEY)).rejects.toBeInstanceOf(ApiError);
+  });
+
+  test("the sync check and apply post their bodies to the key's path", async () => {
+    mockFetch.mockImplementation(() => Promise.resolve(jsonResponse(200, { rows: [] })));
+    await checkEntitySourceSync(KEY, [{ identifier: "a" }]);
+    expect(urls().at(-1)).toBe(`/api/v1/entity-sources/${KEY}/sync/check`);
+    expect(mockFetch.mock.calls.at(-1)?.[1]).toMatchObject({ method: "POST", body: JSON.stringify({ documents: [{ identifier: "a" }] }) });
+    await applyEntitySourceSync(KEY, [{ action: "DELETE", id: 1, expectedUpdatedAt: 5 }]);
+    expect(urls().at(-1)).toBe(`/api/v1/entity-sources/${KEY}/sync`);
+    expect(mockFetch.mock.calls.at(-1)?.[1]).toMatchObject({ method: "POST", body: JSON.stringify({ rows: [{ action: "DELETE", id: 1, expectedUpdatedAt: 5 }] }) });
   });
 
   test("the remote state is read by key, with refresh only when asked", async () => {
