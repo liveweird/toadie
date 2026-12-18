@@ -50,7 +50,8 @@ fixture, push it, then move the pin). Without outbound network the journey is sk
    three entities and one entity the file does not hold; then edits the second entity in Toadie.
 2. They open **Sync from source** from the location's Operations menu.
    - *Expected*: the groups **Needs your decision**, **Updates from the file**, **New in the file** and **No longer in the file**.
-     The entity changed in both places has no choice selected, and the dialog says one entity is undecided. No WCAG A/AA violations.
+     The entity changed in both places has no choice selected, and the dialog says one entity is undecided. Its **Show differences** names the fields changed in Toadie and the fields changed in
+     the file since the last sync. No WCAG A/AA violations.
 3. They choose **Keep Toadie version** and click **Apply sync**.
    - *Expected*: the result table reads **Kept Toadie version**, **Added** and **Changed**. The kept entity still holds its own
      value, the updated and the added one hold the file's, and the entity that left the file is untouched.

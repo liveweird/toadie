@@ -231,6 +231,10 @@ test("syncing a source file asks about an entity changed in both places, keeps t
       await expect(dialog.getByRole("group", { name: group })).toBeVisible();
     }
     await expect(dialog.getByText(/1 entity is still undecided/)).toBeVisible();
+    // The differences say whose change is whose: both sides moved away from the version of the last sync.
+    await dialog.getByRole("group", { name: "Needs your decision" }).getByRole("button", { name: "Show differences" }).click();
+    await expect(dialog.getByText("Changed in Toadie since the last sync: properties.label")).toBeVisible();
+    await expect(dialog.getByText("Changed in the file since the last sync: properties.label")).toBeVisible();
     await expectNoAccessibilityViolations(page);
 
     // 2. Keep the Toadie version and apply.
