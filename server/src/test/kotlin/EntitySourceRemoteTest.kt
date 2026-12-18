@@ -261,7 +261,8 @@ class EntitySourceRemoteTest {
 
                 val event = assertNotNull(capture.events.firstOrNull { it.message == "entity_source.reviewed" })
                 assertTrue(event.hasKeyValue("host", "github.com"))
-                assertTrue(event.hasKeyValue("revisionRecorded", true))
+                assertTrue(event.hasKeyValue("sourceKey", key))
+                assertTrue(event.hasKeyValue("revision", sha1))
                 assertFalse(event.keyValuePairs.joinToString { "${it.key}=${it.value}" }.contains("catalog.json"))
             }
 

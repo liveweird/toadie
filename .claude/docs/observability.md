@@ -46,7 +46,7 @@
   actually made: `GET /api/v1/entity-sources/{key}/remote-state` answered by a provider rather than the cache or the address alone, and
   the lookup of `POST /api/v1/entities/fetch` for a GitHub/GitLab file; `status` is the verdict name, `calls` how many requests it took;
   never the address, a ref, a file path or a query string, which may carry credentials) / `entity_source.reviewed` (byUserId/scheme/host/
-  provider/project/revisionRecorded — `PUT /api/v1/entity-sources/{key}/review` recorded the location as reconciled, V63; a refused
+  provider/project/sourceKey (the location's hash)/revision (the recorded commit id or null) — `PUT /api/v1/entity-sources/{key}/review` recorded the location as reconciled, V63; a refused
   review — 404, 400 — emits nothing). Both are bookkeeping around a location, never an entity mutation, so no `entity.*` event and no
   history event accompanies them,
 - **Smart source sync (2.65.0).** `POST /api/v1/entity-sources/{key}/sync` emits, for every row it COMMITS, the ordinary event of the write

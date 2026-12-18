@@ -99,7 +99,7 @@ fun Application.configureEntitySourceRoutes() {
                     else -> throw BadRequestException("refresh must be true or false")
                 }
                 val reference = parseSourceReference(location.sourceUrl)
-                val state = remote.check(reference, key, refresh)
+                val state = remote.check(reference, refresh)
                 if (state.calls > 0) {
                     audit(
                         "entity_source.remote_checked",
@@ -131,7 +131,9 @@ fun Application.configureEntitySourceRoutes() {
                     "entity_source.reviewed",
                     "byUserId" to caller.userId.toLong(),
                     *sourceAuditFields(location.sourceUrl, parseSourceReference(location.sourceUrl)),
-                    "revisionRecorded" to (revision != null),
+                    // The key is a hash any user can list; with the commit id it tells WHICH file was declared reconciled, and at what.
+                    "sourceKey" to location.key,
+                    "revision" to revision,
                 )
                 call.respond(HttpStatusCode.OK, location)
             }

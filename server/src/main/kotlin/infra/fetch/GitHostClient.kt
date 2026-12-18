@@ -66,7 +66,8 @@ class GitHostClient(
     /** When the provider's allowance is spent until (epoch millis), or null. A blocked provider is answered without a call. */
     fun blockedUntil(provider: SourceProvider): Long? = blocked[provider]?.get()?.takeIf { it > clock() }
 
-    suspend fun latestCommit(file: SourceReference.RepositoryFile): Outcome {
+    /** [onCall] runs right before each provider call leaves, so a caller that stops waiting still knows how many were made. */
+    suspend fun latestCommit(file: SourceReference.RepositoryFile, onCall: () -> Unit = {}): Outcome {
         var calls = 0
         for (split in refSplits(file)) {
             // Re-checked per call, inside the permit: another lookup may have spent the allowance while this one waited.
@@ -76,6 +77,7 @@ class GitHostClient(
                     Step.Stop(CommitLookup.RateLimited(until))
                 } else {
                     calls += 1
+                    onCall()
                     call(file, split)
                 }
             }
@@ -156,6 +158,9 @@ class GitHostClient(
         val committedAt = try {
             OffsetDateTime.parse(date ?: return CommitLookup.Unavailable).toInstant().toEpochMilli()
         } catch (_: DateTimeParseException) {
+            return CommitLookup.Unavailable
+        } catch (_: ArithmeticException) {
+            // A year outside epoch millis parses, but has no instant we can hold.
             return CommitLookup.Unavailable
         }
         return if (COMMIT_ID.matches(revision)) CommitLookup.Found(revision, committedAt) else CommitLookup.Unavailable
