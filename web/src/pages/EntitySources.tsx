@@ -34,6 +34,9 @@ const LAST_SYNCED_COLUMN_WIDTH = 170;
 const STATUS_COLUMN_WIDTH = 240;
 const OPERATIONS_COLUMN_WIDTH = 48;
 
+/** A pasted address is searched without its query string and fragment: `q` rides a request URL, and those may carry credentials. */
+const searchText = (value: string) => value.split(/[?#]/)[0].trim();
+
 /**
  * The Source locations list (`/ontology/sources`, Port world, 2.63.0): one row per distinct `sourceUrl` the active entities are
  * linked to — the address (a link to its details, with the provider badge and a link out), how many entities share it, when
@@ -50,7 +53,7 @@ export default function EntitySources() {
     [debouncedQ],
     { key: SETTINGS_KEY, sortFields: SORT_FIELDS },
   );
-  const { data, isLoading, isError, error } = useEntitySources({ q: debouncedQ || undefined, page, pageSize, sort: sortParam });
+  const { data, isLoading, isError, error } = useEntitySources({ q: searchText(debouncedQ) || undefined, page, pageSize, sort: sortParam });
   const exporter = useEntitySourceExport();
   const sortProps = { activeField: sortField, activeDir: sortDir, onToggle: toggleSort };
 

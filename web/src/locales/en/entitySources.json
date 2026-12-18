@@ -47,6 +47,7 @@
   "export": {
     "failedTitle": "Export failed",
     "tooLarge": "This location has {{total}} entities; an export is limited to {{max}}. Nothing was downloaded.",
+    "changed": "The entities of this location changed during the export. Nothing was downloaded. Try again.",
     "failed": "The entities of this location could not be exported. Nothing was downloaded."
   }
 }

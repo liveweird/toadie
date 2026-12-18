@@ -39,18 +39,35 @@ export class SourceExportTooLargeError extends Error {
   }
 }
 
+/** The location changed while its pages were being read, so the pooled rows may miss or repeat an entity. */
+export class SourceExportChangedError extends Error {
+  constructor() {
+    super("The source location changed while it was being exported");
+    this.name = "SourceExportChangedError";
+  }
+}
+
 /**
  * Every active entity linked to the location (the pool loop of `listAllEntities`, over the `sourceKey` filter), for the
- * client-side Export JSON. It REFUSES instead of truncating: a total above `ALL_ENTITIES_MAX` — on the first page or on any
- * later one, should the location grow while it pages — throws `SourceExportTooLargeError` before any file is built, so an
- * export is always the whole location.
+ * client-side Export JSON. It REFUSES instead of truncating: a total above `ALL_ENTITIES_MAX` throws
+ * `SourceExportTooLargeError`. Each page is its own read, so a row added or removed in between shifts the later pages: a total
+ * that moves, a repeated row or a short pool throws `SourceExportChangedError` rather than yield a file with a hole.
  */
 export async function listAllEntitiesOfSource(key: string): Promise<Entity[]> {
-  const items: Entity[] = [];
+  const items = new Map<number, Entity>();
+  let expected: number | null = null;
   for (let page = 1; ; page += 1) {
     const result = await listEntities({ sourceKey: key, page, pageSize: ALL_ENTITIES_PAGE_SIZE, sort: "identifier" });
     if (result.total > ALL_ENTITIES_MAX) throw new SourceExportTooLargeError(result.total);
-    items.push(...result.items);
-    if (items.length >= result.total || result.items.length === 0) return items;
+    expected ??= result.total;
+    for (const entity of result.items) {
+      if (items.has(entity.id)) throw new SourceExportChangedError();
+      items.set(entity.id, entity);
+    }
+    const complete = items.size === expected;
+    if (result.total !== expected || items.size > expected || (result.items.length === 0 && !complete)) {
+      throw new SourceExportChangedError();
+    }
+    if (complete) return [...items.values()];
   }
 }

@@ -16,7 +16,9 @@ export default function EntitySourceExportAlert({
     <Alert color="red" variant="light" title={t("entitySources.export.failedTitle")} withCloseButton onClose={onClose}>
       {error.kind === "tooLarge"
         ? t("entitySources.export.tooLarge", { total: error.total, max: ALL_ENTITIES_MAX })
-        : t("entitySources.export.failed")}
+        : error.kind === "changed"
+          ? t("entitySources.export.changed")
+          : t("entitySources.export.failed")}
     </Alert>
   );
 }

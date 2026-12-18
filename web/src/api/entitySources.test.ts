@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { entityResponse, pageOf } from "../test/fixtures";
 import { jsonResponse } from "../test/http";
 import { ApiError } from "./http";
-import { getEntitySource, listAllEntitiesOfSource, listEntitySources, SourceExportTooLargeError } from "./entitySources";
+import { getEntitySource, listAllEntitiesOfSource, listEntitySources, SourceExportChangedError, SourceExportTooLargeError } from "./entitySources";
 
 const KEY = "ab".repeat(32);
 
@@ -64,10 +64,18 @@ describe("entity sources API wrappers", () => {
       expect(urls()).toHaveLength(1);
     });
 
-    test("an empty page ends the loop instead of spinning when the total over-counts", async () => {
-      mockFetch.mockResolvedValue(jsonResponse(200, pageOf([], { total: 5 })));
-      expect(await listAllEntitiesOfSource(KEY)).toEqual([]);
-      expect(urls()).toHaveLength(1);
+    const rows = (count: number, from = 1) =>
+      Array.from({ length: count }, (_, i) => entityResponse({ id: from + i, identifier: `e${from + i}` }));
+    test.each([
+      // An entity before the page boundary was removed: the row that moved up onto page 1 is never read.
+      ["the total shrank between pages", pageOf(rows(100), { total: 150, pageSize: 100 }), pageOf(rows(49, 102), { total: 149, page: 2, pageSize: 100 })],
+      // One was added there: the last row of page 1 comes back, and the new one is missing.
+      ["a row repeats under an unchanged total", pageOf(rows(100), { total: 101, pageSize: 100 }), pageOf(rows(1, 100), { total: 101, page: 2, pageSize: 100 })],
+      ["a page comes back empty too early", pageOf(rows(100), { total: 150, pageSize: 100 }), pageOf([], { total: 150, page: 2, pageSize: 100 })],
+    ])("refuses a file with a hole when %s", async (_name, first, second) => {
+      mockFetch.mockResolvedValueOnce(jsonResponse(200, first)).mockResolvedValueOnce(jsonResponse(200, second));
+      await expect(listAllEntitiesOfSource(KEY)).rejects.toBeInstanceOf(SourceExportChangedError);
+      expect(urls()).toHaveLength(2);
     });
   });
 });

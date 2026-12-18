@@ -81,7 +81,7 @@ function EntitySourceView({ sourceKey }: { sourceKey: string }) {
     <Stack gap="md">
       <PageHeader
         title={t("entitySources.detailsTitle")}
-        description={<EntitySourceAddress source={location} />}
+        toolbar={<EntitySourceAddress source={location} />}
         backTo={back}
         actions={
           <Button

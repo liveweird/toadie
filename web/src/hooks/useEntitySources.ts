@@ -31,11 +31,15 @@ export function useEntitySource(key: string) {
 
 export type UseEntitySourceEntitiesParams = { page: number; pageSize: number; sort?: string };
 
+const LOCATION_KEY = /^[0-9a-f]{64}$/;
+
 /** The entities linked to one location (`GET /entities?sourceKey=`), paged and sorted like any entity list. */
 export function useEntitySourceEntities(key: string, params: UseEntitySourceEntitiesParams) {
   return useQuery<EntityPage>({
     queryKey: ["entities", "sources", "members", key, params.page, params.pageSize, params.sort],
     queryFn: () => listEntities({ sourceKey: key, ...params }),
+    // A malformed key names no location (the detail read says so); asking for its entities is only a hidden 400.
+    enabled: LOCATION_KEY.test(key),
     placeholderData: keepPreviousData,
   });
 }

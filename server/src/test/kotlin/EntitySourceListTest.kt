@@ -40,6 +40,12 @@ import kotlin.test.assertTrue
  */
 class EntitySourceListTest {
 
+    /** Sync stamps are epoch milliseconds: waits until the clock has moved, so the next stamp is a later one. */
+    private suspend fun awaitNextMillisecond() {
+        val now = System.currentTimeMillis()
+        while (System.currentTimeMillis() <= now) delay(1)
+    }
+
     private fun unique(prefix: String) = "$prefix-${UUID.randomUUID().toString().substring(0, 8)}"
 
     private suspend fun HttpClient.createBlueprint(identifier: String) =
@@ -92,7 +98,7 @@ class EntitySourceListTest {
             val second = client.createEntity(bp, id("a2"), shared)
             client.createEntity(bp, id("a3"), shared)
             client.syncEntity(first, bp)
-            delay(5)
+            awaitNextMillisecond()
             client.syncEntity(second, bp)
             val onlyAscii = client.createEntity(bp, id("b1"), nonAscii)
             client.createEntity(bp, id("c1"), githubFile)
@@ -180,7 +186,6 @@ class EntitySourceListTest {
                 client.locations(marker, "sort" to "sourceUrl").items.map { it.key },
                 client.locations(marker, "sort" to "-sourceUrl").items.map { it.key }.reversed(),
             )
-            client.locations(marker, "sort" to "-lastSyncedAt")
 
             // Paging: the page and the total come from one predicate, so the pages tile the whole set.
             val firstPage = client.locations(marker, "pageSize" to "2", "sort" to "-entityCount")
@@ -198,6 +203,42 @@ class EntitySourceListTest {
             assertEquals(HttpStatusCode.BadRequest, client.get("/api/v1/entity-sources") { parameter("sort", "title") }.status)
             assertEquals(HttpStatusCode.BadRequest, client.get("/api/v1/entity-sources") { parameter("pageSize", "101") }.status)
             assertEquals(HttpStatusCode.BadRequest, client.get("/api/v1/entity-sources") { parameter("page", "0") }.status)
+        } finally {
+            TestEntities.remove(*identifiers.toTypedArray())
+            TestBlueprints.remove(bp)
+        }
+    }
+
+    @Test
+    fun `lastSyncedAt sorts by the newest stamp in both directions, and never-synced locations tie by address`() = testApplication {
+        usePostgresTestcontainer()
+        val client = seededClient("esrc-sort", UserRole.ADMIN)
+        val marker = unique("esrc")
+        val bp = unique("bp-esrc")
+        val identifiers = mutableListOf<String>()
+        // Created out of address order, so a missing tiebreak would surface the insertion order.
+        fun address(name: String) = "https://example.test/$marker/$name.json"
+        val older = address("z")
+        val newer = address("y")
+        val neverB = address("c")
+        val neverA = address("b")
+        try {
+            client.createBlueprint(bp)
+            val entities = listOf(older, newer, neverB, neverA).map { url ->
+                client.createEntity(bp, unique("ent-s").also { identifiers += it }, url)
+            }
+            client.syncEntity(entities[0], bp)
+            awaitNextMillisecond()
+            client.syncEntity(entities[1], bp)
+
+            assertEquals(
+                listOf(neverA, neverB, older, newer),
+                client.locations(marker, "sort" to "lastSyncedAt").items.map { it.sourceUrl },
+            )
+            assertEquals(
+                listOf(newer, older, neverA, neverB),
+                client.locations(marker, "sort" to "-lastSyncedAt").items.map { it.sourceUrl },
+            )
         } finally {
             TestEntities.remove(*identifiers.toTypedArray())
             TestBlueprints.remove(bp)

@@ -661,7 +661,7 @@ the same commit** — this list is the coverage map, the scenario file is the de
 - [`accessibility.spec.ts`](scenarios/accessibility.md) — axe WCAG A/AA smoke: login + the
   authenticated pages (`/hierarchy`, `/files`, `/files/new`, `/files/import`, `/errors`,
   `/graph`, `/blueprints`, `/blueprints/new`, `/entities`, `/entities/bulk-change?blueprint=_team`, `/entity-graph`,
-  `/entity-hierarchy`, `/ontology/import`, `/labels`, `/annotations`, `/tags`, `/types`,
+  `/entity-hierarchy`, `/ontology/import`, `/ontology/sources` and one location, `/labels`, `/annotations`, `/tags`, `/types`,
   `/lifecycles`, `/namespaces`, `/hierarchies`, `/users`, `/changelog`), plus an explicitly
   held Errors loading state and its completed report, plus reset confirmation/missing-link
   recovery; `color-contrast` consciously waived theme-wide.

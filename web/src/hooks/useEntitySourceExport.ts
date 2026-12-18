@@ -1,11 +1,21 @@
 import { useRef, useState } from "react";
-import { listAllEntitiesOfSource, SourceExportTooLargeError, type EntitySource } from "../api/entitySources";
+import {
+  listAllEntitiesOfSource,
+  SourceExportChangedError,
+  SourceExportTooLargeError,
+  type EntitySource,
+} from "../api/entitySources";
 import { entitySourceExportFileName, entitySourceExportJson } from "../utils/entitySourceExport";
 import { downloadJson } from "../utils/ontologyExport";
 import { useBlueprints } from "./useBlueprints";
 
-/** Why an export produced no file: the location is over the export cap (`total`), or anything else. */
-export type EntitySourceExportError = { kind: "tooLarge"; total: number } | { kind: "failed" };
+/** Why an export produced no file: the location is over the export cap (`total`), it changed while it was read, or anything else. */
+export type EntitySourceExportError = { kind: "tooLarge"; total: number } | { kind: "changed" | "failed" };
+
+function exportError(failure: unknown): EntitySourceExportError {
+  if (failure instanceof SourceExportTooLargeError) return { kind: "tooLarge", total: failure.total };
+  return { kind: failure instanceof SourceExportChangedError ? "changed" : "failed" };
+}
 
 /**
  * The Export JSON action of a source location (2.63.0), shared by the list's row menu and the details page: pool every entity
@@ -27,7 +37,7 @@ export function useEntitySourceExport() {
       const entities = await listAllEntitiesOfSource(source.key);
       downloadJson(entitySourceExportJson(entities, blueprints), entitySourceExportFileName(source.key));
     } catch (failure) {
-      setError(failure instanceof SourceExportTooLargeError ? { kind: "tooLarge", total: failure.total } : { kind: "failed" });
+      setError(exportError(failure));
     } finally {
       running.current = false;
       setExportingKey(null);

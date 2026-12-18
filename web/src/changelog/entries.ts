@@ -20,7 +20,7 @@ export const CHANGELOG: readonly ChangelogEntry[] = [
     version: "2.63.0",
     date: "2026-12-18",
     en: `**Source locations.** The new **Source locations** page in the Port world lists every address your entities are linked to, one row per address, with the number of entities and the date of the last sync. Open a location to see its entities, or choose **Export JSON** to download them as one file that the import accepts back. An address that points to a repository page instead of a file is marked **Not a file**.`,
-    pl: `**Lokalizacje źródeł.** Nowa strona **Lokalizacje źródeł** w świecie Port pokazuje każdy adres, z którym są powiązane encje, po jednym wierszu na adres, wraz z liczbą encji i datą ostatniej synchronizacji. Otwórz lokalizację, aby zobaczyć jej encje, albo wybierz **Eksportuj JSON**, aby pobrać je jako jeden plik, który można ponownie zaimportować. Adres prowadzący do strony repozytorium zamiast do pliku ma oznaczenie **To nie plik**.`,
+    pl: `**Lokalizacje źródeł.** Nowa strona **Lokalizacje źródeł** w świecie Port pokazuje każdy adres, z którym są powiązane encje, po jednym wierszu na adres, wraz z liczbą encji i datą ostatniej synchronizacji. Otwórz lokalizację, aby zobaczyć jej encje, albo wybierz **Eksportuj JSON**, aby pobrać je jako jeden plik, który można ponownie zaimportować. Adres prowadzący do strony repozytorium zamiast do pliku ma oznaczenie **To nie jest plik**.`,
   },
   {
     version: "2.62.1",

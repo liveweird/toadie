@@ -30,7 +30,7 @@
   "member": {
     "identifier": "Encja",
     "blueprint": "Blueprint",
-    "updated": "Zmieniono",
+    "updated": "Zaktualizowano",
     "lastSync": "Ostatnia synchronizacja"
   },
   "action": {
@@ -42,13 +42,14 @@
   },
   "status": {
     "file": "Plik w repozytorium",
-    "notAFile": "To nie plik",
+    "notAFile": "To nie jest plik",
     "notAFileHint": "Ten adres wskazuje repozytorium lub drzewo katalogów. Użyj adresu jednego pliku — jego linku blob lub raw.",
-    "notTracked": "Nieśledzone (tylko GitHub i GitLab)"
+    "notTracked": "Bez śledzenia zmian (tylko GitHub i GitLab)"
   },
   "export": {
     "failedTitle": "Eksport nie powiódł się",
-    "tooLarge": "Ta lokalizacja ma {{total}} encji; eksport jest ograniczony do {{max}}. Nic nie zostało pobrane.",
-    "failed": "Nie udało się wyeksportować encji tej lokalizacji. Nic nie zostało pobrane."
+    "tooLarge": "Ta lokalizacja ma {{total}} encji; eksport jest ograniczony do {{max}}. Nie pobrano żadnego pliku.",
+    "changed": "Encje tej lokalizacji zmieniły się podczas eksportu. Nie pobrano żadnego pliku. Spróbuj ponownie.",
+    "failed": "Nie udało się wyeksportować encji tej lokalizacji. Nie pobrano żadnego pliku."
   }
 }
