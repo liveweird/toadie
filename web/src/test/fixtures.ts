@@ -17,7 +17,7 @@ import type {
 } from "../api/conformance";
 import type { ConversionMapping } from "../api/conversionMappings";
 import type { Entity, EntityErrorsReport } from "../api/entities";
-import type { EntitySource } from "../api/entitySources";
+import type { EntitySource, EntitySourceRemoteState } from "../api/entitySources";
 
 const EPOCH = 1_700_000_000_000;
 
@@ -298,6 +298,20 @@ export function entitySourceResponse(overrides: Partial<EntitySource> = {}): Ent
     oldestSyncedAt: 0,
     neverSyncedCount: 1,
     reference: { provider: "OTHER", file: false },
+    ...overrides,
+  };
+}
+
+/** An `EntitySourceRemoteState` (2.64.0) — a repository file read a minute ago whose last commit is older than its import. */
+export function entitySourceRemoteStateResponse(overrides: Partial<EntitySourceRemoteState> = {}): EntitySourceRemoteState {
+  return {
+    status: "OK",
+    committedAt: Date.now() - 86_400_000,
+    revision: "0123456789abcdef0123456789abcdef01234567",
+    checkedAt: Date.now() - 60_000,
+    retryAt: null,
+    change: "UNCHANGED",
+    changeBasis: "REVISION",
     ...overrides,
   };
 }

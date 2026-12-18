@@ -7,6 +7,7 @@ import { entitySaveErrorMessage, toEntityRequest, type EntityFormValues } from "
 import { entitiesPath } from "../utils/entityLinks";
 import { normalizeSourceUrl } from "../utils/sourceUrl";
 import { showSuccessToast } from "../utils/toast";
+import { ENTITY_SOURCE_REMOTE } from "./useEntitySources";
 import type { Blueprint } from "../api/blueprints";
 
 /**
@@ -51,6 +52,7 @@ export function useEntitySave({
       const sourceUrl = typed === storedSourceUrl ? typed : normalizeSourceUrl(typed);
       await saveRequest({ ...toEntityRequest(values, blueprint), sourceUrl: sourceUrl || undefined });
       await queryClient.invalidateQueries({ queryKey: ["entities"] });
+      await queryClient.invalidateQueries({ queryKey: ENTITY_SOURCE_REMOTE });
       showSuccessToast(t(toastKey));
       navigate(entitiesPath(values.blueprint), { replace: true });
     } catch (err) {

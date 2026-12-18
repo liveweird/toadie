@@ -1,6 +1,7 @@
 // Source locations API (2.63.0): the distinct `sourceUrl` values the active entities are linked to, one row per address
-// (`.claude/docs/port-data-model.md` "Source locations"). Read-only — nothing here writes, fetches the address or calls
-// GitHub/GitLab. A location is addressed by its KEY (the lowercase hex SHA-256 of the exact URL), never by the URL, which may
+// (`.claude/docs/port-data-model.md` "Source locations"). Nothing here fetches the address: since 2.64.0 the SERVER may ask
+// GitHub's or GitLab's public API when a repository file was last modified (`remote-state`) and records a location as reviewed
+// (`review`, V63). A location is addressed by its KEY (the lowercase hex SHA-256 of the exact URL), never by the URL, which may
 // carry query-string credentials and would reach trace spans from a path or a query string. Thin wrappers: transport in ./http,
 // types from ./schema.
 
@@ -10,6 +11,7 @@ import type { components } from "./schema";
 
 export type EntitySource = components["schemas"]["EntitySource"];
 export type EntitySourcePage = components["schemas"]["EntitySourcePage"];
+export type EntitySourceRemoteState = components["schemas"]["EntitySourceRemoteState"];
 
 export type ListEntitySourcesQuery = {
   /** Substring of the address (case- and accent-insensitive). */
@@ -27,6 +29,31 @@ export async function listEntitySources(query: ListEntitySourcesQuery): Promise<
 /** One location by key; a key no active entity hashes to is the typed 404. */
 export async function getEntitySource(key: string): Promise<EntitySource> {
   return jsonRequest<EntitySource>(`/api/v1/entity-sources/${encodeURIComponent(key)}`);
+}
+
+/**
+ * The remote file of a location (2.64.0): its last commit and whether it changed after the import. A provider failure is the
+ * state's own `status`, never an HTTP error; `refresh` asks the provider again (at most once per 30 seconds per location — a
+ * refresh asked sooner is answered from the server's cache).
+ */
+export async function getEntitySourceRemoteState(
+  key: string,
+  refresh = false,
+  signal?: AbortSignal,
+): Promise<EntitySourceRemoteState> {
+  const query = refresh ? "?refresh=true" : "";
+  return jsonRequest<EntitySourceRemoteState>(`/api/v1/entity-sources/${encodeURIComponent(key)}/remote-state${query}`, { signal });
+}
+
+/**
+ * Records the location as reconciled with its file now (2.64.0, V63), against the repository `revision` the file was read at
+ * when the client knows it. Called after a clean import from the URL; a single entity's sync never calls it.
+ */
+export async function reviewEntitySource(key: string, revision?: string): Promise<EntitySource> {
+  return jsonRequest<EntitySource>(`/api/v1/entity-sources/${encodeURIComponent(key)}/review`, {
+    method: "PUT",
+    body: JSON.stringify(revision === undefined ? {} : { revision }),
+  });
 }
 
 /** The location holds more entities than one export file may (`ALL_ENTITIES_MAX`): nothing is produced rather than a partial file. */

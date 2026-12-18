@@ -1,0 +1,237 @@
+package ch.nokillswit
+
+import ch.nokillswit.infra.fetch.GitHostClient
+import ch.nokillswit.infra.fetch.MAX_FETCH_URL_LENGTH
+import ch.nokillswit.infra.fetch.SourceRemoteStates
+import ch.nokillswit.infra.fetch.SourceRemoteStatus
+import ch.nokillswit.infra.fetch.parseSourceReference
+import ch.nokillswit.infra.fetch.sourceLocationKey
+import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
+
+/**
+ * The remote-state policy (2.64.0): which address needs a call at all, how long an answer is believed, the per-location refresh
+ * spacing, the retained last-good commit, and the bounded fetch-time lookup. A fake clock moves time; the local TLS fixture
+ * answers the provider calls ([SourceProviderFixture]); no Docker and no real provider.
+ */
+class SourceRemoteStatesTest {
+    private val sha = "b".repeat(40)
+    private val committed = Instant.parse("2026-12-01T10:15:30Z").toEpochMilli()
+    private val fileUrl = "https://github.com/acme/catalog/blob/main/entities/services.json"
+    private val key = sourceLocationKey(fileUrl)
+    private val minute = 60_000L
+
+    private val found = SourceProviderFixture.Reply(
+        body = """[{"sha":"$sha","commit":{"committer":{"date":"2026-12-01T10:15:30Z"}}}]""",
+    )
+
+    private class Rig(fixture: SourceProviderFixture, val now: AtomicLong, budget: Long = GitHostClient.CALL_BUDGET_MILLIS) {
+        val states = SourceRemoteStates(
+            GitHostClient(fetcher = { fixture.fetcher(Duration.ofSeconds(5)) }, clock = now::get, callBudgetMillis = budget),
+            clock = now::get,
+        )
+    }
+
+    private fun rig(budget: Long = GitHostClient.CALL_BUDGET_MILLIS, block: (SourceProviderFixture, Rig) -> Unit) =
+        SourceProviderFixture().use { fixture -> block(fixture, Rig(fixture, AtomicLong(1_800_000_000_000L), budget)) }
+
+    @Test
+    fun `an address that is not a repository file, another host and a pinned commit are answered without any call`() = rig { fixture, rig ->
+        fun status(url: String) = runBlocking { rig.states.check(parseSourceReference(url), null, refresh = true) }
+        assertEquals(SourceRemoteStatus.NOT_A_FILE, status("https://github.com/acme/catalog").status)
+        assertEquals(SourceRemoteStatus.NOT_A_FILE, status("https://gitlab.com/acme/catalog/-/tree/main").status)
+        assertEquals(SourceRemoteStatus.UNSUPPORTED_HOST, status("https://example.test/acme/file.json").status)
+        val pinned = status("https://github.com/acme/catalog/blob/${"c".repeat(40)}/file.json")
+        assertEquals(SourceRemoteStatus.PINNED, pinned.status)
+        assertNull(pinned.committedAt)
+        assertEquals(0, pinned.calls)
+        assertTrue(fixture.requests.isEmpty(), "none of these contacts anything")
+    }
+
+    @Test
+    fun `a good answer is believed for thirty minutes, then asked again`() = rig { fixture, rig ->
+        fixture.handler = { found }
+        val reference = parseSourceReference(fileUrl)
+        val first = runBlocking { rig.states.check(reference, key, refresh = false) }
+        assertEquals(SourceRemoteStatus.OK, first.status)
+        assertEquals(sha, first.revision)
+        assertEquals(committed, first.committedAt)
+        assertEquals(1, first.calls)
+
+        rig.now.addAndGet(29 * minute)
+        val cached = runBlocking { rig.states.check(reference, key, refresh = false) }
+        assertEquals(0, cached.calls)
+        assertEquals(first.checkedAt, cached.checkedAt)
+        assertEquals(1, fixture.requests.size)
+
+        rig.now.addAndGet(2 * minute)
+        assertEquals(1, runBlocking { rig.states.check(reference, key, refresh = false) }.calls)
+        assertEquals(2, fixture.requests.size)
+    }
+
+    @Test
+    fun `two spellings of one file share one cache entry`() = rig { fixture, rig ->
+        fixture.handler = { found }
+        runBlocking { rig.states.check(parseSourceReference(fileUrl), key, refresh = false) }
+        val raw = "https://raw.githubusercontent.com/acme/catalog/main/entities/services.json"
+        assertEquals(0, runBlocking { rig.states.check(parseSourceReference(raw), sourceLocationKey(raw), refresh = false) }.calls)
+        assertEquals(1, fixture.requests.size)
+    }
+
+    @Test
+    fun `a refresh bypasses the cache at most once per thirty seconds per location`() = rig { fixture, rig ->
+        fixture.handler = { found }
+        val reference = parseSourceReference(fileUrl)
+        runBlocking { rig.states.check(reference, key, refresh = false) }
+        assertEquals(1, runBlocking { rig.states.check(reference, key, refresh = true) }.calls)
+        // Too soon: answered from the cache, never an error.
+        assertEquals(0, runBlocking { rig.states.check(reference, key, refresh = true) }.calls)
+        assertEquals(2, fixture.requests.size)
+        // Another location may refresh at once.
+        val other = "https://github.com/acme/catalog/blob/main/other.json"
+        runBlocking { rig.states.check(parseSourceReference(other), sourceLocationKey(other), refresh = false) }
+        assertEquals(1, runBlocking { rig.states.check(parseSourceReference(other), sourceLocationKey(other), refresh = true) }.calls)
+
+        rig.now.addAndGet(31_000)
+        assertEquals(1, runBlocking { rig.states.check(reference, key, refresh = true) }.calls)
+        // Without a location key a refresh can never force.
+        assertEquals(0, runBlocking { rig.states.check(reference, null, refresh = true) }.calls)
+    }
+
+    @Test
+    fun `not found, forbidden and unavailable are believed for ten, ten and one minutes`() = rig { fixture, rig ->
+        val reference = parseSourceReference(fileUrl)
+        fun calls() = runBlocking { rig.states.check(reference, null, refresh = false) }.calls
+
+        fixture.handler = { SourceProviderFixture.Reply(body = "[]") }
+        assertEquals(SourceRemoteStatus.NOT_FOUND, runBlocking { rig.states.check(reference, null, false) }.status)
+        rig.now.addAndGet(9 * minute)
+        assertEquals(0, calls())
+        rig.now.addAndGet(2 * minute)
+        fixture.handler = { SourceProviderFixture.Reply(403, "{}") }
+        assertEquals(SourceRemoteStatus.FORBIDDEN, runBlocking { rig.states.check(reference, null, false) }.status)
+
+        rig.now.addAndGet(11 * minute)
+        fixture.handler = { SourceProviderFixture.Reply(500, "boom") }
+        assertEquals(SourceRemoteStatus.UNAVAILABLE, runBlocking { rig.states.check(reference, null, false) }.status)
+        rig.now.addAndGet(30_000)
+        assertEquals(0, calls())
+        rig.now.addAndGet(31_000)
+        assertEquals(1, calls())
+    }
+
+    @Test
+    fun `a rate limit holds until the provider's reset and the last good commit stays visible with its age`() = rig { fixture, rig ->
+        val reference = parseSourceReference(fileUrl)
+        fixture.handler = { found }
+        val good = runBlocking { rig.states.check(reference, null, false) }
+        rig.now.addAndGet(31 * minute)
+        val reset = rig.now.get() / 1_000 + 20 * 60
+        fixture.handler = {
+            SourceProviderFixture.Reply(403, "{}", mapOf("x-ratelimit-remaining" to "0", "x-ratelimit-reset" to reset.toString()))
+        }
+        val limited = runBlocking { rig.states.check(reference, null, false) }
+        assertEquals(SourceRemoteStatus.RATE_LIMITED, limited.status)
+        assertEquals(reset * 1_000, limited.retryAt)
+        // The last good answer is still shown, dated by when it was read.
+        assertEquals(sha, limited.revision)
+        assertEquals(committed, limited.committedAt)
+        assertEquals(good.checkedAt, limited.checkedAt)
+
+        val requestsBefore = fixture.requests.size
+        rig.now.addAndGet(19 * minute)
+        assertEquals(0, runBlocking { rig.states.check(reference, null, false) }.calls)
+        assertEquals(requestsBefore, fixture.requests.size)
+        // After the reset the provider is asked again (and answers).
+        rig.now.addAndGet(2 * minute)
+        fixture.handler = { found }
+        assertEquals(SourceRemoteStatus.OK, runBlocking { rig.states.check(reference, null, false) }.status)
+    }
+
+    @Test
+    fun `the fetch-time lookup reads fresh, names the location key and the commit, and ignores the cache`() = rig { fixture, rig ->
+        fixture.handler = { found }
+        val reference = parseSourceReference(fileUrl)
+        runBlocking { rig.states.check(reference, key, refresh = false) }
+        val padded = "  $fileUrl  "
+        val lookup = assertNotNull(runBlocking { rig.states.lookupForFetch(padded) })
+        assertEquals(key, lookup.key, "the key is the one of the TRIMMED address, as the entities will store it")
+        assertEquals(sha, assertNotNull(lookup.state).revision)
+        assertTrue(sha in assertNotNull(lookup.contentUrl), "the content address is the commit's, not the branch's")
+        assertEquals(committed, lookup.state?.committedAt)
+        assertEquals(2, fixture.requests.size, "a fresh read, not the cached one")
+
+        // What the fetch read is what the page sees next: an import of a newer commit must not read "changed" against a cached older one.
+        val newer = "e".repeat(40)
+        fixture.handler = { SourceProviderFixture.Reply(body = found.body.replace(sha, newer)) }
+        assertEquals(newer, runBlocking { rig.states.lookupForFetch(fileUrl) }?.state?.revision)
+        val shown = runBlocking { rig.states.check(reference, key, refresh = false) }
+        assertEquals(newer, shown.revision)
+        assertEquals(0, shown.calls)
+    }
+
+    @Test
+    fun `identical checks at the same moment spend one provider call and share its answer`() = rig { fixture, rig ->
+        fixture.handler = { found.copy(delayMillis = 300) }
+        val reference = parseSourceReference(fileUrl)
+        val answers = runBlocking(Dispatchers.IO) { List(5) { async { rig.states.check(reference, key, refresh = false) } }.awaitAll() }
+        assertEquals(setOf(sha), answers.map { it.revision }.toSet())
+        assertEquals(1, answers.sumOf { it.calls })
+        assertEquals(1, fixture.requests.size)
+    }
+
+    @Test
+    fun `the fetch-time lookup is null for anything but a branch file, and a failure names no commit`() = rig { fixture, rig ->
+        fixture.handler = { found }
+        suspend fun lookup(url: String) = rig.states.lookupForFetch(url)
+        runBlocking {
+            assertNull(lookup("https://github.com/acme/catalog"))
+            assertNull(lookup("https://example.test/file.json"))
+            assertNull(lookup("https://github.com/acme/catalog/blob/${"c".repeat(40)}/file.json"))
+            assertNull(lookup("https://github.com/acme/catalog/blob/main/" + "a".repeat(MAX_FETCH_URL_LENGTH)))
+            assertNull(lookup("not a url at all"))
+        }
+        assertTrue(fixture.requests.isEmpty())
+
+        fixture.handler = { SourceProviderFixture.Reply(500, "boom") }
+        assertUnread(runBlocking { lookup(fileUrl) })
+        fixture.handler = { SourceProviderFixture.Reply(body = "[]") }
+        assertUnread(runBlocking { lookup(fileUrl) })
+    }
+
+    @Test
+    fun `a slow provider cannot hold the fetch-time lookup past its budget`() = rig(budget = 5_000) { fixture, rig ->
+        fixture.handler = { found.copy(delayMillis = 3_000) }
+        val started = System.nanoTime()
+        assertUnread(runBlocking { rig.states.lookupForFetch(fileUrl, budgetMillis = 200) })
+        assertTrue(Duration.ofNanos(System.nanoTime() - started) < Duration.ofSeconds(2), "bounded by the lookup's own budget")
+    }
+
+    @Test
+    fun `a blocked provider fails the fetch-time lookup at once without a call`() = rig { fixture, rig ->
+        val reset = rig.now.get() / 1_000 + 600
+        fixture.handler = {
+            SourceProviderFixture.Reply(429, "{}", mapOf("ratelimit-remaining" to "0", "ratelimit-reset" to reset.toString()))
+        }
+        assertUnread(runBlocking { rig.states.lookupForFetch(fileUrl) })
+        val before = fixture.requests.size
+        assertUnread(runBlocking { rig.states.lookupForFetch(fileUrl) })
+        assertEquals(before, fixture.requests.size)
+    }
+
+    /** The location is named, so an import of it can be recorded — but no commit is claimed for the content. */
+    private fun assertUnread(lookup: SourceRemoteStates.FetchLookup?) {
+        assertEquals(key, assertNotNull(lookup).key)
+        assertNull(lookup.contentUrl)
+    }
+}

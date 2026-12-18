@@ -872,11 +872,13 @@ the same commit** — this list is the coverage map, the scenario file is the de
   with the overwrite disabled; a second, unowned journey refuses a loopback fetch on the
   ontology import page with the same message (the fetch→overwrite happy path deliberately
   stays server-/unit-tested).
-- [`entity-sources.spec.ts`](scenarios/entity-sources.md) — Source locations (2.63.0): a throwaway
-  blueprint with three entities, two sharing one never-fetched address and one carrying a GitHub
-  repository page; the list shows one row per address (the entity count, "Never synced", "Not
-  tracked" for an unknown host, the GitHub badge with "Not a file" and its hint for the repository
-  page, an icon link out with `rel="noreferrer"`), the details page opens by the 64-hex key and lists
+- [`entity-sources.spec.ts`](scenarios/entity-sources.md) — Source locations (2.63.0, remote state
+  2.64.0): a throwaway blueprint with four entities, two sharing one never-fetched address, one
+  carrying a GitHub repository page and one a GitHub file pinned to a commit; the list shows one row
+  per address (the entity count, "Never synced", "Not tracked" for an unknown host, the GitHub badge
+  with "Not a file" and its hint for the repository page, "Pinned to a commit" for the pinned file —
+  the only row that asks for a remote state, by key, with "Check now" offered for it alone — an
+  icon link out with `rel="noreferrer"`), the details page opens by the 64-hex key and lists
   exactly the linked entities, Export JSON downloads their bare array, the row menu's Details item
   reaches a location, and deleting a location's last entity turns its page into the "no longer
   exists" state; both pages are axe-scanned.

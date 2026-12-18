@@ -29,7 +29,6 @@ import kotlinx.coroutines.delay
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -336,7 +335,7 @@ class EntitySourceListTest {
     }
 
     @Test
-    fun `a location without any active entity does not exist, and its response omits any review field`() = testApplication {
+    fun `a location without any active entity does not exist, and a never-reviewed one reports a null reviewedAt`() = testApplication {
         usePostgresTestcontainer()
         val client = seededClient("esrc-shape", UserRole.ADMIN)
         val marker = unique("esrc")
@@ -348,8 +347,8 @@ class EntitySourceListTest {
             val identifier = unique("ent-s").also { identifiers += it }
             val created = client.createEntity(bp, identifier, url)
             val raw = client.get("/api/v1/entity-sources/${sourceLocationKey(url)}").bodyAsText()
-            // Slice 2 carries no review record: the wire has exactly the documented members.
-            assertNull(Regex("reviewedAt").find(raw))
+            // Never reviewed (V63, 2.64.0): the member is present and null — only `PUT …/review` ever sets it.
+            assertTrue(raw.contains("\"reviewedAt\":null"), raw)
             assertEquals(HttpStatusCode.NoContent, client.delete("/api/v1/entities/${created.id}").status)
             assertEquals(HttpStatusCode.NotFound, client.get("/api/v1/entity-sources/${sourceLocationKey(url)}").status)
             assertEquals(0L, client.locations(marker).total)

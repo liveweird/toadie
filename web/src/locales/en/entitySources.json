@@ -1,7 +1,7 @@
 {
   "title": "Source locations",
   "detailsTitle": "Source location",
-  "intro": "The addresses entities were imported or synced from, one row per address. Nothing on this page contacts an address.",
+  "intro": "The addresses entities were imported or synced from, one row per address. For GitHub and GitLab files the server asks the provider's public API when the file was last modified; the address itself is never opened.",
   "empty": "No entity is linked to a source address yet",
   "loadFailed": "Could not load the source locations",
   "membersFailed": "Could not load the entities of this location",
@@ -23,7 +23,8 @@
     "source": "Source",
     "entities": "Entities",
     "lastSynced": "Last synced",
-    "status": "Status"
+    "status": "Status",
+    "modified": "Last modified in repository"
   },
   "member": {
     "identifier": "Entity",
@@ -32,7 +33,8 @@
     "lastSync": "Last sync"
   },
   "action": {
-    "details": "Details"
+    "details": "Details",
+    "checkNow": "Check now"
   },
   "provider": {
     "github": "GitHub",
@@ -49,5 +51,23 @@
     "tooLarge": "This location has {{total}} entities; an export is limited to {{max}}. Nothing was downloaded.",
     "changed": "The entities of this location changed during the export. Nothing was downloaded. Try again.",
     "failed": "The entities of this location could not be exported. Nothing was downloaded."
+  },
+  "reviewed": "Reconciled with the file",
+  "neverReviewed": "Never",
+  "remote": {
+    "checking": "Checking the repository",
+    "changed": "Changed in repository",
+    "byDate": "By commit date",
+    "upToDate": "Up to date",
+    "upToDateByDate": "Up to date (by commit date)",
+    "unknown": "Cannot tell if it changed",
+    "unknownHint": "Some entities were never synced from this file.",
+    "pinned": "Pinned to a commit",
+    "notFound": "Not found, or no access",
+    "rateLimited": "Rate limit reached",
+    "nextCheck": "Next check {{when}}",
+    "unavailable": "Could not check the repository",
+    "checkFailed": "The check failed. Try again.",
+    "readAt": "Read {{when}}"
   }
 }
