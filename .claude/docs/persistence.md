@@ -1219,6 +1219,12 @@ including V42, are pinned in `MigrationChecksumTest`.
 
 ### Entity source references (V37)
 
+**Which writes keep the reference.** An editor save with the reference untouched, a bulk change, an
+import without a batch `sourceUrl` and the rename cascade from another entity all keep `source_url`,
+`last_synced_at` and `synced_content` together. Only changing or clearing the reference itself resets
+the sync state, and only a REST `PUT` that omits or blanks `sourceUrl` clears it (full replace,
+API-RES-004). Pinned by `EntitySyncTest`.
+
 `ALTER TABLE entities ADD COLUMN source_url VARCHAR(2048) NULL, ADD COLUMN last_synced_at BIGINT
 NOT NULL DEFAULT 0, ADD COLUMN synced_content TEXT NULL` — the `V21` (`catalog_files`) twin, one
 level up the Port migration: the same three-column envelope (an optional https reference, an

@@ -38,6 +38,7 @@ function EditEntityForm({ entity, blueprint }: { entity: Entity; blueprint: Blue
     blueprint,
     saveRequest: (body) => updateEntity(entity.id, body),
     toastKey: "entities.toast.saved",
+    storedSourceUrl: entity.sourceUrl,
   });
   const [syncTarget, setSyncTarget] = useState<EntitySyncTarget | null>(null);
   const conformanceEnabled = useConformanceEnabled();
