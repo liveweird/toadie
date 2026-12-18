@@ -439,6 +439,21 @@ class EntityEventsTest {
     }
 
     @Test
+    fun `a kept-local review is always SYNCED with its own origin, an unlink is the plain UPDATED of the reference`() {
+        val none = EntityChangeSet(emptyList())
+        val kept = replaceEvent(EntityWriteKind.SYNC_KEPT_LOCAL, synced = false, none, cascaded = 0)!!
+        assertEquals(EntityEventType.SYNCED, kept.type)
+        assertEquals(mapOf("origin" to "sync-kept-local"), kept.params)
+
+        val unlinkChange = diff(state(sourceUrl = "https://example.com/a.json"), state(sourceUrl = null))
+        val unlink = replaceEvent(EntityWriteKind.UNLINK, synced = false, unlinkChange, cascaded = 0)!!
+        assertEquals(EntityEventType.UPDATED, unlink.type)
+        assertNull(unlink.params["origin"])
+        assertEquals("sourceUrl", unlink.params["changed"])
+        assertNull(replaceEvent(EntityWriteKind.UNLINK, synced = false, none, cascaded = 0), "nothing to unlink, nothing recorded")
+    }
+
+    @Test
     fun `a bulk write is an ordinary edit that marks origin=bulk and names its run`() {
         val none = EntityChangeSet(emptyList())
         val some = diff(state(), state(title = "T2"))

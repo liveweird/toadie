@@ -12,6 +12,10 @@ import ch.nokillswit.entities.EntityBulkTarget
 import ch.nokillswit.entities.EntityEventType
 import ch.nokillswit.entities.EntityRequest
 import ch.nokillswit.entities.EntityService
+import ch.nokillswit.entities.EntityWriteKind
+import ch.nokillswit.entities.baselineJson
+import ch.nokillswit.entities.toDocument
+import ch.nokillswit.infra.fetch.SourceWrite
 import ch.nokillswit.entities.bulkChange
 import ch.nokillswit.entities.import
 import ch.nokillswit.entities.syncFromSource
@@ -333,6 +337,74 @@ class EntityAtomicHistoryTest {
         } finally {
             TestEntities.remove(good1, failing, good2)
             TestBlueprints.remove(bpId)
+        }
+    }
+
+    @Test
+    fun `a failed event of a kept-local review or an unlink rolls that row back and leaves its neighbours stored`() = testApplication {
+        usePostgresTestcontainer()
+        val actor = seedUser("eatomic-source")
+        val bpId = unique("bp-eatomic-source")
+        val ids = listOf(unique("ent-eatomic-src1"), unique("ent-eatomic-src2"), unique("ent-eatomic-src3"))
+        val url = "https://github.com/acme/${ids[0]}/blob/main/entities.json"
+        try {
+            simpleBlueprint(bpId, actor)
+            val declined = request(bpId, "declined", title = "Declined")
+            val declinedBaseline = baselineJson(declined, declined.toDocument())
+
+            // Kept-local: the middle row's SYNCED event fails; the outer two commit their baseline and their event.
+            var created = ids.map { service.create(request(bpId, it).copy(sourceUrl = url), actor, SourceWrite.Synced(url)) }
+            var before = created.associate { it.id to rowJson(it.id) }
+            val keptCounts = created.associate { it.id to eventCount(it.id) }
+            val kept = withFailingEventInsert(forActorOn(actor, created[1].id)) {
+                created.map { row ->
+                    runCatching {
+                        service.update(
+                            row.id, request(bpId, row.identifier).copy(sourceUrl = url), actor, SourceWrite.Reviewed(url, declinedBaseline),
+                            row.updatedAt, EntityWriteKind.SYNC_KEPT_LOCAL,
+                        )
+                    }
+                }
+            }
+            assertEquals(listOf(true, false, true), kept.map { it.isSuccess })
+            assertEquals(before.getValue(created[1].id), rowJson(created[1].id), "the failed review rolled back with its event")
+            assertEquals(keptCounts.getValue(created[1].id), eventCount(created[1].id))
+            for (neighbour in listOf(created[0], created[2])) {
+                assertEquals(keptCounts.getValue(neighbour.id) + 1, eventCount(neighbour.id))
+                assertEquals(declinedBaseline, baselineOf(neighbour.id))
+                assertEquals("sync-kept-local", TestEntityEvents.of(neighbour.id).last().params["origin"])
+            }
+
+            // Unlink: the same shape over three fresh linked rows.
+            TestEntities.remove(*ids.toTypedArray())
+            created = ids.map { service.create(request(bpId, it).copy(sourceUrl = url), actor, SourceWrite.Synced(url)) }
+            before = created.associate { it.id to rowJson(it.id) }
+            val unlinkCounts = created.associate { it.id to eventCount(it.id) }
+            val unlinked = withFailingEventInsert(forActorOn(actor, created[1].id)) {
+                created.map { row ->
+                    runCatching {
+                        val whole = request(bpId, row.identifier)
+                        service.update(row.id, whole, actor, kind = EntityWriteKind.UNLINK, expectedUpdatedAt = row.updatedAt)
+                    }
+                }
+            }
+            assertEquals(listOf(true, false, true), unlinked.map { it.isSuccess })
+            assertEquals(before.getValue(created[1].id), rowJson(created[1].id), "the failed unlink kept reference, stamp and baseline")
+            assertEquals(unlinkCounts.getValue(created[1].id), eventCount(created[1].id))
+            for (neighbour in listOf(created[0], created[2])) {
+                assertEquals(null, assertNotNull(service.read(neighbour.id)).sourceUrl)
+                assertEquals(unlinkCounts.getValue(neighbour.id) + 1, eventCount(neighbour.id))
+            }
+        } finally {
+            TestEntities.remove(*ids.toTypedArray())
+            TestBlueprints.remove(bpId)
+        }
+    }
+
+    private fun baselineOf(entityId: UInt): String? = jdbc().use { connection ->
+        connection.prepareStatement("SELECT synced_content FROM entities WHERE id = ?").use { statement ->
+            statement.setLong(1, entityId.toLong())
+            statement.executeQuery().use { rows -> rows.next(); rows.getString(1) }
         }
     }
 
