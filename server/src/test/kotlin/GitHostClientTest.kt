@@ -14,6 +14,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -69,6 +70,27 @@ class GitHostClientTest {
         assertTrue(seen.host.startsWith("gitlab.com"))
         assertEquals("/api/v4/projects/acme%2Fplatform%2Fcatalog/repository/commits", seen.rawPath)
         assertEquals("ref_name=main&path=entities%2Fservices.json&per_page=1", seen.rawQuery)
+    }
+
+    @Test
+    fun `characters that mean something in an address stay data in every address built from it`() = withFixture { fixture ->
+        fixture.handler = { SourceProviderFixture.Reply(body = gitHubItem()) }
+        val hostile = file("https://github.com/acme/cat%3Falog/blob/main/a%3Fb%23c%26d/%252e%252e/%C5%BC.json")
+        val outcome = runBlocking { client(fixture).latestCommit(hostile) }
+        val seen = fixture.requests.single()
+        assertTrue(seen.host.startsWith("api.github.com"))
+        assertEquals("/repos/acme/cat%3Falog/commits", seen.rawPath)
+        assertEquals("sha=main&path=a%3Fb%23c%26d%2F%252e%252e%2F%C5%BC.json&per_page=1", seen.rawQuery)
+        val content = GitHostClient.contentUrl(hostile, assertNotNull(outcome.path), sha)
+        assertEquals("https://raw.githubusercontent.com/acme/cat%3Falog/$sha/a%3Fb%23c&d/%252e%252e/%C5%BC.json", content)
+    }
+
+    @Test
+    fun `a commit date no clock can hold is UNAVAILABLE, not an error`() = withFixture { fixture ->
+        fixture.handler = {
+            SourceProviderFixture.Reply(body = """[{"sha":"$sha","commit":{"committer":{"date":"+999999999-01-01T00:00:00Z"}}}]""")
+        }
+        assertEquals(CommitLookup.Unavailable, runBlocking { client(fixture).latestCommit(file(github)) }.lookup)
     }
 
     @Test

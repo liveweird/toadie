@@ -90,10 +90,13 @@ export default function TelemetryTrendChart({
     const number = finiteNumber(value);
     return number === null ? "—" : formatTrendValue(unit, number);
   };
+  // The legend wraps to as many rows as its labels need: without a fixed height recharts measures it and takes it from the plot (a fixed
+  // one let seven lines spill over the header below), so the chart grows by about a row per two lines to keep the plot readable.
+  const legendRows = series.length >= 2 ? Math.ceil(series.length / 2) : 0;
   return (
     <Box role="group" aria-label={ariaLabel}>
       <LineChart
-        h={180}
+        h={156 + legendRows * 28}
         data={rows}
         dataKey="t"
         series={series}
@@ -101,7 +104,7 @@ export default function TelemetryTrendChart({
         withDots={false}
         connectNulls={false}
         withLegend={series.length >= 2}
-        legendProps={{ verticalAlign: "bottom", height: 24 }}
+        legendProps={{ verticalAlign: "bottom" }}
         tickLine="y"
         xAxisProps={{ minTickGap: 40, tickFormatter: tick }}
         yAxisProps={{ width: 64 }}

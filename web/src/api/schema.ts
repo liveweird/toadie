@@ -2397,7 +2397,7 @@ export interface paths {
          *     for it, makes the answer `UNKNOWN`. A single entity's own sync is NOT a review and never clears the verdict.
          *
          *     Answers are cached in memory (30 minutes for a good one, 10 for not found or forbidden, 1 for unavailable, until the
-         *     reset for a rate limit). `refresh=true` bypasses the cache at most once per 30 seconds per location; a refresh asked
+         *     reset for a rate limit). `refresh=true` bypasses the cache at most once per 30 seconds per file; a refresh asked
          *     sooner is simply answered from the cache. At most two provider calls run at once across the whole server.
          */
         get: operations["getEntitySourceRemoteState"];
@@ -2974,7 +2974,7 @@ export interface paths {
          *     host resolves ONLY to public addresses — anything else (http, userinfo, loopback,
          *     private/link-local/unique-local ranges, unresolvable hosts) is a uniform `400` that
          *     never echoes what was probed. Redirects are not followed (`502` — use the final URL),
-         *     the response body is capped at 1 MB, and one 10-second deadline covers validation,
+         *     the response body is capped at 1 MB, and one 10-second deadline per download covers validation,
          *     DNS resolution, connection/headers, and the complete response body. Upstream
          *     failures (non-200, deadline expiry, body-read failure, oversize) answer `502`.
          *
@@ -9864,7 +9864,7 @@ export interface operations {
     getEntitySourceRemoteState: {
         parameters: {
             query?: {
-                /** @description Ask the provider again instead of believing a cached answer (at most once per 30 seconds per location). */
+                /** @description Ask the provider again instead of believing a cached answer (at most once per 30 seconds per file). */
                 refresh?: boolean;
             };
             header?: never;

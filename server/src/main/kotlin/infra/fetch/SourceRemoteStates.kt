@@ -4,6 +4,7 @@ import ch.nokillswit.infra.concurrency.BoundedTtlStore
 import ch.nokillswit.infra.concurrency.BoundedTtlStore.Admission
 import ch.nokillswit.infra.concurrency.WhenFull
 import io.ktor.util.AttributeKey
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -39,12 +40,15 @@ data class SourceRemoteState(
  *   id — answered from the text alone, never cached.
  * - **Cache:** keyed by provider + project + ref-and-path (two spellings of one file share an entry), capacity [CAPACITY], oldest
  *   evicted. Freshness: an `OK` answer [OK_TTL_MILLIS] (no token exists yet — 30 minutes keeps about thirty files inside the
- *   unauthenticated hourly limit), `NOT_FOUND`/`FORBIDDEN` 10 minutes, `UNAVAILABLE` 1 minute, `RATE_LIMITED` until the provider's
- *   reset (at most an hour). An answer is RETAINED longer than it is fresh ([RETAIN_MILLIS]) so a failure can still show the last
- *   good commit with its age.
- * - **Refresh:** `refresh` bypasses freshness at most once per [REFRESH_SPACING_MILLIS] per LOCATION key; a refused refresh is
- *   simply answered from the cache (never an error).
- *
+ *   unauthenticated hourly limit), `NOT_FOUND`/`FORBIDDEN` an hour (one such file costs up to four calls), `UNAVAILABLE` 1 minute,
+ *   `RATE_LIMITED` until the provider's reset (at most an hour). A good answer is RETAINED longer than it is fresh
+ *   ([RETAIN_MILLIS]) so a failure can still show the last good commit with its age. An answer that needed no call (the provider
+ *   is blocked) is never stored, so it cannot push a good one out.
+ * - **Refresh:** `refresh` bypasses freshness at most once per [REFRESH_SPACING_MILLIS] per FILE, however its address is spelled; a
+ *   refused refresh is simply answered from the cache (never an error).
+ * - **Per-user budget:** the provider's allowance is ONE pool for the whole instance (60 an hour on GitHub without a token), and a
+ *   fetch-time lookup always reads fresh, so each user's lookups stop at [FETCH_CALLS_PER_USER] calls per [FETCH_WINDOW_MILLIS];
+ *   past it the fetch goes on without a commit.
  * - **One read per file at a time:** identical checks queue on a striped lock and share the answer the first one got, so five people
  *   opening the page spend one call per file, and a slow read can never overwrite a newer one. The whole wait is bounded by
  *   [CHECK_BUDGET_MILLIS]; past it the caller gets `UNAVAILABLE` (with the last good commit), which is not cached.
@@ -59,14 +63,18 @@ class SourceRemoteStates(
 
     private val cache = BoundedTtlStore<String, Entry>(CAPACITY, WhenFull.EVICT_OLDEST, clock) { it.retainUntil }
 
-    // The value is the instant the next forced refresh of that location is allowed; a live entry means "too soon".
+    // The value is the instant the next forced refresh of that file is allowed; a live entry means "too soon".
     private val forced = BoundedTtlStore<String, Long>(CAPACITY, WhenFull.EVICT_OLDEST, clock) { it }
 
     // Striped by cache key: two files sharing a stripe merely queue behind each other.
     private val reads = Array(READ_STRIPES) { Mutex() }
 
-    /** The state of [reference]; [locationKey] and [refresh] drive the per-location refresh spacing (null key = never refreshed). */
-    suspend fun check(reference: SourceReference, locationKey: String?, refresh: Boolean): SourceRemoteState {
+    private class Spent(val calls: Int, val until: Long)
+
+    private val fetchCalls = BoundedTtlStore<Long, Spent>(CAPACITY, WhenFull.EVICT_OLDEST, clock) { it.until }
+
+    /** The state of [reference]; [refresh] asks the provider again, within the per-file spacing. */
+    suspend fun check(reference: SourceReference, refresh: Boolean): SourceRemoteState {
         val file = when (reference) {
             is SourceReference.Other -> return local(SourceRemoteStatus.UNSUPPORTED_HOST)
             is SourceReference.NotAFile -> return local(SourceRemoteStatus.NOT_A_FILE)
@@ -77,12 +85,13 @@ class SourceRemoteStates(
         val now = clock()
         val cached = peek(key)
         if (cached != null && now < cached.freshUntil) {
-            // A refresh is honoured at most once per spacing per location; a refused one is answered from the cache.
-            val mayForce = refresh && locationKey != null && forced.admit(locationKey, now + REFRESH_SPACING_MILLIS) == Admission.ADMITTED
+            // A refresh is honoured at most once per spacing per file; a refused one is answered from the cache.
+            val mayForce = refresh && forced.admit(key, now + REFRESH_SPACING_MILLIS) == Admission.ADMITTED
             if (!mayForce) return cached.state.copy(calls = 0)
         }
-        return withTimeoutOrNull(CHECK_BUDGET_MILLIS) { fetch(file, key, cached) }
-            ?: failure(SourceRemoteStatus.UNAVAILABLE, goodOf(cached), clock(), null, 0, UNAVAILABLE_TTL_MILLIS).state
+        val calls = AtomicInteger()
+        return withTimeoutOrNull(CHECK_BUDGET_MILLIS) { fetch(file, key, cached, calls) }
+            ?: failure(SourceRemoteStatus.UNAVAILABLE, goodOf(cached), clock(), null, calls.get(), UNAVAILABLE_TTL_MILLIS).state
     }
 
     /**
@@ -95,52 +104,83 @@ class SourceRemoteStates(
     // Generic-catch boundary: this lookup is advisory; whatever goes wrong it must never fail the content fetch it precedes.
     // Cancellation is rethrown first, unchanged.
     @Suppress("TooGenericExceptionCaught")
-    suspend fun lookupForFetch(rawUrl: String, budgetMillis: Long = FETCH_LOOKUP_BUDGET_MILLIS): FetchLookup? {
+    suspend fun lookupForFetch(rawUrl: String, userId: Long, budgetMillis: Long = FETCH_LOOKUP_BUDGET_MILLIS): FetchLookup? {
         if (rawUrl.length > MAX_FETCH_URL_LENGTH) return null
         val trimmed = rawUrl.trim()
         val file = parseSourceReference(trimmed) as? SourceReference.RepositoryFile ?: return null
         if (file.pinnedCommit) return null
+        val locationKey = sourceLocationKey(trimmed)
+        if (spentBy(userId) >= FETCH_CALLS_PER_USER) return FetchLookup(locationKey, file, null, null, 0)
+        val calls = AtomicInteger()
         val state = try {
-            withTimeoutOrNull(budgetMillis) { fetch(file, cacheKey(file), peek(cacheKey(file))) }
+            withTimeoutOrNull(budgetMillis) { fetch(file, cacheKey(file), peek(cacheKey(file)), calls) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: RuntimeException) {
             null
+        } finally {
+            spend(userId, calls.get())
         }
         val contentUrl = state?.takeIf { it.status == SourceRemoteStatus.OK }?.let { read ->
             if (read.revision == null || read.path == null) null else GitHostClient.contentUrl(file, read.path, read.revision)
         }
-        return FetchLookup(sourceLocationKey(trimmed), file, state, contentUrl)
+        return FetchLookup(locationKey, file, state, contentUrl, calls.get())
     }
 
     /**
      * A fetch-time lookup of a repository file: the location [key], the parsed [file], the [state] read (null when it ran out of
-     * time), and — only when the last commit was read — the [contentUrl] that serves the file at exactly that commit.
+     * time or the user's budget is spent), — only when the last commit was read — the [contentUrl] that serves the file at exactly that
+     * commit, and how many provider [calls] were made, counted even when the wait for them was given up.
      */
     class FetchLookup(
         val key: String,
         val file: SourceReference.RepositoryFile,
         val state: SourceRemoteState?,
         val contentUrl: String?,
+        val calls: Int,
     )
+
+    // update() hands over an expired entry too: a window that has ended is judged here.
+    private fun spentBy(userId: Long): Int =
+        fetchCalls.update(userId) { current -> current to (current?.takeIf { clock() < it.until }?.calls ?: 0) }
+
+    private fun spend(userId: Long, calls: Int) {
+        if (calls == 0) return
+        // The window starts with the first call and is not extended by later ones.
+        val first = Spent(calls, clock() + FETCH_WINDOW_MILLIS)
+        if (fetchCalls.admit(userId, first) == Admission.ADMITTED) return
+        fetchCalls.update(userId) { current -> current?.let { Spent(it.calls + calls, it.until) } to Unit }
+    }
 
     private fun local(status: SourceRemoteStatus) = SourceRemoteState(status, null, null, clock(), null, 0)
 
-    private fun cacheKey(file: SourceReference.RepositoryFile) = "${file.provider}|${file.project}|${file.segments.joinToString("/")}"
+    // Hashed: an address may be 2,048 characters long. The parser refuses control characters, so the separator cannot occur inside.
+    private fun cacheKey(file: SourceReference.RepositoryFile) =
+        sourceLocationKey("${file.provider}\n${file.project}\n${file.segments.joinToString("/")}")
 
     private fun peek(key: String): Entry? = cache.update(key) { current -> current to current }
 
     private fun goodOf(entry: Entry?) = entry?.lastGood ?: entry?.state?.takeIf { it.status == SourceRemoteStatus.OK }
 
     /** One provider read per file at a time: a caller that waited takes the entry stored meanwhile (anything but [seen]). */
-    private suspend fun fetch(file: SourceReference.RepositoryFile, key: String, seen: Entry?): SourceRemoteState =
+    private suspend fun fetch(
+        file: SourceReference.RepositoryFile,
+        key: String,
+        seen: Entry?,
+        calls: AtomicInteger,
+    ): SourceRemoteState =
         reads[Math.floorMod(key.hashCode(), READ_STRIPES)].withLock {
             val current = peek(key)
-            if (current != null && current !== seen) current.state.copy(calls = 0) else read(file, key, current)
+            if (current != null && current !== seen) current.state.copy(calls = 0) else read(file, key, current, calls)
         }
 
-    private suspend fun read(file: SourceReference.RepositoryFile, key: String, previous: Entry?): SourceRemoteState {
-        val outcome = client.latestCommit(file)
+    private suspend fun read(
+        file: SourceReference.RepositoryFile,
+        key: String,
+        previous: Entry?,
+        calls: AtomicInteger,
+    ): SourceRemoteState {
+        val outcome = client.latestCommit(file, onCall = { calls.incrementAndGet() })
         val now = clock()
         val lookup = outcome.lookup
         val good = goodOf(previous)
@@ -156,7 +196,7 @@ class SourceRemoteStates(
                 failure(SourceRemoteStatus.RATE_LIMITED, good, now, lookup.retryAt, outcome.calls, (lookup.retryAt - now).coerceAtLeast(1))
             CommitLookup.Unavailable -> failure(SourceRemoteStatus.UNAVAILABLE, good, now, null, outcome.calls, UNAVAILABLE_TTL_MILLIS)
         }
-        store(key, entry)
+        if (outcome.calls > 0) store(key, entry)
         return entry.state
     }
 
@@ -165,7 +205,8 @@ class SourceRemoteStates(
 
     private fun entry(state: SourceRemoteState, ttl: Long, lastGood: SourceRemoteState?): Entry {
         val now = clock()
-        val retain = maxOf(now + ttl, (lastGood?.checkedAt ?: now) + RETAIN_MILLIS)
+        val good = lastGood ?: state.takeIf { it.status == SourceRemoteStatus.OK }
+        val retain = maxOf(now + ttl, good?.let { it.checkedAt + RETAIN_MILLIS } ?: 0)
         return Entry(state, now + ttl, retain, lastGood)
     }
 
@@ -187,12 +228,14 @@ class SourceRemoteStates(
     companion object {
         const val CAPACITY = 2_000
         const val OK_TTL_MILLIS = 30 * 60_000L
-        const val NOT_FOUND_TTL_MILLIS = 10 * 60_000L
+        const val NOT_FOUND_TTL_MILLIS = 60 * 60_000L
         const val UNAVAILABLE_TTL_MILLIS = 60_000L
         const val RETAIN_MILLIS = 24 * 3_600_000L
         const val REFRESH_SPACING_MILLIS = 30_000L
         const val FETCH_LOOKUP_BUDGET_MILLIS = 3_000L
         const val CHECK_BUDGET_MILLIS = 20_000L
+        const val FETCH_CALLS_PER_USER = 30
+        const val FETCH_WINDOW_MILLIS = 3_600_000L
         private const val READ_STRIPES = 256
     }
 }

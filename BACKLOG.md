@@ -35,6 +35,10 @@ promotes it. A finished item is removed, not ticked.
   schedule and retention against those targets. The 10 GiB initial claim and isolated restore
   drill are already implemented; the procedure is in [k8s/BACKUP-RESTORE.md](k8s/BACKUP-RESTORE.md).
 
+- [new] **Add an operator switch for provider checks.** The Source locations page makes the server ask GitHub and GitLab
+  when a file last changed (2.64.0). Where outbound access is restricted, every row waits for a timeout and is retried each
+  minute; a setting should turn the checks off and the page should say so.
+
 ## Scaling constraint
 
 - [new] **Remove instance-local state before allowing multiple app replicas.** Every one of these

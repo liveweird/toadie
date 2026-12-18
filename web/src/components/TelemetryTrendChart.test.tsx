@@ -5,6 +5,8 @@ import { formatDateTime } from "../utils/relativeTime";
 import TelemetryTrendChart, { TrendTooltip } from "./TelemetryTrendChart";
 
 interface Props {
+  h: number;
+  legendProps: { height?: number };
   data: unknown;
   series: unknown;
   withLegend: boolean;
@@ -25,6 +27,8 @@ vi.mock("@mantine/charts", () => ({
       data-testid="line-chart"
       data-series={JSON.stringify(props.series)}
       data-legend={String(props.withLegend)}
+      data-height={props.h}
+      data-legend-height={String(props.legendProps.height)}
       data-dots={String(props.withDots)}
       data-nulls={String(props.connectNulls)}
       data-formatted={props.valueFormatter(1536)}
@@ -53,6 +57,16 @@ describe("TelemetryTrendChart", () => {
     expect(chart.getAttribute("data-nulls")).toBe("false");
     expect(chart.getAttribute("data-formatted")).toBe("1.5 KB");
     expect(screen.getByTestId("tooltip")).toHaveTextContent(formatDateTime(1_792_000_000_000, "en"));
+  });
+
+  test("the legend keeps its own height, and the chart grows with the number of lines so it never covers what is below", () => {
+    const lines = Array.from({ length: 7 }, (_, index) => ({ label: `Line ${index}` }));
+    const { rerender } = renderWithProviders(<TelemetryTrendChart rows={rows} lines={lines} unit="BYTES" range="24h" ariaLabel="x" />);
+    const height = () => Number(screen.getByTestId("line-chart").getAttribute("data-height"));
+    expect(screen.getByTestId("line-chart").getAttribute("data-legend-height")).toBe("undefined");
+    const seven = height();
+    rerender(<TelemetryTrendChart rows={rows} lines={lines.slice(0, 2)} unit="BYTES" range="24h" ariaLabel="x" />);
+    expect(seven).toBeGreaterThan(height());
   });
 
   test("a tick or a value recharts hands over that is not a finite number reads as nothing (ticks) or the dash (values), and never throws", () => {
