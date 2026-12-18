@@ -2260,7 +2260,7 @@ export interface paths {
          *       the response's `team` field carries; an Inherited entity whose path does not
          *       resolve has no team and never matches; `identifier` (2.44.0) — exact,
          *       case-insensitive match against the entity identifier (the entity page's address
-         *       lookup).
+         *       lookup); `sourceKey` (2.63.0) — the entities linked to one source location.
          *
          *     Each returned item carries `findings` — the same validation a strict save would
          *     enforce, re-evaluated against the blueprint's CURRENT definition, so an entity left
@@ -2300,6 +2300,66 @@ export interface paths {
          *     entity's document would push the total over the budget.
          */
         post: operations["createEntity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/entity-sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List source locations
+         * @description Any authenticated user — a shared-workspace read like `GET /api/v1/entities`; no admin gate. A pure read: nothing
+         *     is stored, audited or fetched (2.63.0).
+         *
+         *     A source location is one distinct `sourceUrl` the ACTIVE entities are linked to (an import by URL, the editor's
+         *     Source field, a sync). It exists exactly as long as one active entity carries the address, and is identified by its
+         *     `key` — the lowercase hex SHA-256 of the exact stored URL — which is what every other route takes in the URL's
+         *     place (a source URL may carry query-string credentials, and query strings reach trace spans). Each row says how
+         *     many entities share the address, when they were last synced and what kind of address it is, read from the text
+         *     alone: no outbound request is ever made.
+         *
+         *     Supports offset pagination, sorting and filtering.
+         *
+         *     - Sortable fields: `sourceUrl`, `entityCount`, `lastSyncedAt`. Default sort is `sourceUrl` ascending; `sourceUrl`
+         *       ascending is always appended as the deterministic tiebreaker (each row has a distinct one).
+         *     - Filters (optional): `q` — case- and accent-insensitive substring match against the URL. It is a search text the
+         *       caller types, not an identifier: avoid pasting a full URL that carries credentials into it.
+         */
+        get: operations["listEntitySources"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/entity-sources/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A source location's key: the lowercase hex SHA-256 of its exact `sourceUrl` (UTF-8), 64 characters. The URL itself never travels in a path. */
+                key: components["parameters"]["EntitySourceKey"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a source location
+         * @description Any authenticated user. One location as `GET /api/v1/entity-sources` lists it. A pure read. `404` when no active
+         *     entity carries an address that hashes to the key — including a key of any other shape, which can match nothing
+         *     (never a `400`). The entities linked to the location are read from `GET /api/v1/entities?sourceKey=`.
+         */
+        get: operations["getEntitySource"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5004,6 +5064,53 @@ export interface components {
              */
             total: number;
         };
+        /**
+         * @description The hosting provider an address belongs to, read from the text alone: `GITHUB` (github.com and raw.githubusercontent.com) and `GITLAB` (gitlab.com) over https; anything else is `OTHER`.
+         * @enum {string}
+         */
+        SourceProvider: "GITHUB" | "GITLAB" | "OTHER";
+        EntitySourceReference: {
+            provider: components["schemas"]["SourceProvider"];
+            /** @description True only for a GitHub or GitLab address of ONE file (a `blob` or `raw` address with a ref and a path). False for a repository, tree or issue page, for an address holding a refused segment (an empty, dot or encoded-slash segment) and for every `OTHER` address. */
+            file: boolean;
+        };
+        EntitySource: {
+            /** @description Lowercase hex SHA-256 of the exact `sourceUrl` (UTF-8) — the location's identity in every URL. */
+            key: string;
+            /** @description The exact stored address. */
+            sourceUrl: string;
+            /**
+             * Format: int64
+             * @description Active entities linked to this address.
+             */
+            entityCount: number;
+            /**
+             * Format: int64
+             * @description Epoch millis of the NEWEST sync stamp among the entities; `0` when none was ever synced.
+             */
+            lastSyncedAt: number;
+            /**
+             * Format: int64
+             * @description Epoch millis of the OLDEST sync stamp among the entities that were synced; `0` when none was.
+             */
+            oldestSyncedAt: number;
+            /**
+             * Format: int64
+             * @description Entities that carry the reference but were never synced (stamp `0`).
+             */
+            neverSyncedCount: number;
+            reference: components["schemas"]["EntitySourceReference"];
+        };
+        EntitySourcePage: {
+            items: components["schemas"]["EntitySource"][];
+            page: number;
+            pageSize: number;
+            /**
+             * Format: int64
+             * @description Location count after filters, before pagination.
+             */
+            total: number;
+        };
         EntityImportRequest: {
             /** @description The entity documents to import (the supported Port-shaped request, one per entry). Unknown members, including upstream read-only metadata, are rejected as INVALID for that row. Toadie's exports omit response metadata. Each document is decoded and classified INDEPENDENTLY, so one malformed document never fails the batch. */
             documents: {
@@ -6633,6 +6740,8 @@ export interface components {
     parameters: {
         /** @description The rule's key — Hammurabi's ADR key. */
         ConformanceRuleKey: string;
+        /** @description A source location's key: the lowercase hex SHA-256 of its exact `sourceUrl` (UTF-8), 64 characters. The URL itself never travels in a path. */
+        EntitySourceKey: string;
         ResourceId: number;
         /** @description 1-based page index. Defaults to 1. */
         Page: number;
@@ -9485,6 +9594,8 @@ export interface operations {
                 blueprint?: string;
                 /** @description Exact, case-insensitive match against the entity identifier (2.44.0), the comparison the per-blueprint uniqueness rule itself uses. With `blueprint` it selects at most one entity (its identity); without it, every blueprint's entity of that identifier. No match yields an empty page, never `404`. Blank is absent; repetition or more than 200 characters is `400`. */
                 identifier?: string;
+                /** @description The entities linked to ONE source location (2.63.0): the location's `key` — the lowercase hex SHA-256 of the exact stored `sourceUrl`, as `GET /api/v1/entity-sources` lists it — never the URL itself, which may carry credentials. An entity without a reference never matches; a key no entity has yields an empty page, never `404`. Combines with the other filters. Blank is absent; repetition or any value that is not 64 lowercase hexadecimal characters is `400`. */
+                sourceKey?: string;
                 /** @description Free-text search (API-LIST-005). Case- and accent-insensitive substring match; the matched fields are declared per endpoint. */
                 q?: components["parameters"]["Q"];
                 /** @description Case-insensitive match against the entity's EFFECTIVE team — the stored value for Direct/absent ownership, the value computed along `ownership.path` for Inherited ownership, i.e. exactly what the response's `team` field carries — OR the row itself being the `_team` entity named by this value, so a team-filtered graph keeps that team's own node. Blank is absent; repetition is `400`. An Inherited entity whose path does not resolve has no team and never matches. */
@@ -9538,6 +9649,69 @@ export interface operations {
             400: components["responses"]["EntityInvalid"];
             401: components["responses"]["Unauthorized"];
             409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    listEntitySources: {
+        parameters: {
+            query?: {
+                /** @description 1-based page index. Defaults to 1. */
+                page?: components["parameters"]["Page"];
+                /** @description Rows per page. Defaults to 20, maximum 100. */
+                pageSize?: components["parameters"]["PageSize"];
+                /**
+                 * @description Sort spec. Format: `field` (ascending) or `-field` (descending). Multiple fields are
+                 *     comma-separated, leftmost wins: `sort=-updatedAt,name`. The endpoint declares its
+                 *     sortable-field whitelist; unknown fields are rejected with `400`. `id` ascending is
+                 *     always appended as a deterministic tiebreaker.
+                 */
+                sort?: components["parameters"]["Sort"];
+                /** @description Free-text search (API-LIST-005). Case- and accent-insensitive substring match; the matched fields are declared per endpoint. */
+                q?: components["parameters"]["Q"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of source locations */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntitySourcePage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    getEntitySource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A source location's key: the lowercase hex SHA-256 of its exact `sourceUrl` (UTF-8), 64 characters. The URL itself never travels in a path. */
+                key: components["parameters"]["EntitySourceKey"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The location */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntitySource"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
             500: components["responses"]["InternalServerError"];
         };
     };

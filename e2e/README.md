@@ -813,7 +813,7 @@ the same commit** — this list is the coverage map, the scenario file is the de
   narrow screens → cleanup.
 - [`responsive-layout.spec.ts`](scenarios/responsive-layout.md) — full-width desktop registries,
   locally scrolling mobile tables, readable dynamic entity columns, deep hierarchy actions,
-  query-editor space, and changelog wrapping.
+  query-editor space, the Source locations list at 390px, and changelog wrapping.
 - [`entity-query-builder.spec.ts`](scenarios/entity-query-builder.md) — guided schema-aware
   query creation: cancelling preserves hand-written text, Use query changes only the draft,
   Run evaluates a generated relation/property query through the real server, reserved names
@@ -872,6 +872,14 @@ the same commit** — this list is the coverage map, the scenario file is the de
   with the overwrite disabled; a second, unowned journey refuses a loopback fetch on the
   ontology import page with the same message (the fetch→overwrite happy path deliberately
   stays server-/unit-tested).
+- [`entity-sources.spec.ts`](scenarios/entity-sources.md) — Source locations (2.63.0): a throwaway
+  blueprint with three entities, two sharing one never-fetched address and one carrying a GitHub
+  repository page; the list shows one row per address (the entity count, "Never synced", "Not
+  tracked" for an unknown host, the GitHub badge with "Not a file" and its hint for the repository
+  page, an icon link out with `rel="noreferrer"`), the details page opens by the 64-hex key and lists
+  exactly the linked entities, Export JSON downloads their bare array, the row menu's Details item
+  reaches a location, and deleting a location's last entity turns its page into the "no longer
+  exists" state; both pages are axe-scanned.
 - [`changelog.spec.ts`](scenarios/changelog.md) — the what's-new dot on a fresh device
   leads to the changelog via the version stamp and clears once read (no language switching
   — it runs as the seed admin; see `i18n.spec.ts`).

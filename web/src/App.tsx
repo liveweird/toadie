@@ -45,6 +45,8 @@ const EntityHierarchy = lazy(() => import("./pages/EntityHierarchy"));
 const EntityErrorsPage = lazy(() => import("./pages/EntityErrors"));
 const ConformanceRules = lazy(() => import("./pages/ConformanceRules"));
 const ConformanceRule = lazy(() => import("./pages/ConformanceRule"));
+const EntitySources = lazy(() => import("./pages/EntitySources"));
+const EntitySource = lazy(() => import("./pages/EntitySource"));
 const ImportOntology = lazy(() => import("./pages/ImportOntology"));
 const ExportToBackstage = lazy(() => import("./pages/ExportToBackstage"));
 const ConversionMappings = lazy(() => import("./pages/ConversionMappings"));
@@ -275,6 +277,8 @@ export default function App() {
                 </ConformanceGate>
               }
             />
+            <Route path="ontology/sources" element={<EntitySources />} />
+            <Route path="ontology/sources/:key" element={<EntitySource />} />
             <Route path="ontology/import" element={<ImportOntology />} />
             <Route path="ontology/export-backstage" element={<ExportToBackstage />} />
             <Route path="ontology/mappings" element={<ConversionMappings />} />

@@ -51,6 +51,8 @@ tags:
     description: Backstage <-> Port conversion mappings — ADMIN-curated mapping documents
   - name: blueprints
   - name: entities
+  - name: entity-sources
+    description: Source locations — the distinct source addresses the active entities are linked to, one row per address (2.63.0)
   - name: integration-clients
     description: Administrator-managed technical clients (API keys) for the separate integration surface — the read-only GraphQL API and the MCP endpoint.
   - name: conformance
@@ -3107,7 +3109,7 @@ paths:
           the response's `team` field carries; an Inherited entity whose path does not
           resolve has no team and never matches; `identifier` (2.44.0) — exact,
           case-insensitive match against the entity identifier (the entity page's address
-          lookup).
+          lookup); `sourceKey` (2.63.0) — the entities linked to one source location.
 
         Each returned item carries `findings` — the same validation a strict save would
         enforce, re-evaluated against the blueprint's CURRENT definition, so an entity left
@@ -3140,6 +3142,17 @@ paths:
             selects at most one entity (its identity); without it, every blueprint's entity
             of that identifier. No match yields an empty page, never `404`. Blank is absent;
             repetition or more than 200 characters is `400`.
+        - name: sourceKey
+          in: query
+          required: false
+          schema: { type: string, pattern: '^[0-9a-f]{64}$' }
+          description: >-
+            The entities linked to ONE source location (2.63.0): the location's `key` — the lowercase
+            hex SHA-256 of the exact stored `sourceUrl`, as `GET /api/v1/entity-sources` lists it —
+            never the URL itself, which may carry credentials. An entity without a reference never
+            matches; a key no entity has yields an empty page, never `404`. Combines with the other
+            filters. Blank is absent; repetition or any value that is not 64 lowercase hexadecimal
+            characters is `400`.
         - $ref: '#/components/parameters/Q'
         - $ref: '#/components/parameters/EntityTeamFilter'
       responses:
@@ -3203,6 +3216,66 @@ paths:
         '400': { $ref: '#/components/responses/EntityInvalid' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/entity-sources:
+    get:
+      tags: [entity-sources]
+      operationId: listEntitySources
+      summary: List source locations
+      description: |
+        Any authenticated user — a shared-workspace read like `GET /api/v1/entities`; no admin gate. A pure read: nothing
+        is stored, audited or fetched (2.63.0).
+
+        A source location is one distinct `sourceUrl` the ACTIVE entities are linked to (an import by URL, the editor's
+        Source field, a sync). It exists exactly as long as one active entity carries the address, and is identified by its
+        `key` — the lowercase hex SHA-256 of the exact stored URL — which is what every other route takes in the URL's
+        place (a source URL may carry query-string credentials, and query strings reach trace spans). Each row says how
+        many entities share the address, when they were last synced and what kind of address it is, read from the text
+        alone: no outbound request is ever made.
+
+        Supports offset pagination, sorting and filtering.
+
+        - Sortable fields: `sourceUrl`, `entityCount`, `lastSyncedAt`. Default sort is `sourceUrl` ascending; `sourceUrl`
+          ascending is always appended as the deterministic tiebreaker (each row has a distinct one).
+        - Filters (optional): `q` — case- and accent-insensitive substring match against the URL. It is a search text the
+          caller types, not an identifier: avoid pasting a full URL that carries credentials into it.
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/Q'
+      responses:
+        '200':
+          description: A page of source locations
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EntitySourcePage'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/entity-sources/{key}:
+    parameters:
+      - $ref: '#/components/parameters/EntitySourceKey'
+    get:
+      tags: [entity-sources]
+      operationId: getEntitySource
+      summary: Get a source location
+      description: |
+        Any authenticated user. One location as `GET /api/v1/entity-sources` lists it. A pure read. `404` when no active
+        entity carries an address that hashes to the key — including a key of any other shape, which can match nothing
+        (never a `400`). The entities linked to the location are read from `GET /api/v1/entities?sourceKey=`.
+      responses:
+        '200':
+          description: The location
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EntitySource'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/entities/graph:
@@ -4795,6 +4868,14 @@ components:
       required: true
       schema: { type: string, pattern: '^ADR-\d{4,}$', maxLength: 40 }
       description: The rule's key — Hammurabi's ADR key.
+    EntitySourceKey:
+      name: key
+      in: path
+      required: true
+      schema: { type: string, pattern: '^[0-9a-f]{64}$' }
+      description: >-
+        A source location's key: the lowercase hex SHA-256 of its exact `sourceUrl` (UTF-8), 64 characters.
+        The URL itself never travels in a path.
     ResourceId:
       name: id
       in: path
@@ -7914,6 +7995,72 @@ components:
           format: int64
           minimum: 0
           description: Row count after filters, before pagination.
+
+    SourceProvider:
+      type: string
+      enum: [GITHUB, GITLAB, OTHER]
+      description: >-
+        The hosting provider an address belongs to, read from the text alone: `GITHUB` (github.com and
+        raw.githubusercontent.com) and `GITLAB` (gitlab.com) over https; anything else is `OTHER`.
+
+    EntitySourceReference:
+      type: object
+      required: [provider, file]
+      properties:
+        provider: { $ref: '#/components/schemas/SourceProvider' }
+        file:
+          type: boolean
+          description: >-
+            True only for a GitHub or GitLab address of ONE file (a `blob` or `raw` address with a ref and a path).
+            False for a repository, tree or issue page, for an address holding a refused segment (an empty, dot or
+            encoded-slash segment) and for every `OTHER` address.
+
+    EntitySource:
+      type: object
+      required: [key, sourceUrl, entityCount, lastSyncedAt, oldestSyncedAt, neverSyncedCount, reference]
+      properties:
+        key:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: Lowercase hex SHA-256 of the exact `sourceUrl` (UTF-8) — the location's identity in every URL.
+        sourceUrl: { type: string, description: The exact stored address. }
+        entityCount:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Active entities linked to this address.
+        lastSyncedAt:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Epoch millis of the NEWEST sync stamp among the entities; `0` when none was ever synced.
+        oldestSyncedAt:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Epoch millis of the OLDEST sync stamp among the entities that were synced; `0` when none was.
+        neverSyncedCount:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Entities that carry the reference but were never synced (stamp `0`).
+        reference: { $ref: '#/components/schemas/EntitySourceReference' }
+
+    EntitySourcePage:
+      type: object
+      required: [items, page, pageSize, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/EntitySource'
+        page: { type: integer, minimum: 1 }
+        pageSize: { type: integer, minimum: 1, maximum: 100 }
+        total:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Location count after filters, before pagination.
 
     EntityImportRequest:
       type: object

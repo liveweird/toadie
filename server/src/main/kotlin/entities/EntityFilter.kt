@@ -27,13 +27,21 @@ import org.jetbrains.exposed.v1.r2dbc.selectAll
 // `catalog/CatalogFileFilter.kt` shape, one level down: SQL predicates (this file) and the
 // service methods that fold them into ONE shared `predicate` live side by side by convention,
 // so a filter added to one endpoint and not the other is a bug. EXCEPTION: `identifier` (2.44.0)
-// is list-only; the graph, the errors report and the export do not take it.
+// and `sourceKey` (2.63.0) are list-only; the graph, the errors report and the export do not take them.
 
 /**
  * `team`: single value, case-insensitive, blank = absent (`infra/paging/QueryParams.kt`'s `optionalString` idiom); repetition is a 400.
  * `identifier` (2.44.0): the exact, case-insensitive entity identifier, same single-value rules.
+ * `sourceKey` (2.63.0): the entities linked to ONE source location — the 64-hex SHA-256 of the exact stored `sourceUrl`
+ * (`entities/EntitySource.kt`), never the URL; the route has already refused a value of any other shape.
  */
-data class EntityFilter(val blueprint: String?, val q: String?, val team: String? = null, val identifier: String? = null)
+data class EntityFilter(
+    val blueprint: String?,
+    val q: String?,
+    val team: String? = null,
+    val identifier: String? = null,
+    val sourceKey: String? = null,
+)
 
 /**
  * `GET …/entities/graph`'s filter: `blueprints` is the repeated any-of param (IN semantics).
@@ -70,9 +78,10 @@ internal fun qPredicate(q: String): Op<Boolean> =
 internal fun identifierPredicate(identifier: String): Op<Boolean> =
     LowerCase(Entities.identifier) eq LowerCase(stringParam(identifier))
 
-/** The list's two row-local text filters as one optional predicate. */
+/** The list's row-local filters (`q`, `identifier`, `sourceKey`) as one optional predicate. */
 internal fun EntityFilter.rowPredicate(): Op<Boolean>? =
-    listOfNotNull(q?.let(::qPredicate), identifier?.let(::identifierPredicate)).reduceOrNull { a, b -> a and b }
+    listOfNotNull(q?.let(::qPredicate), identifier?.let(::identifierPredicate), sourceKey?.let(::sourceKeyPredicate))
+        .reduceOrNull { a, b -> a and b }
 
 /**
  * `_team` self-match: `Entities.blueprintId eq <the _team blueprint>` AND

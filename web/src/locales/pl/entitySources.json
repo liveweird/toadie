@@ -1,0 +1,54 @@
+{
+  "title": "Lokalizacje źródeł",
+  "detailsTitle": "Lokalizacja źródła",
+  "intro": "Adresy, z których zaimportowano lub zsynchronizowano encje — jeden wiersz na adres. Nic na tej stronie nie łączy się z adresem.",
+  "empty": "Żadna encja nie jest jeszcze powiązana z adresem źródła",
+  "loadFailed": "Nie udało się wczytać lokalizacji źródeł",
+  "membersFailed": "Nie udało się wczytać encji tej lokalizacji",
+  "notFound": "Ta lokalizacja źródła już nie istnieje — żadna encja nie jest już z nią powiązana.",
+  "backToList": "Powrót do lokalizacji źródeł",
+  "facts": "Dane lokalizacji",
+  "openAria": "Otwórz adres na {{host}} w nowej karcie",
+  "oldestSynced": "Najstarsza synchronizacja",
+  "neverSynced": "Nigdy niezsynchronizowane",
+  "neverSyncedCount_one": "{{count}} encja nigdy niezsynchronizowana",
+  "neverSyncedCount_few": "{{count}} encje nigdy niezsynchronizowane",
+  "neverSyncedCount_many": "{{count}} encji nigdy niezsynchronizowanych",
+  "neverSyncedCount_other": "{{count}} encji nigdy niezsynchronizowanej",
+  "entitiesTitle": "Encje powiązane z tą lokalizacją",
+  "noEntities": "Żadna encja nie jest powiązana z tą lokalizacją",
+  "filter": {
+    "q": "Adres",
+    "clearQ": "Wyczyść filtr adresu"
+  },
+  "column": {
+    "source": "Źródło",
+    "entities": "Encje",
+    "lastSynced": "Ostatnia synchronizacja",
+    "status": "Status"
+  },
+  "member": {
+    "identifier": "Encja",
+    "blueprint": "Blueprint",
+    "updated": "Zmieniono",
+    "lastSync": "Ostatnia synchronizacja"
+  },
+  "action": {
+    "details": "Szczegóły"
+  },
+  "provider": {
+    "github": "GitHub",
+    "gitlab": "GitLab"
+  },
+  "status": {
+    "file": "Plik w repozytorium",
+    "notAFile": "To nie plik",
+    "notAFileHint": "Ten adres wskazuje repozytorium lub drzewo katalogów. Użyj adresu jednego pliku — jego linku blob lub raw.",
+    "notTracked": "Nieśledzone (tylko GitHub i GitLab)"
+  },
+  "export": {
+    "failedTitle": "Eksport nie powiódł się",
+    "tooLarge": "Ta lokalizacja ma {{total}} encji; eksport jest ograniczony do {{max}}. Nic nie zostało pobrane.",
+    "failed": "Nie udało się wyeksportować encji tej lokalizacji. Nic nie zostało pobrane."
+  }
+}

@@ -13,7 +13,7 @@
    - Expected: each loaded table fills the content canvas after sidebar and padding.
 2. Resize each screen to 390px and scroll its first row action (the Edit link, or the Operations menu on Blueprints) into view.
    - Expected: the action remains reachable and the document does not scroll horizontally.
-3. Visit Users, Feature flags, both Errors reports, and Changelog at 390px.
+3. Visit Users, Feature flags, both Errors reports, Source locations, and Changelog at 390px.
    - Expected: loaded content remains inside the viewport, including older changelog text.
 
 ## Scenario: populated entity lists, deep hierarchy rows and query controls remain usable on mobile

@@ -39,6 +39,7 @@ describe("sectionsFor", () => {
       "/ontology/errors",
       "/ontology/mappings",
       "/ontology/export-backstage",
+      "/ontology/sources",
       "/ontology/import",
     ]);
     const dictionaries = sections.find((s) => s.label === "appShell.section.portDictionaries");
@@ -125,6 +126,8 @@ describe("worldOf", () => {
       "/hierarchies",
       "/entities/new",
       "/ontology/import",
+      "/ontology/sources",
+      "/ontology/sources/0123abcd",
       "/ontology/errors",
       "/ontology/conformance",
       "/ontology/conformance/ADR-0042",

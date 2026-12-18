@@ -181,6 +181,11 @@
       "overview": { "title": "Export to Backstage", "body": "Select a conversion mapping and a filtered Port entity scope, then preview the Backstage descriptors produced from it." },
       "actions": { "title": "Download or store the result", "body": "Download the converted YAML, or create and update catalog files. Storing files always runs a dry check and asks for confirmation before the real import." }
     },
+    "entitySources": {
+      "overview": { "title": "Source locations", "body": "Every address that entities were imported or synced from, one row per address, with how many entities share it and when they were last synced. Nothing here contacts the address." },
+      "rows": { "title": "One row per address", "body": "Open a row for its details: the entities linked to it, the newest and oldest sync, and whether the address is a file in a GitHub or GitLab repository." },
+      "export": { "title": "Export one location", "body": "Export JSON downloads the entities of a location as one file the Import page accepts back. A location with more than 2,000 entities is refused instead of exported in part." }
+    },
     "ontologyImport": {
       "overview": { "title": "Import ontology JSON", "body": "Paste JSON or select files containing blueprints, entities, or a Toadie export. Read-only response fields and computed entity properties are removed before submission." },
       "source": { "title": "Choose an import source", "body": "Choose Port JSON for blueprint and entity documents or Toadie exports. Choose Backstage YAML to convert catalog descriptors into Port entities using a conversion mapping." },

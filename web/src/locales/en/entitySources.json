@@ -1,0 +1,52 @@
+{
+  "title": "Source locations",
+  "detailsTitle": "Source location",
+  "intro": "The addresses entities were imported or synced from, one row per address. Nothing on this page contacts an address.",
+  "empty": "No entity is linked to a source address yet",
+  "loadFailed": "Could not load the source locations",
+  "membersFailed": "Could not load the entities of this location",
+  "notFound": "This source location no longer exists — no entity is linked to it any more.",
+  "backToList": "Back to source locations",
+  "facts": "Location facts",
+  "openAria": "Open the address on {{host}} in a new tab",
+  "oldestSynced": "Oldest sync",
+  "neverSynced": "Never synced",
+  "neverSyncedCount_one": "{{count}} entity never synced",
+  "neverSyncedCount_other": "{{count}} entities never synced",
+  "entitiesTitle": "Entities linked to this location",
+  "noEntities": "No entity is linked to this location",
+  "filter": {
+    "q": "Address",
+    "clearQ": "Clear the address filter"
+  },
+  "column": {
+    "source": "Source",
+    "entities": "Entities",
+    "lastSynced": "Last synced",
+    "status": "Status"
+  },
+  "member": {
+    "identifier": "Entity",
+    "blueprint": "Blueprint",
+    "updated": "Updated",
+    "lastSync": "Last sync"
+  },
+  "action": {
+    "details": "Details"
+  },
+  "provider": {
+    "github": "GitHub",
+    "gitlab": "GitLab"
+  },
+  "status": {
+    "file": "Repository file",
+    "notAFile": "Not a file",
+    "notAFileHint": "This address is a repository or tree page. Use the address of one file — its blob or raw link.",
+    "notTracked": "Not tracked (GitHub and GitLab only)"
+  },
+  "export": {
+    "failedTitle": "Export failed",
+    "tooLarge": "This location has {{total}} entities; an export is limited to {{max}}. Nothing was downloaded.",
+    "failed": "The entities of this location could not be exported. Nothing was downloaded."
+  }
+}

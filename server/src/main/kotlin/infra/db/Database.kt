@@ -38,6 +38,8 @@ import ch.nokillswit.entities.EntityEventServiceKey
 import ch.nokillswit.entities.EntityReadSettings
 import ch.nokillswit.entities.EntityService
 import ch.nokillswit.entities.EntityServiceKey
+import ch.nokillswit.entities.EntitySourceService
+import ch.nokillswit.entities.EntitySourceServiceKey
 import ch.nokillswit.entities.JqEvaluator
 import ch.nokillswit.entities.MAX_JQ_DEADLINE_MILLIS
 import ch.nokillswit.entityquery.MAX_ENTITY_QUERY_DEADLINE_MILLIS
@@ -374,6 +376,8 @@ suspend fun Application.configureDatabase() {
     )
     attributes.put(EntityServiceKey, entityService)
     attributes.put(EntityEventServiceKey, entityEventService)
+    // The Source locations read (2.63.0): the active entities grouped by source_url — reads only, no write path, no ledger reservation.
+    attributes.put(EntitySourceServiceKey, EntitySourceService(database))
     // Always published (cheap, no I/O of its own); the routes and the reconciler that use it exist only when conformance.enabled.
     val conformanceMaxRules = conformanceConfig.maxRules
     attributes.put(

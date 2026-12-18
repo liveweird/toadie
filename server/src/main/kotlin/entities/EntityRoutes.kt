@@ -14,6 +14,7 @@ import ch.nokillswit.infra.db.EVENT_LOG_SORT_FIELDS
 import ch.nokillswit.infra.fetch.fetchForCaller
 import ch.nokillswit.infra.fetch.UrlFetcher
 import ch.nokillswit.infra.fetch.UrlFetcherKey
+import ch.nokillswit.infra.fetch.isSourceLocationKey
 import ch.nokillswit.infra.importing.ontologyImportPreflight
 import ch.nokillswit.infra.paging.SortField
 import ch.nokillswit.infra.paging.optionalString
@@ -141,6 +142,7 @@ fun Application.configureEntityRoutes() {
                     q = call.request.queryParameters.optionalString("q"),
                     team = call.request.queryParameters.optionalString("team"),
                     identifier = identifier,
+                    sourceKey = call.request.queryParameters.optionalString("sourceKey").also(::requireSourceKeyFilter),
                 )
                 val result = entityService.list(filter, paging, wait = entityService.userReadWait())
                 call.respondEntity(HttpStatusCode.OK, paging.toPage(result.items, result.total))
@@ -350,6 +352,16 @@ internal fun ApplicationCall.entityGraphFilter(query: String? = null): EntityGra
 internal fun requireIdentifierFilterLength(identifier: String?) {
     if (identifier != null && identifier.length > MAX_ENTITY_IDENTIFIER_LENGTH) {
         throw BadRequestException("identifier must be at most $MAX_ENTITY_IDENTIFIER_LENGTH characters")
+    }
+}
+
+/**
+ * The list's `sourceKey` filter shape gate (2.63.0): 64 lowercase hex digits, the key of a source location —
+ * anything else is a plain 400.
+ */
+internal fun requireSourceKeyFilter(sourceKey: String?) {
+    if (sourceKey != null && !isSourceLocationKey(sourceKey)) {
+        throw BadRequestException("sourceKey must be 64 lowercase hexadecimal characters")
     }
 }
 

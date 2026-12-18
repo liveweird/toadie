@@ -46,6 +46,7 @@ test("data lists fill the desktop canvas and contain scrolling on narrow screens
     { path: "/feature-flags", title: "Feature flags", api: "/users" },
     { path: "/errors", title: "Errors", api: "/files/errors" },
     { path: "/ontology/errors", title: "Errors", api: "/entities/errors" },
+    { path: "/ontology/sources", title: "Source locations", api: "/entity-sources" },
   ]) {
     const loaded = waitForApi(page, { method: "GET", path: `/api/v1${screen.api}` });
     await page.goto(screen.path);

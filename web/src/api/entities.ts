@@ -24,6 +24,9 @@ export type ListEntitiesQuery = {
   /** Exact, case-insensitive match against the entity identifier (2.44.0) — with `blueprint`,
    *  one entity's identity. */
   identifier?: string;
+  /** The entities linked to ONE source location (2.63.0) — the location's key (`api/entitySources.ts`), 64 lowercase hex
+   *  digits, never the URL. */
+  sourceKey?: string;
   page: number;
   pageSize: number;
   /** Whitelist identifier/title/updatedAt, "-" prefix for desc; default identifier. */
@@ -36,6 +39,7 @@ export async function listEntities(q: ListEntitiesQuery): Promise<EntityPage> {
     team: q.team,
     q: q.q,
     identifier: q.identifier,
+    sourceKey: q.sourceKey,
     page: q.page,
     pageSize: q.pageSize,
     sort: q.sort,
@@ -53,11 +57,12 @@ export async function findEntity(blueprint: string, identifier: string): Promise
   return page.items[0] ?? null;
 }
 
-const ALL_ENTITIES_PAGE_SIZE = 100;
+export const ALL_ENTITIES_PAGE_SIZE = 100;
 /** No team filter or export needs more than this many rows — the server's
  *  MAX_ENTITIES_PER_BLUEPRINT cap (see `.claude/docs/persistence.md`); pooling stops early
- *  regardless of a larger stored total. */
-const ALL_ENTITIES_MAX = 2000;
+ *  regardless of a larger stored total. A location's export (`api/entitySources.ts`) refuses
+ *  above it rather than stop early. */
+export const ALL_ENTITIES_MAX = 2000;
 
 export type ListAllEntitiesQuery = { blueprint: string; team?: string; q?: string };
 
