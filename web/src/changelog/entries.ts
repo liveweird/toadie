@@ -17,6 +17,16 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.62.0",
+    date: "2026-12-18",
+    en: `**Resources, datasets and services in the commerce-payments demo now link to their page in Hypatia.** Hypatia is Toadie's companion catalog of database schemas. Every resource, dataset and service in the demo gets a new computed *Hypatia schema* property, a link to the Hypatia page that lists the databases, schemas and tables linked to that entity, or says that none is linked yet. Toadie stores nothing about those links; it only builds the address. An administrator changes the Hypatia address for a deployment by editing the property's calculation in the Resource, Dataset and Service blueprints.
+
+**Container security.** The Ubuntu runtime includes the shadow-utils fix for CVE-2026-150246.`,
+    pl: `**Zasoby, zbiory danych i usługi w demo commerce-payments prowadzą teraz do swojej strony w Hypatii.** Hypatia to aplikacja towarzysząca Toadie, katalog schematów baz danych. Każdy zasób, zbiór danych i usługa w demo ma nową obliczaną właściwość *Hypatia schema*, czyli link do strony Hypatii, która wymienia bazy danych, schematy i tabele powiązane z tą encją albo informuje, że nic nie jest jeszcze powiązane. Toadie nie przechowuje żadnych danych o tych powiązaniach, tylko buduje adres. Administratorzy/ki zmieniają adres Hypatii dla danego wdrożenia, edytując obliczenie tej właściwości w blueprintach Resource, Dataset i Service.
+
+**Bezpieczeństwo kontenera.** Obraz uruchomieniowy oparty na Ubuntu zawiera poprawkę shadow-utils usuwającą podatność CVE-2026-150246.`,
+  },
+  {
     version: "2.61.0",
     date: "2026-12-16",
     en: `**Guided tutorials.** Select the question mark to the left of Search for a guide to the current page. Open **Account menu → Tutorials** for the quick app tour and guides to Backstage, Port, and the administration pages you can access.

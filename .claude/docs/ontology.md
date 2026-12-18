@@ -108,8 +108,8 @@ text, no further validation. **Regulatory flags (2.17.0)** are plain `boolean` p
 `_user.employment_type` (`employee`/`contractor`) is a Port-only enum — Backstage User has no twin. No secrets,
 connection strings or hostnames as properties, ever.
 
-**Computed properties (phase 5, v1.27.0).** Twenty-one mirror/calculation/aggregation properties
-across ten blueprints, evaluated at entity read time (`.claude/docs/port-data-model.md`
+**Computed properties (phase 5, v1.27.0).** Twenty-four mirror/calculation/aggregation properties
+across eleven blueprints, evaluated at entity read time (`.claude/docs/port-data-model.md`
 "Computed properties"); `SampleEntitiesTest` derives every expected value from the sample
 entity files rather than hardcoding them.
 
@@ -128,6 +128,7 @@ entity files rather than hardcoding them.
 | `api` | `adoption_count` | aggregation (2.13.0) | target `api_adoption`, `entities/count` — direct, inbound via `api_adoption.api` |
 | `dataset` | `covenant_contract` | calculation (2.30.0), `format: url` | `"http://localhost:8082/toadie/dataset/" + (.identifier \| @uri)` — the Covenant resolver page for the dataset's contract(s); the base URL is edited per deployment in the blueprint's calculation; `contract_url` stays the stored link to the ODCS document itself |
 | `api` | `covenant_contract` | calculation (2.30.0), `format: url` | `"http://localhost:8082/toadie/api/" + (.identifier \| @uri)` — same shape, `/toadie/api/`; Covenant (the companion contract-management app) owns the link and resolves it to the linked contract(s), Toadie stores nothing about it; `@uri` percent-encodes the identifier as ONE path segment (jq 1.6 set — pinned in `JqCalculationTest`); no `description` key, a calculation property carries none |
+| `resource`, `dataset`, `service` | `hypatia_schema` | calculation (2.62.0), `format: url` | `"http://localhost:8092/toadie/<blueprint>/" + (.identifier \| @uri)` — the page of Hypatia (the companion catalog of database schemas) that lists the databases, schemas and tables linked to this entity, or says none is yet; Hypatia owns the links and Toadie stores nothing about them; the base URL is edited per deployment in the calculation of each of the three blueprints, as `covenant_contract`'s is |
 | `service` | `domain_title` | mirror | `system.domain.$title` |
 | `service` | `stack` | calculation | `((.properties.languages // []) + (.properties.frameworks // [])) \| join(", ")` |
 | `service` | `risk` | calculation, colorized | `technology_status`/`lifecycle` black-list/deprecated → `high` (red), grey-zone/sunsetting → `medium` (yellow), else `low` (green) |

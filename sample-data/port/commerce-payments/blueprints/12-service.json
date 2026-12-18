@@ -242,6 +242,12 @@
       "calculation": "if (.properties.technology_status == \"black-list\") or (.properties.lifecycle == \"deprecated\") then \"high\" elif (.properties.technology_status == \"grey-zone\") or (.properties.lifecycle == \"sunsetting\") then \"medium\" else \"low\" end",
       "colorized": true,
       "colors": { "high": "red", "medium": "yellow", "low": "green" }
+    },
+    "hypatia_schema": {
+      "title": "Hypatia schema",
+      "type": "string",
+      "format": "url",
+      "calculation": "\"http://localhost:8092/toadie/service/\" + (.identifier | @uri)"
     }
   },
   "ownership": {
