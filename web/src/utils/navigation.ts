@@ -12,6 +12,7 @@ import {
   IconHistory,
   IconKey,
   IconListCheck,
+  IconMapPin,
   IconNote,
   IconRecycle,
   IconSchema,
@@ -29,7 +30,7 @@ import { catalogFilesPath } from "./catalogFileLinks";
 import { conformancePath } from "./conformanceLinks";
 import { conversionMappingsPath, exportBackstagePath } from "./conversionLinks";
 import { entitiesBasePath, entityGraphPath, entityHierarchyPath, entityMatrixPath } from "./entityLinks";
-import { ontologyErrorsPath, ontologyImportPath } from "./ontologyLinks";
+import { entitySourcesPath, ontologyErrorsPath, ontologyImportPath } from "./ontologyLinks";
 
 /**
  * The two product worlds (v2.3.0): Backstage's catalog files and Port's ontology. The sidebar
@@ -118,6 +119,7 @@ const NAV_SECTIONS: ReadonlyArray<NavSection> = [
       { to: conformancePath, label: "appShell.nav.conformance", icon: IconShieldCheck, feature: "conformance" },
       { to: conversionMappingsPath, label: "appShell.nav.conversionMappings", icon: IconArrowsExchange },
       { to: exportBackstagePath, label: "appShell.nav.exportBackstage", icon: IconFileExport },
+      { to: entitySourcesPath, label: "appShell.nav.entitySources", icon: IconMapPin },
       { to: ontologyImportPath, label: "appShell.nav.ontologyImport", icon: IconFileImport },
     ],
   },

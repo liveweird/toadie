@@ -56,6 +56,8 @@ ktor:
       - ch.nokillswit.lenses.LensRoutesKt.configureLensRoutes
       - ch.nokillswit.blueprints.BlueprintRoutesKt.configureBlueprintRoutes
       - ch.nokillswit.entities.EntityRoutesKt.configureEntityRoutes
+      # Source locations (2.63.0): reads over the entities' own source_url column; no state of its own.
+      - ch.nokillswit.entities.EntitySourceRoutesKt.configureEntitySourceRoutes
       - ch.nokillswit.entityquery.SavedEntityQueryRoutesKt.configureSavedEntityQueryRoutes
       - ch.nokillswit.conversion.ConversionMappingRoutesKt.configureConversionMappingRoutes
       - ch.nokillswit.auth.AuthRoutesKt.configureAuthRoutes

@@ -16,6 +16,7 @@
     "conformance": "Zgodność z ADR",
     "conversionMappings": "Mapowania konwersji",
     "exportBackstage": "Eksport do Backstage",
+    "entitySources": "Lokalizacje źródeł",
     "ontologyImport": "Import",
     "namespaces": "Przestrzenie nazw",
     "labels": "Etykiety",

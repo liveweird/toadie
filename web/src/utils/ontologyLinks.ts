@@ -8,3 +8,11 @@ export const ontologyImportPath = "/ontology/import";
 // out. Reached from the nav only; the Open-in-graph action navigates AWAY to `entityGraphPath`
 // instead of linking back here.
 export const ontologyErrorsPath = "/ontology/errors";
+
+// The Source locations routes (2.63.0) — the ONE place `/ontology/sources` is spelled out. A location is addressed by its
+// KEY (the SHA-256 of its source URL, `api/entitySources.ts`), never by the URL, which may carry credentials.
+export const entitySourcesPath = "/ontology/sources";
+
+export function entitySourcePath(key: string): string {
+  return `${entitySourcesPath}/${encodeURIComponent(key)}`;
+}

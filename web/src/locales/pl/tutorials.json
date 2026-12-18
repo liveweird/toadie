@@ -181,6 +181,11 @@
       "overview": { "title": "Eksport do Backstage", "body": "Wybierz mapowanie konwersji i przefiltrowany zakres encji Port, a następnie sprawdź wygenerowane deskryptory Backstage." },
       "actions": { "title": "Pobierz lub zapisz wynik", "body": "Pobierz przekonwertowany YAML albo utwórz i zaktualizuj pliki katalogu. Zapis zawsze wykonuje suchą kontrolę i prosi o potwierdzenie przed właściwym importem." }
     },
+    "entitySources": {
+      "overview": { "title": "Lokalizacje źródeł", "body": "Każdy adres, z którego zaimportowano lub zsynchronizowano encje — jeden wiersz na adres, z liczbą encji, które go współdzielą, i czasem ostatniej synchronizacji. Nic tu nie łączy się z tym adresem." },
+      "rows": { "title": "Jeden wiersz na adres", "body": "Otwórz wiersz, aby zobaczyć szczegóły: powiązane encje, najnowszą i najstarszą synchronizację oraz informację, czy adres jest plikiem w repozytorium GitHub lub GitLab." },
+      "export": { "title": "Wyeksportuj jedną lokalizację", "body": "Eksport JSON pobiera encje lokalizacji jako jeden plik, który strona Import przyjmuje z powrotem. Lokalizacja z ponad 2000 encji jest odrzucana zamiast eksportowana częściowo." }
+    },
     "ontologyImport": {
       "overview": { "title": "Import JSON ontologii", "body": "Wklej JSON lub wybierz pliki zawierające blueprinty, encje albo eksport Toadie. Pola odpowiedzi tylko do odczytu i obliczone właściwości encji są usuwane przed wysłaniem." },
       "source": { "title": "Wybierz źródło importu", "body": "Wybierz Port JSON, aby wczytać dokumenty blueprintów i encji lub eksport Toadie. Wybierz Backstage YAML, aby przekonwertować deskryptory katalogu na encje Port za pomocą mapowania konwersji." },

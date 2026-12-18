@@ -82,6 +82,9 @@ const AUTHED_PAGES: { path: string; heading: string }[] = [
   { path: "/entity-hierarchy", heading: "Entity hierarchy" },
   { path: "/ontology/import", heading: "Import ontology" },
   { path: "/ontology/errors", heading: "Errors" },
+  { path: "/ontology/sources", heading: "Source locations" },
+  // A key no entity hashes to: the details page's plain "no longer exists" state, which needs no seeded location.
+  { path: `/ontology/sources/${"0".repeat(64)}`, heading: "Source location" },
   { path: "/ontology/mappings", heading: "Conversion mappings" },
   { path: "/ontology/mappings/new", heading: "New conversion mapping" },
   { path: "/ontology/export-backstage", heading: "Export to Backstage" },

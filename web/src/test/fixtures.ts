@@ -17,6 +17,7 @@ import type {
 } from "../api/conformance";
 import type { ConversionMapping } from "../api/conversionMappings";
 import type { Entity, EntityErrorsReport } from "../api/entities";
+import type { EntitySource } from "../api/entitySources";
 
 const EPOCH = 1_700_000_000_000;
 
@@ -283,6 +284,20 @@ export function conformanceRunnerResult(overrides: Partial<ConformanceRunnerResu
     discounted: false,
     recordClosedAt: null,
     entityDeleted: false,
+    ...overrides,
+  };
+}
+
+/** An `EntitySource` row (2.63.0) — one never-synced, single-entity location at an address on an unknown host. */
+export function entitySourceResponse(overrides: Partial<EntitySource> = {}): EntitySource {
+  return {
+    key: "a".repeat(64),
+    sourceUrl: "https://example.test/catalog/services.json",
+    entityCount: 1,
+    lastSyncedAt: 0,
+    oldestSyncedAt: 0,
+    neverSyncedCount: 1,
+    reference: { provider: "OTHER", file: false },
     ...overrides,
   };
 }

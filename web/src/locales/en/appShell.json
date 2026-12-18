@@ -16,6 +16,7 @@
     "conformance": "Conformance",
     "conversionMappings": "Conversion mappings",
     "exportBackstage": "Export to Backstage",
+    "entitySources": "Source locations",
     "ontologyImport": "Import",
     "namespaces": "Namespaces",
     "labels": "Labels",

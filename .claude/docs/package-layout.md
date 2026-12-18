@@ -327,7 +327,12 @@ ch.nokillswit
 │                       than deferred) plus its effectful `EntityService.import`/`importCheck`
 │                       callers and the `importSnapshot()` read seam, reusing `create`/`update`
 │                       per row under the same two-table V28 lock; since 2.9.0 a batch `sourceUrl`
-│                       stamps every stored row synced, EntityBulk.kt + EntityBulkPlan.kt +
+│                       stamps every stored row synced, EntitySource.kt + EntitySourceService.kt +
+│                       EntitySourceRoutes.kt (2.63.0 — `GET …/entity-sources` and `…/{key}`, any
+│                       authenticated: the Source locations read, one `GROUP BY source_url` over the
+│                       active entities, no table, no migration, keyed by the SHA-256 of the address;
+│                       `port-data-model.md` "Source locations"; its pure address parser is
+│                       `infra/fetch/SourceReference.kt`), EntityBulk.kt + EntityBulkPlan.kt +
 │                       EntityBulkService.kt (2.38.0 — `POST …/entities/bulk-change` + `/check`,
 │                       any authenticated: the wire types and request rules, the PURE per-row
 │                       planner shared by the dry-run and the real run, and the `EntityService`

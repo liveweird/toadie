@@ -1,0 +1,73 @@
+// Source locations API (2.63.0): the distinct `sourceUrl` values the active entities are linked to, one row per address
+// (`.claude/docs/port-data-model.md` "Source locations"). Read-only — nothing here writes, fetches the address or calls
+// GitHub/GitLab. A location is addressed by its KEY (the lowercase hex SHA-256 of the exact URL), never by the URL, which may
+// carry query-string credentials and would reach trace spans from a path or a query string. Thin wrappers: transport in ./http,
+// types from ./schema.
+
+import { ALL_ENTITIES_MAX, ALL_ENTITIES_PAGE_SIZE, listEntities, type Entity } from "./entities";
+import { buildQuery, jsonRequest } from "./http";
+import type { components } from "./schema";
+
+export type EntitySource = components["schemas"]["EntitySource"];
+export type EntitySourcePage = components["schemas"]["EntitySourcePage"];
+
+export type ListEntitySourcesQuery = {
+  /** Substring of the address (case- and accent-insensitive). */
+  q?: string;
+  page: number;
+  pageSize: number;
+  /** `sourceUrl`, `entityCount` or `lastSyncedAt`, "-" prefix for desc; default `sourceUrl`. */
+  sort?: string;
+};
+
+export async function listEntitySources(query: ListEntitySourcesQuery): Promise<EntitySourcePage> {
+  return jsonRequest<EntitySourcePage>(`/api/v1/entity-sources?${buildQuery({ ...query })}`);
+}
+
+/** One location by key; a key no active entity hashes to is the typed 404. */
+export async function getEntitySource(key: string): Promise<EntitySource> {
+  return jsonRequest<EntitySource>(`/api/v1/entity-sources/${encodeURIComponent(key)}`);
+}
+
+/** The location holds more entities than one export file may (`ALL_ENTITIES_MAX`): nothing is produced rather than a partial file. */
+export class SourceExportTooLargeError extends Error {
+  readonly total: number;
+  constructor(total: number) {
+    super(`A source location export is limited to ${ALL_ENTITIES_MAX} entities (this one has ${total})`);
+    this.name = "SourceExportTooLargeError";
+    this.total = total;
+  }
+}
+
+/** The location changed while its pages were being read, so the pooled rows may miss or repeat an entity. */
+export class SourceExportChangedError extends Error {
+  constructor() {
+    super("The source location changed while it was being exported");
+    this.name = "SourceExportChangedError";
+  }
+}
+
+/**
+ * Every active entity linked to the location (the pool loop of `listAllEntities`, over the `sourceKey` filter), for the
+ * client-side Export JSON. It REFUSES instead of truncating: a total above `ALL_ENTITIES_MAX` throws
+ * `SourceExportTooLargeError`. Each page is its own read, so a row added or removed in between shifts the later pages: a total
+ * that moves, a repeated row or a short pool throws `SourceExportChangedError` rather than yield a file with a hole.
+ */
+export async function listAllEntitiesOfSource(key: string): Promise<Entity[]> {
+  const items = new Map<number, Entity>();
+  let expected: number | null = null;
+  for (let page = 1; ; page += 1) {
+    const result = await listEntities({ sourceKey: key, page, pageSize: ALL_ENTITIES_PAGE_SIZE, sort: "identifier" });
+    if (result.total > ALL_ENTITIES_MAX) throw new SourceExportTooLargeError(result.total);
+    expected ??= result.total;
+    for (const entity of result.items) {
+      if (items.has(entity.id)) throw new SourceExportChangedError();
+      items.set(entity.id, entity);
+    }
+    const complete = items.size === expected;
+    if (result.total !== expected || items.size > expected || (result.items.length === 0 && !complete)) {
+      throw new SourceExportChangedError();
+    }
+    if (complete) return [...items.values()];
+  }
+}
