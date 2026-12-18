@@ -5442,7 +5442,7 @@ export interface components {
             blueprint?: string;
             identifier?: string;
             status: components["schemas"]["EntitySourceSyncResultStatus"];
-            /** @description Present on every status except a clean write. */
+            /** @description Why the row was refused or left alone; absent on a clean write and on `UNCHANGED`. */
             message?: string;
             /** @description Present on an `INVALID` row refused by the blueprint's rule table. */
             findings?: components["schemas"]["EntityFinding"][];
