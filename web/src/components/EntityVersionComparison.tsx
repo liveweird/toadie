@@ -6,7 +6,7 @@ import type { Blueprint } from "../api/blueprints";
 import { ApiError } from "../api/http";
 import { useEntityVersion } from "../hooks/useEntityVersions";
 import { describeVersion, diffVersions, versionDocumentJson } from "../utils/entityVersionDiff";
-import { entityVersionsPath } from "../utils/entityLinks";
+import { entityVersionsPath, keepsFocus } from "../utils/entityLinks";
 import type { ResolvedComparison } from "../utils/entityVersions";
 import { loadErrorMessage } from "../utils/saveError";
 import { diffLines } from "../utils/yamlDiff";
@@ -45,7 +45,7 @@ export default function EntityVersionComparison({
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { search } = useLocation();
+  const { search, state } = useLocation();
   const [view, setView] = useState<ViewMode>("fields");
   const [showUnchanged, setShowUnchanged] = useState(false);
 
@@ -58,8 +58,9 @@ export default function EntityVersionComparison({
     // Only a navigation the user made moves focus — never the first render, never a background refetch.
     if (lastSearch.current === search) return;
     lastSearch.current = search;
-    headingRef.current?.focus();
-  }, [search]);
+    // A caller that places focus itself says so: this effect can run after it.
+    if (!keepsFocus(state)) headingRef.current?.focus();
+  }, [search, state]);
 
   const olderData = olderQuery.data;
   const newerData = newerQuery.data;

@@ -86,6 +86,18 @@ export function entityVersionsPath(blueprint: string, identifier: string, range:
   return path;
 }
 
+/**
+ * Navigation state for a change of a versions address whose caller places focus itself (a delete moves it to the timeline).
+ * The comparison's heading then leaves focus alone: React Router commits a navigation later than the caller's own `focus()`
+ * on a slow machine, so without it the heading would take focus away again.
+ */
+export const KEEP_FOCUS = { keepFocus: true } as const;
+
+/** Whether a location's state carries [KEEP_FOCUS]. */
+export function keepsFocus(state: unknown): boolean {
+  return typeof state === "object" && state !== null && (state as { keepFocus?: unknown }).keepFocus === true;
+}
+
 /** The absolute address to paste elsewhere: this origin plus [entityVersionsPath]. */
 export function entityVersionsUrl(blueprint: string, identifier: string, range: EntityVersionsRange = {}): string {
   return `${window.location.origin}${entityVersionsPath(blueprint, identifier, range)}`;

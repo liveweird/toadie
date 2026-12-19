@@ -493,11 +493,15 @@ describe("EntityVersions page", () => {
       const user = userEvent.setup();
       renderPage("?blueprint=service&identifier=payments-api&from=1&to=2");
       await screen.findByText("Comparing version 1 with version 2: 1 field differs");
+      // On a slow machine the address changes after the page has placed focus: the comparison must never ask for it at all.
+      const comparisonFocus = vi.spyOn(screen.getByRole("heading", { level: 3, name: "Comparison" }), "focus");
       await user.click(screen.getByRole("button", { name: "Operations for version 1" }));
       await user.click(await screen.findByRole("menuitem", { name: "Delete version 1…" }));
       await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }));
       await waitFor(() => expect(screen.getByTestId("location")).not.toHaveTextContent("from="));
       expect(await screen.findByText("Comparing version 2 with version 3: 2 fields differ")).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByRole("heading", { level: 3, name: "Timeline" })).toHaveFocus());
+      expect(comparisonFocus).not.toHaveBeenCalled();
     });
 
     test("a refusal is explained in the dialog and keeps it open", async () => {

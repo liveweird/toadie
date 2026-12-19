@@ -21,7 +21,7 @@ import { useDeleteConfirm } from "../hooks/useDeleteConfirm";
 import { entityVersionDetailKey, entityVersionListKey, useEntityVersionList } from "../hooks/useEntityVersions";
 import { isValidBlueprintIdentifier } from "../utils/blueprintFormValidation";
 import { isValidEntityIdentifier } from "../utils/entityForm";
-import { editEntityPath, entitiesPath, entityVersionsPath, entityViewPath } from "../utils/entityLinks";
+import { editEntityPath, entitiesPath, entityVersionsPath, entityViewPath, KEEP_FOCUS } from "../utils/entityLinks";
 import { resolveComparison, timelineRows, versionRangeOf } from "../utils/entityVersions";
 import { FORM_MAX_WIDTH } from "../utils/layout";
 import { loadErrorMessage, saveErrorMessage } from "../utils/saveError";
@@ -67,7 +67,7 @@ function EntityVersionsContent({ entity, blueprint }: { entity: Entity; blueprin
       queryClient.setQueryData<EntityVersionSummary[]>(entityVersionListKey(entity.id), (old) => old?.filter((v) => v.version !== version));
       // A comparison that named the deleted version no longer means anything: go back to the default one.
       if (from === version || to === version) {
-        void navigate(entityVersionsPath(entity.blueprint, entity.identifier), { replace: true });
+        void navigate(entityVersionsPath(entity.blueprint, entity.identifier), { replace: true, state: KEEP_FOCUS });
       }
       await queryClient.invalidateQueries({ queryKey: entityVersionListKey(entity.id) });
       // Only a copy nothing displays any more is dropped; removing a watched one would fetch it again.
