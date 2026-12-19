@@ -60,6 +60,7 @@ private const val FETCH_TIMEOUT_SECONDS = 10L
 internal const val FETCH_WORKERS = 4
 internal const val FETCH_QUEUE_CAPACITY = 16
 private val DEFAULT_FETCH_TIMEOUT = Duration.ofSeconds(FETCH_TIMEOUT_SECONDS)
+private const val DEFAULT_ACCEPT = "text/yaml, text/plain, */*"
 
 /**
  * Native DNS may ignore interruption. A cancelled lookup can strand one of these daemon workers,
@@ -102,8 +103,14 @@ data class FetchSourceResponse(
 @Serializable
 data class FetchUrlWithSourceResponse(val content: String, val source: FetchSourceResponse? = null)
 
-/** What a fetch-time lookup hands back: the [response] member, and the address of the file AT the commit it names, if it names one. */
-class FetchSource(val response: FetchSourceResponse, val contentUrl: String?)
+/**
+ * What a fetch-time lookup hands back: the [response] member, the address of the file AT the commit it names, if it names one, and
+ * (2.66.0) the same commit as the [resolved] repository path and revision a token-bound download reads through the provider's API.
+ */
+class FetchSource(val response: FetchSourceResponse, val contentUrl: String?, val resolved: ResolvedSourceFile? = null)
+
+/** The repository [path] (the ref/path split that named the file) and the commit [revision] a fetch-time lookup resolved (2.66.0). */
+class ResolvedSourceFile(val path: String, val revision: String)
 
 /**
  * The content at a commit address, or null when it cannot be read for ANY reason — a refusal, a timeout, a blocked answer from
@@ -331,10 +338,24 @@ suspend fun ApplicationCall.fetchForCaller(
     // is bounded and never throws; when the commit is unknown or its address cannot be read, the given URL is fetched as before
     // and `source` names the location without a commit.
     val lookup = lookupSource?.invoke(request.url)
-    val pinned = lookup?.contentUrl?.let { fetcher.readAtCommit(it) }
-    val source = if (pinned != null) lookup.response else lookup?.response?.copy(revision = null, committedAt = null)
+    // 2.66.0: with a token configured for the address's provider the content comes through that provider's API (`SourceTokens`),
+    // for the resolved ref and path; without one — or after the provider rejected the token — everything below is the unchanged
+    // unauthenticated path. `tied` says the content is the revision's own.
+    var tied = false
+    var authenticated = false
     val result = try {
-        pinned ?: fetcher.fetch(request.url)
+        val viaApi = application.attributes.getOrNull(GitHostClientKey)?.let { client ->
+            (parseSourceReference(request.url) as? SourceReference.RepositoryFile)?.let { client.download(it, lookup?.resolved) }
+        }
+        if (viaApi is GitHostClient.Download.Content) {
+            authenticated = true
+            tied = viaApi.atRevision
+            viaApi.fetched
+        } else {
+            val pinned = lookup?.contentUrl?.let { fetcher.readAtCommit(it) }
+            tied = pinned != null
+            pinned ?: fetcher.fetch(request.url)
+        }
     } catch (refusal: BlockedUrlException) {
         // A blocked fetch attempt is a probe signal worth keeping; the response
         // itself stays uniform so nothing about the internal network leaks.
@@ -343,9 +364,11 @@ suspend fun ApplicationCall.fetchForCaller(
             "byUserId" to byUserId.toLong(),
             "scheme" to refusal.scheme,
             "host" to refusal.host,
+            *providerAuditFields(request.url, authenticated = false),
         )
         throw BadRequestException(FETCH_URL_INVALID_DETAIL)
     }
+    val source = if (tied) lookup?.response else lookup?.response?.copy(revision = null, committedAt = null)
     // The success trail: the server pulled a body from a public host on user
     // command — record who and from where (scheme/host ONLY, never the full URL).
     audit(
@@ -353,6 +376,7 @@ suspend fun ApplicationCall.fetchForCaller(
         "byUserId" to byUserId.toLong(),
         "scheme" to result.uri.scheme,
         "host" to result.uri.host,
+        *providerAuditFields(request.url, authenticated),
     )
     if (lookupSource == null) {
         respond(HttpStatusCode.OK, FetchUrlResponse(content = result.content))
@@ -365,6 +389,19 @@ suspend fun ApplicationCall.fetchForCaller(
             ),
         )
     }
+}
+
+/**
+ * The provider facts of a fetch event (2.66.0): the provider, the project and whether a configured token carried the request. Never the
+ * address, a ref or a path — the project is the one part of the address that is not credentials-shaped and says whose repository.
+ */
+private fun providerAuditFields(rawUrl: String, authenticated: Boolean): Array<Pair<String, Any?>> {
+    val reference = parseSourceReference(rawUrl)
+    return arrayOf(
+        "provider" to reference.provider.name,
+        "project" to (reference as? SourceReference.RepositoryFile)?.project,
+        "authenticated" to authenticated,
+    )
 }
 
 val UrlFetcherKey = AttributeKey<UrlFetcher>("UrlFetcher")
@@ -398,9 +435,9 @@ class UrlFetcher internal constructor(
      * body); every other failure is the same [BadGatewayException], a blocked address the same [BlockedUrlException],
      * and caller cancellation still propagates unchanged.
      */
-    internal suspend fun exchange(rawUrl: String): FetchReply {
+    internal suspend fun exchange(rawUrl: String, accept: String? = null): FetchReply {
         try {
-            return withTimeoutOrNull(timeout.toMillis()) { FetchReply.Ok(executeBounded(rawUrl)) }
+            return withTimeoutOrNull(timeout.toMillis()) { FetchReply.Ok(executeBounded(rawUrl, accept)) }
                 ?: throw BadGatewayException("The URL could not be fetched")
         } catch (cause: CancellationException) {
             throw cause
@@ -418,8 +455,8 @@ class UrlFetcher internal constructor(
     }
 
     /** The cancellation/rejection bridge itself lives in [ch.nokillswit.infra.concurrency.awaitBounded]. */
-    private suspend fun executeBounded(rawUrl: String): FetchedContent {
-        val operation = FetchOperation(rawUrl, targetResolver, timeout, customizeClient)
+    private suspend fun executeBounded(rawUrl: String, accept: String?): FetchedContent {
+        val operation = FetchOperation(rawUrl, targetResolver, timeout, customizeClient, accept ?: DEFAULT_ACCEPT)
         return try {
             fetchExecutor.awaitBounded(onCancel = operation::cancel) { operation.execute() }
         } catch (_: RejectedExecutionException) {
@@ -435,6 +472,7 @@ private class FetchOperation(
     private val targetResolver: (String) -> ValidatedFetchTarget,
     private val timeout: Duration,
     private val customizeClient: (OkHttpClient.Builder) -> Unit,
+    private val accept: String,
 ) {
     private val cancelled = AtomicBoolean(false)
     private val call = AtomicReference<Call?>()
@@ -454,7 +492,7 @@ private class FetchOperation(
         val client = buildClient(target, pool)
         try {
             val request = Request.Builder().url(target.url)
-                .header("Accept", "text/yaml, text/plain, */*")
+                .header("Accept", accept)
                 // Keep the byte cap on the upstream representation; never transparently inflate it.
                 .header("Accept-Encoding", "identity")
                 .get().build()

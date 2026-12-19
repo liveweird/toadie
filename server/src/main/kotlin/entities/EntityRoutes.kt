@@ -200,11 +200,13 @@ fun Application.configureEntityRoutes() {
                                     *sourceAuditFields(rawUrl, found.file),
                                     "status" to state.status.name,
                                     "calls" to state.calls,
+                                    "authenticated" to state.authenticated,
                                 )
                             }
                             FetchSource(
                                 FetchSourceResponse(found.key, found.file.provider, state?.revision, state?.committedAt),
                                 found.contentUrl,
+                                found.resolved,
                             )
                         }
                     },

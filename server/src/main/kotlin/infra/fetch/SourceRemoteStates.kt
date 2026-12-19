@@ -29,6 +29,10 @@ data class SourceRemoteState(
     val retryAt: Long?,
     val calls: Int,
     val path: String? = null,
+    /**
+     * True when a provider call making this state carried a configured token (2.66.0; the audit's `authenticated`; never in a response).
+     */
+    val authenticated: Boolean = false,
 )
 
 /**
@@ -38,10 +42,11 @@ data class SourceRemoteState(
  * - **No call:** an address that is not a repository file (a repository or tree page, another host) and a file pinned to a commit
  *   id — answered from the text alone, never cached.
  * - **Cache:** keyed by provider + project + ref-and-path (two spellings of one file share an entry), capacity [CAPACITY], oldest
- *   evicted. Freshness: an `OK` answer [OK_TTL_MILLIS] (no token exists yet — 30 minutes keeps about thirty files inside the
- *   unauthenticated hourly limit), `NOT_FOUND`/`FORBIDDEN` 10 minutes, `UNAVAILABLE` 1 minute, `RATE_LIMITED` until the provider's
- *   reset (at most an hour). An answer is RETAINED longer than it is fresh ([RETAIN_MILLIS]) so a failure can still show the last
- *   good commit with its age.
+ *   evicted. Freshness: an `OK` answer [OK_TTL_MILLIS] (30 minutes keeps about thirty files inside the unauthenticated hourly
+ *   limit) — or, for a provider whose token is in use ([okTtlMillis], 2.66.0), [OK_TTL_AUTHENTICATED_MILLIS] (5 minutes: the token's
+ *   allowance is far larger, so an answer may be believed for less time) — `NOT_FOUND`/`FORBIDDEN` 10 minutes, `UNAVAILABLE` 1 minute,
+ *   `RATE_LIMITED` until the provider's reset (at most an hour). An answer is RETAINED
+ *   longer than it is fresh ([RETAIN_MILLIS]) so a failure can still show the last good commit with its age.
  * - **Refresh:** `refresh` bypasses freshness at most once per [REFRESH_SPACING_MILLIS] per LOCATION key; a refused refresh is
  *   simply answered from the cache (never an error).
  *
@@ -54,6 +59,7 @@ data class SourceRemoteState(
 class SourceRemoteStates(
     private val client: GitHostClient,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val okTtlMillis: (SourceProvider) -> Long = { OK_TTL_MILLIS },
 ) {
     private class Entry(val state: SourceRemoteState, val freshUntil: Long, val retainUntil: Long, val lastGood: SourceRemoteState?)
 
@@ -110,7 +116,10 @@ class SourceRemoteStates(
         val contentUrl = state?.takeIf { it.status == SourceRemoteStatus.OK }?.let { read ->
             if (read.revision == null || read.path == null) null else GitHostClient.contentUrl(file, read.path, read.revision)
         }
-        return FetchLookup(sourceLocationKey(trimmed), file, state, contentUrl)
+        val resolved = state?.takeIf { it.status == SourceRemoteStatus.OK }?.let { read ->
+            if (read.revision == null || read.path == null) null else ResolvedSourceFile(read.path, read.revision)
+        }
+        return FetchLookup(sourceLocationKey(trimmed), file, state, contentUrl, resolved)
     }
 
     /**
@@ -122,6 +131,7 @@ class SourceRemoteStates(
         val file: SourceReference.RepositoryFile,
         val state: SourceRemoteState?,
         val contentUrl: String?,
+        val resolved: ResolvedSourceFile? = null,
     )
 
     private fun local(status: SourceRemoteStatus) = SourceRemoteState(status, null, null, clock(), null, 0)
@@ -148,7 +158,7 @@ class SourceRemoteStates(
             is CommitLookup.Found -> {
                 val read = state(SourceRemoteStatus.OK, lookup.revision, lookup.committedAt, now, null, outcome.calls)
                     .copy(path = outcome.path)
-                entry(read, OK_TTL_MILLIS, null)
+                entry(read, okTtlMillis(file.provider), null)
             }
             CommitLookup.NotFound -> failure(SourceRemoteStatus.NOT_FOUND, good, now, null, outcome.calls, NOT_FOUND_TTL_MILLIS)
             CommitLookup.Forbidden -> failure(SourceRemoteStatus.FORBIDDEN, good, now, null, outcome.calls, NOT_FOUND_TTL_MILLIS)
@@ -156,8 +166,9 @@ class SourceRemoteStates(
                 failure(SourceRemoteStatus.RATE_LIMITED, good, now, lookup.retryAt, outcome.calls, (lookup.retryAt - now).coerceAtLeast(1))
             CommitLookup.Unavailable -> failure(SourceRemoteStatus.UNAVAILABLE, good, now, null, outcome.calls, UNAVAILABLE_TTL_MILLIS)
         }
-        store(key, entry)
-        return entry.state
+        val marked = Entry(entry.state.copy(authenticated = outcome.authenticated), entry.freshUntil, entry.retainUntil, entry.lastGood)
+        store(key, marked)
+        return marked.state
     }
 
     private fun state(status: SourceRemoteStatus, revision: String?, committedAt: Long?, checkedAt: Long, retryAt: Long?, calls: Int) =
@@ -187,6 +198,7 @@ class SourceRemoteStates(
     companion object {
         const val CAPACITY = 2_000
         const val OK_TTL_MILLIS = 30 * 60_000L
+        const val OK_TTL_AUTHENTICATED_MILLIS = 5 * 60_000L
         const val NOT_FOUND_TTL_MILLIS = 10 * 60_000L
         const val UNAVAILABLE_TTL_MILLIS = 60_000L
         const val RETAIN_MILLIS = 24 * 3_600_000L

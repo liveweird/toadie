@@ -88,6 +88,7 @@ fun Application.configureEntitySourceRoutes() {
                         *sourceAuditFields(location.sourceUrl, reference),
                         "status" to state.status.name,
                         "calls" to state.calls,
+                        "authenticated" to state.authenticated,
                     )
                 }
                 call.respond(HttpStatusCode.OK, state.toResponse(location, review))

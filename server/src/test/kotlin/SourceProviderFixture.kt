@@ -13,6 +13,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
 
@@ -24,8 +25,18 @@ import okhttp3.tls.HeldCertificate
  * `UrlFetchTest` resolver seam, with the guard chain after it unchanged. Every request is recorded; the [handler] answers it.
  */
 class SourceProviderFixture : AutoCloseable {
-    /** One request as the server saw it: the logical `Host`, the raw request path and the raw query. */
-    data class Seen(val host: String, val rawPath: String, val rawQuery: String?)
+    /**
+     * One request as the server saw it: the logical `Host`, the raw request path and the raw query, and (2.66.0) the credential and
+     * `Accept` headers a token-bound request carries.
+     */
+    data class Seen(
+        val host: String,
+        val rawPath: String,
+        val rawQuery: String?,
+        val authorization: String? = null,
+        val privateToken: String? = null,
+        val accept: String? = null,
+    )
 
     /** What to answer: [status], a JSON [body], extra [headers] and an artificial [delayMillis] before answering. */
     data class Reply(
@@ -68,7 +79,15 @@ class SourceProviderFixture : AutoCloseable {
         val now = inFlight.incrementAndGet()
         peak.accumulateAndGet(now, ::maxOf)
         try {
-            val seen = Seen(exchange.requestHeaders.getFirst("Host").orEmpty(), exchange.requestURI.rawPath, exchange.requestURI.rawQuery)
+            val headers = exchange.requestHeaders
+            val seen = Seen(
+                headers.getFirst("Host").orEmpty(),
+                exchange.requestURI.rawPath,
+                exchange.requestURI.rawQuery,
+                authorization = headers.getFirst("Authorization"),
+                privateToken = headers.getFirst("PRIVATE-TOKEN"),
+                accept = headers.getFirst("Accept"),
+            )
             requests += seen
             val reply = handler(seen)
             if (reply.delayMillis > 0) Thread.sleep(reply.delayMillis)
@@ -81,12 +100,16 @@ class SourceProviderFixture : AutoCloseable {
         }
     }
 
-    /** A guarded [UrlFetcher] whose every request lands on this fixture (the host stays the logical one). */
-    fun fetcher(timeout: Duration = Duration.ofSeconds(10)) = UrlFetcher(
+    /**
+     * A guarded [UrlFetcher] whose every request lands on this fixture (the host stays the logical one). [extra] is applied to the
+     * client after the trust setup — a token-bound fetcher passes the production binding here (`tokenBinding`).
+     */
+    fun fetcher(timeout: Duration = Duration.ofSeconds(10), extra: (OkHttpClient.Builder) -> Unit = {}) = UrlFetcher(
         targetResolver = ::target,
         timeout = timeout,
         customizeClient = { builder ->
             builder.sslSocketFactory(clientCertificates.sslSocketFactory(), clientCertificates.trustManager)
+            extra(builder)
         },
     )
 

@@ -41,8 +41,12 @@ import ch.nokillswit.entities.EntityServiceKey
 import ch.nokillswit.entities.EntitySourceService
 import ch.nokillswit.entities.EntitySourceServiceKey
 import ch.nokillswit.infra.fetch.GitHostClient
+import ch.nokillswit.infra.fetch.GitHostClientKey
+import ch.nokillswit.infra.fetch.SourceHostsConfig
 import ch.nokillswit.infra.fetch.SourceRemoteStates
 import ch.nokillswit.infra.fetch.SourceRemoteStatesKey
+import ch.nokillswit.infra.fetch.SourceTokens
+import ch.nokillswit.infra.fetch.SourceTokensKey
 import ch.nokillswit.infra.fetch.UrlFetcher
 import ch.nokillswit.infra.fetch.UrlFetcherKey
 import ch.nokillswit.entities.JqEvaluator
@@ -318,6 +322,35 @@ private fun Application.connectPooled(): R2dbcDatabase {
 }
 
 /**
+ * The remote state of a source address (2.64.0) and the optional source-host tokens (2.66.0): ONE [SourceRemoteStates] for the page's
+ * checks and the entity fetch route, so they share the cache, the per-provider block and the two-call limit, and ONE [GitHostClient]
+ * that the three fetch routes' token-bound download shares too.
+ */
+private fun Application.publishSourceRemoteState() {
+    // Provider calls go through the same guarded `UrlFetcher` the three fetch routes use — resolved per call, so a test that publishes
+    // `UrlFetcherKey` after this module loaded is honoured.
+    val sourceFetcher by lazy { UrlFetcher() }
+    // 2.66.0: the optional read-only tokens for github.com and gitlab.com (`.claude/docs/security.md` "Source host tokens"). A malformed
+    // value refuses to boot, naming the key only; a configured one is announced with the exposure in plain words. `SourceTokensKey` is
+    // resolved per call so a test can publish its own after this module loaded (the `UrlFetcherKey` idiom).
+    val sourceHostsConfig = SourceHostsConfig.fromConfig(environment.config)
+    sourceHostsConfig.bootWarnings().forEach { log.warn(it) }
+    attributes.put(SourceTokensKey, SourceTokens(sourceHostsConfig))
+    val sourceTokens = { attributes[SourceTokensKey] }
+    val gitHostClient = GitHostClient(fetcher = { attributes.getOrNull(UrlFetcherKey) ?: sourceFetcher }, tokens = sourceTokens)
+    attributes.put(GitHostClientKey, gitHostClient)
+    attributes.put(
+        SourceRemoteStatesKey,
+        SourceRemoteStates(
+            gitHostClient,
+            okTtlMillis = { provider ->
+                if (sourceTokens().inUse(provider)) SourceRemoteStates.OK_TTL_AUTHENTICATED_MILLIS else SourceRemoteStates.OK_TTL_MILLIS
+            },
+        ),
+    )
+}
+
+/**
  * The DI composition root: connects the one R2DBC database (over the bounded pool built by
  * [connectPooled]) and publishes every service into [Application.attributes]. Feature
  * modules read their services back via the AttributeKey — application.yaml runs this module
@@ -383,14 +416,7 @@ suspend fun Application.configureDatabase() {
     attributes.put(EntityEventServiceKey, entityEventService)
     // The Source locations read (2.63.0): the active entities grouped by source_url — reads only, no write path, no ledger reservation.
     attributes.put(EntitySourceServiceKey, EntitySourceService(database))
-    // The remote state of a source address (2.64.0): ONE instance for the page's checks and the entity fetch route, so they share
-    // the cache, the per-provider block and the two-call limit. Provider calls go through the same guarded `UrlFetcher` the three
-    // fetch routes use — resolved per call, so a test that publishes `UrlFetcherKey` after this module loaded is honoured.
-    val sourceFetcher by lazy { UrlFetcher() }
-    attributes.put(
-        SourceRemoteStatesKey,
-        SourceRemoteStates(GitHostClient(fetcher = { attributes.getOrNull(UrlFetcherKey) ?: sourceFetcher })),
-    )
+    publishSourceRemoteState()
     // Always published (cheap, no I/O of its own); the routes and the reconciler that use it exist only when conformance.enabled.
     val conformanceMaxRules = conformanceConfig.maxRules
     attributes.put(

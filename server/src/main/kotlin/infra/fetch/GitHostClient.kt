@@ -1,5 +1,7 @@
 package ch.nokillswit.infra.fetch
 
+import ch.nokillswit.authz.BadGatewayException
+import io.ktor.util.AttributeKey
 import java.time.OffsetDateTime
 import java.time.format.DateTimeParseException
 import java.util.concurrent.atomic.AtomicLong
@@ -11,6 +13,8 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import okhttp3.HttpUrl
 
 /** What a provider said about the last commit that touched one repository file (2.64.0). */
@@ -53,6 +57,9 @@ class GitHostClient(
     private val clock: () -> Long = System::currentTimeMillis,
     maxConcurrentCalls: Int = MAX_CONCURRENT_CALLS,
     private val callBudgetMillis: Long = CALL_BUDGET_MILLIS,
+    // 2.66.0: the source-host tokens, resolved per call (the `UrlFetcherKey` idiom). With none, every call below is the unchanged
+    // unauthenticated one.
+    private val tokens: () -> SourceTokens = { SourceTokens.NONE },
 ) {
     private val permits = Semaphore(maxConcurrentCalls)
     private val blocked = mapOf(SourceProvider.GITHUB to AtomicLong(0), SourceProvider.GITLAB to AtomicLong(0))
@@ -61,13 +68,17 @@ class GitHostClient(
      * The outcome of one lookup and how many outbound calls it made (the audit and the cache read the latter). [path] is the
      * repository path of the ref/path split that named the file, set only with [CommitLookup.Found].
      */
-    data class Outcome(val lookup: CommitLookup, val calls: Int, val path: String? = null)
+    data class Outcome(val lookup: CommitLookup, val calls: Int, val path: String? = null, val authenticated: Boolean = false)
 
     /** When the provider's allowance is spent until (epoch millis), or null. A blocked provider is answered without a call. */
     fun blockedUntil(provider: SourceProvider): Long? = blocked[provider]?.get()?.takeIf { it > clock() }
 
     suspend fun latestCommit(file: SourceReference.RepositoryFile): Outcome {
         var calls = 0
+        var authenticated = false
+        // A token the provider rejected (now, or within the last window) means a private file cannot be told from a missing one:
+        // such a lookup that finds nothing says FORBIDDEN — the status the page already shows — instead of NOT_FOUND.
+        var tokenRejected = tokens().rejected(file.provider)
         for (split in refSplits(file)) {
             // Re-checked per call, inside the permit: another lookup may have spent the allowance while this one waited.
             val step = permits.withPermit {
@@ -75,19 +86,113 @@ class GitHostClient(
                 if (until != null) {
                     Step.Stop(CommitLookup.RateLimited(until))
                 } else {
+                    val bound = tokens().fetcher(file.provider)
                     calls += 1
-                    call(file, split)
+                    authenticated = authenticated || bound != null
+                    val first = call(file, split, bound ?: fetcher(), bound != null)
+                    if (first is Step.Rejected) {
+                        // 401: the token is bad, not the file. Note it once and read the same split without it.
+                        tokens().noteRejected(file.provider)
+                        tokenRejected = true
+                        calls += 1
+                        call(file, split, fetcher(), false)
+                    } else {
+                        first
+                    }
                 }
             }
-            if (step is Step.Stop) return Outcome(step.lookup, calls, split.path.takeIf { step.lookup is CommitLookup.Found })
+            if (step is Step.Stop) {
+                return Outcome(step.lookup, calls, split.path.takeIf { step.lookup is CommitLookup.Found }, authenticated)
+            }
         }
-        return Outcome(CommitLookup.NotFound, calls)
+        return Outcome(if (tokenRejected) CommitLookup.Forbidden else CommitLookup.NotFound, calls, authenticated = authenticated)
     }
 
     private sealed interface Step {
         data class Stop(val lookup: CommitLookup) : Step
 
         data object Next : Step
+
+        /** 401 to an authenticated call. */
+        data object Rejected : Step
+    }
+
+    /** What an authenticated content download answered. */
+    sealed interface Download {
+        /**
+         * The file, read through the provider's API; [atRevision] when the ref was a resolved commit (the content is that commit's own).
+         */
+        class Content(val fetched: FetchedContent, val atRevision: Boolean) : Download
+
+        /** The provider answered 401 to the token (already noted): the caller takes the unauthenticated path. */
+        data object Rejected : Download
+    }
+
+    /**
+     * The content of [file] through its provider's API with the configured token (2.66.0), or null when the provider has none in use
+     * (none configured, or rejected recently) — the caller then takes the unchanged unauthenticated path. The ref and path are the
+     * [resolved] commit and path when the fetch-time lookup read them, the commit id for a pinned address, else each ref/path split
+     * in turn ([refSplits]); each is ONE fixed GET template ([contentApiUrl]) through the token-bound guarded fetcher. The whole
+     * download is bounded by the one 10-second fetch deadline and the 1 MiB cap; any failure but a 401 is the same 502 the plain
+     * fetch gives (`The URL could not be fetched (HTTP <status>)`, never the address, the path or the token).
+     */
+    suspend fun download(file: SourceReference.RepositoryFile, resolved: ResolvedSourceFile?): Download? {
+        val bound = tokens().fetcher(file.provider) ?: return null
+        val candidates = when {
+            resolved != null -> listOf(Split(resolved.revision, resolved.path))
+            file.pinnedCommit -> listOf(Split(file.segments.first(), file.segments.drop(1).joinToString("/")))
+            else -> refSplits(file)
+        }
+        return withTimeoutOrNull(DOWNLOAD_BUDGET_MILLIS) { downloadFrom(bound, file, candidates, resolved != null) }
+            ?: throw BadGatewayException("The URL could not be fetched")
+    }
+
+    private suspend fun downloadFrom(
+        bound: UrlFetcher,
+        file: SourceReference.RepositoryFile,
+        candidates: List<Split>,
+        atRevision: Boolean,
+    ): Download {
+        val accept = if (file.provider == SourceProvider.GITLAB) null else GITHUB_RAW_ACCEPT
+        for (split in candidates) {
+            when (val reply = bound.exchange(contentApiUrl(file, split.ref, split.path), accept)) {
+                is FetchReply.Ok -> {
+                    noteAllowance(file.provider, reply.content.rateLimit)
+                    // A directory answers 200 with its listing: that is not the file (no directory listing is ever served).
+                    val directory = file.provider == SourceProvider.GITHUB && looksLikeDirectoryListing(reply.content.content)
+                    if (!directory) return Download.Content(reply.content, atRevision)
+                }
+                is FetchReply.Refused -> {
+                    if (reply.failure.status == HTTP_UNAUTHORIZED) {
+                        tokens().noteRejected(file.provider)
+                        return Download.Rejected
+                    }
+                    if (reply.failure.status != HTTP_NOT_FOUND) throw refusedDownload(file.provider, reply.failure)
+                }
+            }
+            // A 404 or a directory: the next ref/path split may hold the file.
+        }
+        throw BadGatewayException("The URL could not be fetched (HTTP $HTTP_NOT_FOUND)")
+    }
+
+    /** The plain 502 of a refused download; a spent allowance (429, or 403 with a rate-limit signal) also blocks the provider. */
+    private fun refusedDownload(provider: SourceProvider, failure: FetchHttpStatusException): BadGatewayException {
+        val facts = failure.rateLimit
+        val spent = facts.retryAfterSeconds != null || facts.remaining == 0L
+        if (failure.status == HTTP_TOO_MANY_REQUESTS || failure.status == HTTP_FORBIDDEN && spent) blockProvider(provider, facts)
+        return BadGatewayException("The URL could not be fetched (HTTP ${failure.status})")
+    }
+
+    /** GitHub's contents API answers a DIRECTORY with a JSON array of entries that carry `type`, `sha`, `path` and `git_url`. */
+    private fun looksLikeDirectoryListing(body: String): Boolean {
+        if (!body.trimStart().startsWith("[")) return false
+        val parsed = try {
+            lookupJson.parseToJsonElement(body)
+        } catch (_: SerializationException) {
+            return false
+        }
+        return parsed is JsonArray && parsed.isNotEmpty() &&
+            parsed.all { it is JsonObject && DIRECTORY_ENTRY_KEYS.all { key -> key in it } }
     }
 
     private class Split(val ref: String, val path: String)
@@ -119,9 +224,9 @@ class GitHostClient(
     // address, a busy pool, a transport error, however it is spelled — is just "unavailable"; only cancellation (rethrown
     // first, unchanged) may leave, and nothing about the failure reaches the caller.
     @Suppress("TooGenericExceptionCaught")
-    private suspend fun call(file: SourceReference.RepositoryFile, split: Split): Step {
+    private suspend fun call(file: SourceReference.RepositoryFile, split: Split, via: UrlFetcher, authenticated: Boolean): Step {
         val reply = try {
-            withTimeoutOrNull(callBudgetMillis) { fetcher().exchange(commitsUrl(file, split)) }
+            withTimeoutOrNull(callBudgetMillis) { via.exchange(commitsUrl(file, split)) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: RuntimeException) {
@@ -132,7 +237,8 @@ class GitHostClient(
                 noteAllowance(file.provider, reply.content.rateLimit)
                 parseCommit(file.provider, reply.content.content)
             }
-            is FetchReply.Refused -> refused(file.provider, reply.failure)
+            is FetchReply.Refused ->
+                if (authenticated && reply.failure.status == HTTP_UNAUTHORIZED) Step.Rejected else refused(file.provider, reply.failure)
         }
     }
 
@@ -211,6 +317,25 @@ class GitHostClient(
         const val GITHUB_API_HOST = "api.github.com"
         const val GITLAB_API_HOST = "gitlab.com"
         const val GITHUB_CONTENT_HOST = "raw.githubusercontent.com"
+        const val DOWNLOAD_BUDGET_MILLIS = 10_000L
+        private const val GITHUB_RAW_ACCEPT = "application/vnd.github.raw+json"
+        private val DIRECTORY_ENTRY_KEYS = listOf("type", "sha", "path", "git_url")
+
+        /**
+         * `GET <provider API>/…/contents/<path>?ref=<ref>` (GitHub) or `…/repository/files/<path>/raw?ref=<ref>` (GitLab): the project,
+         * path and ref are encoded as path segments or a query value on a FIXED origin — the only resource a token-bound download
+         * reaches. GitLab takes the project and the file path as ONE segment each, their slashes encoded.
+         */
+        internal fun contentApiUrl(file: SourceReference.RepositoryFile, ref: String, path: String): String {
+            val builder = HttpUrl.Builder().scheme("https")
+            when (file.provider) {
+                SourceProvider.GITLAB -> builder.host(GITLAB_API_HOST).addPathSegments("api/v4/projects").addPathSegment(file.project)
+                    .addPathSegments("repository/files").addPathSegment(path).addPathSegment("raw")
+                else -> builder.host(GITHUB_API_HOST).addPathSegment("repos").addSegments(file.project)
+                    .addPathSegment("contents").addSegments(path)
+            }
+            return builder.addQueryParameter("ref", ref).build().toString()
+        }
 
         /**
          * The address of [file]'s content AT the commit [revision]. A branch address is served from a provider cache (GitHub's raw
@@ -241,3 +366,8 @@ class GitHostClient(
         private val lookupJson = Json { ignoreUnknownKeys = true }
     }
 }
+
+/**
+ * The shared [GitHostClient] (2.66.0): the fetch routes' token-bound download goes through the same instance as the remote-state checks.
+ */
+val GitHostClientKey = AttributeKey<GitHostClient>("GitHostClient")
