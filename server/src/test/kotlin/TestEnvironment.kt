@@ -29,6 +29,10 @@ import io.ktor.server.config.ApplicationConfig
 import io.ktor.server.config.MapApplicationConfig
 import io.ktor.server.config.mergeWith
 import io.ktor.server.testing.ApplicationTestBuilder
+import io.r2dbc.pool.ConnectionPool
+import io.r2dbc.pool.ConnectionPoolConfiguration
+import io.r2dbc.spi.ConnectionFactories
+import io.r2dbc.spi.ConnectionFactoryOptions
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.singleOrNull
 import kotlinx.coroutines.flow.toList
@@ -37,6 +41,7 @@ import kotlinx.serialization.json.Json
 import org.jetbrains.exposed.v1.core.*
 import org.jetbrains.exposed.v1.core.statements.StatementType
 import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabase
+import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabaseConfig
 import org.jetbrains.exposed.v1.r2dbc.batchInsert
 import org.jetbrains.exposed.v1.r2dbc.deleteWhere
 import org.jetbrains.exposed.v1.r2dbc.insert
@@ -266,12 +271,20 @@ internal suspend fun insertRawResetGrant(rawToken: String, userId: UInt, authVer
     }
 }
 
+/**
+ * Pooled like the application's own database (`infra/db/Database.kt`): an unpooled `R2dbcDatabase.connect` opens, authenticates and closes
+ * one PostgreSQL connection per TRANSACTION, and fixtures and directly built services run tens of thousands of them. Connections are
+ * opened on demand, and the pool lives as long as the JVM and its container.
+ */
 private val sharedTestDatabase: R2dbcDatabase by lazy {
-    R2dbcDatabase.connect(
-        url = PostgresTestSupport.r2dbcUrl,
-        user = PostgresTestSupport.user,
-        password = PostgresTestSupport.password,
+    val options = ConnectionFactoryOptions.parse(PostgresTestSupport.r2dbcUrl).mutate()
+        .option(ConnectionFactoryOptions.USER, PostgresTestSupport.user)
+        .option(ConnectionFactoryOptions.PASSWORD, PostgresTestSupport.password)
+        .build()
+    val pool = ConnectionPool(
+        ConnectionPoolConfiguration.builder(ConnectionFactories.get(options)).initialSize(0).maxSize(20).build(),
     )
+    R2dbcDatabase.connect(connectionFactory = pool, databaseConfig = R2dbcDatabaseConfig { connectionFactoryOptions = options })
 }
 
 /** The shared container database, for fixtures outside this file (`TelemetryFixtures.kt`'s store). */
