@@ -2,14 +2,14 @@ import { useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
 import { Anchor, Button, Fieldset, Grid, Group, Paper, Stack, Text, Title } from "@mantine/core";
-import { IconLink, IconPencil } from "@tabler/icons-react";
+import { IconHistory, IconLink, IconPencil } from "@tabler/icons-react";
 import type { Blueprint } from "../api/blueprints";
 import type { Entity } from "../api/entities";
 import { useCopyEntityLink } from "../hooks/useCopyEntityLink";
 import { computedDefinitions, computedPropertyIds, computedValuesOf } from "../utils/computedProperties";
 import { entityFindingMessage, indexEntityFindings, type EntityFieldFindings } from "../utils/entityFieldFindings";
 import { teamValuesOf } from "../utils/entityForm";
-import { editEntityPath, entitiesPath } from "../utils/entityLinks";
+import { editEntityPath, entitiesPath, entityVersionsPath } from "../utils/entityLinks";
 import { plainValueText, relationValuesOf, unknownPropertyIds } from "../utils/entityView";
 import { formatDateTime, relativeTimeAgo } from "../utils/relativeTime";
 import { TEAM_BLUEPRINT } from "../utils/systemBlueprints";
@@ -241,6 +241,15 @@ export default function EntityView({
           {t("entities.link.copy")}
         </Button>
       )}
+      <Button
+        component={RouterLink}
+        to={entityVersionsPath(entity.blueprint, entity.identifier)}
+        variant="default"
+        size="sm"
+        leftSection={<IconHistory size={14} />}
+      >
+        {t("entityVersions.title")}
+      </Button>
       <Button component={RouterLink} to={editEntityPath(entity.id)} size="sm" leftSection={<IconPencil size={14} />}>
         {t("common.action.edit")}
       </Button>

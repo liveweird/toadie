@@ -63,6 +63,34 @@ export function entityViewUrl(blueprint: string, identifier: string): string {
   return `${window.location.origin}${entityViewPath(blueprint, identifier)}`;
 }
 
+// -- The versions page's address (2.70.0) ---------------------------------------------------
+// `/entities/versions?blueprint=<b>&identifier=<i>[&from=<n>][&to=<m>]` — ONE query form that
+// carries every identity (a path form would need the same fallback for slashes, dot segments and
+// the identifier `edit`). Two segments, so it can collide with neither `/entities/:id/edit` nor
+// the entity page's `/entities/<blueprint>/<identifier>` (both three). `from`/`to` name stored
+// version numbers; neither means the newest against the one before it.
+
+const entityVersionsBasePath = `${entitiesBasePath}/versions`;
+
+/** The two version numbers a versions address may carry; anything that is not a positive whole number is left out. */
+export type EntityVersionsRange = { from?: number | null; to?: number | null };
+
+function isVersionNumber(value: number | null | undefined): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
+}
+
+export function entityVersionsPath(blueprint: string, identifier: string, range: EntityVersionsRange = {}): string {
+  let path = `${entityVersionsBasePath}?blueprint=${encodeAddressPart(blueprint)}&identifier=${encodeIdentifier(identifier)}`;
+  if (isVersionNumber(range.from)) path += `&from=${range.from}`;
+  if (isVersionNumber(range.to)) path += `&to=${range.to}`;
+  return path;
+}
+
+/** The absolute address to paste elsewhere: this origin plus [entityVersionsPath]. */
+export function entityVersionsUrl(blueprint: string, identifier: string, range: EntityVersionsRange = {}): string {
+  return `${window.location.origin}${entityVersionsPath(blueprint, identifier, range)}`;
+}
+
 // The Entity graph/hierarchy pages (Port migration phase 3, v1.25.0) — leaves after Entities.
 export const entityGraphPath = "/entity-graph";
 export const entityHierarchyPath = "/entity-hierarchy";

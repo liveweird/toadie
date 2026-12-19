@@ -403,6 +403,7 @@ class EntitySourceSyncTest {
             val dupId = fx.id("dup")
             val takeBefore = raw(takeE.id)
             val keepBefore = raw(keepE.id)
+            val versionsBefore = listOf(takeE, keepE, unlinkE, inSyncE, localE).associate { it.id to TestEntityVersions.numbers(it.id) }
             val noopEvents = listOf(inSyncE, localE).associate { it.id to TestEntityEvents.count(it.id) }
             fx.edit(staleE, "bronze") // after the stamp the row below carries
 
@@ -482,6 +483,20 @@ class EntitySourceSyncTest {
             assertEquals(HttpStatusCode.OK, fx.user.get("/api/v1/entities/${refTarget.id}").status)
             val stale = assertNotNull(response.at(8).message)
             assertFalse("convert again" in stale, stale)
+
+            // Versions (2.70.0): a take and a create from a whole location are IMPORT-origin versions (the same kind as the bulk import);
+            // declining the file, unlinking (a sourceUrl-only change) and an unchanged row store none.
+            val takeVersions = TestEntityVersions.of(takeE.id)
+            assertEquals(versionsBefore.getValue(takeE.id) + (versionsBefore.getValue(takeE.id).last() + 1),
+                takeVersions.map { it.version })
+            assertEquals("IMPORT", takeVersions.last().origin)
+            assertEquals(1, takeVersions.last().changedFields)
+            assertEquals(listOf(1), TestEntityVersions.numbers(created.id))
+            assertEquals("IMPORT", TestEntityVersions.of(created.id).single().origin)
+            listOf(keepE, unlinkE, inSyncE, localE).forEach {
+                assertEquals(versionsBefore.getValue(it.id), TestEntityVersions.numbers(it.id), "no version for ${it.identifier}")
+            }
+            TestEntityVersions.assertInvariants(takeE.id, keepE.id, unlinkE.id, created.id, kept = 50)
         } finally {
             fx.cleanup()
         }

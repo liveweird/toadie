@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.70.0",
+    date: "2026-12-19",
+    en: `**Compare the versions of an entity.** Every entity now has a **Versions** page, opened from its page, its editor and the row menus. It lists each stored version with who saved it, when, and whether it was an edit, an import, a sync or a bulk change. Pick a version to compare it with the one before it, or choose any two. Added, removed and changed values are marked field by field, long texts are compared line by line, and the whole entity can be compared as JSON. You can share a link to a comparison. Toadie keeps the newest 50 versions of each entity; for entities that already exist, version 1 is their state on the day of this upgrade. An administrator can permanently delete one old version, for example to remove a value saved by mistake; History entries stay and may still show short values. For operators: ENTITY_VERSIONS_KEPT sets how many versions are kept (2 to 100).`,
+    pl: `**Porównaj wersje encji.** Każda encja ma teraz stronę **Wersje**, otwieraną z jej strony, z edytora i z menu wierszy. Pokazuje każdą zapisaną wersję: kto ją zapisał, kiedy i czy była to edycja, import, synchronizacja czy zmiana zbiorcza. Wybrana wersja jest porównywana z poprzednią, można też wskazać dowolne dwie. Dodane, usunięte i zmienione wartości są oznaczone pole po polu, długie teksty są porównywane wiersz po wierszu, a całą encję można porównać jako JSON. Link do porównania można udostępnić. Toadie przechowuje 50 najnowszych wersji każdej encji; dla już istniejących encji wersja 1 to ich stan z dnia tej aktualizacji. Administrator może trwale usunąć jedną starą wersję, na przykład żeby pozbyć się wartości zapisanej przez pomyłkę; wpisy w historii zostają i mogą nadal pokazywać krótkie wartości. Dla osób zarządzających serwerem: ENTITY_VERSIONS_KEPT określa liczbę przechowywanych wersji (od 2 do 100).`,
+  },
+  {
     version: "2.69.0",
     date: "2026-12-19",
     en: `**Faster entity imports.** Loading many entities used to get slower with every entity already stored, because Toadie read every related entity again for each new one, only to check that the references exist. Toadie now looks up just the entities a document names, with the same results, findings and history as before. Creating, editing and syncing entities benefits too. For operators: the setting ENTITY_NARROW_READS (on by default) also controls this; false restores the previous behavior.`,

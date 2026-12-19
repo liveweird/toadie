@@ -27,6 +27,22 @@ fresh deployment's first weeks must not be extrapolated: about 3-5 MB/day for th
 may skip their rows with `pg_dump --exclude-table-data='telemetry_*'` (the tables themselves are
 still dumped, so a restore comes up with them empty).
 
+Entity versions (`entity_versions`, V64, 2.70.0) keep the whole stored state of each entity after every
+change that altered it, the newest `ENTITY_VERSIONS_KEPT` per entity (default 50, 2..100). The bound is a
+COUNT, not a number of bytes: the 16 MiB workspace cap covers current entity rows only, so one entity can
+hold up to `ENTITY_VERSIONS_KEPT` x 256 KiB of old states, and nothing in the application caps the total
+(a byte budget is a backlog item). Plan from the table below and watch the `entity_versions` row count
+and the "ontology" storage group in the telemetry panel's Workspace section:
+
+| Case | Size |
+|---|---|
+| One version of a typical entity (about 400 bytes of document) | about 550 bytes |
+| 10,000 entities, each changed 50 times (the default window) | about 290 MB |
+| Ceiling of one entity at the default window | 50 x 256 KiB = 12.5 MiB |
+| Ceiling of one entity at `ENTITY_VERSIONS_KEPT=100` | 100 x 256 KiB = 25 MiB |
+
+Lowering `ENTITY_VERSIONS_KEPT` frees nothing at once: an entity is trimmed at its next change.
+
 The committed PVC size applies automatically only to a new claim. For an existing deployment,
 first confirm that its StorageClass has `allowVolumeExpansion: true`, increase the live claim,
 and wait for both PVC capacity and the filesystem size to report the new value. Never delete and

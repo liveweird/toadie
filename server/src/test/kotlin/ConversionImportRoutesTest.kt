@@ -208,6 +208,19 @@ class ConversionImportRoutesTest {
                 "a second conversion is identical",
             )
             assertTrue(second.rows.all { it.existingUpdatedAt == world.state(it.identifier!!).updatedAt }, "and carries the fresh tokens")
+
+            // Versions (2.70.0): the unchanged conversion above stored none (a replace that changes nothing), and a converted document that
+            // does change an entity stores an IMPORT-origin version, the kind of the bulk import.
+            val a1Id = world.entityIds.getValue(world.a1)
+            val versionsBefore = TestEntityVersions.numbers(a1Id)
+            val changed = JsonObject(a1Doc + ("title" to JsonPrimitive("converted title")))
+            val changedImport = admin.postJson("/api/v1/entities/import", EntityImportRequest(listOf(changed), replaceExisting = true))
+            assertTrue(changedImport.body<EntityImportResponse>().results.all { it.status == OntologyImportStatus.UPDATED })
+            val after = TestEntityVersions.of(a1Id)
+            assertEquals(versionsBefore + (versionsBefore.last() + 1), after.map { it.version })
+            assertEquals("IMPORT", after.last().origin)
+            assertEquals(1, after.last().changedFields)
+            TestEntityVersions.assertInvariants(a1Id, kept = 50)
         } finally {
             world.cleanup()
         }

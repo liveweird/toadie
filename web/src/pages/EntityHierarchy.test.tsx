@@ -245,7 +245,7 @@ describe("EntityHierarchy page", () => {
     expect(screen.getByText("Solo")).toBeInTheDocument();
   });
 
-  test("a row's identifier opens the entity page by identity; its menu offers Open and Copy link", async () => {
+  test("a row's identifier opens the entity page by identity; its menu offers Open, Copy link and Versions", async () => {
     mockGraph(mockFetch);
     const user = userEvent.setup();
     renderPage();
@@ -255,6 +255,10 @@ describe("EntityHierarchy page", () => {
 
     await user.click(screen.getByRole("button", { name: "Operations for Solo" }));
     expect(await screen.findByRole("menuitem", { name: "Open" })).toHaveAttribute("href", "/entities/service/solo");
+    expect(screen.getByRole("menuitem", { name: "Versions" })).toHaveAttribute(
+      "href",
+      "/entities/versions?blueprint=service&identifier=solo",
+    );
     await user.click(screen.getByRole("menuitem", { name: "Copy link" }));
     await waitFor(() => expect(showSuccessToast).toHaveBeenCalledWith("Link copied"));
     expect(await navigator.clipboard.readText()).toBe(`${window.location.origin}/entities/service/solo`);

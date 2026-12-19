@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { entityBulkChangePath, entityViewPath, entityViewUrl } from "./entityLinks";
+import { entityBulkChangePath, entityVersionsPath, entityVersionsUrl, entityViewPath, entityViewUrl } from "./entityLinks";
 
 describe("entityBulkChangePath", () => {
   test("is the bare page without a scope", () => {
@@ -46,5 +46,32 @@ describe("entityViewPath", () => {
   });
   test("entityViewUrl prefixes this origin", () => {
     expect(entityViewUrl("service", "payments-api")).toBe(`${window.location.origin}/entities/service/payments-api`);
+  });
+});
+
+describe("entityVersionsPath", () => {
+  test("is one query form that carries the identity", () => {
+    expect(entityVersionsPath("service", "payments-api")).toBe("/entities/versions?blueprint=service&identifier=payments-api");
+  });
+  test("carries every identity the path form cannot, encoded", () => {
+    expect(entityVersionsPath("repository", "org/repo")).toBe("/entities/versions?blueprint=repository&identifier=org%2Frepo");
+    expect(entityVersionsPath("service", "edit")).toBe("/entities/versions?blueprint=service&identifier=edit");
+    expect(entityVersionsPath("..", "it's+1")).toBe("/entities/versions?blueprint=..&identifier=it%27s%2B1");
+    expect(entityVersionsPath("service", "v1.")).toBe("/entities/versions?blueprint=service&identifier=v1%2E");
+  });
+  test("writes from and to only when they are positive whole numbers", () => {
+    expect(entityVersionsPath("service", "x", { from: 3, to: 5 })).toBe("/entities/versions?blueprint=service&identifier=x&from=3&to=5");
+    expect(entityVersionsPath("service", "x", { to: 5 })).toBe("/entities/versions?blueprint=service&identifier=x&to=5");
+    expect(entityVersionsPath("service", "x", { from: null, to: undefined })).toBe("/entities/versions?blueprint=service&identifier=x");
+    for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(entityVersionsPath("service", "x", { from: bad, to: bad })).toBe("/entities/versions?blueprint=service&identifier=x");
+    }
+  });
+  test("never collides with the entity page or the editor, and the entity page address is unchanged", () => {
+    expect(entityVersionsPath("service", "x").startsWith("/entities/versions?")).toBe(true);
+    expect(entityViewPath("service", "x")).toBe("/entities/service/x");
+  });
+  test("entityVersionsUrl prefixes this origin", () => {
+    expect(entityVersionsUrl("service", "x", { to: 2 })).toBe(`${window.location.origin}/entities/versions?blueprint=service&identifier=x&to=2`);
   });
 });

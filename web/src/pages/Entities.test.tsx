@@ -393,7 +393,7 @@ describe("Entities page", () => {
     expect(await screen.findByTestId("probe")).toHaveTextContent("/entities/5/edit");
   });
 
-  test("the row menu offers Open and Copy link ahead of Edit", async () => {
+  test("the row menu offers Open, Copy link and Versions ahead of Edit", async () => {
     mockRoutes(mockFetch);
     const user = userEvent.setup();
     renderWithProviders(<Entities />, { route: "/entities?blueprint=service" });
@@ -401,8 +401,9 @@ describe("Entities page", () => {
     await screen.findByRole("link", { name: "checkout" });
     await user.click(screen.getByRole("button", { name: "Operations for checkout" }));
     const items = await screen.findAllByRole("menuitem");
-    expect(items.slice(0, 3).map((item) => item.textContent)).toEqual(["Open", "Copy link", "Edit"]);
+    expect(items.slice(0, 4).map((item) => item.textContent)).toEqual(["Open", "Copy link", "Versions", "Edit"]);
     expect(items[0]).toHaveAttribute("href", "/entities/service/checkout");
+    expect(items[2]).toHaveAttribute("href", "/entities/versions?blueprint=service&identifier=checkout");
 
     await user.click(items[1]);
     await waitFor(() => expect(showSuccessToast).toHaveBeenCalledWith("Link copied"));

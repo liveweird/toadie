@@ -102,6 +102,7 @@ class StorageCollectorsTest {
             assertEquals(before.getValue("catalog_files") + 1, during.getValue("catalog_files"))
             assertEquals(before.getValue("catalog_file_events") + 1, during.getValue("catalog_file_events"), "the created event")
             assertEquals(before.getValue("entity_events") + 1, during.getValue("entity_events"), "the entity's created event")
+            assertEquals(before.getValue("entity_versions") + 1, during.getValue("entity_versions"), "the entity's first version")
 
             assertEquals(HttpStatusCode.NoContent, client.delete("$CATALOG_FILES_PATH/${created.id}").status)
             TestEntities.remove(ent)
@@ -116,6 +117,8 @@ class StorageCollectorsTest {
                 before.getValue("entity_events") + 2, after.getValue("entity_events"),
                 "created + deleted: the entity's history outlives it, so the append-only table counts every event",
             )
+            assertEquals(before.getValue("entity_versions"), after.getValue("entity_versions"),
+                "the deleted entity's versions are purged with it")
             val stored = independentCount("catalog_files", activeOnly = false)
             assertTrue(stored > after.getValue("catalog_files"), "the soft-deleted row is still stored")
             assertTrue(independentCount("entities", activeOnly = false) > after.getValue("entities"))

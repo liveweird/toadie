@@ -1,0 +1,111 @@
+{
+  "title": "Versions",
+  "backToEntity": "Back to the entity",
+  "empty": "No version of this entity is stored yet.",
+  "timeline": {
+    "title": "Timeline",
+    "tableLabel": "Stored versions of this entity",
+    "column": {
+      "version": "Version",
+      "change": "Change",
+      "origin": "Origin",
+      "who": "Who",
+      "when": "When"
+    },
+    "current": "Current",
+    "compareAria": "Compare version {{version}} with version {{other}}",
+    "showAria": "Show version {{version}}",
+    "operationsName": "version {{version}}",
+    "created": "Created",
+    "baseline": "The entity as it was when Toadie started keeping versions. Earlier changes are listed in History.",
+    "changed_one": "{{count}} field changed",
+    "changed_other": "{{count}} fields changed",
+    "gapOne": "Version {{from}} was permanently deleted",
+    "gapRange": "Versions {{from}} to {{to}} were permanently deleted",
+    "start": "Versions before {{oldest}} are no longer stored",
+    "noActor": "No user",
+    "menu": {
+      "compareBefore": "Compare version {{version}} with version {{other}}",
+      "compareCurrent": "Compare version {{version}} with the current version ({{current}})",
+      "delete": "Delete version {{version}}…"
+    }
+  },
+  "origin": {
+    "EDIT": "Edit",
+    "IMPORT": "Import or source sync",
+    "IMPORT_DEFERRED": "Import (deferred references)",
+    "SYNC": "Sync from source",
+    "BULK": "Bulk change",
+    "CASCADE": "Rename of a referenced entity",
+    "BASELINE": "Start of version history"
+  },
+  "comparison": {
+    "title": "Comparison",
+    "older": "Older version",
+    "newer": "Newer version",
+    "option": "Version {{version}}",
+    "optionCurrent": "Version {{version}} (current)",
+    "view": "View",
+    "viewFields": "Fields",
+    "viewJson": "JSON",
+    "showUnchanged_one": "Show {{count}} unchanged field",
+    "showUnchanged_other": "Show {{count}} unchanged fields",
+    "summary_one": "Comparing version {{older}} with version {{newer}}: {{count}} field differs",
+    "summary_other": "Comparing version {{older}} with version {{newer}}: {{count}} fields differ",
+    "single": "Showing version {{version}}. Nothing earlier is stored to compare this with.",
+    "missing": "Version {{version}} is no longer stored.",
+    "noDifference": "No field differs between these versions.",
+    "noDifferenceHint": "Some values look the same on this page although they are stored differently, such as 1 and 1.0, or an empty value and a missing one.",
+    "jsonLabel": "The whole entity as JSON: version {{older}} compared with version {{newer}}",
+    "jsonOldLabel": "Version {{version}}",
+    "jsonNewLabel": "Version {{version}}",
+    "jsonTooLarge": "These versions are too large to compare line by line. Both are shown in full.",
+    "countNote": "The timeline counts what each save changed. This comparison counts what differs between the two versions, so the numbers can differ, for example when a version in between was deleted."
+  },
+  "field": {
+    "tableLabel": "{{group}}: fields of version {{older}} compared with version {{newer}}",
+    "singleTableLabel": "{{group}}: fields of version {{version}}",
+    "column": {
+      "field": "Field",
+      "status": "Status",
+      "older": "Older: version {{version}}",
+      "newer": "Newer: version {{version}}",
+      "value": "Value"
+    },
+    "group": {
+      "basics": "Basics"
+    },
+    "status": {
+      "added": "Added",
+      "removed": "Removed",
+      "changed": "Changed",
+      "unchanged": "Unchanged"
+    },
+    "empty": "(empty text)",
+    "notSet": "Not set",
+    "reorder": "Same values, different order",
+    "reshaped": "Same value, written differently",
+    "whitespaceOnly": "Differs only in spaces or line endings",
+    "listAdded": "added",
+    "listRemoved": "removed",
+    "diffLabel": "{{field}}: version {{older}} compared with version {{newer}}",
+    "valueLabel": "{{field}}, version {{version}}",
+    "tooLarge": "This value is too large to compare line by line. Both versions are shown in full.",
+    "emptyList": "(empty list)"
+  },
+  "delete": {
+    "title": "Delete version {{version}}?",
+    "lead": "This permanently removes the stored copy of version {{version}}. It cannot be undone, and the value may still be readable elsewhere:",
+    "otherVersions": "Every other stored version that holds the value still has it.",
+    "history": "History keeps short values (up to 200 characters, list members included) in the entries that set and removed it. Every signed-in user and every integration key can read them.",
+    "source": "The copy from the last sync of this entity's source keeps it until the entity is synced from a cleaned source or its source link is removed.",
+    "origin": "A password or token must be changed where it comes from.",
+    "errorTitle": "Could not delete the version",
+    "forbidden": "Only an administrator can delete a version.",
+    "notFound": "This version is no longer stored.",
+    "conflict": "The newest version cannot be deleted. Change the entity first, then delete the older versions that hold the value."
+  },
+  "toast": {
+    "deleted": "Version deleted"
+  }
+}

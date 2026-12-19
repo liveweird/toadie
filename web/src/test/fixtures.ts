@@ -18,6 +18,7 @@ import type {
 import type { ConversionMapping } from "../api/conversionMappings";
 import type { Entity, EntityErrorsReport } from "../api/entities";
 import type { EntitySource, EntitySourceRemoteState } from "../api/entitySources";
+import type { EntityVersion, EntityVersionSummary } from "../api/entityVersions";
 
 const EPOCH = 1_700_000_000_000;
 
@@ -312,6 +313,34 @@ export function entitySourceRemoteStateResponse(overrides: Partial<EntitySourceR
     retryAt: null,
     change: "UNCHANGED",
     changeBasis: "REVISION",
+    ...overrides,
+  };
+}
+
+/** One timeline row of an entity's versions: version 2, an edit by Alice that changed one field. */
+export function entityVersionSummary(overrides: Partial<EntityVersionSummary> = {}): EntityVersionSummary {
+  return {
+    version: 2,
+    createdAt: EPOCH,
+    origin: "EDIT",
+    changedFields: 1,
+    eventId: 40,
+    userId: 1,
+    userName: "Alice Creator",
+    userDeleted: false,
+    userServiceAccount: false,
+    ...overrides,
+  };
+}
+
+/** One stored version with its content: the `service` entity "checkout", no properties or relations. */
+export function entityVersion(overrides: Partial<EntityVersion> = {}): EntityVersion {
+  return {
+    ...entityVersionSummary(),
+    identifier: "checkout",
+    title: "Checkout",
+    properties: {},
+    relations: {},
     ...overrides,
   };
 }

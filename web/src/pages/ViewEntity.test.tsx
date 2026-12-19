@@ -100,6 +100,10 @@ describe("ViewEntity page", () => {
     expect(screen.getByRole("link", { name: "platform" })).toHaveAttribute("href", "/entities/_team/platform");
     expect(screen.getByRole("link", { name: "payments" })).toHaveAttribute("href", "/entities/_team/payments");
     expect(screen.getByRole("link", { name: "Edit" })).toHaveAttribute("href", "/entities/5/edit");
+    expect(screen.getByRole("link", { name: "Versions" })).toHaveAttribute(
+      "href",
+      "/entities/versions?blueprint=service&identifier=payments-api",
+    );
     expect(screen.getByRole("heading", { level: 3, name: "History" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { level: 3, name: "Rules" })).not.toBeInTheDocument();
   });

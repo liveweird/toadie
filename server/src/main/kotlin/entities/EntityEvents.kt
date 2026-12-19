@@ -360,15 +360,16 @@ internal fun cascadeEvent(changes: EntityChangeSet, cause: CascadeCause): Entity
 
 internal fun entityDeletionEvent(): EntityEventDescriptor = EntityEventDescriptor(EntityEventType.DELETED)
 
-/** What a cascade rewrite changed on one referrer [candidate]: its stored fields before and after the renamed reference was swapped. */
-internal fun cascadeRewrite(
+/**
+ * The two stored states of one referrer [candidate] around a cascade rewrite — the pair both the History diff and the version count read.
+ */
+internal fun cascadeStates(
     candidate: ResultRow,
-    definition: BlueprintDefinition,
     beforeDocument: EntityDocument,
     beforeTeam: JsonElement?,
     afterDocument: EntityDocument,
     afterTeam: JsonElement?,
-): EntityChangeSet {
+): Pair<EntityEventState, EntityEventState> {
     val before = EntityEventState(
         identifier = candidate[EntityService.Entities.identifier],
         title = candidate[EntityService.Entities.title],
@@ -377,5 +378,5 @@ internal fun cascadeRewrite(
         document = beforeDocument,
         sourceUrl = candidate[EntityService.Entities.sourceUrl],
     )
-    return entityChanges(before, before.copy(team = afterTeam, document = afterDocument), definition)
+    return before to before.copy(team = afterTeam, document = afterDocument)
 }

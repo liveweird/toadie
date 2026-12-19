@@ -606,6 +606,15 @@ class IntegrationMcpTest {
                 assertTrue(history.all { it.userId == serviceUserId && it.userServiceAccount }, history.toString())
                 assertTrue(history.all { it.params["origin"] == "import" }, history.toString())
                 assertEquals(listOf("properties.note"), history.last().params["changed"]?.split(","))
+
+                // 2.70.0: each of those writes stored a version, under the same service account and the same History entry.
+                val versions = TestEntityVersions.of(storedId)
+                assertEquals(listOf(1, 2), versions.map { it.version })
+                assertEquals(listOf("IMPORT", "IMPORT"), versions.map { it.origin })
+                assertTrue(versions.all { it.createdBy == serviceUserId }, versions.toString())
+                assertEquals(history.map { it.id }, versions.map { it.eventId })
+                assertEquals(listOf(null, 1), versions.map { it.changedFields })
+                TestEntityVersions.assertInvariants(storedId, kept = 50)
             }
         } finally {
             TestIntegrationClients.service.revoke(clientId)

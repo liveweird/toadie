@@ -125,6 +125,7 @@ describe("worldOf", () => {
     for (const path of [
       "/hierarchies",
       "/entities/new",
+      "/entities/versions",
       "/ontology/import",
       "/ontology/sources",
       "/ontology/sources/0123abcd",

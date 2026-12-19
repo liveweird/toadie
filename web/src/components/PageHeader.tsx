@@ -27,7 +27,8 @@ export default function PageHeader({
   return (
     <Stack gap="sm">
       <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
-        <Stack gap={2}>
+        {/* An identifier can be one long token: let it break, so it never widens a narrow page. */}
+        <Stack gap={2} style={{ overflowWrap: "anywhere" }}>
           {backTo && (
             <Anchor component={RouterLink} to={backTo.to} size="xs" c="dimmed">
               <Group gap={4} wrap="nowrap" component="span">

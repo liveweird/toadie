@@ -65,6 +65,7 @@
       "catalog_files": "Catalog files",
       "catalog_file_events": "File history events",
       "entity_events": "Entity history events",
+      "entity_versions": "Entity versions",
       "blueprints": "Blueprints",
       "entities": "Entities",
       "conversion_mappings": "Conversion mappings",

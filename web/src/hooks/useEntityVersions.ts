@@ -1,0 +1,35 @@
+import { useQuery } from "@tanstack/react-query";
+import { getEntityVersion, listAllEntityVersions } from "../api/entityVersions";
+
+// The Versions page's server state. Every key sits inside the `["entities"]` prefix, so every
+// entity save, sync, import and bulk change refreshes the timeline with no extra invalidation
+// (the Entity history precedent); an auth boundary clears the whole client anyway.
+
+export const entityVersionListKey = (entityId: number) => ["entities", "versions", entityId, "list"] as const;
+export const entityVersionDetailKey = (entityId: number, version: number) =>
+  ["entities", "versions", entityId, "detail", version] as const;
+
+/** Every stored version of the entity as timeline summaries, newest first. */
+export function useEntityVersionList(entityId: number) {
+  return useQuery({
+    queryKey: entityVersionListKey(entityId),
+    queryFn: () => listAllEntityVersions(entityId),
+  });
+}
+
+/**
+ * One stored version with its content. A stored version's content never changes, but it can be DELETED (by an administrator, or by
+ * the retention window), so the answer is fresh for a short time only: an open comparison is fetched again on focus, and a version
+ * that went away meanwhile answers 404 and shows the "no longer stored" note instead of staying on screen. `null` (nothing selected,
+ * or a number the timeline does not hold) sends no request.
+ */
+export const ENTITY_VERSION_STALE_MS = 30_000;
+
+export function useEntityVersion(entityId: number, version: number | null) {
+  return useQuery({
+    queryKey: entityVersionDetailKey(entityId, version ?? 0),
+    queryFn: () => getEntityVersion(entityId, version ?? 0),
+    enabled: version !== null,
+    staleTime: ENTITY_VERSION_STALE_MS,
+  });
+}

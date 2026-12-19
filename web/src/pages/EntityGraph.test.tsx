@@ -738,7 +738,7 @@ describe("EntityGraph page", () => {
       expect(within(menu).queryByRole("menuitem", { name: "Owned by this team" })).not.toBeInTheDocument();
     });
 
-    test("the menu leads with Open, Copy link and Edit; Open and Edit carry the page and editor addresses", async () => {
+    test("the menu leads with Open, Copy link, Versions and Edit; the links carry the page, versions and editor addresses", async () => {
       mockGraph(mockFetch);
       const user = userEvent.setup();
       renderPage();
@@ -747,9 +747,10 @@ describe("EntityGraph page", () => {
       fireEvent.click(screen.getByTestId("context:service|checkout"));
       const menu = await screen.findByRole("menu", { name: "Actions for Checkout" });
       const items = within(menu).getAllByRole("menuitem");
-      expect(items.slice(0, 3).map((item) => item.textContent)).toEqual(["Open", "Copy link", "Edit"]);
+      expect(items.slice(0, 4).map((item) => item.textContent)).toEqual(["Open", "Copy link", "Versions", "Edit"]);
       expect(items[0]).toHaveAttribute("href", "/entities/service/checkout");
-      expect(items[2]).toHaveAttribute("href", "/entities/2/edit");
+      expect(items[2]).toHaveAttribute("href", "/entities/versions?blueprint=service&identifier=checkout");
+      expect(items[3]).toHaveAttribute("href", "/entities/2/edit");
 
       await user.click(items[1]);
       await waitFor(() => expect(showSuccessToast).toHaveBeenCalledWith("Link copied"));

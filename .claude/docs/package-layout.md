@@ -320,6 +320,12 @@ ch.nokillswit
 │                       `cascadeEvent` rules) + EntityEventService.kt (the `entity_events` table
 │                       over `infra/db/EventLog.kt`) — `persistence.md` "Entity mutations and
 │                       product history".
+│                       Since 2.70.0 (V64) every history-minting write also stores a
+│                       VERSION of the entity in the same transaction: EntityVersions.kt (the
+│                       origin vocabulary, the pure `versionChangedFields` predicate, the DTOs)
+│                       + EntityVersionService.kt (the `entity_versions` table, the one-statement
+│                       recorder with its prune, the timeline/one-version reads and the ADMIN
+│                       delete of one version) — `persistence.md` "Entity versions".
 │                       EntityImport.kt (phase 6, v1.28.0) — `POST …/entities/import` +
 │                       `/import/check`, any authenticated (no admin gate): the pure planner
 │                       (`planEntityImport`, ordering over relation/`team`/format-property

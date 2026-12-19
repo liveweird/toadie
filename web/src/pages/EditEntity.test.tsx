@@ -76,6 +76,39 @@ describe("EditEntity page", () => {
     expect(screen.getByText("properties.language: Required")).toBeInTheDocument();
   });
 
+  test("the header links to the entity's versions by identity", async () => {
+    mockFetch.mockImplementation((url: string) => {
+      if (url === "/api/v1/blueprints") return Promise.resolve(jsonResponse(200, { items: BLUEPRINTS }));
+      if (url === "/api/v1/entities/5") {
+        return Promise.resolve(
+          jsonResponse(200, {
+            id: 5,
+            blueprint: "service",
+            blueprintId: 1,
+            identifier: "checkout",
+            title: "Checkout",
+            properties: {},
+            relations: {},
+            findings: [],
+            createdBy: 1,
+            creatorName: "Alice",
+            creatorDeleted: false,
+            createdAt: 0,
+            updatedAt: 0,
+          }),
+        );
+      }
+      return Promise.resolve(jsonResponse(404, {}));
+    });
+
+    renderEdit();
+
+    expect(await screen.findByRole("link", { name: "Versions" })).toHaveAttribute(
+      "href",
+      "/entities/versions?blueprint=service&identifier=checkout",
+    );
+  });
+
   test("the Computed section shows the entity's evaluated mirror/calculation/aggregation values", async () => {
     mockFetch.mockImplementation((url: string) => {
       if (url === "/api/v1/blueprints") return Promise.resolve(jsonResponse(200, { items: BLUEPRINTS }));
