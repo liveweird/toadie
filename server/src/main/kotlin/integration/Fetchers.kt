@@ -25,6 +25,7 @@ import java.util.concurrent.CompletableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.future.future
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -62,6 +63,8 @@ internal class RequestMemo(
                 }
                 scope.async {
                     loadMutex.withLock {
+                        // The lock can be handed over before a cancelled request's cancellation reaches this load: ask the request itself.
+                        scope.ensureActive()
                         val loaded = load()
                         reserveRetained(loaded)
                         loaded
