@@ -1028,6 +1028,9 @@ class IntegrationMcpTest {
             // account's id - the exact member set of an item is pinned, so a new REST member cannot ride into the tool unseen
             val actorKeys = setOf("id", "entityId", "userName", "userDeleted", "userServiceAccount", "timestamp", "type", "params")
             assertEquals(actorKeys, items.first().keys, "the item key set")
+            // 2.71.0: the REST events name the version each write stored; the tool's items never carry it (the set above is exact)
+            assertTrue(rest.items.all { it.version != null }, "REST fills the version")
+            assertTrue(items.none { "version" in it }, "the MCP history item has no version")
             assertTrue(items.all { it.keys.all { member -> member in actorKeys } && "userId" !in it.keys })
             assertTrue(rest.items.all { event -> event.userId != 0u }, "the REST twin still carries the id the tool drops")
 

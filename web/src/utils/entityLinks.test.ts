@@ -67,6 +67,18 @@ describe("entityVersionsPath", () => {
       expect(entityVersionsPath("service", "x", { from: bad, to: bad })).toBe("/entities/versions?blueprint=service&identifier=x");
     }
   });
+  test("writes the field of a field history after the numbers, encoded like an identifier (2.71.0)", () => {
+    expect(entityVersionsPath("service", "x", { from: 3, to: 5, field: "properties.tier" })).toBe(
+      "/entities/versions?blueprint=service&identifier=x&from=3&to=5&field=properties.tier",
+    );
+    expect(entityVersionsPath("service", "x", { field: "team" })).toBe("/entities/versions?blueprint=service&identifier=x&field=team");
+    // an id may hold anything: quotes, braces, ampersands, unicode and a trailing dot stay inside the one parameter
+    expect(entityVersionsPath("service", "x", { field: "properties.a&b=\"{c}'ü." })).toBe(
+      "/entities/versions?blueprint=service&identifier=x&field=properties.a%26b%3D%22%7Bc%7D%27%C3%BC%2E",
+    );
+    expect(entityVersionsPath("service", "x", { field: "" })).toBe("/entities/versions?blueprint=service&identifier=x");
+    expect(entityVersionsPath("service", "x", { field: null })).toBe("/entities/versions?blueprint=service&identifier=x");
+  });
   test("never collides with the entity page or the editor, and the entity page address is unchanged", () => {
     expect(entityVersionsPath("service", "x").startsWith("/entities/versions?")).toBe(true);
     expect(entityViewPath("service", "x")).toBe("/entities/service/x");

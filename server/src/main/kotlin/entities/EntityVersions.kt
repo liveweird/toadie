@@ -75,6 +75,22 @@ data class EntityVersionSummary(
     val userName: String? = null,
     val userDeleted: Boolean? = null,
     val userServiceAccount: Boolean? = null,
+    /**
+     * 2.71.0, only for `?field=`: the version stores a value for the field ([EntityVersionField]); an explicit JSON `null` counts.
+     * Absent when the version is [fieldUnreadable].
+     */
+    val fieldPresent: Boolean? = null,
+    /**
+     * 2.71.0, only for `?field=`: the value differs from the nearest older STORED version's; false on the oldest. Absent (unknown) on an
+     * [fieldUnreadable] version and on the version after it.
+     */
+    val fieldChanged: Boolean? = null,
+    /** 2.71.0, only for `?field=`: the stored value, when it is at most [FIELD_VALUE_MAX_CHARS] characters of JSON text. */
+    val fieldValue: JsonElement? = null,
+    /** 2.71.0: true (never false) when the value was withheld for being over [FIELD_VALUE_MAX_CHARS] characters. */
+    val fieldValueOmitted: Boolean? = null,
+    /** 2.71.0: true (never false) when the database cannot read the version's stored document as JSON: nothing is claimed about it. */
+    val fieldUnreadable: Boolean? = null,
 )
 
 /**

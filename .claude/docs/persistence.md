@@ -1271,12 +1271,21 @@ including V42, are pinned in `MigrationChecksumTest`.
   versions"); the timeline reads no content and keeps working. V64 itself rewrites nothing.
 - **Reference:** `entities/EntityVersionService.kt`, `entities/EntityVersions.kt`, `entities/EntityService.kt` (the three record sites and the
   purge), `V64__create_entity_versions.sql`.
+- **Field history (2.71.0):** `GET …/versions?field=` projects ONE field of every stored version in SQL (`entities/EntityVersionFieldHistory.kt`; no migration,
+  `pk_entity_versions` serves it). *Present* is a stored value (an explicit JSON `null` counts), *absent* is SQL NULL; `fieldChanged` compares the
+  value's jsonb text with the nearest older STORED version (a `LAG` over all versions before the page's `LIMIT`, so a page boundary or a deleted version
+  in between changes nothing) and the oldest stored version never claims a change; absent and an explicit `null` compare as one "not set",
+  `1` and `1.0` differ, key order inside an object does not. PostgreSQL reads and parses every stored version of the entity whatever the page size;
+  the entity itself must be ACTIVE. Computed properties are never stored, so they are never present. A version whose document jsonb refuses (an
+  unescaped NUL or lone-surrogate escape) is `fieldUnreadable` and claims nothing, nor does the version after it.
+  Values over 2,000 characters are marked `fieldValueOmitted`. The ids are bound; two field histories run at once, the next waits, then `429`
+  (`security.md` "Field history").
 - **Enforcement:** `EntityWriteSitesTest` (every event site but the delete has a version site, the delete purges, and `entity_versions` is written
   only by `EntityVersionService`), `EntityVersionWriteTest` (one case per writer plus a seeded run of mixed writes asserting, after every write,
   that a version exists exactly when the stored row changed and that the newest version equals the stored row as JSON values), `EntityVersionAtomicTest` (a
   failed version insert rolls back create, update, sync, a rename with its referrers, an import row and a bulk row), `EntityVersionPruneTest`,
   `EntityVersionRecordSqlPlanTest` (`planTest`: the recorder uses `pk_entity_versions`, never a sequential scan), `EntityVersionBaselineTest`,
-  `EntityVersionRoutesTest`.
+  `EntityVersionRoutesTest`, and for the field history `EntityVersionFieldHistoryTest` and `EntityVersionFieldSqlPlanTest` (`planTest`).
 - **Exception:** none; `TestEntities.plant`/`seedBare`/`removeInBulk` write entity rows directly and so create no versions (a planted
   entity's first write stores version 1).
 

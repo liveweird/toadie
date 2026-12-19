@@ -3207,6 +3207,11 @@ export interface paths {
          *     soft-deleted entity is a `404`. A pure read: no audit event.
          *
          *     Sortable field: `version`. Unlike the other lists this one defaults to `-version`.
+         *
+         *     2.71.0: with `field` the same items also carry that field's value in each version, for the field history
+         *     (see the parameter). Without it nothing changes. The projection reads the entity's stored versions inside the
+         *     database, so at most two such requests run at once: a third waits briefly (`ENTITY_READ_WAIT_MILLIS`, default
+         *     3 s) and answers `429` with `Retry-After: 1` when no place came free.
          */
         get: operations["listEntityVersions"];
         put?: never;
@@ -5344,6 +5349,11 @@ export interface components {
              */
             timestamp: number;
             /**
+             * Format: int32
+             * @description 2.71.0. The entity version the same write stored, when that version is still stored (`GET /api/v1/entities/{id}/versions/{version}`). Absent when the write stored none (a sync that matched, a deletion, an entity that predates versions), and once the version was pruned or deleted. Only this endpoint fills it: the integration surfaces (MCP history, GraphQL) never carry it.
+             */
+            version?: number;
+            /**
              * @description Structured event kind; the client renders it in the viewer's language. DELETED entries exist for the record but are unreachable through the API — the entity they belong to is gone from every read.
              * @enum {string}
              */
@@ -5432,6 +5442,16 @@ export interface components {
             userDeleted?: boolean;
             /** @description The account is an integration client's service account — the change arrived through the MCP endpoint. */
             userServiceAccount?: boolean;
+            /** @description 2.71.0, only when the request names `field`. This version stores a value for the field (an explicit JSON `null` counts as stored; a missing key, an unset `icon` or `team` does not). Absent when the value is unknown because the database cannot read this version's stored document as JSON (`fieldUnreadable`). */
+            fieldPresent?: boolean;
+            /** @description 2.71.0, only when the request names `field`. The field's stored value differs from its value in the nearest OLDER version that is still stored (a deleted or pruned version in between is skipped). `false` on the oldest stored version, which has nothing to compare with. A missing value and an explicit `null` are the same "not set"; numbers compare by the text the database keeps for them (`1` and `1.0` differ), object keys by name. Absent (unknown) on a version whose value cannot be read (`fieldUnreadable`) and on the version after it: neither is claimed to be a change. */
+            fieldChanged?: boolean;
+            /** @description 2.71.0, only when the request names `field` and the version stores a value of at most 2,000 characters (the length of its JSON text): the value as stored, any JSON (a string, a number, a boolean, an array of strings, an object, or `null`). Absent when `fieldPresent` is `false` and when `fieldValueOmitted` is `true`. */
+            fieldValue?: unknown;
+            /** @description 2.71.0. Present and `true` when the version stores a value whose JSON text exceeds 2,000 characters: the value is withheld, and the whole version is at `GET /api/v1/entities/{id}/versions/{version}`. */
+            fieldValueOmitted?: boolean;
+            /** @description 2.71.0. Present and `true` when the database cannot read this version's stored document as JSON (a NUL or a lone surrogate escape inside it): its value cannot be shown, and neither `fieldPresent` nor `fieldChanged` is claimed for it. Distinct from `fieldValueOmitted` (a value that is only too long). */
+            fieldUnreadable?: boolean;
         };
         EntityVersionPage: {
             items: components["schemas"]["EntityVersionSummary"][];
@@ -7358,6 +7378,8 @@ export interface components {
         EntitySourceKey: string;
         /** @description An entity's version number (2.70.0): per entity, starting at 1, never renumbered and never reused. A value below 1 or not a 32-bit integer is a `400`. */
         EntityVersionNumber: number;
+        /** @description 2.71.0. One stored field of the entity, to read its value in each version: `identifier`, `title`, `icon`, `team`, `properties.<id>` or `relations.<id>`, where `<id>` is the key exactly as stored (it may contain dots and any other character; it is never interpreted). Anything else, an empty `<id>`, an `<id>` of over 200 characters or one holding a NUL character is a `400`. The `field*` members that apply then appear on each item. The value is projected inside the database (never a whole document), at most 2,000 characters of it per version. Only STORED values are ever read, never a computed (mirror, calculation, aggregation) one. */
+        EntityVersionField: string;
         ResourceId: number;
         /** @description 1-based page index. Defaults to 1. */
         Page: number;
@@ -10852,6 +10874,8 @@ export interface operations {
                  *     always appended as a deterministic tiebreaker.
                  */
                 sort?: components["parameters"]["Sort"];
+                /** @description 2.71.0. One stored field of the entity, to read its value in each version: `identifier`, `title`, `icon`, `team`, `properties.<id>` or `relations.<id>`, where `<id>` is the key exactly as stored (it may contain dots and any other character; it is never interpreted). Anything else, an empty `<id>`, an `<id>` of over 200 characters or one holding a NUL character is a `400`. The `field*` members that apply then appear on each item. The value is projected inside the database (never a whole document), at most 2,000 characters of it per version. Only STORED values are ever read, never a computed (mirror, calculation, aggregation) one. */
+                field?: components["parameters"]["EntityVersionField"];
             };
             header?: never;
             path: {
@@ -10873,6 +10897,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalServerError"];
         };
     };

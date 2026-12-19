@@ -325,7 +325,9 @@ ch.nokillswit
 │                       origin vocabulary, the pure `versionChangedFields` predicate, the DTOs)
 │                       + EntityVersionService.kt (the `entity_versions` table, the one-statement
 │                       recorder with its prune, the timeline/one-version reads and the ADMIN
-│                       delete of one version) — `persistence.md` "Entity versions".
+│                       delete of one version) + EntityVersionFieldHistory.kt (2.71.0: the field parser, the
+│                       constant one-field projection statement and the event-to-version pairs) —
+│                       `persistence.md` "Entity versions".
 │                       EntityImport.kt (phase 6, v1.28.0) — `POST …/entities/import` +
 │                       `/import/check`, any authenticated (no admin gate): the pure planner
 │                       (`planEntityImport`, ordering over relation/`team`/format-property

@@ -43,7 +43,7 @@
   `catalog_file.fetch_blocked`/`catalog_file.fetched`; a sync that fails `entityFindings` emits
   nothing (entities have no waiver, so a rejected sync stores nothing to audit),
 - `source.token_download_failed` (byUserId/provider/project/status/calls — 2.66.0, at most once per fetch request on `POST /api/v1/files|entities|blueprints/fetch`: the token-bearing download through a provider's API failed and the fetch fell back to the public path; `status` is a fixed label — `HTTP_<n>`, `TIMEOUT`, `REDIRECT`, `NOT_A_FILE`, `BLOCKED`, `TOO_LARGE`, `UNAVAILABLE` — and `calls` how many token-bearing requests it took; never the address, a ref, a path or the token, `.claude/docs/security.md` "Source host tokens"),
-- `entity_version.deleted` (byUserId/entityId/blueprint/identifier/version — 2.70.0, `DELETE /api/v1/entities/{id}/versions/{version}`: an ADMIN permanently deleted one stored version; emitted after success only, ids and the number, NEVER a version's content; a refusal — 403 (the automatic `authz.denied`), 400, 404, 409 — emits nothing of its own and mints no history event, since History records changes of the entity and this is not one; the versions routes' reads are pure reads and are not audited),
+- `entity_version.deleted` (byUserId/entityId/blueprint/identifier/version — 2.70.0, `DELETE /api/v1/entities/{id}/versions/{version}`: an ADMIN permanently deleted one stored version; emitted after success only, ids and the number, NEVER a version's content; a refusal — 403 (the automatic `authz.denied`), 400, 404, 409 — emits nothing of its own and mints no history event, since History records changes of the entity and this is not one; the versions routes' reads, with or without `?field=` (2.71.0), are pure reads and are not audited),
 - `entity_source.remote_checked` (byUserId/scheme/host/provider/project/status/calls plus, since 2.66.0, `authenticated` — 2.64.0, emitted ONLY when a provider call was
   actually made: `GET /api/v1/entity-sources/{key}/remote-state` answered by a provider rather than the cache or the address alone, and
   the lookup of `POST /api/v1/entities/fetch` for a GitHub/GitLab file; `status` is the verdict name, `calls` how many requests it took;
@@ -98,7 +98,7 @@ episode (see `.claude/docs/security.md` "Computed-property evaluation (jq)") —
 Logback→OTel pipeline as everything above but are deliberately NOT `audit(...)` events: neither
 is a mutation or a denial, they are operational signals about a runaway or overloaded
 expression. The INPUT document is never logged, on either logger. The read ledger's (2.19.0)
-ONE INFO line on `ch.nokillswit.infra.concurrency.ReadLedger` per refused whole-workspace read —
+ONE INFO line on `ch.nokillswit.entities.EntityVersions` per field history refused for want of a place (2.71.0, `field history refused: all N places are taken`; counts only, never the entity or the field; the `429` carries `Retry-After: 1`; not an audit event) and ONE INFO line on `ch.nokillswit.infra.concurrency.ReadLedger` per refused whole-workspace read —
 `ownRequest`, the requested bytes, the in-flight total and the capacity, never a caller or any
 document content — is the same kind of operational signal; the `400`/`429` it accompanies audits
 nothing (`.claude/docs/security.md` "Entity read memory budget"). The entity bulk change's (2.38.0) ONE WARN on

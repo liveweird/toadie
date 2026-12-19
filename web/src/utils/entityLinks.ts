@@ -64,7 +64,7 @@ export function entityViewUrl(blueprint: string, identifier: string): string {
 }
 
 // -- The versions page's address (2.70.0) ---------------------------------------------------
-// `/entities/versions?blueprint=<b>&identifier=<i>[&from=<n>][&to=<m>]` — ONE query form that
+// `/entities/versions?blueprint=<b>&identifier=<i>[&from=<n>][&to=<m>][&field=<path>]` — ONE query form that
 // carries every identity (a path form would need the same fallback for slashes, dot segments and
 // the identifier `edit`). Two segments, so it can collide with neither `/entities/:id/edit` nor
 // the entity page's `/entities/<blueprint>/<identifier>` (both three). `from`/`to` name stored
@@ -72,8 +72,12 @@ export function entityViewUrl(blueprint: string, identifier: string): string {
 
 const entityVersionsBasePath = `${entitiesBasePath}/versions`;
 
-/** The two version numbers a versions address may carry; anything that is not a positive whole number is left out. */
-export type EntityVersionsRange = { from?: number | null; to?: number | null };
+/**
+ * The two version numbers a versions address may carry (anything that is not a positive whole number is left out), and, since 2.71.0,
+ * the `field` whose history the page shows (`identifier`, `title`, `icon`, `team`, `properties.<id>` or `relations.<id>`; written
+ * as given, an empty one is left out).
+ */
+export type EntityVersionsRange = { from?: number | null; to?: number | null; field?: string | null };
 
 function isVersionNumber(value: number | null | undefined): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
@@ -83,6 +87,7 @@ export function entityVersionsPath(blueprint: string, identifier: string, range:
   let path = `${entityVersionsBasePath}?blueprint=${encodeAddressPart(blueprint)}&identifier=${encodeIdentifier(identifier)}`;
   if (isVersionNumber(range.from)) path += `&from=${range.from}`;
   if (isVersionNumber(range.to)) path += `&to=${range.to}`;
+  if (typeof range.field === "string" && range.field !== "") path += `&field=${encodeIdentifier(range.field)}`;
   return path;
 }
 

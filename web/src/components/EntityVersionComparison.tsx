@@ -6,6 +6,7 @@ import type { Blueprint } from "../api/blueprints";
 import { ApiError } from "../api/http";
 import { useEntityVersion } from "../hooks/useEntityVersions";
 import { describeVersion, diffVersions, versionDocumentJson } from "../utils/entityVersionDiff";
+import { fieldOf } from "../utils/entityFieldHistory";
 import { entityVersionsPath, keepsFocus } from "../utils/entityLinks";
 import type { ResolvedComparison } from "../utils/entityVersions";
 import { loadErrorMessage } from "../utils/saveError";
@@ -53,14 +54,19 @@ export default function EntityVersionComparison({
   const newerQuery = useEntityVersion(entityId, resolved.newer);
 
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const lastSearch = useRef(search);
+  // Only a change of the compared pair moves focus here: choosing a field (2.71.0) has its own heading to land on.
+  const pairInAddress = (() => {
+    const params = new URLSearchParams(search);
+    return `${params.get("from") ?? ""}|${params.get("to") ?? ""}`;
+  })();
+  const lastPair = useRef(pairInAddress);
   useEffect(() => {
     // Only a navigation the user made moves focus — never the first render, never a background refetch.
-    if (lastSearch.current === search) return;
-    lastSearch.current = search;
+    if (lastPair.current === pairInAddress) return;
+    lastPair.current = pairInAddress;
     // A caller that places focus itself says so: this effect can run after it.
     if (!keepsFocus(state)) headingRef.current?.focus();
-  }, [search, state]);
+  }, [pairInAddress, state]);
 
   const olderData = olderQuery.data;
   const newerData = newerQuery.data;
@@ -83,7 +89,12 @@ export default function EntityVersionComparison({
     value: String(version),
     label: t(version === current ? "entityVersions.comparison.optionCurrent" : "entityVersions.comparison.option", { version }),
   });
-  const go = (from: number | null, to: number | null) => void navigate(entityVersionsPath(blueprint.identifier, identifier, { from, to }));
+  const field = fieldOf(new URLSearchParams(search));
+  const go = (from: number | null, to: number | null) =>
+    void navigate(entityVersionsPath(blueprint.identifier, identifier, { from, to, field }));
+  // 2.71.0: each row links to that field's history, keeping the pair on screen in the address.
+  const historyTo = (path: string) =>
+    entityVersionsPath(blueprint.identifier, identifier, { from: resolved.older, to: resolved.newer, field: path });
 
   const { older, newer } = resolved;
   const changedCount = comparison ? comparison.counts.added + comparison.counts.removed + comparison.counts.changed : 0;
@@ -114,7 +125,7 @@ export default function EntityVersionComparison({
     }
     if (single) {
       return (
-        <EntityVersionFieldDiff fields={single} blueprint={blueprint} older={null} newer={newer} showUnchanged />
+        <EntityVersionFieldDiff fields={single} blueprint={blueprint} older={null} newer={newer} showUnchanged historyTo={historyTo} />
       );
     }
     if (!comparison || older === null) return null;
@@ -143,7 +154,15 @@ export default function EntityVersionComparison({
             </Text>
           </Stack>
         )}
-        <EntityVersionFieldDiff fields={comparison.fields} blueprint={blueprint} older={older} newer={newer} showUnchanged={showUnchanged} />
+        <EntityVersionFieldDiff
+          fields={comparison.fields}
+          blueprint={blueprint}
+          older={older}
+          newer={newer}
+          showUnchanged={showUnchanged}
+          historyTo={historyTo}
+          pinnedPath={field}
+        />
       </Stack>
     );
   };

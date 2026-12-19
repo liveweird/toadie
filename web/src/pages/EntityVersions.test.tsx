@@ -252,7 +252,7 @@ describe("EntityVersions page", () => {
     renderPage();
     expect(await screen.findByText("Showing version 1. Nothing earlier is stored to compare this with.")).toBeInTheDocument();
     // The single-version case is announced by the same live region as a pair.
-    expect(screen.getByRole("status")).toHaveTextContent("Showing version 1. Nothing earlier is stored to compare this with.");
+    expect(screen.getAllByRole("status")[0]).toHaveTextContent("Showing version 1. Nothing earlier is stored to compare this with.");
     expect(screen.queryByRole("combobox", { name: "Older version" })).not.toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: "Newer version" })).not.toBeInTheDocument();
     // Neither comparison nor delete is offered for the one and only (current) version.
@@ -487,6 +487,25 @@ describe("EntityVersions page", () => {
       expect(showSuccessToast).not.toHaveBeenCalled();
     });
 
+    test("a version already gone (404) also refreshes the field history that listed it", async () => {
+      adminRole();
+      const fieldRoute: MockRoute = {
+        match: /\/api\/v1\/entities\/5\/versions\?.*field=/,
+        respond: () =>
+          jsonResponse(200, pageOf([entityVersionSummary({ version: 3, fieldPresent: true, fieldChanged: false, fieldValue: "go" })], { pageSize: 100 })),
+      };
+      const fetchStub = stub({ deleteStatus: 404, extra: [fieldRoute] });
+      const user = userEvent.setup();
+      renderPage("?blueprint=service&identifier=payments-api&field=properties.language");
+      await screen.findByRole("table", { name: "History of the field Language" });
+      expect(calls(fetchStub, "GET", /versions\?.*field=/)).toHaveLength(1);
+      await user.click(screen.getByRole("button", { name: "Operations for version 2" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Delete version 2…" }));
+      await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }));
+      await screen.findByText("This version is no longer stored.", { selector: ".mantine-Alert-message" });
+      await waitFor(() => expect(calls(fetchStub, "GET", /versions\?.*field=/)).toHaveLength(2));
+    });
+
     test("deleting the version on screen returns to the default comparison", async () => {
       adminRole();
       stub();
@@ -515,6 +534,124 @@ describe("EntityVersions page", () => {
       await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }));
       expect(await screen.findByText(/The newest version cannot be deleted/)).toBeInTheDocument();
       expect(screen.getByRole("dialog")).toBeInTheDocument();
+    });
+  });
+
+  describe("field history (2.71.0)", () => {
+    const fieldRoute: MockRoute = {
+      match: /\/api\/v1\/entities\/5\/versions\?.*field=/,
+      respond: () =>
+        jsonResponse(
+          200,
+          pageOf(
+            [
+              entityVersionSummary({ version: 3, fieldPresent: true, fieldChanged: false, fieldValue: "go" }),
+              entityVersionSummary({ version: 2, fieldPresent: true, fieldChanged: true, fieldValue: "go" }),
+              entityVersionSummary({ version: 1, fieldPresent: true, fieldChanged: false, fieldValue: "kotlin", userName: undefined, userId: undefined, userDeleted: undefined, userServiceAccount: undefined }),
+            ],
+            { pageSize: 100 },
+          ),
+        ),
+    };
+
+    test("the address names the field: its value in each stored version, newest first, with the change marked", async () => {
+      const fetchStub = stub({ extra: [fieldRoute] });
+      renderPage("?blueprint=service&identifier=payments-api&field=properties.language");
+      const table = await screen.findByRole("table", { name: "History of the field Language" });
+      const rows = within(table).getAllByRole("row");
+      expect(rows).toHaveLength(4);
+      expect(within(rows[1]).getByText("Version 3")).toBeInTheDocument();
+      expect(within(rows[2]).getByText("Changed here")).toBeInTheDocument();
+      expect(within(rows[3]).getByText("Oldest stored version")).toBeInTheDocument();
+      expect(within(rows[3]).getByText("kotlin")).toBeInTheDocument();
+      expect(calls(fetchStub, "GET", /versions\?.*field=properties\.language/)).toHaveLength(1);
+      // the comparison is still there beside it
+      expect(await screen.findByText("Comparing version 2 with version 3: 2 fields differ")).toBeInTheDocument();
+    });
+
+    test("without a field nothing is requested for one; a bad field says so and sends no request", async () => {
+      const fetchStub = stub({ extra: [fieldRoute] });
+      renderPage();
+      await screen.findByText("Comparing version 2 with version 3: 2 fields differ");
+      expect(screen.getByText("Choose a field to see its value in each stored version.")).toBeInTheDocument();
+      expect(calls(fetchStub, "GET", /field=/)).toHaveLength(0);
+    });
+
+    test("a bad field in the address is explained and never requested", async () => {
+      const fetchStub = stub({ extra: [fieldRoute] });
+      renderPage("?blueprint=service&identifier=payments-api&field=sourceUrl");
+      expect(await screen.findByText("The address names a field that does not exist, so none is chosen.")).toBeInTheDocument();
+      expect(calls(fetchStub, "GET", /field=/)).toHaveLength(0);
+    });
+
+    test("each comparison row links to its field's history, keeping the pair, and focus lands on the Field history heading", async () => {
+      stub({ extra: [fieldRoute] });
+      const user = userEvent.setup();
+      renderPage("?blueprint=service&identifier=payments-api&from=1&to=2");
+      await screen.findByText("Comparing version 1 with version 2: 1 field differs");
+      await user.click(await screen.findByRole("link", { name: "History of this field: Language" }));
+      expect(screen.getByTestId("location")).toHaveTextContent("from=1&to=2&field=properties.language");
+      expect(await screen.findByRole("table", { name: "History of the field Language" })).toBeInTheDocument();
+      expect(screen.getByRole("heading", { level: 3, name: "Field history" })).toHaveFocus();
+      // the comparison on screen did not change
+      expect(screen.getByText("Comparing version 1 with version 2: 1 field differs")).toBeInTheDocument();
+    });
+
+    test("the link of a field that is already open moves focus to the Field history heading again, and the comparison heading keeps out of it", async () => {
+      stub({ extra: [fieldRoute] });
+      const user = userEvent.setup();
+      // the default pair 2 and 3 holds the field unchanged: its row is shown all the same, because the address names it
+      renderPage("?blueprint=service&identifier=payments-api&field=properties.language");
+      await screen.findByText("Comparing version 2 with version 3: 2 fields differ");
+      const link = await screen.findByRole("link", { name: "History of this field: Language" });
+      expect(screen.getByRole("rowheader", { name: "Language" })).toBeInTheDocument();
+      expect(screen.getByRole("rowheader", { name: "Tags" })).toBeInTheDocument();
+      const heading = screen.getByRole("heading", { level: 3, name: "Field history" });
+      const comparisonHeading = screen.getByRole("heading", { level: 3, name: "Comparison" });
+      await screen.findByRole("table", { name: "History of the field Language" });
+      await user.click(link);
+      // the address now names the pair that was already shown
+      expect(screen.getByTestId("location")).toHaveTextContent("from=2&to=3&field=properties.language");
+      expect(heading).toHaveFocus();
+      expect(comparisonHeading).not.toHaveFocus();
+      (heading as HTMLElement).blur();
+      await user.click(screen.getByRole("link", { name: "History of this field: Language" }));
+      expect(heading).toHaveFocus();
+    });
+
+    test("the timeline's compare action moves focus to the comparison, also when that pair is already on screen", async () => {
+      stub();
+      const user = userEvent.setup();
+      renderPage();
+      await screen.findByText("Comparing version 2 with version 3: 2 fields differ");
+      await user.click(screen.getByRole("button", { name: "Operations for version 3" }));
+      await user.click(await screen.findByRole("menuitem", { name: /version 2/ }));
+      expect(screen.getByTestId("location")).toHaveTextContent("from=2&to=3");
+      await waitFor(() => expect(screen.getByRole("heading", { level: 3, name: "Comparison" })).toHaveFocus());
+    });
+
+    test("picking a field in the picker navigates to it and keeps the compared pair", async () => {
+      stub({ extra: [fieldRoute] });
+      const user = userEvent.setup();
+      renderPage("?blueprint=service&identifier=payments-api&from=1&to=2");
+      await screen.findByText("Comparing version 1 with version 2: 1 field differs");
+      await user.click(screen.getByRole("combobox", { name: "Field" }));
+      await user.click(await screen.findByRole("option", { name: "Language" }));
+      expect(screen.getByTestId("location")).toHaveTextContent("from=1&to=2&field=properties.language");
+      expect(await screen.findByRole("table", { name: "History of the field Language" })).toBeInTheDocument();
+      // changing the compared pair keeps the field
+      await user.click(within(timeline()).getByRole("link", { name: "Compare version 3 with version 2" }));
+      expect(screen.getByTestId("location")).toHaveTextContent("field=properties.language");
+    });
+
+    test("a version link inside the history opens its comparison and keeps the history open", async () => {
+      stub({ extra: [fieldRoute] });
+      const user = userEvent.setup();
+      renderPage("?blueprint=service&identifier=payments-api&field=properties.language");
+      const table = await screen.findByRole("table", { name: "History of the field Language" });
+      await user.click(within(table).getByRole("link", { name: "Compare version 2 with version 1" }));
+      expect(screen.getByTestId("location")).toHaveTextContent("to=2&field=properties.language");
+      expect(await screen.findByText("Comparing version 1 with version 2: 1 field differs")).toBeInTheDocument();
     });
   });
 });

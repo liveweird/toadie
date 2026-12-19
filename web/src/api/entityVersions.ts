@@ -36,6 +36,23 @@ export async function listAllEntityVersions(id: number): Promise<EntityVersionSu
   return items;
 }
 
+/**
+ * Every stored version of an entity with ONE field's value in each (2.71.0, `GET …/versions?field=`), newest first: the server
+ * projects the field inside the database, at most 2,000 characters per version, and marks a longer value `fieldValueOmitted`.
+ * Pooled like [listAllEntityVersions]; `field` is `identifier`, `title`, `icon`, `team`, `properties.<id>` or `relations.<id>`.
+ */
+export async function listAllEntityFieldHistory(id: number, field: string): Promise<EntityVersionSummary[]> {
+  const items: EntityVersionSummary[] = [];
+  for (let page = 1; page <= MAX_VERSION_PAGES; page++) {
+    const answer = await jsonRequest<EntityVersionPage>(
+      `/api/v1/entities/${id}/versions?${buildQuery({ page, pageSize: VERSIONS_PAGE_SIZE, field })}`,
+    );
+    items.push(...answer.items);
+    if (answer.items.length === 0 || items.length >= answer.total) break;
+  }
+  return items;
+}
+
 /** One stored version with its content (stored properties and relations only — never computed values). */
 export async function getEntityVersion(id: number, version: number): Promise<EntityVersion> {
   return jsonRequest<EntityVersion>(`/api/v1/entities/${id}/versions/${version}`);

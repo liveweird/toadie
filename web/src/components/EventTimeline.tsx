@@ -15,6 +15,8 @@ export type TimelineItem = {
   who: string;
   /** Epoch milliseconds. */
   when: number;
+  /** An optional control under the meta line (the entity History's "View changes"); absent renders nothing at all. */
+  action?: ReactNode;
 };
 
 /**
@@ -89,6 +91,7 @@ export default function EventTimeline({
             <Text size="xs" c="dimmed">
               {item.who} · {formatDateTime(item.when, i18n.language)}
             </Text>
+            {item.action}
           </Timeline.Item>
         ))}
       </Timeline>

@@ -1,4 +1,4 @@
-# Entity versions (the stored states of an entity and their comparison, 2.70.0)
+# Entity versions (the stored states of an entity, their comparison and a field's history, 2.70.0 and 2.71.0)
 
 - **Spec**: [tests/entity-versions.spec.ts](../tests/entity-versions.spec.ts)
 - **Actors**: the seed administrator (`admin@toadie.local`) — an ordinary reader of versions
@@ -97,15 +97,65 @@
 5. They follow **"Porównaj wersję 4 z wersją 3"** and then **"Porównaj wersję 3 z wersją 2"**.
    - *Expected*: **"Porównanie wersji 3 i 4: różnice w 5 polach"** with the switch
      **"Pokaż 2 pola bez zmian"**, then **"Porównanie wersji 2 i 3: różnice w 2 polach"**.
-6. They delete version 2 from its row menu (**"Operacje dla wersji 2"**, **"Usuń wersję 2…"**).
+6. They follow the Alfa row's **"Historia tego pola: Alfa"** link (2.71.0).
+   - *Expected*: the heading **"Historia pola"** takes focus; the table **"Historia pola Alfa"**
+     has a row per version; the live line reads **"Alfa: zmieniono w 4 z 5 zapisanych wersji"**
+     (the "many" form); the column **"Zmienione tutaj"** marks version 5 and the oldest row says
+     **"Najstarsza zapisana wersja"**.
+7. They delete version 2 from its row menu (**"Operacje dla wersji 2"**, **"Usuń wersję 2…"**).
    - *Expected*: the dialog **"Usunąć wersję 2?"** says the copy **"zostanie trwale usunięta"** and
      that it **"nie będzie można tego cofnąć"**, and the last item reads **"Hasło lub token trzeba
      zmienić tam, gdzie powstały."**; after **Usuń** the toast **Usunięto wersję** and
      the gap row **"Wersję 2 trwale usunięto"** show.
-7. The spec deletes the entity and the blueprint (in a `finally`).
+8. The spec deletes the entity and the blueprint (in a `finally`).
+
+## Scenario: a field's history shows its value in each version
+
+1. The admin creates (API) a blueprint with one string property **Stage** and one entity changed
+   three times: version 1 stage alpha, version 2 beta, version 3 only the **title** changes (stage
+   stays beta), version 4 gamma.
+2. They open `/entities/versions?…&from=3&to=4` and follow the comparison row's **"History of this
+   field: Stage"** link.
+   - *Expected*: the URL ends in `from=3&to=4&field=properties.stage`; the heading **"Field
+     history"** takes focus; the comparison on screen is unchanged.
+3. They read the table **"History of the field Stage"**.
+   - *Expected*: header plus four rows, newest first. Version 4 is **Current**, shows **gamma** and
+     is marked **Changed here**; version 3 shows **beta** and **Not changed here** (visually a
+     dash); version 2 is **Changed here**; version 1 shows **alpha** and **Oldest stored version**.
+     The live line reads **"Stage: changed in 2 of 4 stored versions"**, and the page has no WCAG
+     A/AA violations.
+4. They pick **Title** in the **Field** picker.
+   - *Expected*: the URL ends in `from=3&to=4&field=title` (the pair is kept); the table **"History
+     of the field Title"** has four rows; of the two rows showing **E2E Field Two**, exactly one is
+     marked **Changed here** and the other **Not changed here** (the check is case-sensitive, so the
+     hidden "Not changed here" is never counted as a change), and no row showing **E2E Field One** is
+     marked **Changed here**.
+5. They open the address with only `field=properties.stage`, then one with `field=sourceUrl`.
+   - *Expected*: the first reproduces the table; the second says **"The address names a field that
+     does not exist, so none is chosen."** and shows no field table (and sends no request for one).
+6. The spec deletes the entity and the blueprint (in a `finally`).
+
+## Scenario: a History entry opens the comparison of its change
+
+1. The admin creates (API) a blueprint with one string property **Stage** and one entity written
+   three times (alpha, beta, gamma), and opens the entity's page.
+   - *Expected*: its History section offers **"View changes made in version N"** links for versions
+     1, 2 and 3.
+2. They follow **"View changes made in version 2"**.
+   - *Expected*: the URL is the versions page ending in `to=2`; **"Comparing version 1 with version
+     2: 1 field differs"**; the Stage row shows **alpha** and **beta**.
+3. The admin deletes version 2 through the API (`DELETE …/versions/2`, `204`) and the entity page
+   is reloaded.
+   - *Expected*: the links for versions 1 and 3 remain, and there is no link for version 2 (the
+     entry stays, only its link goes — the version is no longer stored).
+4. The spec deletes the entity and the blueprint (in a `finally`).
 
 ## Not covered here (and why)
 
+- **Values over 2,000 characters (omitted, with a link to that version's comparison), a version the
+  server could not project, ids with quotes/dots/braces, the 100-version paging of the pooled
+  read and a team stored as a list** — pinned by `EntityVersionFieldHistoryTest`,
+  `EntityFieldHistory.test.tsx` and `entityFieldHistory.test.ts` against owned fixtures.
 - **The 404 of a version already gone, Cancel, no clipboard, the live region of the one-version
   case, the focus ring and every hostile-key case** — pinned by `EntityVersions.test.tsx` and the
   component tests with stubbed responses; the journeys prove the wiring against the real server.

@@ -276,7 +276,12 @@ fun Application.configureEntityRoutes() {
                 entityService.exists(route.parent.id).takeIf { it }.orNotFound("Entity")
                 val paging = call.parsePaging(sortable = EVENT_LOG_SORT_FIELDS, defaultSort = EVENT_LOG_DEFAULT_SORT)
                 val result = eventService.listForEntity(route.parent.id, paging)
-                call.respondEntity(HttpStatusCode.OK, paging.toPage(result.items, result.total))
+                // 2.71.0: each entry names the version its write stored, while it is still stored — ONE read of the entity's own
+                // event -> version pairs for the whole page (never a query per entry). REST only: `listForEntity` stays untouched
+                // because the MCP history tool serializes the same DTO.
+                val versions = if (result.items.isEmpty()) emptyMap() else versionService.versionsByEvent(route.parent.id)
+                val items = result.items.map { event -> versions[event.id]?.let { event.copy(version = it) } ?: event }
+                call.respondEntity(HttpStatusCode.OK, paging.toPage(items, result.total))
             }
             // 2.70.0: the entity's stored versions — the History rule (any authenticated user; a missing or soft-deleted entity is the
             // plain 404, and 404 wins over a bad page parameter like the events route). The timeline carries no content, so it reserves
@@ -288,7 +293,15 @@ fun Application.configureEntityRoutes() {
                     sortable = ENTITY_VERSION_SORT_FIELDS,
                     defaultSort = listOf(SortField("version", descending = true)),
                 )
-                val result = versionService.list(route.parent.id, paging)
+                // 2.71.0: `?field=` adds that field's value to every item (400 for anything but a stored field's name).
+                val field = call.request.queryParameters.optionalString("field")?.let {
+                    parseEntityVersionField(it) ?: throw BadRequestException(
+                        "field must be identifier, title, icon, team, properties.<id> or relations.<id> " +
+                            "(the id 1-$MAX_FIELD_ID_LENGTH characters)",
+                    )
+                }
+                val result = if (field == null) versionService.list(route.parent.id, paging)
+                else versionService.listWithField(route.parent.id, paging, field, entityService.userReadWait())
                 call.respondEntity(HttpStatusCode.OK, paging.toPage(result.items, result.total))
             }
             // One version with its content: the 400 for a number below 1 comes first (a malformed number is the Resources plugin's 400),

@@ -107,5 +107,33 @@
   },
   "toast": {
     "deleted": "Version deleted"
+  },
+  "fieldHistory": {
+    "title": "Field history",
+    "field": "Field",
+    "placeholder": "Choose a field",
+    "nothingFound": "No field matches",
+    "hint": "Choose a field to see its value in each stored version.",
+    "unreadable": "The address names a field that does not exist, so none is chosen.",
+    "open": "History of this field",
+    "openAria": "History of this field: {{field}}",
+    "tableLabel": "History of the field {{field}}",
+    "summary_one": "{{field}}: changed in {{changed}} of {{count}} stored version",
+    "summary_other": "{{field}}: changed in {{changed}} of {{count}} stored versions",
+    "changedHere": "Changed here",
+    "notChangedHere": "Not changed here",
+    "oldestStored": "Oldest stored version",
+    "nullValue": "Empty value (null)",
+    "omitted": "Too long to show here.",
+    "openComparison": "Open the comparison",
+    "openComparisonAria": "Open the comparison of version {{version}}",
+    "clear": "Clear the chosen field",
+    "retry": "Try again",
+    "unknown_one": "{{count}} version could not be compared",
+    "unknown_other": "{{count}} versions could not be compared",
+    "busy": "The server is busy reading other data. Try again in a moment.",
+    "cannotShow": "Cannot be shown here.",
+    "notCompared": "Not compared",
+    "note": "A change is a different stored value: 1 and 1.0 count as different here, although the comparison shows them alike."
   }
 }

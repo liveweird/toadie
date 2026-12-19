@@ -48,6 +48,15 @@ describe("EventTimeline", () => {
     expect(screen.getByText(/Mona Maintainer ·/)).toBeInTheDocument();
   });
 
+  test("an item's optional action renders under the who-when line, and without one nothing extra is rendered", () => {
+    const { container, unmount } = renderWithProviders(shell({ items: [{ ...ITEM, action: <a href="/x">View changes</a> }] }));
+    expect(screen.getByRole("link", { name: "View changes" })).toBeInTheDocument();
+    unmount();
+    const plain = renderWithProviders(shell());
+    expect(plain.container.querySelectorAll("a")).toHaveLength(0);
+    expect(container).not.toBe(plain.container);
+  });
+
   test("pagination appears past one page and reports the chosen page", async () => {
     const onPageChange = vi.fn();
     renderWithProviders(shell({ total: 25, onPageChange }));

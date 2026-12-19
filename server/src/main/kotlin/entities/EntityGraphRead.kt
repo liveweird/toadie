@@ -35,11 +35,11 @@ import ch.nokillswit.infra.concurrency.READ_RETRY_AFTER_SECONDS
 import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
 import ch.nokillswit.infra.concurrency.ReadLedger
 import ch.nokillswit.infra.concurrency.ReadWait
+import ch.nokillswit.infra.concurrency.acquireWithin
 import ch.nokillswit.infra.concurrency.throwReadBudgetHttp
 import ch.nokillswit.infra.concurrency.withWaitingReservation
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 import org.slf4j.LoggerFactory
 import java.util.concurrent.Executors
@@ -164,26 +164,7 @@ internal suspend fun <T> EntityService.withParsedQuery(
  * Takes one query permit at once, or (2.48.0) waits for one within what is left of [wait] — at most [MAX_READ_WAITERS] readers wait
  * at once, the next is refused at once. False when none came: the caller answers its `429`.
  */
-internal suspend fun EntityService.acquireQuerySlot(wait: ReadWait): Boolean {
-    if (querySlots.tryAcquire()) return true
-    val remaining = wait.remainingMillis
-    if (remaining <= 0) return false
-    if (queryWaiters.incrementAndGet() > MAX_READ_WAITERS) {
-        queryWaiters.decrementAndGet()
-        return false
-    }
-    try {
-        // The flag, not withTimeoutOrNull's result: the timeout can fire after acquire() returned, and the permit must still count.
-        var acquired = false
-        withTimeoutOrNull(remaining) {
-            querySlots.acquire()
-            acquired = true
-        }
-        return acquired
-    } finally {
-        queryWaiters.decrementAndGet()
-    }
-}
+internal suspend fun EntityService.acquireQuerySlot(wait: ReadWait): Boolean = querySlots.acquireWithin(wait, queryWaiters)
 
 private suspend fun EntityService.graphWithPlan(filter: EntityGraphFilter, parsed: ParsedQuery?, wait: ReadWait): EntityGraph =
     try {

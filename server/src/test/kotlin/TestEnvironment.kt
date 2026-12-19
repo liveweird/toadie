@@ -1419,6 +1419,36 @@ object TestEntityVersions {
 
     suspend fun count(entityId: UInt): Int = of(entityId).size
 
+    /**
+     * Overwrites what one stored version holds, below the API (2.71.0 field history: a key the write path would refuse, a team stored
+     * as a list, a value `jsonb` cannot read). Only the arguments given are written; [clearTeam] sets the team column to NULL.
+     */
+    suspend fun plant(entityId: UInt, version: Int, document: String? = null, team: String? = null, clearTeam: Boolean = false) {
+        val t = ch.nokillswit.entities.EntityVersionService.EntityVersions
+        suspendTransaction(sharedTestDatabase) {
+            t.update({ (t.entityId eq entityId) and (t.version eq version) }) {
+                if (document != null) it[t.document] = document
+                if (team != null) it[t.team] = team
+                if (clearTeam) it[t.team] = null
+            }
+        }
+    }
+
+    /**
+     * Marks the entity row deleted WITHOUT purging its versions (the service's own delete purges them): the state a version read must
+     * still refuse, because it requires the entity to be ACTIVE itself.
+     */
+    suspend fun markEntityDeletedKeepingVersions(entityId: UInt) {
+        val e = ch.nokillswit.entities.EntityService.Entities
+        suspendTransaction(sharedTestDatabase) { e.update({ e.id eq entityId }) { it[e.markedAsDeleted] = true } }
+    }
+
+    /** Removes one stored version, below the API (what a prune or an ADMIN's delete leaves behind). */
+    suspend fun unstore(entityId: UInt, version: Int) {
+        val t = ch.nokillswit.entities.EntityVersionService.EntityVersions
+        suspendTransaction(sharedTestDatabase) { t.deleteWhere { (t.entityId eq entityId) and (t.version eq version) } }
+    }
+
     /** The numbers only, oldest first. */
     suspend fun numbers(entityId: UInt): List<Int> = of(entityId).map { it.version }
 

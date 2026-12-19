@@ -978,6 +978,16 @@ Then re-read the rule's records page and the entity's Rules row (the row is back
 
 The version tests live in the `EntityVersion*` classes and follow "Entity versions" in `persistence.md`. `TestEntityVersions` (in `TestEnvironment.kt`) reads `entity_versions` raw and `assertInvariants` is the one shared check: numbers strictly increasing, at most `kept` stored, `changedFields` positive, and the NEWEST version equal to the stored row (identifier/title/icon exactly, team and document as JSON values) — call it after every write a test makes. `TestEntities.tunedService(versionsKept = n)` builds a service with a small window. `TestEntities.plant`/`seedBare` bypass the service and so create no versions. The fault-injection idiom of `EntityAtomicHistoryTest` is repeated with a BEFORE INSERT trigger on `entity_versions` (`EntityVersionAtomicTest`). The baseline is tested by replaying V64's seed statement from the classpath inside a rolled-back transaction (`EntityVersionBaselineTest`, the `ConformanceEnforcementBackfillTest` idiom). `EntityVersionRecordSqlPlanTest` is a `*SqlPlanTest` (run it with `:server:planTest`).
 
+**Field history (2.71.0).** `EntityVersionFieldHistoryTest` plants documents raw through `TestEntityVersions.plant`/`unstore` (a version row is
+written or removed directly, because the recorder never writes a document PostgreSQL refuses) and asserts the wire per version: absent against explicit
+`null`, an undeclared key, a computed id never present, `1` against `1.0`, `identifier`/`title`/`icon`, `team` as a string and as a list, relations, ids
+with quotes, dots, braces, `$`, SQL text and unicode, the 2,000-character boundary (1998 characters of string = 2,000 JSON characters stays inline), the
+unprojectable version, a page boundary and a deleted version in between ("changed" follows the nearest STORED older one), the `404` before the `400`
+rule, and that only the REST events route fills `version` (`listForEntity` and the MCP item never do). Never assert the shared registry state
+absolutely. `EntityVersionFieldSqlPlanTest` is a `*SqlPlanTest` (`:server:planTest`). On the SPA side `entityFieldHistory.test.ts` pins the pure
+parse/choices/value rules, `EntityFieldHistory.test.tsx` the table (text only, never a link or Markdown, a gap row, paging) and `EntityVersions.test.tsx`
+the address; the journeys are `e2e/tests/entity-versions.spec.ts` (4 and 5, plus the Polish assertions in 3). `EntityVersionFieldLoadTest` adds the review fixes: a document holding every kind of escaped-backslash text (`\\ud83d`, `[^\\u0000]`, an even run) keeps its OTHER properties readable, a raw unescaped NUL/surrogate (and a raw one in `team`) answers `fieldUnreadable` with no claim on the version after it, an entity soft-deleted with its versions kept answers nothing (`TestEntityVersions.markEntityDeletedKeepingVersions`), `fieldPermits = 1` held by the test gives the `429` (`retryAfterSeconds` 1) at once and after a short wait, a place freed inside the wait is used and given back, and a recording connection factory proves a History page resolves its versions in ONE statement however many entries it lists (2 against 25).
+
 ### Conversion mappings
 
 `MappingValidationTest` is the pure-validator suite: no database, a hand-built world (three
