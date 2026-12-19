@@ -4,6 +4,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes, useLocation } from "react-router-dom";
 import EntityErrors from "./EntityErrors";
 import { jsonResponse } from "../test/http";
+import i18n from "../i18n";
 import { renderWithProviders } from "../test/render";
 import { stubVirtualLayout } from "../test/virtualLayout";
 import { blueprintResponse, entityErrorsReport } from "../test/fixtures";
@@ -462,6 +463,212 @@ describe("EntityErrors page", () => {
       await waitFor(() => expect(reportUrls().some((url) => url.includes("blueprint=%21"))).toBe(true));
       expect(await screen.findByText("Unknown blueprint")).toBeInTheDocument();
       expect(screen.queryByText("Required property missing")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("shared repository addresses (2.68.0)", () => {
+    const SHARED_REPORT = entityErrorsReport({
+      entities: [
+        {
+          id: 40,
+          blueprintId: 1,
+          blueprint: "service",
+          blueprintTitle: "Service",
+          identifier: "checkout",
+          title: "Checkout",
+          team: [],
+          findings: [
+            {
+              code: "REPOSITORY_SHARED",
+              field: "properties.repository",
+              message: "The repository address https://git.example/acme/mono is also held by service/cart.",
+            },
+          ],
+          sharedRepository: {
+            repository: "https://git.example/acme/mono",
+            others: [
+              { id: 41, blueprint: "service", identifier: "cart" },
+              { id: 42, blueprint: "service", identifier: "search" },
+              { id: 43, blueprint: "team", identifier: "a/b" },
+            ],
+            more: 2,
+          },
+        },
+      ],
+      checkedEntities: 1,
+    });
+
+    /** The same report with another holder count, for the plural forms. */
+    function withMore(more: number) {
+      const row = SHARED_REPORT.entities[0];
+      return entityErrorsReport({
+        entities: [{ ...row, sharedRepository: { ...row.sharedRepository!, more } }],
+        checkedEntities: 1,
+      });
+    }
+
+    function serve(enabled: boolean) {
+      mockFetch.mockImplementation((url: string) => {
+        if (url.startsWith("/api/v1/blueprints")) return Promise.resolve(jsonResponse(200, { items: BLUEPRINTS }));
+        if (url.startsWith("/api/v1/entities/errors")) return Promise.resolve(jsonResponse(200, SHARED_REPORT));
+        if (url === "/api/v1/conformance/status") return Promise.resolve(jsonResponse(200, { enabled }));
+        return Promise.resolve(jsonResponse(404, {}));
+      });
+    }
+
+    test("the finding is an orange localized badge with its field and explanation, the server message is its tooltip, and the chip hides it", async () => {
+      const user = userEvent.setup();
+      serve(true);
+      renderPage();
+
+      const label = await screen.findByText("Repository address shared");
+      const badge = label.closest("[class*='Badge-root']")!;
+      expect(badge.getAttribute("style")).toContain("orange");
+      expect(badge).toHaveAttribute("title", expect.stringContaining("also held by service/cart"));
+      const row = label.closest("tr")!;
+      expect(within(row).getByText("properties.repository")).toBeInTheDocument();
+      expect(within(row).getByText(/cannot tell them apart; it can name the entity by identifier instead/)).toBeInTheDocument();
+      expect(tileValue("Errors")).toBe("1");
+
+      await user.click(screen.getByRole("checkbox", { name: "Shared repository" }));
+      await waitFor(() => expect(screen.queryByText("Repository address shared")).not.toBeInTheDocument());
+    });
+
+    test("the address and the other holders are shown under the sentence, each a link to its entity page, then 'and N more'", async () => {
+      serve(true);
+      renderPage();
+
+      const detail = await screen.findByTestId("shared-repository");
+      expect(within(detail).getByText("https://git.example/acme/mono")).toBeInTheDocument();
+      expect(within(detail).getByText(/Also held by/)).toBeInTheDocument();
+      expect(within(detail).getByRole("link", { name: "cart" })).toHaveAttribute("href", "/entities/service/cart");
+      expect(within(detail).getByRole("link", { name: "search" })).toHaveAttribute("href", "/entities/service/search");
+      // An identifier a path cannot carry takes the query form of the address.
+      expect(within(detail).getByRole("link", { name: "a/b" })).toHaveAttribute("href", "/entities/view?blueprint=team&identifier=a%2Fb");
+      expect(within(detail).getByText("and 2 more")).toBeInTheDocument();
+      // The English server message stays the badge tooltip only: it is not rendered in the row.
+      expect(within(detail.closest("tr")!).queryByText(/is also held by service\/cart/)).not.toBeInTheDocument();
+    });
+
+    test("without 'more' nothing is appended, and a row with no member shows no detail", async () => {
+      const row = SHARED_REPORT.entities[0];
+      const noMore = entityErrorsReport({
+        entities: [
+          { ...row, sharedRepository: { ...row.sharedRepository!, more: 0 } },
+          { ...row, id: 44, identifier: "legacy", sharedRepository: undefined },
+        ],
+        checkedEntities: 2,
+      });
+      mockFetch.mockImplementation((url: string) => {
+        if (url.startsWith("/api/v1/blueprints")) return Promise.resolve(jsonResponse(200, { items: BLUEPRINTS }));
+        if (url.startsWith("/api/v1/entities/errors")) return Promise.resolve(jsonResponse(200, noMore));
+        if (url === "/api/v1/conformance/status") return Promise.resolve(jsonResponse(200, { enabled: true }));
+        return Promise.resolve(jsonResponse(404, {}));
+      });
+      renderPage();
+
+      const details = await screen.findAllByTestId("shared-repository");
+      expect(details).toHaveLength(1);
+      expect(within(details[0]).queryByText(/more/)).not.toBeInTheDocument();
+      expect(screen.getAllByText("Repository address shared")).toHaveLength(2);
+    });
+
+    describe("in Polish", () => {
+      beforeEach(async () => {
+        await i18n.changeLanguage("pl");
+      });
+
+      afterEach(async () => {
+        await i18n.changeLanguage("en");
+      });
+
+      test.each([
+        [1, "i jeszcze 1 encja"],
+        [2, "i jeszcze 2 encje"],
+        [4, "i jeszcze 4 encje"],
+        [5, "i jeszcze 5 encji"],
+        [12, "i jeszcze 12 encji"],
+        [22, "i jeszcze 22 encje"],
+        [25, "i jeszcze 25 encji"],
+      ])("%i more holders read '%s'", async (more, text) => {
+        mockFetch.mockImplementation((url: string) => {
+          if (url.startsWith("/api/v1/blueprints")) return Promise.resolve(jsonResponse(200, { items: BLUEPRINTS }));
+          if (url.startsWith("/api/v1/entities/errors")) return Promise.resolve(jsonResponse(200, withMore(more)));
+          if (url === "/api/v1/conformance/status") return Promise.resolve(jsonResponse(200, { enabled: true }));
+          return Promise.resolve(jsonResponse(404, {}));
+        });
+        renderPage();
+
+        const detail = await screen.findByTestId("shared-repository");
+        expect(within(detail).getByText(text)).toBeInTheDocument();
+        expect(within(detail).getByText(/Adres repozytorium/)).toBeInTheDocument();
+        expect(within(detail).getByText(/Mają go także/)).toBeInTheDocument();
+        expect(within(detail).getByRole("link", { name: "cart" })).toHaveAttribute("href", "/entities/service/cart");
+        expect(within(detail).getByText("https://git.example/acme/mono")).toBeInTheDocument();
+        // The English server message is never rendered on the Polish page (only the badge's tooltip carries it).
+        expect(screen.queryByText(/is also held by/)).not.toBeInTheDocument();
+      });
+    });
+
+    test("a class list stored before 2.68.0 shows the new class and keeps the classes it hid hidden", async () => {
+      // Written by an older release: no Source class (the user hid it) and no record of the classes it knew.
+      localStorage.setItem(
+        "toadie.viewSettings.entityErrors.filter.classes",
+        JSON.stringify(["stale", "ownership", "queries", "computed", "mappings", "rules", "checks"]),
+      );
+      const both = entityErrorsReport({
+        entities: [
+          {
+            ...SHARED_REPORT.entities[0],
+            findings: [...SHARED_REPORT.entities[0].findings, { code: "SOURCE_MISSING", field: "source", message: "m" }],
+          },
+        ],
+        checkedEntities: 1,
+      });
+      mockFetch.mockImplementation((url: string) => {
+        if (url.startsWith("/api/v1/blueprints")) return Promise.resolve(jsonResponse(200, { items: BLUEPRINTS }));
+        if (url.startsWith("/api/v1/entities/errors")) return Promise.resolve(jsonResponse(200, both));
+        if (url === "/api/v1/conformance/status") return Promise.resolve(jsonResponse(200, { enabled: true }));
+        return Promise.resolve(jsonResponse(404, {}));
+      });
+      renderPage();
+
+      expect(await screen.findByText("Repository address shared")).toBeInTheDocument();
+      expect(screen.queryByText("No source")).not.toBeInTheDocument();
+      expect(screen.getByRole("checkbox", { name: "Shared repository" })).toBeChecked();
+      expect(screen.getByRole("checkbox", { name: "Source" })).not.toBeChecked();
+    });
+
+    test("hiding the Shared repository chip survives a reload, and so does showing it again", async () => {
+      const user = userEvent.setup();
+      serve(true);
+      const first = renderPage();
+      await user.click(await screen.findByRole("checkbox", { name: "Shared repository" }));
+      await waitFor(() => expect(screen.queryByText("Repository address shared")).not.toBeInTheDocument());
+      first.unmount();
+
+      const second = renderPage();
+      expect(await screen.findByRole("checkbox", { name: "Shared repository" })).not.toBeChecked();
+      expect(screen.queryByText("Repository address shared")).not.toBeInTheDocument();
+      await user.click(screen.getByRole("checkbox", { name: "Shared repository" }));
+      expect(await screen.findByText("Repository address shared")).toBeInTheDocument();
+      second.unmount();
+
+      renderPage();
+      expect(await screen.findByRole("checkbox", { name: "Shared repository" })).toBeChecked();
+    });
+
+    test("the Shared repository chip counts the finding while conformance is on and does not exist while it is off", async () => {
+      serve(true);
+      const first = renderPage();
+      expect(await screen.findByRole("checkbox", { name: "Shared repository" })).toBeChecked();
+      first.unmount();
+
+      serve(false);
+      renderPage();
+      await screen.findByRole("checkbox", { name: "Stale" });
+      await waitFor(() => expect(mockFetch).toHaveBeenCalledWith("/api/v1/conformance/status", expect.anything()));
+      expect(screen.queryByRole("checkbox", { name: "Shared repository" })).not.toBeInTheDocument();
     });
   });
 

@@ -110,13 +110,6 @@ promotes it. A finished item is removed, not ticked.
   only another `rules`-key client could still send them. Refusing them in Toadie is a conformance/v1 change
   and needs the user's approval and Hammurabi's copy of CONTRACT.md.
 
-- [new] **Show a repository address held by more than one entity.** Since 2.45.0 SSH, scp, `http://` and
-  differently cased spellings fold to one canonical `https://host/path`, so any signed-in user can jam a
-  runner that reports by repository (`AMBIGUOUS_ENTITY`) with a spelling that no longer looks like the
-  victim's, and nothing in the product lists such a collision (accepted risk in `.claude/docs/conformance.md`
-  "The repository index"). A report-only Port Errors row for a canonical address shared by two live entities
-  would make it visible.
-
 - [new] **Let the revision reset name the floor it lifts.** 2.45.0's ADMIN reset always lifts BOTH the
   rule's revision floor and its waiver-set floor, and a pending reset never expires or can be cancelled.
   With only the rule floor stuck, a stale waiver push still in Hammurabi's retry queue can re-apply a

@@ -1030,7 +1030,7 @@ as a failed write. The registry is capped at 20 rows, so its reads (and the snap
 needs) sit outside the whole-workspace read ledger. The Port Errors report reads the table directly
 inside its own read transaction (`conversion/MappingErrors.kt` `loadStoredMappings`, the
 `loadVisibleSavedQueries` idiom); since 2.39.0 it reads `conformance_rules`' scalar columns (never `document`; at most `conformance.maxRules` rows)
-the same way, only while conformance is enabled (`conformance/ConformanceErrors.kt` `loadStoredRuleHealth`). The checksum is pinned in `MigrationChecksumTest`.
+the same way, only while conformance is enabled (`conformance/ConformanceErrors.kt` `loadStoredRuleHealth`); since 2.68.0 it also reads `conformance_repositories` joined to active entities and blueprints (scalar columns only, `conformance/ConformanceSharedRepositories.kt` `loadSharedRepositories`) for the addresses more than one entity holds, under the same gate. The checksum is pinned in `MigrationChecksumTest`.
 
 - `V33__seed_hierarchies` — seeds the new `HIERARCHY` dictionary (V7's table, a third `Dictionary`
   enum value) with the single value `composition` (position 0, the V8/V16 conflict idiom). NO
@@ -1466,7 +1466,7 @@ snapshot (T2, `loadSharedWorkspace`) whose FIRST statement is `currentOntologyRe
 blueprints, the `HIERARCHY` values, the lengths, the admission and the raw rows; decoding happens
 after T2 closed. A shared read R reads the revision as the FIRST statement of its own short
 REPEATABLE READ snapshot (T1, which also holds the per-request parts the revision does not cover —
-saved queries, conversion mappings, the catalog registry snapshot, conformance rule health) and
+saved queries, conversion mappings, the catalog registry snapshot, conformance rule health, shared repository addresses) and
 closes it before it leases. A generation G of revision g is accepted for R's revision r when it is
 not retired, younger than `SHARED_WORKSPACE_MAX_AGE_NANOS` (60 s), and either `g == r`, or `g > r`
 and G's revision statement started after R's T1 started — decided by TICKETS, not a clock: one

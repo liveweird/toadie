@@ -16,7 +16,8 @@
     "source": "Source",
     "mappings": "Conversion mappings",
     "rules": "ADR rules",
-    "checks": "Checks"
+    "checks": "Checks",
+    "repository": "Shared repository"
   },
   "subject": {
     "entity": "Entity",
@@ -79,7 +80,8 @@
     "WORKSPACE_TOO_LARGE": "Workspace too large",
     "CHECK_MATCHED": "Matched by a check",
     "CHECK_NOT_EVALUATED": "Check not evaluated",
-    "CHECK_TOO_BROAD": "Check too broad"
+    "CHECK_TOO_BROAD": "Check too broad",
+    "REPOSITORY_SHARED": "Repository address shared"
   },
   "explain": {
     "UNKNOWN_PROPERTY": "This property isn't declared where it's used — check the property name, or add it to the blueprint's schema.",
@@ -126,7 +128,14 @@
     "WORKSPACE_TOO_LARGE": "The active workspace is too large for this query to evaluate within the read-memory budget — narrow the filters.",
     "CHECK_MATCHED": "An administrator marked a saved query as a check, and this entity is one of the entities it returns. The finding's field names the query.",
     "CHECK_NOT_EVALUATED": "This check was not evaluated this time — the server was busy or the report's check time budget was spent. Reload to try again.",
-    "CHECK_TOO_BROAD": "This check returned more than 1000 entities, so none of them are listed. Narrow its query."
+    "CHECK_TOO_BROAD": "This check returned more than 1000 entities, so none of them are listed. Narrow its query.",
+    "REPOSITORY_SHARED": "Another entity holds the same repository address, so a conformance runner that reports by repository address cannot tell them apart; it can name the entity by identifier instead. A monorepo can share an address on purpose."
+  },
+  "sharedRepository": {
+    "address": "Repository address",
+    "others": "Also held by",
+    "more_one": "and {{count}} more",
+    "more_other": "and {{count}} more"
   },
   "mapping": {
     "code": {

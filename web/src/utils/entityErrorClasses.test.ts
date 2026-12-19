@@ -1,6 +1,12 @@
 import { describe, expect, test } from "vitest";
 import { entityErrorsReport } from "../test/fixtures";
-import { classOfEntityCode, colorOfEntityClass, countByEntityClass, ENTITY_ERROR_CLASSES } from "./entityErrorClasses";
+import {
+  classOfEntityCode,
+  colorOfEntityClass,
+  countByEntityClass,
+  effectiveEntityErrorClasses,
+  ENTITY_ERROR_CLASSES,
+} from "./entityErrorClasses";
 
 describe("classOfEntityCode", () => {
   test("every ownership code maps to ownership", () => {
@@ -27,6 +33,11 @@ describe("classOfEntityCode", () => {
   test("CHECK_MATCHED maps to checks, never to the red hard stale default", () => {
     expect(classOfEntityCode("CHECK_MATCHED")).toBe("checks");
     expect(colorOfEntityClass(classOfEntityCode("CHECK_MATCHED"))).toBe("orange");
+  });
+
+  test("REPOSITORY_SHARED maps to repository, orange, never to the red hard stale default", () => {
+    expect(classOfEntityCode("REPOSITORY_SHARED")).toBe("repository");
+    expect(colorOfEntityClass(classOfEntityCode("REPOSITORY_SHARED"))).toBe("orange");
   });
 
   test("every other EntityFindingCode (the 19 strict-save codes) maps to stale", () => {
@@ -86,6 +97,7 @@ describe("countByEntityClass", () => {
             { code: "OWNERSHIP_UNRESOLVED", field: "team", message: "m" },
             { code: "SOURCE_MISSING", field: "source", message: "m" },
             { code: "CHECK_MATCHED", field: "A check", message: "m" },
+            { code: "REPOSITORY_SHARED", field: "properties.repository", message: "m" },
           ],
         },
       ],
@@ -137,6 +149,7 @@ describe("countByEntityClass", () => {
       mappings: 3,
       rules: 2,
       checks: 1,
+      repository: 1,
     });
   });
 
@@ -150,6 +163,25 @@ describe("countByEntityClass", () => {
       mappings: 0,
       rules: 0,
       checks: 0,
+      repository: 0,
     });
+  });
+});
+
+describe("effectiveEntityErrorClasses", () => {
+  const before = ENTITY_ERROR_CLASSES.filter((c) => c !== "repository");
+
+  test("a list with no record of known classes knew every class before 2.68.0: the new one is shown, a hidden one stays hidden", () => {
+    const shown = before.filter((c) => c !== "source");
+    expect(effectiveEntityErrorClasses(shown, null)).toEqual([...shown, "repository"]);
+  });
+
+  test("a list that records every class it knew keeps a hidden class hidden, the new one included", () => {
+    const shown = before.filter((c) => c !== "source");
+    expect(effectiveEntityErrorClasses(shown, [...ENTITY_ERROR_CLASSES])).toEqual(shown);
+  });
+
+  test("an unknown class already in the list is not added twice", () => {
+    expect(effectiveEntityErrorClasses([...ENTITY_ERROR_CLASSES], null)).toEqual([...ENTITY_ERROR_CLASSES]);
   });
 });

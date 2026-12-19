@@ -16,7 +16,8 @@
     "source": "Źródło",
     "mappings": "Mapowania konwersji",
     "rules": "Reguły ADR",
-    "checks": "Kontrole"
+    "checks": "Kontrole",
+    "repository": "Wspólne repozytorium"
   },
   "subject": {
     "entity": "Encja",
@@ -79,7 +80,8 @@
     "WORKSPACE_TOO_LARGE": "Przestrzeń robocza zbyt duża",
     "CHECK_MATCHED": "Wskazana przez kontrolę",
     "CHECK_NOT_EVALUATED": "Kontrola nieobliczona",
-    "CHECK_TOO_BROAD": "Kontrola zbyt szeroka"
+    "CHECK_TOO_BROAD": "Kontrola zbyt szeroka",
+    "REPOSITORY_SHARED": "Wspólny adres repozytorium"
   },
   "explain": {
     "UNKNOWN_PROPERTY": "Ta właściwość nie jest zadeklarowana tam, gdzie jest użyta — sprawdź jej nazwę albo dodaj ją do schematu blueprintu.",
@@ -126,7 +128,16 @@
     "WORKSPACE_TOO_LARGE": "Aktywna przestrzeń robocza jest zbyt duża, aby to zapytanie mogło się wykonać w ramach budżetu pamięci odczytu — zawęź filtry.",
     "CHECK_MATCHED": "Administrator oznaczył zapisane zapytanie jako kontrolę, a ta encja jest jedną z encji, które zwraca. Pole ustalenia podaje nazwę zapytania.",
     "CHECK_NOT_EVALUATED": "Ta kontrola nie została tym razem obliczona — serwer był zajęty albo wyczerpano czas przeznaczony na kontrole w raporcie. Odśwież, aby spróbować ponownie.",
-    "CHECK_TOO_BROAD": "Ta kontrola zwróciła ponad 1000 encji, więc żadna z nich nie jest wyświetlana. Zawęź jej zapytanie."
+    "CHECK_TOO_BROAD": "Ta kontrola zwróciła ponad 1000 encji, więc żadna z nich nie jest wyświetlana. Zawęź jej zapytanie.",
+    "REPOSITORY_SHARED": "Inna encja ma ten sam adres repozytorium, więc narzędzie sprawdzające, które zgłasza wyniki po adresie repozytorium, nie odróżni tych encji; może wskazać encję po identyfikatorze. Monorepozytorium może celowo mieć jeden adres dla wielu encji."
+  },
+  "sharedRepository": {
+    "address": "Adres repozytorium",
+    "others": "Mają go także",
+    "more_one": "i jeszcze {{count}} encja",
+    "more_few": "i jeszcze {{count}} encje",
+    "more_many": "i jeszcze {{count}} encji",
+    "more_other": "i jeszcze {{count}} encji"
   },
   "mapping": {
     "code": {

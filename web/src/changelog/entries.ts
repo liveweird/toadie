@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.68.0",
+    date: "2026-12-19",
+    en: `**See repository addresses shared by several entities.** When ADR conformance is on, the **Errors** page in the Port world now lists every entity whose repository address another entity also has, with links to the others. A conformance runner that reports by repository address cannot tell such entities apart, but it can name an entity by its identifier instead. Sharing an address can be intentional, for example in a monorepo, so this is something to check rather than a mistake. The list is updated at the next conformance reconciliation.`,
+    pl: `**Zobacz adresy repozytoriów wspólne dla kilku encji.** Gdy zgodność z ADR jest włączona, strona **Błędy** w świecie Port pokazuje teraz każdą encję, której adres repozytorium ma też inna encja, i podaje linki do pozostałych. Narzędzie sprawdzające, które zgłasza wyniki po adresie repozytorium, nie odróżni takich encji, ale może wskazać encję po identyfikatorze. Wspólny adres bywa zamierzony, na przykład w monorepozytorium, więc to wskazówka do sprawdzenia, a nie zawsze błąd. Lista odświeża się przy najbliższym uzgodnieniu zgodności.`,
+  },
+  {
     version: "2.67.0",
     date: "2026-12-19",
     en: `**Type any link to a source file.** When you enter a GitHub or GitLab browser link as the source in the blueprint or catalog file editor, Toadie now saves the raw-file address, as it already did for entities, so one file stays one source location. A link you do not change stays as it was.

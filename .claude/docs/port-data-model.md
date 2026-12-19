@@ -463,6 +463,16 @@ or evaluates computed properties at all, see `.claude/docs/persistence.md`).
   feature is off the loader is not called, so a health left behind by a later-disabled feature is never
   reported and `checkedRules` is `0`. Non-compliance is NOT a row (decision D4: it lives on the
   Conformance page), so the class never blocks and never grows with the workspace.
+
+  Since 2.68.0, under the same gate, a ninth class: `REPOSITORY_SHARED` (field `properties.<conformance.repositoryProperty>`)
+  on every ACTIVE entity whose canonical repository address another active entity holds — a conformance runner
+  that reports by repository address cannot tell them apart (`AMBIGUOUS_ENTITY`). Report-only like `SOURCE_MISSING`
+  (never a save blocker, never in `entityFindings` or a list/read `findings`), read from the repository index
+  (`conformance_repositories`, so it follows the last reconcile; `conformance/ConformanceSharedRepositories.kt`), judged
+  workspace-wide (the filters choose only the rows shown; the other holders' names appear even when filtered out) and
+  absent from the ontology-only shape. The REST row also carries an optional structured `sharedRepository` member
+  (`{repository, others: ≤3 {id, blueprint, identifier}, more}`, absent when the entity shares nothing; REST only, never in
+  GraphQL or MCP) that the SPA links the other holders from, so no client parses the English message. The rules and the memory accounting are `.claude/docs/conformance.md` "The repository index".
 - **Reference**: `entities/EntityErrors.kt` (the checkers), `EntityErrorsCheckTest` (one case
   per rule above).
 - **Enforcement**: `SampleBlueprintsTest`'s pin that the fifteen baseline blueprints report ZERO
@@ -471,7 +481,7 @@ or evaluates computed properties at all, see `.claude/docs/persistence.md`).
   dedicated case proving `SOURCE_MISSING` still fires once a blueprint's `sourceUrl` is cleared,
   and `EntityErrorsCheckTest`; report-only — never blocks a blueprint write. The conformance `rules`
   rows: `EntityErrorsTest` (a row while enabled, none for a healthy or deleted rule, none at all while
-  disabled with a stale health sitting in `conformance_rules`).
+  disabled with a stale health sitting in `conformance_rules`); `REPOSITORY_SHARED`: `EntityErrorsSharedRepositoryTest`.
 - **Exception**: `CALCULATION_QUARANTINED` is instance-local (the deadline quarantine's own
   caveat, `.claude/docs/security.md`) — a second instance may not agree.
 
