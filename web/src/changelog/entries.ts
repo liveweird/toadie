@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.74.2",
+    date: "2026-12-19",
+    en: `**Safer log entries and sign-in answers.** Text that someone types, such as an email address at sign-in, can no longer break or reorder a line of the security log. Browsers and proxies are now told never to store the answers that carry sign-in keys. A fetch from an address that brings nothing back is now recorded in the security log too.`,
+    pl: `**Bezpieczniejsze wpisy w dzienniku i odpowiedzi logowania.** Tekst wpisany przez użytkownika, na przykład adres e-mail przy logowaniu, nie może już rozbić ani przestawić wiersza w dzienniku bezpieczeństwa. Przeglądarki i serwery pośredniczące dostają teraz polecenie, by nigdy nie zapisywać odpowiedzi zawierających klucze logowania. Pobranie spod adresu, które nic nie przyniosło, także trafia teraz do dziennika bezpieczeństwa.`,
+  },
+  {
     version: "2.74.1",
     date: "2026-12-19",
     en: `**Fewer rare errors when many people work at once.** Under heavy load, a page that reads a lot of data could now and then fail with an unexpected error, although nothing was wrong with the request. The cause was a fault in the component Toadie uses to talk to its database. Its new release fixes that fault, and Toadie now uses it.`,
