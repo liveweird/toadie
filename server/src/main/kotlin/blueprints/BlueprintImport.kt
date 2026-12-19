@@ -101,13 +101,14 @@ private fun classifyDocuments(
             verdicts[index] = rejected(index, rawString(obj, "identifier"), IMPORT_SCHEMA_MESSAGE)
             return@forEachIndexed
         }
-        try {
+        // Sanitizing can refuse too (a control character in the identifier or title): that is THIS row's 400, never the batch's.
+        val sanitized = try {
             requireNoDocumentSourceUrl(decoded.sourceUrl)
+            sanitizedBlueprintRequest(decoded)
         } catch (e: BadRequestException) {
             verdicts[index] = rejected(index, decoded.identifier, e.message)
             return@forEachIndexed
         }
-        val sanitized = sanitizedBlueprintRequest(decoded)
         val candidate =
             classifyOne(index, sanitized, registryByIdentifier, systemIdentifiers, seen, replaceExisting, knownHierarchies, verdicts)
         candidate?.let { candidates += it }

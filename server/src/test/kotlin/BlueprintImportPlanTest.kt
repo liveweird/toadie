@@ -71,6 +71,15 @@ class BlueprintImportPlanTest {
     }
 
     @Test
+    fun `a control character in an identifier or a title refuses its own row, never the batch`() {
+        val result = plan(listOf(doc(simple("line\nbreak")), doc(simple("titled").copy(title = "two\nlines")), doc(simple("fine"))))
+        val rows = result.verdicts.take(2).map { (it as BlueprintPlanVerdict.Rejected).row }
+        assertEquals(List(2) { OntologyImportStatus.INVALID }, rows.map { it.status })
+        assertEquals(listOf("identifier", "title").map { "$it must not contain control characters" }, rows.map { it.message })
+        assertTrue(result.verdicts[2] is BlueprintPlanVerdict.Store)
+    }
+
+    @Test
     fun `a per-document sourceUrl is INVALID - it is row state for the whole request`() {
         val result = plan(listOf(doc(simple("nope").copy(sourceUrl = "https://example.com/nope.json"))))
         val row = (result.verdicts[0] as BlueprintPlanVerdict.Rejected).row

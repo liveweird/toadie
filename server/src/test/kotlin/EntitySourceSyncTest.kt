@@ -384,6 +384,25 @@ class EntitySourceSyncTest {
         }
     }
 
+    @Test
+    fun `a file with a line break in one title still answers for every document`() = testApplication {
+        val fx = fixture()
+        try {
+            val linked = fx.linked(unique("ent-titled"))
+            val documents = listOf(fx.doc(linked.identifier, title = "two\nlines"), fx.doc(unique("ent-new")))
+            val rows = fx.check(documents)
+            assertEquals(listOf(EntitySourceSyncStatus.INVALID, EntitySourceSyncStatus.NEW), listOf(0, 1).map { rows.at(it).status })
+            assertEquals(2, rows.size, "the linked entity is in the file, so it is not reported as missing: $rows")
+            val applied = fx.apply(take(documents[0], linked), create(documents[1]))
+            assertEquals(
+                listOf(EntitySourceSyncResultStatus.INVALID, EntitySourceSyncResultStatus.CREATED),
+                listOf(0, 1).map { applied.at(it).status },
+            )
+        } finally {
+            fx.cleanup()
+        }
+    }
+
     // ---- the apply: every action, every status -----------------------------------------------------------------------------
 
     @Test
