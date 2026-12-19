@@ -263,8 +263,8 @@ describe("EntityGraph layout", () => {
       const worker = FakeWorker.instances.at(-1)!;
       act(() => worker.reply({ id: worker.posted[0].id, error: "boom" }));
 
-      expect(await screen.findByText("The graph layout did not finish")).toBeInTheDocument();
-      expect(screen.getByText(/Narrow the filters or try again/)).toBeInTheDocument();
+      expect(await screen.findByText("The graph could not be laid out")).toBeInTheDocument();
+      expect(screen.getByText(/Change the filters or the visibility pills/)).toBeInTheDocument();
       expect(screen.queryByTestId("flow")).not.toBeInTheDocument();
 
       await user.click(screen.getByRole("button", { name: "Try again" }));
@@ -697,7 +697,7 @@ describe("EntityGraph layout", () => {
       await user.click(await screen.findByRole("button", { name: "Show everything" }));
 
       // The title the capacity probe matches stays; the Retry the generic failure offers does not.
-      expect(await screen.findByText("The graph layout did not finish")).toBeInTheDocument();
+      expect(await screen.findByText("The graph could not be laid out")).toBeInTheDocument();
       expect(screen.getByText(/too large to lay out/)).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
       expect(screen.queryByTestId("flow")).not.toBeInTheDocument();

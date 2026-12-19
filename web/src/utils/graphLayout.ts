@@ -206,9 +206,8 @@ export interface LayoutRequest {
 }
 
 /**
- * The dagre left-to-right layout alone: [LayoutRequest] → each node's TOP-LEFT position by id.
- * Pure and synchronous — the worker, the no-Worker fallback and [layoutGraph] all run exactly
- * this.
+ * One dagre run: [LayoutRequest] → each node's TOP-LEFT position by id. It can THROW on a valid
+ * graph, so everything but [layoutPositions] calls that instead.
  *
  * With two or more cluster keys on the canvas — or one key plus ungrouped nodes — the layout
  * runs as a COMPOUND dagre graph, one cluster per key, so members come out clumped instead of
@@ -221,7 +220,7 @@ export interface LayoutRequest {
  * skips label-less nodes. Never set `rankdir` on a cluster — that switches dagre onto its
  * `recursiveClusterLayout` path, which is a different and far less exercised algorithm.
  */
-export function layoutPositions(request: LayoutRequest): GraphPositions {
+function runDagre(request: LayoutRequest): GraphPositions {
   const keys = clusterKeysOf([
     ...request.nodes.map((n) => n.cluster),
     ...(request.clusters?.flatMap((cluster) => [cluster.key, cluster.parent]) ?? []),
@@ -278,6 +277,56 @@ export function layoutPositions(request: LayoutRequest): GraphPositions {
     positions[n.id] = { x: pos.x - GRAPH_NODE_WIDTH / 2, y: pos.y - GRAPH_NODE_HEIGHT / 2 };
   }
   return positions;
+}
+
+/**
+ * The other ways to ask dagre for the SAME graph, tried in order when a run throws. dagre's
+ * crossing-reduction step can contradict itself on a compound graph with many edges between its
+ * clusters, lose nodes and throw "Not possible to find intersection inside of the rectangle"
+ * (dagrejs/dagre#537, still open on 2026-12-19; seen on 3.1.4). Whether it does depends on the ranks and on insertion
+ * order, so another ranker or edge order usually gets through with the frames intact. Only the
+ * last entry cannot hit it, because it skips that step: it always answers, but its frames overlap
+ * badly, so it must stay last.
+ *
+ * Measured on sample graphs: a retry takes 0.1-0.25 s at 75 nodes and 1-2.3 s at 300, the most the
+ * large-graph gate lets through.
+ */
+const LAYOUT_RETRIES: readonly ((request: LayoutRequest) => LayoutRequest)[] = [
+  (r) => ({ ...r, options: { ...r.options, ranker: "network-simplex" } }),
+  (r) => ({ ...r, edges: [...r.edges].reverse() }),
+  (r) => ({ ...r, edges: [...r.edges].reverse(), options: { ...r.options, ranker: "network-simplex" } }),
+  (r) => ({ ...r, options: { ...r.options, disableOptimalOrderHeuristic: true } }),
+];
+
+/** Past this, the remaining retries are skipped for the last one, which always answers — well inside
+ *  the layout worker's 30 s deadline, where running out of time would hide it. */
+const LAYOUT_RETRY_BUDGET_MS = 8_000;
+
+/**
+ * The dagre left-to-right layout alone: [LayoutRequest] → each node's TOP-LEFT position by id.
+ * Pure and synchronous — the worker, the no-Worker fallback and [layoutGraph] all run exactly
+ * this. A run that throws is retried through [LAYOUT_RETRIES]; a graph that lays out the first
+ * time is never touched by them. A request that already skips crossing reduction ("Show
+ * everything" above the large-graph gate) is not retried: the known crash cannot happen there,
+ * and `network-simplex` on a graph that size takes minutes.
+ */
+export function layoutPositions(request: LayoutRequest): GraphPositions {
+  const started = performance.now();
+  try {
+    return runDagre(request);
+  } catch (error) {
+    if (request.options?.disableOptimalOrderHeuristic) throw error;
+    for (const [i, variant] of LAYOUT_RETRIES.entries()) {
+      const last = i === LAYOUT_RETRIES.length - 1;
+      if (!last && performance.now() - started > LAYOUT_RETRY_BUDGET_MS) continue;
+      try {
+        return runDagre(variant(request));
+      } catch {
+        // The next variant; when all fail, the FIRST error is the one worth reporting.
+      }
+    }
+    throw error;
+  }
 }
 
 /** The pure request for [layoutPositions] out of a page's (folded) graph and its clustering. */

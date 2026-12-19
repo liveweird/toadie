@@ -13,9 +13,8 @@
 
 import { isEntityListRequest, quietAfter, READY_TIMEOUT_MS, summarizeRequests, visible } from './browser.mjs'
 import { ENTITY_MATRIX_SCENARIO } from './browser-matrix.mjs'
-import { DEPLOYMENT_FRAME_SCENARIO, FRAME_SCENARIO } from './browser-frames.mjs'
+import { DEPLOYMENT_FRAME_SCENARIO, FRAME_SCENARIO, GRAPH_LAYOUT_FAILED } from './browser-frames.mjs'
 
-const GRAPH_LAYOUT_FAILED = 'The graph layout did not finish'
 const GRAPH_LOAD_FAILED = 'Failed to load the entity graph'
 const SHOW_EVERYTHING_TIMEOUT_MS = 60_000
 
@@ -79,7 +78,7 @@ async function graphState(page, { above = 0, timeout = READY_TIMEOUT_MS, ignoreG
         state.drawn = drawn
         state.since = now
       }
-      if (text.includes(failed)) return { marker: 'layout-failed', readyAt: now, drawn }
+      if (failed.some((title) => text.includes(title))) return { marker: 'layout-failed', readyAt: now, drawn }
       if (text.includes(loadFailed)) return { marker: 'load-failed', readyAt: now, drawn }
       if (drawn > 0 && drawn !== minimum && now - state.since >= 500) return { marker: 'drawn', readyAt: state.since, drawn }
       if (!skipGate && text.includes('Large graph') && drawn === 0) return { marker: 'gate', readyAt: now, drawn }

@@ -717,7 +717,7 @@ test("a flat entity graph opens folded under one group per blueprint", async ({ 
     await expect(gate).toContainText(`Nodes: ${total}`);
     await gate.getByRole("button", { name: "Show everything" }).click();
     await expect(wrapper).toHaveAttribute("data-drawn-nodes", String(total), { timeout: 60_000 });
-    await expect(page.getByText("The graph layout did not finish")).toHaveCount(0);
+    await expect(page.getByText(/The graph (layout did not finish|could not be laid out)/)).toHaveCount(0);
     await expect(page.locator(".react-flow__node").first()).toBeVisible();
 
     // Nothing the gate or the groups did reached the per-user layout document.

@@ -134,8 +134,8 @@
 5. They clear the "Top level" badge and click **Show everything**.
    - *Expected*: the panel names the real selection ("Nodes: 320", no group node); Show
      everything lays all 320 out as the hierarchy tree (no hierarchy edges exist, so one column;
-     the canvas wrapper reports 320 drawn nodes) and "The graph layout did not finish" never
-     appears.
+     the canvas wrapper reports 320 drawn nodes), and neither "The graph layout did not finish"
+     nor "The graph could not be laid out" ever appears.
    - *Expected (whole journey)*: no `PUT` of `entity-graph-layout` was ever sent — the groups and
      the gate's choices are transient view state, never persisted.
 6. Cleanup (API): every entity newest first, then the blueprint.

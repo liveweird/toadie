@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.71.1",
+    date: "2026-12-19",
+    en: `**The Entity graph no longer fails on some small workspaces.** It could show "The graph layout did not finish" although there was little to draw: the layout step crashed on certain combinations of nested frames and relations, and trying again never helped. Toadie now arranges such a graph in another way by itself, and normally keeps its frames apart. The Graph page uses the same layout and gets the same fix. Graphs that already worked look the same. If a graph still cannot be laid out, the message now says so instead of suggesting that it ran out of time.`,
+    pl: `**Graf encji nie zawodzi już w niektórych małych przestrzeniach roboczych.** Potrafił pokazać komunikat „Układanie grafu nie zostało ukończone”, choć do narysowania było niewiele: układanie kończyło się błędem przy pewnych połączeniach zagnieżdżonych ramek i relacji, a ponowna próba nigdy nie pomagała. Teraz Toadie samo układa taki graf w inny sposób i zwykle zachowuje rozdzielone ramki. Strona Graf korzysta z tego samego układania, więc poprawka działa także tam. Grafy, które działały wcześniej, wyglądają tak samo. Jeśli grafu nadal nie da się ułożyć, komunikat mówi o tym wprost, zamiast sugerować, że zabrakło czasu.`,
+  },
+  {
     version: "2.71.0",
     date: "2026-12-19",
     en: `**See the history of one field.** On an entity's **Versions** page, every row of a comparison now has a **History of this field** link, and below the comparison you can choose any field from the **Field history** list. It shows the field's value in each stored version, newest first, with who saved it and when, and marks where it changed. A value too long to show here links to the comparison of that version, and a version whose stored document cannot be read says so instead of guessing. In an entity's **History**, each entry that stored a version now has a **View changes** link that opens that version's comparison. Also fixed: a request cancelled at the wrong moment could leave the Entity graph and entity queries answering that the server is busy until a restart.`,
