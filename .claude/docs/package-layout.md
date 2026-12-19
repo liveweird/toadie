@@ -50,7 +50,8 @@ ch.nokillswit
 │                       GraphQL pages and `McpReadTools.kt`'s `ontology_errors`
 ├── infra/validation/   cross-feature input helpers (JsonShapeScan — the streaming depth/value scanner over raw JSON
 │                       bytes shared by `plugins/JsonShapeLimit.kt`, the conformance readers and `integration/McpBodyScan.kt`,
-│                       2.42.2; sanitizeSingleLine — trim + control-char 400,
+│                       2.42.2; BidiControls — the bidirectional and line-separator set the conformance texts refuse
+│                       and the audit emitter escapes, 2.74.2; sanitizeSingleLine — trim + control-char 400,
 │                       requireNoDuplicates, requireNoDocumentSourceUrl — 2.13.1, the one guard
 │                       shared by `entities/Entity.kt` and `blueprints/Blueprint.kt`'s bulk-import/
 │                       sync bodies, replacing their two byte-identical copies) + InvalidPayloadException,

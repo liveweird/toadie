@@ -5,6 +5,7 @@ import ch.nokillswit.audit.audit
 import ch.nokillswit.authz.caller
 import ch.nokillswit.authz.orNotFound
 import ch.nokillswit.authz.requireAdmin
+import ch.nokillswit.infra.fetch.FetchAuditEvents
 import ch.nokillswit.infra.fetch.fetchForCaller
 import ch.nokillswit.infra.fetch.UrlFetcher
 import ch.nokillswit.infra.fetch.UrlFetcherKey
@@ -97,8 +98,11 @@ fun Application.configureBlueprintRoutes() {
                 requireAdmin(caller)
                 call.fetchForCaller(
                     urlFetcher,
-                    blocked = AuditEvent("blueprint.fetch_blocked"),
-                    fetched = AuditEvent("blueprint.fetched"),
+                    FetchAuditEvents(
+                        blocked = AuditEvent("blueprint.fetch_blocked"),
+                        fetched = AuditEvent("blueprint.fetched"),
+                        failed = AuditEvent("blueprint.fetch_failed"),
+                    ),
                     byUserId = caller.userId,
                 )
             }

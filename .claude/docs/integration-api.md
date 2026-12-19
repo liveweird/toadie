@@ -272,7 +272,7 @@ read tools beside them while `CONFORMANCE_ENABLED`: fifteen; with the flag off t
 registered at all, like the machine conformance routes), so `tools/list` always shows the same
 catalogue for every key — the scope gate lives inside `guarded` (`McpTools.kt`): a `read` key calling a write
 tool (`write = true`) is refused with the tool result `FORBIDDEN`, audited
-`integration.scope_denied`, never even reaching the tool's block. `guarded` also serializes every
+`integration.scope_denied`, never even reaching the tool's block. `IntegrationMcpTest` calls every listed tool with a read key and fails when a tool not marked `readOnlyHint` lets it through. `guarded` also serializes every
 call made within one POST to one at a time (a request-local `Mutex`) and charges the SAME 120/min
 per-client bucket for every call AFTER THE FIRST in the request — the first is already covered by
 the request-level admission check above — answering `RATE_LIMITED` once the bucket is exhausted;

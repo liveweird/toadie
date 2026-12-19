@@ -35,6 +35,7 @@ class RateLimitResponseTest {
             "the RateLimit plugin's bodiless 429 must be dressed as problem+json",
         )
         assertContains(throttled.bodyAsText(), "Rate limit exceeded")
+        assertEquals("no-store", throttled.headers["Cache-Control"], "a refusal before the handler is covered too")
     }
 
     @Test

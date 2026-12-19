@@ -7,6 +7,7 @@ import ch.nokillswit.entities.EntityService
 import ch.nokillswit.entities.requireEntityIdentifier
 import ch.nokillswit.infra.db.insertRows
 import ch.nokillswit.infra.db.lockingTransaction
+import ch.nokillswit.infra.validation.hasBidiControl
 import ch.nokillswit.infra.validation.sanitizeSingleLine
 import ch.nokillswit.infra.db.quantizedForInList
 import io.ktor.server.plugins.BadRequestException

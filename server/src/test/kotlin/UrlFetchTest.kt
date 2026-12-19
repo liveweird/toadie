@@ -1015,9 +1015,17 @@ class UrlFetchTest {
                         assertTrue(fetched.hasKeyValue("host", "127.0.0.1"))
                     }
 
-                    val bad = client.postJson("$CATALOG_FILES_PATH/fetch", FetchUrlRequest(url = "$base/missing"))
-                    assertEquals(HttpStatusCode.BadGateway, bad.status)
-                    assertTrue(bad.body<ProblemDetail>().detail!!.contains("HTTP 404"))
+                    withAuditCapture { capture ->
+                        val bad = client.postJson("$CATALOG_FILES_PATH/fetch", FetchUrlRequest(url = "$base/missing"))
+                        assertEquals(HttpStatusCode.BadGateway, bad.status)
+                        assertTrue(bad.body<ProblemDetail>().detail!!.contains("HTTP 404"))
+                        val failed = assertNotNull(capture.events.singleOrNull { it.message == "catalog_file.fetch_failed" })
+                        assertTrue(failed.hasKeyValue("scheme", "http") && failed.hasKeyValue("host", "127.0.0.1"))
+                        assertTrue(
+                            failed.keyValuePairs.none { "missing" in "${it.value}" },
+                            "never the address: ${failed.keyValuePairs}",
+                        )
+                    }
 
                     val timedOut = client.postJson("$CATALOG_FILES_PATH/fetch", FetchUrlRequest(url = "$base/slow"))
                     assertTrue(slowStarted.await(2, TimeUnit.SECONDS))
@@ -1061,9 +1069,14 @@ class UrlFetchTest {
                     assertTrue(fetched.hasKeyValue("host", "127.0.0.1"))
                 }
 
-                val bad = client.postJson("/api/v1/entities/fetch", FetchUrlRequest(url = "$base/missing"))
-                assertEquals(HttpStatusCode.BadGateway, bad.status)
-                assertTrue(bad.body<ProblemDetail>().detail!!.contains("HTTP 404"))
+                withAuditCapture { capture ->
+                    val bad = client.postJson("/api/v1/entities/fetch", FetchUrlRequest(url = "$base/missing"))
+                    assertEquals(HttpStatusCode.BadGateway, bad.status)
+                    assertTrue(bad.body<ProblemDetail>().detail!!.contains("HTTP 404"))
+                    val failed = assertNotNull(capture.events.singleOrNull { it.message == "entity.fetch_failed" })
+                    assertTrue(failed.hasKeyValue("scheme", "http") && failed.hasKeyValue("host", "127.0.0.1"))
+                    assertTrue(failed.keyValuePairs.none { "missing" in "${it.value}" }, "never the address: ${failed.keyValuePairs}")
+                }
             }
         }
 
@@ -1115,9 +1128,14 @@ class UrlFetchTest {
                     assertTrue(fetched.hasKeyValue("host", "127.0.0.1"))
                 }
 
-                val bad = client.postJson("/api/v1/blueprints/fetch", FetchUrlRequest(url = "$base/missing"))
-                assertEquals(HttpStatusCode.BadGateway, bad.status)
-                assertTrue(bad.body<ProblemDetail>().detail!!.contains("HTTP 404"))
+                withAuditCapture { capture ->
+                    val bad = client.postJson("/api/v1/blueprints/fetch", FetchUrlRequest(url = "$base/missing"))
+                    assertEquals(HttpStatusCode.BadGateway, bad.status)
+                    assertTrue(bad.body<ProblemDetail>().detail!!.contains("HTTP 404"))
+                    val failed = assertNotNull(capture.events.singleOrNull { it.message == "blueprint.fetch_failed" })
+                    assertTrue(failed.hasKeyValue("scheme", "http") && failed.hasKeyValue("host", "127.0.0.1"))
+                    assertTrue(failed.keyValuePairs.none { "missing" in "${it.value}" }, "never the address: ${failed.keyValuePairs}")
+                }
             }
         }
 

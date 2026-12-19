@@ -35,7 +35,7 @@ throttling, and delivery policy. This does not change the authenticated ADMIN pa
 re-sync (2.9.0, the entity twin of the catalog file's own — `.claude/docs/persistence.md`
 "V37")**: `POST /api/v1/entities/fetch` is the SAME **any authenticated user** rule behind the
 SSRF-guarded fetch (`infra/fetch/UrlFetch.kt`, shared with `POST …/files/fetch`), audited
-`entity.fetch_blocked`/`entity.fetched`. `GET …/{id}/sync` returns the sync state (plain `404`
+`entity.fetch_blocked`/`entity.fetched`/`entity.fetch_failed`. `GET …/{id}/sync` returns the sync state (plain `404`
 for a missing/soft-deleted row — the workspace idiom); `POST …/{id}/sync` overwrites the stored
 document with a client-fetched-and-parsed remote copy and is STRICT — unlike the catalog's own
 sync, entities have **no waiver**: a copy failing `entityFindings` is refused `400`
