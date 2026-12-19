@@ -85,6 +85,11 @@ export function detectKind(obj: Record<string, unknown>): OntologyDocumentKind {
   return typeof obj.blueprint === "string" ? "entity" : "blueprint";
 }
 
+/** A blueprint definition carries a `schema`; an entity document never does. */
+function looksLikeBlueprint(obj: Record<string, unknown>): boolean {
+  return typeof obj.blueprint !== "string" && isPlainObject(obj.schema);
+}
+
 const COMMON_STRIP_KEYS = [
   "id",
   "organization",
@@ -205,10 +210,13 @@ function documentIdentity(kind: OntologyDocumentKind, body: Record<string, unkno
  * JSON syntax error is ONE error naming the source; a non-object item names its position within
  * that source. `registryBlueprints` (optional — pass `[]`, or omit, before the registry has
  * loaded) extends the computed-property strip beyond blueprints the batch redefines itself.
+ * `forSync` reads the file as the source sync does: nothing but its entities is written, so a document without a `blueprint` is a
+ * blueprint only when it looks like one, and the registry alone says which properties are computed.
  */
 export function parseOntologySources(
   sources: readonly ImportSource[],
   registryBlueprints: readonly Blueprint[] = [],
+  { forSync = false }: { forSync?: boolean } = {},
 ): ParseOntologyResult {
   const errors: ParseError[] = [];
   const partial: Array<Omit<OntologyDocument, "index">> = [];
@@ -227,14 +235,14 @@ export function parseOntologySources(
         errors.push({ source: src.label, index: itemIndex, message: `Document ${itemIndex + 1} is not an object` });
         return;
       }
-      const kind = detectKind(item);
+      const kind = forSync && !looksLikeBlueprint(item) ? "entity" : detectKind(item);
       const { body, stripped } = sanitizeDocument(item, kind);
       partial.push({ kind, ...documentIdentity(kind, body), body, stripped, strippedComputed: [], source: src.label });
     });
   }
 
   const withIndex: OntologyDocument[] = partial.map((doc, index) => ({ ...doc, index }));
-  const computedIds = buildComputedIdsByBlueprint(withIndex, registryBlueprints);
+  const computedIds = buildComputedIdsByBlueprint(forSync ? [] : withIndex, registryBlueprints);
   const documents = withIndex.map((doc) => {
     if (doc.kind !== "entity") return doc;
     const { body, strippedComputed } = stripComputedProperties(doc.body, computedIds);

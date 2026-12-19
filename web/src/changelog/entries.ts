@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.65.0",
+    date: "2026-12-19",
+    en: `**Sync a whole source file, without losing your changes.** In **Source locations**, choose **Sync from source** to compare the file with the entities in Toadie. Changes made only in the file are ready to apply, and changes made only in Toadie are kept. If an entity changed in both places, Toadie shows the difference and asks which version to keep; anything you leave undecided stays as it is. If an entity is no longer in the file, you choose whether to keep, unlink or delete it. **Delete** removes a source location: it unlinks its entities or, if you choose so, also deletes them.`,
+    pl: `**Synchronizuj cały plik źródłowy bez utraty swoich zmian.** W **Lokalizacjach źródeł** wybierz **Synchronizuj ze źródła**, aby porównać plik z encjami w Toadie. Zmiany tylko w pliku są gotowe do zastosowania, a zmiany tylko w Toadie zostają. Jeśli encja zmieniła się w obu miejscach, Toadie pokazuje różnicę i pyta, którą wersję zostawić; to, czego nie rozstrzygniesz, zostaje bez zmian. Jeśli encji nie ma już w pliku, wybierasz, czy ją zostawić, odłączyć czy usunąć. **Usuń** usuwa lokalizację źródła: odłącza jej encje albo, jeśli tak wybierzesz, także je usuwa.`,
+  },
+  {
     version: "2.64.0",
     date: "2026-12-18",
     en: `**See when a source file changes.** For public GitHub and GitLab files, **Source locations** now shows when the file was last modified in its repository and whether it **changed in the repository** after you imported it. Toadie asks GitHub or GitLab when you open the page and remembers the answer for a while; choose **Check now** to ask again. After an import from a URL, Toadie remembers which version of the file it read, so it also notices a change that was committed earlier but merged later.

@@ -62,6 +62,8 @@ function describeEvent(event: EntityEvent, fields: string, t: TFunction): string
       }
       return t("entities.event.updated", { fields });
     case "SYNCED":
+      // 2.65.0: the user declined the file's change; only the stored baseline moved, so there are no changed fields to name.
+      if (params.origin === "sync-kept-local") return t("entities.event.syncedKeptLocal");
       return fields ? t("entities.event.syncedChanges", { fields }) : t("entities.event.synced");
     case "DELETED":
       return t("entities.event.deleted");

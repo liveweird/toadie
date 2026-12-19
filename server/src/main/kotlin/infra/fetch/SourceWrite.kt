@@ -19,7 +19,19 @@ sealed interface SourceWrite {
     data object Keep : SourceWrite
 
     data class Synced(val sourceUrl: String) : SourceWrite
+
+    /**
+     * An ENTITY write that records a declined remote copy (2.65.0, smart source sync "keep the Toadie version"): the document is left
+     * as stored, the reference is left as stored (and must still be [sourceUrl], else [SourceReferenceConflictException]), the
+     * `last_synced_at` stamp does NOT move, and the baseline becomes [baseline] — the declined remote document, request-shaped
+     * (`entities/EntitySync.kt` `baselineJson`). The same conflict is therefore not asked again, while a LATER remote change is.
+     * Never valid for a create, for blueprints or for catalog files ([reviewedIsEntityUpdateOnly]).
+     */
+    data class Reviewed(val sourceUrl: String, val baseline: String) : SourceWrite
 }
+
+/** [SourceWrite.Reviewed] reached a write path it does not exist for — a programming error, never a request outcome. */
+internal fun reviewedIsEntityUpdateOnly(): Nothing = error("SourceWrite.Reviewed applies to an entity replace only")
 
 /** The three source-reference columns a write resolves together — one record's [SourceWrite] envelope. */
 data class SourceColumns(val sourceUrl: String?, val lastSyncedAt: Long, val syncedContent: String?)
@@ -50,7 +62,8 @@ internal fun requireExpectedSourceUrl(expectedSourceUrl: String?, currentSourceU
  * identical when extracted — `.claude/docs/persistence.md` "V37"/"V38"): [SourceWrite.FromRequest]
  * keeps [current]'s stamp/baseline when [requestSourceUrl] is unchanged, else resets both to
  * `0`/`null`; [SourceWrite.Keep] leaves [current] untouched; [SourceWrite.Synced] stamps [now] and
- * invokes [baseline] — the ONLY branch that does, since it is the one write that needs one.
+ * invokes [baseline] — the ONLY branch that does, since it is the one write that needs one; [SourceWrite.Reviewed]
+ * (entities only, 2.65.0) keeps the reference and the stamp and swaps in its own baseline.
  * `catalog/CatalogFileService.kt`'s own repo sync (`syncFromRepo`) predates this type, always
  * waives, and stays its own inline copy rather than a third consumer; its import-side twin
  * (`update` under `replaceExisting`) uses [Keep]/[Synced] directly as a posture selector
@@ -70,4 +83,6 @@ fun resolveSourceColumns(
     }
     SourceWrite.Keep -> current
     is SourceWrite.Synced -> SourceColumns(source.sourceUrl, now, baseline())
+    // The stamp stays where it was and the declined remote copy becomes the baseline; the guard on the reference is the writer's.
+    is SourceWrite.Reviewed -> SourceColumns(current.sourceUrl, current.lastSyncedAt, source.baseline)
 }

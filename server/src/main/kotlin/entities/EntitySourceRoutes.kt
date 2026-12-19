@@ -2,6 +2,7 @@ package ch.nokillswit.entities
 
 import ch.nokillswit.audit.audit
 import ch.nokillswit.authz.caller
+import ch.nokillswit.blueprints.blueprintJson
 import ch.nokillswit.authz.orNotFound
 import ch.nokillswit.infra.fetch.SourceReference
 import ch.nokillswit.infra.fetch.SourceRemoteStatesKey
@@ -11,17 +12,25 @@ import ch.nokillswit.infra.paging.SortField
 import ch.nokillswit.infra.paging.optionalString
 import ch.nokillswit.infra.paging.parsePaging
 import ch.nokillswit.infra.paging.toPage
+import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.TextContent
+import io.ktor.http.withCharset
 import io.ktor.resources.Resource
 import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.auth.authenticate
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.request.receive
 import io.ktor.server.resources.get
+import io.ktor.server.resources.post
 import io.ktor.server.resources.put
 import io.ktor.server.response.respond
 import io.ktor.server.routing.routing
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
+import org.slf4j.LoggerFactory
 
 /**
  * Source locations (2.63.0, `.claude/docs/port-data-model.md` "Source locations"): the distinct `sourceUrl` values the active
@@ -43,12 +52,22 @@ class EntitySourcesRoute {
         @Serializable
         @Resource("review")
         class Review(val parent: Key)
+
+        // 2.65.0: the smart sync — compare the file's documents with what is stored (`check`), then apply the user's decisions.
+        @Serializable
+        @Resource("sync")
+        class Sync(val parent: Key) {
+            @Serializable
+            @Resource("check")
+            class Check(val parent: Sync)
+        }
     }
 }
 
 fun Application.configureEntitySourceRoutes() {
     val service = attributes[EntitySourceServiceKey]
     val remote = attributes[SourceRemoteStatesKey]
+    val entities = attributes[EntityServiceKey]
 
     routing {
         authenticate {
@@ -103,7 +122,11 @@ fun Application.configureEntitySourceRoutes() {
                 if (revision != null && !REVIEW_REVISION.matches(revision)) {
                     throw BadRequestException("revision must be a lowercase hexadecimal commit id of 40 or 64 characters")
                 }
-                val location = service.review(checkNotNull(key), revision).orNotFound("Source location")
+                val readMillisAgo = request.readMillisAgo ?: 0
+                if (readMillisAgo !in 0..MAX_REVIEW_READ_AGE_MILLIS) {
+                    throw BadRequestException("readMillisAgo must be between 0 and $MAX_REVIEW_READ_AGE_MILLIS")
+                }
+                val location = service.review(checkNotNull(key), revision, readMillisAgo).orNotFound("Source location")
                 audit(
                     "entity_source.reviewed",
                     "byUserId" to caller.userId.toLong(),
@@ -114,9 +137,59 @@ fun Application.configureEntitySourceRoutes() {
                 )
                 call.respond(HttpStatusCode.OK, location)
             }
+            // 2.65.0: the smart sync's read half. Order: 401, 404 (no active entity carries the location), 400 (the body). Never audited.
+            post<EntitySourcesRoute.Key.Sync.Check> { route ->
+                call.caller()
+                val location = locationOf(service, route.parent.parent.key)
+                val request = call.receive<EntitySourceSyncCheckRequest>()
+                requireSyncCheckShape(request)
+                respondSync(call, entities.sourceSyncCheck(location.sourceUrl, request.documents))
+            }
+            // 2.65.0: the write half. Same order. Every committed row audits its ordinary entity event with `sourceSync` and `syncId`;
+            // afterwards the review record of a location the run emptied is removed (best effort — it is advisory bookkeeping).
+            post<EntitySourcesRoute.Key.Sync> { route ->
+                val caller = call.caller()
+                val location = locationOf(service, route.parent.key)
+                val request = call.receive<EntitySourceSyncApplyRequest>()
+                val syncId = UUID.randomUUID().toString()
+                val outcome = entities.sourceSyncApply(location.sourceUrl, request, caller.userId, syncId) { commit ->
+                    auditSyncCommit(caller.userId, syncId, commit)
+                }
+                pruneReviews(service, outcome.touchedLocations)
+                respondSync(call, outcome.response)
+            }
         }
     }
 }
+
+/**
+ * Encodes with [blueprintJson] (the `respondEntity` precedent): an unset optional member — a row's `id`, `message`, `findings` — is
+ * ABSENT, never an explicit `null`, as the contract says.
+ */
+private suspend inline fun <reified T> respondSync(call: ApplicationCall, body: T) {
+    val json = ContentType.Application.Json.withCharset(Charsets.UTF_8)
+    call.respond(TextContent(blueprintJson.encodeToString(body), json, HttpStatusCode.OK))
+}
+
+/** The location a `{key}` names, or the plain `404`: a key of any other shape cannot name one (and never reaches the database). */
+private suspend fun locationOf(service: EntitySourceService, key: String): EntitySourceResponse =
+    (key.takeIf(::isSourceLocationKey)?.let { service.get(it) }).orNotFound("Source location")
+
+// A failing prune must never turn a committed run into an error: the record is advisory and the next run prunes it again.
+@Suppress("TooGenericExceptionCaught")
+private suspend fun pruneReviews(service: EntitySourceService, locations: Set<String>) {
+    for (location in locations) {
+        try {
+            service.pruneReview(location)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log.warn("source review prune failed: cause={}", e.javaClass.name)
+        }
+    }
+}
+
+private val log = LoggerFactory.getLogger("ch.nokillswit.entities.EntitySourceRoutes")
 
 /**
  * The audit fields that describe a source address WITHOUT revealing it: the scheme and host, and for a GitHub/GitLab file the

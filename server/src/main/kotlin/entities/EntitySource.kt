@@ -51,9 +51,17 @@ typealias EntitySourcePageResponse = PageResponse<EntitySourceResponse>
  */
 internal data class SourceReview(val reviewedAt: Long, val revision: String?)
 
-/** `PUT /api/v1/entity-sources/{key}/review`: [revision] is the commit id the entities were reconciled against, if the client knows it. */
+/**
+ * `PUT /api/v1/entity-sources/{key}/review`: [revision] is the commit id the entities were reconciled against, if the client knows it;
+ * [readMillisAgo] how long before this request the file was read (2.65.0). The review is dated by the READ: a person may spend minutes
+ * on the decisions, and without a commit id a change made meanwhile would otherwise look older than the review. An age rather than a
+ * time, so the client's clock does not matter.
+ */
 @Serializable
-data class EntitySourceReviewRequest(val revision: String? = null)
+data class EntitySourceReviewRequest(val revision: String? = null, val readMillisAgo: Long? = null)
+
+/** The longest age a review may claim; the SPA clamps to it. */
+internal const val MAX_REVIEW_READ_AGE_MILLIS = 24L * 60 * 60 * 1_000
 
 /** The revision shape a review accepts: a FULL lowercase hex commit id, 40 or 64 characters — the verdict compares ids for equality. */
 internal val REVIEW_REVISION = Regex("^(?:[0-9a-f]{40}|[0-9a-f]{64})$")

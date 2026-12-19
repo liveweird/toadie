@@ -110,6 +110,30 @@ describe("EntitySources page", () => {
     expect(await screen.findByTestId("probe")).toHaveTextContent(`/ontology/sources/${REPO_KEY}`);
   });
 
+  test("the row menu offers Sync from source for an https address and opens the dialogs; Delete asks and starts on Unlink only", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("link", { name: "https://github.com/acme/catalog" });
+    await user.click(screen.getByRole("button", { name: "Operations for https://github.com/acme/catalog" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Sync from source" }));
+    expect(await screen.findByRole("dialog", { name: "Sync from source" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: "Operations for https://github.com/acme/catalog" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove this source location?" });
+    expect(within(dialog).getByRole("radio", { name: /Unlink only/ })).toBeChecked();
+  });
+
+  test("an address that is not https cannot be synced", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("link", { name: "javascript:alert(1)" });
+    await user.click(screen.getByRole("button", { name: "Operations for javascript:alert(1)" }));
+    expect(await screen.findByRole("menuitem", { name: "Sync from source" })).toBeDisabled();
+  });
+
   test("Export JSON downloads one bare array of the location's entities, named by the key", async () => {
     const user = userEvent.setup();
     const stub = renderPage({

@@ -8,6 +8,10 @@ import ch.nokillswit.infra.fetch.resolveSourceColumns
 import io.ktor.server.plugins.BadRequestException
 import kotlinx.coroutines.flow.singleOrNull
 import kotlinx.coroutines.flow.toList
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
@@ -114,3 +118,38 @@ internal fun baselineJson(request: EntityRequest, document: EntityDocument): Str
         relations = document.relations,
     ),
 )
+
+/**
+ * Whether two request-shaped documents are the SAME document for the source sync (2.65.0; the planner's L/B/R comparison and the
+ * under-lock "unchanged" check of [EntityWriteKind.SYNC_KEPT_LOCAL] / [EntityWriteKind.UNLINK] share it): blueprint, identifier, title,
+ * icon, `team`, `properties` and `relations` — never `sourceUrl`, which is row state. An absent member and an explicit `null` are the same,
+ * at any depth of an object (the server drops a top-level `null` on store; a baseline and a remote document may still carry a nested
+ * one), and key order never matters (a JSON object is a map). An array is compared in order and number literals as written, so `1` and
+ * `1.0` are two values. Identifier spelling is exact: a caller that matched the two by the database's case folding passes the stored
+ * spelling on both sides.
+ */
+internal fun sameSyncDocument(a: EntityRequest, b: EntityRequest): Boolean =
+    a.blueprint == b.blueprint && a.identifier == b.identifier && a.title == b.title && a.icon == b.icon &&
+        a.team?.withoutNullMembers().takeUnless { it is JsonNull } == b.team?.withoutNullMembers().takeUnless { it is JsonNull } &&
+        a.properties.withoutNullMembers() == b.properties.withoutNullMembers() &&
+        a.relations.withoutNullMembers() == b.relations.withoutNullMembers()
+
+private fun JsonElement.withoutNullMembers(): JsonElement = when (this) {
+    is JsonObject -> JsonObject(filterValues { it !is JsonNull }.mapValues { (_, value) -> value.withoutNullMembers() })
+    is JsonArray -> JsonArray(map { it.withoutNullMembers() })
+    else -> this
+}
+
+/**
+ * The under-lock half of the two document-untouched write kinds ([EntityWriteKind.leavesDocumentUntouched]): refuses (`400`,
+ * a per-row INVALID) a [request] that is not exactly the [stored] row, so neither kind can ever change a document, whatever its
+ * caller sends — the strictness exception of [UndeclaredClear.requirePureClear], narrowed to "nothing at all".
+ */
+internal fun requireUnchangedDocument(stored: EntityEventState, request: EntityRequest) {
+    val storedRequest = EntityRequest(
+        request.blueprint, stored.identifier, stored.title, stored.icon, stored.team, stored.document.properties, stored.document.relations,
+    )
+    if (!sameSyncDocument(storedRequest, request)) {
+        throw BadRequestException("keeping the Toadie version or unlinking an entity may change nothing in its document")
+    }
+}

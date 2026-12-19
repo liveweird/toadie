@@ -68,3 +68,25 @@ internal fun auditBulkChangedEntity(callerId: UInt, commit: EntityBulkCommit, va
         *extra,
     )
 }
+
+/**
+ * One committed row of a smart source sync (2.65.0, `POST /api/v1/entity-sources/{key}/sync`): the ordinary `entity.created` /
+ * `entity.updated` (`import: true` for a take or a create) / `entity.deleted` event of the write, plus `sourceSync: true` and the run's
+ * `syncId`. A kept-local review and an unlink are `entity.updated` without `import`. NEVER the address, the document or a value —
+ * the location is identified by nothing but the run.
+ */
+internal fun auditSyncCommit(callerId: UInt, syncId: String, commit: SyncCommit) {
+    val extra = arrayOf<Pair<String, Any?>>("sourceSync" to true, "syncId" to syncId)
+    when (commit) {
+        is SyncCommit.Imported -> auditImportedEntityMutation(callerId, commit.mutation, *extra)
+        is SyncCommit.Updated -> audit(
+            "entity.updated",
+            "byUserId" to callerId.toLong(),
+            "entityId" to commit.id.toLong(),
+            "blueprint" to commit.blueprint,
+            "identifier" to commit.identifier,
+            *extra,
+        )
+        is SyncCommit.Deleted -> auditEntityDeleted(callerId, commit.id, commit.result, *extra)
+    }
+}
