@@ -93,12 +93,12 @@ export default defineConfig({
       ],
       // Floors set just below current measured coverage so they gate regressions without
       // blocking unrelated work. Raise as coverage improves.
-      // (2026-10-06 checkup re-measure after the Tier 1 coverage tests: actuals lines 97.79 / statements 95.82 / functions 94.36 / branches 92.40)
+      // (2026-12-19 re-measure: actuals lines 98.25 / statements 96.63 / functions 95.61 / branches 92.80)
       thresholds: {
         lines: 97,
-        statements: 95,
-        functions: 92,
-        branches: 91,
+        statements: 96,
+        functions: 95,
+        branches: 92,
       },
     },
   },

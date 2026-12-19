@@ -159,7 +159,7 @@ function DependencyCard({
         {propertiesOpen && (
           <>
             <Divider />
-            {propertyLoading ? <Loader size="sm" aria-label={t("common.loading")} /> : propertyError ? (
+            {propertyLoading ? <Loader size="sm" role="status" aria-label={t("common.loading")} /> : propertyError ? (
               <Alert color="red" variant="light">{loadErrorMessage(propertyError, t)}</Alert>
             ) : (
               <Stack gap="md">

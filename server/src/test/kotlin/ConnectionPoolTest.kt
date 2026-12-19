@@ -789,15 +789,23 @@ class ConnectionPoolTest {
         val pool = application.attributes[ConnectionPoolKey]
         // r2dbc-pool 1.0.2 exposes PoolMetrics; an upgrade that dropped it would silently blank the pool figures of the telemetry panel.
         assertTrue(pool.metrics.isPresent, "r2dbc-pool exposes PoolMetrics")
-        // The pool warms up and takes the boot's own connections back asynchronously: wait (bounded) for it to settle, then judge it.
-        val settled = { figures: PoolFigures -> figures.acquired == 0 && figures.allocated >= 1 && figures.idle == figures.allocated }
-        withTimeoutOrNull(5_000) { while (!settled(assertNotNull(pool.figures()))) delay(10) }
-        val idle = assertNotNull(pool.figures())
-        assertTrue(settled(idle), "nothing is in use and everything allocated is idle: $idle")
-        assertEquals(0, idle.pendingAcquire)
+        // Why this test once failed in CI (run 50427669676: acquired=0, idle=1, pendingAcquire=0, allocated=2 right after boot):
+        // reactor-pool keeps three separate counters (acquired, idle, and the allocation strategy's permits) and a RELEASED connection
+        // sits in none of them while the pool's release handler (a round trip to the database) runs: `acquired` is decremented first,
+        // the connection becomes idle only when the handler completes. The boot's own last connection can be in that window. So every
+        // absolute reading below waits (bounded) for the pool to be at rest, and the failure message names the last figures read.
+        val atRest = { figures: PoolFigures -> figures.acquired == 0 && figures.allocated >= 1 && figures.idle == figures.allocated }
+        suspend fun settle(what: String) {
+            withTimeoutOrNull(5_000) { while (!atRest(assertNotNull(pool.figures()))) delay(10) }
+            val figures = assertNotNull(pool.figures())
+            assertTrue(atRest(figures), "$what: nothing is in use and everything allocated is idle: $figures")
+            assertEquals(0, figures.pendingAcquire, what)
+        }
+        settle("after boot")
         suspendTransaction(application.attributes[DatabaseKey]) {
             touchDatabase()
             assertEquals(1, assertNotNull(pool.figures()).acquired, "the open transaction holds one connection")
         }
+        settle("after the transaction") // the connection came back: the figures follow the use in both directions
     }
 }

@@ -65,6 +65,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -861,6 +862,301 @@ class EntitySourceSyncTest {
                 assertEquals(1, updated.count { it.hasKeyValue("import", true) }, "only the take is an import-shaped update")
                 assertTrue(lines.single { it.message == "entity.created" }.hasKeyValue("import", true))
             }
+        } finally {
+            fx.cleanup()
+        }
+    }
+
+    // ---- failure outcomes: what no HTTP request can provoke, provoked through the service's own callback and the database --------
+
+    /** Runs [statements] over a plain JDBC connection: the "somebody else wrote meanwhile" of a race, committed at once. */
+    private fun meanwhile(vararg statements: String) {
+        jdbc().use { connection -> connection.createStatement().use { statement -> statements.forEach { statement.executeUpdate(it) } } }
+    }
+
+    private fun ids(vararg entities: EntityResponse) = entities.joinToString(",") { it.id.toString() }
+
+    private suspend fun actor() = TestUsers.seed(uniqueEmail("esync-actor"), "pw", name = "actor", role = UserRole.USER)
+
+    @Test
+    fun `an import that fails as a whole reports a committed row by its blueprint and identifier, never by the identifier alone`() =
+        testApplication {
+            val fx = fixture()
+            val second = unique("bp-esync2")
+            val actor = actor()
+            try {
+                val created = fx.admin.postJson(
+                    "/api/v1/blueprints",
+                    BlueprintRequest(
+                        identifier = second, title = "T2",
+                        schema = BlueprintSchema(properties = mapOf("tier" to PropertyDefinition(type = "string"))),
+                    ),
+                )
+                assertEquals(HttpStatusCode.Created, created.status, created.bodyAsText())
+                // One identifier, two blueprints: identifiers are unique per blueprint only.
+                val shared = fx.id("same")
+                val inFirst = fx.doc(shared)
+                val inSecond = buildJsonObject {
+                    put("blueprint", second)
+                    put("identifier", shared)
+                    put("title", shared)
+                    put("properties", buildJsonObject { put("tier", "gold") })
+                    put("relations", buildJsonObject { })
+                }
+                // The callback of a committed row throws (an audit sink that fails): the import call dies after ONE row committed.
+                var calls = 0
+                val outcome = TestEntities.service.sourceSyncApply(
+                    fx.loc, EntitySourceSyncApplyRequest(listOf(create(inFirst), create(inSecond))), actor, "sync-whole",
+                ) {
+                    calls++
+                    error("the commit callback failed")
+                }
+                assertEquals(1, calls, "the import stopped at the first failure")
+                val rows = outcome.response.rows
+                val written = rows.single { it.status == EntitySourceSyncResultStatus.CREATED }
+                val skipped = rows.single { it.status == EntitySourceSyncResultStatus.ERROR }
+                assertEquals("Storage failed", skipped.message)
+                assertNull(skipped.id)
+                assertNotEquals(written.blueprint, skipped.blueprint)
+                assertEquals(setOf(fx.bp, second), rows.map { it.blueprint }.toSet())
+                // What is stored agrees with the report: exactly one entity, in the blueprint the report names.
+                val stored = TestEntities.rawRows().filter { !it.markedAsDeleted && it.identifier == shared }
+                assertEquals(listOf(assertNotNull(written.id)), stored.map { it.id })
+                assertEquals(written.blueprint, fx.user.entity(stored.single().id).blueprint)
+            } finally {
+                fx.cleanup()
+                TestBlueprints.remove(second)
+            }
+        }
+
+    @Test
+    fun `an import that fails as a whole still reports the update it committed as UPDATED and the row it never wrote as ERROR`() =
+        testApplication {
+            val fx = fixture()
+            val actor = actor()
+            try {
+                val first = fx.linked(fx.id("first"))
+                val second = fx.linked(fx.id("second"))
+                val outcome = TestEntities.service.sourceSyncApply(
+                    fx.loc,
+                    EntitySourceSyncApplyRequest(
+                        listOf(take(fx.doc(first.identifier, "silver"), first), take(fx.doc(second.identifier, "silver"), second)),
+                    ),
+                    actor, "sync-whole-update",
+                ) { error("the commit callback failed") }
+                val rows = outcome.response.rows
+                assertEquals(
+                    listOf(EntitySourceSyncResultStatus.UPDATED, EntitySourceSyncResultStatus.ERROR),
+                    rows.map { it.status },
+                    rows.toString(),
+                )
+                assertEquals(first.id, rows[0].id)
+                assertNull(rows[1].id)
+                assertEquals("silver", (fx.user.entity(first.id).properties["tier"] as JsonPrimitive).content)
+                assertEquals("gold", (fx.user.entity(second.id).properties["tier"] as JsonPrimitive).content)
+            } finally {
+                fx.cleanup()
+            }
+        }
+
+    @Test
+    fun `rows the import itself refuses or fails report STALE, INVALID or ERROR without their advice, and the others still write`() =
+        testApplication {
+            val fx = fixture()
+            val actor = actor()
+            try {
+                val hook = fx.linked(fx.id("hook"))
+                val moved = fx.linked(fx.id("moved"))
+                val target = fx.plain(fx.id("target"))
+                val orphan = fx.linked(fx.id("orphan"))
+                val broken = fx.linked(fx.id("broken"))
+                val fine = fx.linked(fx.id("fine"))
+                val request = EntitySourceSyncApplyRequest(
+                    listOf(
+                        take(fx.doc(hook.identifier, "silver"), hook),
+                        take(fx.doc(moved.identifier, "silver"), moved),
+                        take(fx.doc(orphan.identifier, "silver", parent = target.identifier), orphan),
+                        take(fx.doc(broken.identifier, "silver"), broken),
+                        take(fx.doc(fine.identifier, "silver"), fine),
+                    ),
+                )
+                var fired = false
+                val outcome = withFailingEventInsert("NEW.entity_id = ${broken.id.toLong()}") {
+                    TestEntities.service.sourceSyncApply(fx.loc, request, actor, "sync-import-rows") {
+                        if (fired) return@sourceSyncApply
+                        fired = true
+                        // After the first row committed and before the others are written: one moved, one referring to a deleted entity.
+                        meanwhile(
+                            "UPDATE entities SET updated_at = updated_at + 1 WHERE id IN (${ids(moved)})",
+                            "UPDATE entities SET marked_as_deleted = true WHERE id IN (${ids(target)})",
+                        )
+                    }
+                }
+                val rows = outcome.response.rows
+                assertEquals(
+                    listOf(
+                        EntitySourceSyncResultStatus.UPDATED, EntitySourceSyncResultStatus.STALE, EntitySourceSyncResultStatus.INVALID,
+                        EntitySourceSyncResultStatus.ERROR, EntitySourceSyncResultStatus.UPDATED,
+                    ),
+                    rows.map { it.status },
+                    rows.toString(),
+                )
+                assertFalse("convert again" in rows[1].message.orEmpty(), rows[1].message)
+                assertTrue(assertNotNull(rows[2].findings).isNotEmpty(), "the write-time verdict carries its findings")
+                assertEquals("Storage failed", rows[3].message)
+                assertEquals(rows.map { it.index }, listOf(0, 1, 2, 3, 4))
+                listOf(moved, orphan, broken).forEach {
+                    assertEquals("gold", (fx.user.entity(it.id).properties["tier"] as JsonPrimitive).content, "${it.identifier} kept")
+                }
+                listOf(hook, fine).forEach {
+                    assertEquals("silver", (fx.user.entity(it.id).properties["tier"] as JsonPrimitive).content, "${it.identifier} taken")
+                }
+            } finally {
+                fx.cleanup()
+            }
+        }
+
+    @Test
+    fun `a keep, unlink or delete whose entity moved after the plan answers for its own row only`() = testApplication {
+        val fx = fixture()
+        val actor = actor()
+        try {
+            val keepGone = fx.edit(fx.linked(fx.id("kgone")), "bronze")
+            val keepMoved = fx.edit(fx.linked(fx.id("kmoved")), "bronze")
+            val keepRelinked = fx.edit(fx.linked(fx.id("krelinked")), "bronze")
+            val keepOk = fx.edit(fx.linked(fx.id("kok")), "bronze")
+            val unlinkGone = fx.linked(fx.id("ugone"))
+            val unlinkMoved = fx.linked(fx.id("umoved"))
+            val unlinkRelinked = fx.linked(fx.id("urelinked"))
+            val unlinkBroken = fx.linked(fx.id("ubroken"))
+            val unlinkOk = fx.linked(fx.id("uok"))
+            val deleteGone = fx.linked(fx.id("dgone"))
+            val deleteBroken = fx.linked(fx.id("dbroken"))
+            val deleteOk = fx.linked(fx.id("dok"))
+            // Stored content the write itself refuses (an empty title can only get in below the API); the stamp is untouched.
+            meanwhile("UPDATE entities SET title = '' WHERE id = ${unlinkBroken.id}")
+            val newId = fx.id("new")
+            val silver = { entity: EntityResponse -> keep(fx.doc(entity.identifier, "silver"), entity) }
+            val request = EntitySourceSyncApplyRequest(
+                listOf(
+                    create(fx.doc(newId)), // 0: the first commit, after which the world moves
+                    silver(keepGone), silver(keepMoved), silver(keepRelinked), silver(keepOk), // 1-4
+                    unlink(unlinkGone), unlink(unlinkMoved), unlink(unlinkRelinked), unlink(unlinkBroken), unlink(unlinkOk), // 5-9
+                    delete(deleteGone), delete(deleteBroken), delete(deleteOk), // 10-12
+                ),
+            )
+            var fired = false
+            val outcome = withFailingEventInsert("NEW.entity_id = ${deleteBroken.id.toLong()}") {
+                TestEntities.service.sourceSyncApply(fx.loc, request, actor, "sync-moved") {
+                    if (fired) return@sourceSyncApply
+                    fired = true
+                    meanwhile(
+                        "UPDATE entities SET marked_as_deleted = true WHERE id IN (${ids(keepGone, unlinkGone, deleteGone)})",
+                        "UPDATE entities SET updated_at = updated_at + 1 WHERE id IN (${ids(keepMoved, unlinkMoved)})",
+                        "UPDATE entities SET source_url = '${fx.other}' WHERE id IN (${ids(keepRelinked, unlinkRelinked)})",
+                    )
+                }
+            }
+            val rows = outcome.response.rows
+            val stale = EntitySourceSyncResultStatus.STALE
+            assertEquals(
+                listOf(
+                    EntitySourceSyncResultStatus.CREATED,
+                    stale, stale, stale, EntitySourceSyncResultStatus.KEPT,
+                    stale, stale, stale, EntitySourceSyncResultStatus.INVALID, EntitySourceSyncResultStatus.UNLINKED,
+                    stale, EntitySourceSyncResultStatus.ERROR, EntitySourceSyncResultStatus.DELETED,
+                ),
+                rows.map { it.status },
+                rows.toString(),
+            )
+            val gone = "the entity no longer exists"
+            assertEquals(gone, rows[1].message, "a vanished keep")
+            assertEquals(gone, rows[5].message, "a vanished unlink")
+            assertEquals(gone, rows[10].message, "a vanished delete")
+            assertEquals("the entity is no longer linked to this file", rows[3].message, "a keep whose entity was relinked")
+            assertTrue(rows[2].message.orEmpty().isNotBlank() && rows[2].message != gone, "a keep whose stamp moved: ${rows[2].message}")
+            assertTrue(rows[6].message.orEmpty().isNotBlank() && rows[7].message.orEmpty().isNotBlank())
+            assertTrue(assertNotNull(rows[8].message).contains("title"), "the refused stored document is named: ${rows[8].message}")
+            assertEquals("Storage failed", rows[11].message)
+            assertNull(rows[11].referrers)
+
+            // Nothing a refused row stood for was written; the neighbours were.
+            assertFalse(assertNotNull(raw(keepMoved.id).baseline).contains("silver"))
+            assertFalse(assertNotNull(raw(keepRelinked.id).baseline).contains("silver"))
+            assertTrue(assertNotNull(raw(keepOk.id).baseline).contains("silver"))
+            assertEquals(fx.loc, raw(unlinkMoved.id).sourceUrl)
+            assertEquals(fx.other, raw(unlinkRelinked.id).sourceUrl)
+            assertEquals(fx.loc, raw(unlinkBroken.id).sourceUrl)
+            assertNull(raw(unlinkOk.id).sourceUrl)
+            assertEquals(HttpStatusCode.OK, fx.user.get("/api/v1/entities/${deleteBroken.id}").status, "a failed delete rolled back")
+            assertEquals(HttpStatusCode.NotFound, fx.user.get("/api/v1/entities/${deleteOk.id}").status)
+        } finally {
+            fx.cleanup()
+        }
+    }
+
+    @Test
+    fun `a declined document that cannot be read, a document naming no entity and a stale plan row are refused in the apply's words`() =
+        testApplication {
+            val fx = fixture()
+            try {
+                val unreadable = fx.edit(fx.linked(fx.id("unreadable")), "bronze")
+                val multiline = fx.edit(fx.linked(fx.id("multiline")), "bronze")
+                val nameless = fx.edit(fx.linked(fx.id("nameless")), "bronze")
+                val taken = fx.linked(fx.id("taken"))
+                val all = listOf(unreadable, multiline, nameless, taken)
+                val baselines = all.associate { it.id to raw(it.id).baseline }
+
+                // `properties` is not an object: the document cannot be decoded at all.
+                val notDecodable = buildJsonObject {
+                    put("blueprint", fx.bp)
+                    put("identifier", unreadable.identifier)
+                    put("title", unreadable.identifier)
+                    put("properties", "not an object")
+                }
+                // Decodes, but names a source address of its own: the plan refuses it, and the sanitizer refuses it again when the
+                // declined path tries to record it.
+                val withAddress = JsonObject(fx.doc(multiline.identifier, "silver") + mapOf("sourceUrl" to JsonPrimitive("not a url")))
+                // No blueprint, and no entity of this file carries the identifier: nobody can say whom it means.
+                val unnamed = fx.doc(fx.id("nobody"), "silver", withBlueprint = false)
+                val unnamedToo = fx.doc(fx.id("nobody"), "silver", withBlueprint = false)
+
+                val response = fx.apply(
+                    keep(notDecodable, unreadable), keep(withAddress, multiline), keep(unnamed, nameless),
+                    take(unnamedToo, taken),
+                )
+                assertEquals(List(4) { EntitySourceSyncResultStatus.INVALID }, response.rows.map { it.status }, response.rows.toString())
+                assertTrue(response.rows.all { !it.message.isNullOrBlank() }, response.rows.toString())
+                assertEquals(baselines, all.associate { it.id to raw(it.id).baseline })
+                (all - taken).forEach { assertEquals("bronze", (fx.user.entity(it.id).properties["tier"] as JsonPrimitive).content) }
+                assertEquals("gold", (fx.user.entity(taken.id).properties["tier"] as JsonPrimitive).content)
+            } finally {
+                fx.cleanup()
+            }
+        }
+
+    @Test
+    fun `the second, smaller hold refuses a declined baseline the first read did not need, with nothing stored`() = testApplication {
+        val fx = fixture()
+        val actor = actor()
+        try {
+            val entity = fx.edit(fx.linked(fx.id("big")), "bronze")
+            // The declined file's copy is far larger than what is stored, so only the write set's own hold outgrows the ledger.
+            val request = EntitySourceSyncApplyRequest(listOf(keep(fx.doc(entity.identifier, "x".repeat(100_000)), entity)))
+            val before = raw(entity.id)
+
+            val tight = ReadLedger(capacity = 512L * 1024)
+            val refusal = assertFailsWith<BadRequestException> {
+                TestEntities.tunedService(readLedger = tight).sourceSyncApply(fx.loc, request, actor, "sync-hold") { }
+            }
+            assertTrue(refusal.message.orEmpty().isNotBlank())
+            assertEquals(0L, tight.inFlightBytes, "the refused hold was released")
+            assertTrue(tight.peak > 0, "the plan itself was admitted")
+            assertEquals(before, raw(entity.id), "nothing was stored")
+
+            // The same request under the usual ledger is admitted: the refusal came from the second hold alone.
+            val admitted = TestEntities.tunedService().sourceSyncApply(fx.loc, request, actor, "sync-hold") { }
+            assertEquals(listOf(EntitySourceSyncResultStatus.KEPT), admitted.response.rows.map { it.status })
         } finally {
             fx.cleanup()
         }

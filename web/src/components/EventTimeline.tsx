@@ -102,6 +102,7 @@ export default function EventTimeline({
             value={page}
             onChange={onPageChange}
             total={Math.ceil(total / pageSize)}
+            getControlProps={(control) => ({ "aria-label": t(`common.table.${control}Page`) })}
           />
         </Group>
       )}

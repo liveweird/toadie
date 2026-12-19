@@ -96,8 +96,11 @@ describe("EntityVersionTimeline", () => {
     renderTimeline(Array.from({ length: 12 }, (_, i) => 12 - i));
     expect(within(table()).getAllByRole("row")).toHaveLength(11); // header + 10
     expect(within(table()).queryByText("Version 1")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "2" }));
+    expect(screen.getByRole("button", { name: "Previous page" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Next page" }));
     expect(within(table()).getByText("Version 1")).toBeInTheDocument();
     expect(within(table()).queryByText("Version 12")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Previous page" }));
+    expect(within(table()).getByText("Version 12")).toBeInTheDocument();
   });
 });
