@@ -432,6 +432,33 @@ class EntityImportTest {
         }
     }
 
+    @Test
+    fun `a title with a line break refuses its own row in the import and the dry-run, and its neighbour is stored`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = seededClient(identifier("ent-import-admin"), UserRole.ADMIN)
+        val bpId = identifier("bp-control")
+        val (broken, fine) = identifier("ent-broken") to identifier("ent-fine")
+        try {
+            admin.createBlueprint(BlueprintRequest(identifier = bpId, title = "T", schema = BlueprintSchema()))
+            val documents = listOf(broken to "two\nlines", fine to "T").map { (id, title) ->
+                doc(EntityRequest(blueprint = bpId, identifier = id, title = title))
+            }
+            val request = EntityImportRequest(documents = documents)
+            val expected = listOf(OntologyImportStatus.INVALID, OntologyImportStatus.CREATED)
+            val check = admin.importCheck(request).body<EntityImportResponse>().results
+            val real = admin.import(request).body<EntityImportResponse>().results
+            assertEquals(expected, check.map { it.status })
+            assertEquals(expected, real.map { it.status })
+            assertEquals("title must not contain control characters", real[0].message)
+            val stored = TestEntities.rawRows().filter { !it.markedAsDeleted }.map { it.identifier }
+            assertTrue(fine in stored && broken !in stored)
+        } finally {
+            TestEntities.remove(fine)
+            TestEntities.remove(broken)
+            TestBlueprints.remove(bpId)
+        }
+    }
+
     // -- expected write-versions (2.29.0) ----------------------------------------------------------------
 
     private suspend fun HttpClient.edit(entity: EntityResponse, title: String): EntityResponse {

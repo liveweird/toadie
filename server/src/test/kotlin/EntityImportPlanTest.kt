@@ -90,6 +90,20 @@ class EntityImportPlanTest {
     }
 
     @Test
+    fun `a control character in an identifier or a title refuses its own row, never the batch`() {
+        val bp = blueprint("bp", 1u, BlueprintDefinition())
+        val documents = listOf(
+            doc(request("bp", "line\nbreak")), doc(request("bp", "titled").copy(title = "two\nlines")), doc(request("bp", "fine")),
+        )
+        val plan = planEntityImport(documents, snapshot(listOf(bp)), false)
+        val rows = plan.verdicts.take(2).map { (it as EntityPlanVerdict.Rejected).row }
+        assertEquals(List(2) { OntologyImportStatus.INVALID }, rows.map { it.status })
+        assertEquals(listOf("identifier", "title").map { "$it must not contain control characters" }, rows.map { it.message })
+        assertEquals(listOf("line\nbreak", "titled"), rows.map { it.identifier })
+        assertTrue(plan.verdicts[2] is EntityPlanVerdict.Store)
+    }
+
+    @Test
     fun `a per-document sourceUrl is INVALID - it is row state for the whole request`() {
         val plan = planEntityImport(
             listOf(doc(request("nope", "x").copy(sourceUrl = "https://example.com/x.json"))),
