@@ -34,7 +34,14 @@ WORKDIR /src
 # Copy build scripts + wrapper first so the Gradle distribution download caches.
 COPY gradlew settings.gradle.kts build.gradle.kts gradle.properties ./
 COPY gradle/ gradle/
-RUN ./gradlew --version --no-daemon
+# A download can fail for a moment (the distribution, the plugin portal, Maven Central), so both Gradle
+# steps get three attempts. A retry keeps what the attempt before it fetched, and every attempt verifies
+# the same checksums.
+RUN for attempt in 1 2 3; do \
+        ./gradlew --version --no-daemon && exit 0; \
+        echo "Gradle attempt $attempt of 3 failed" >&2; \
+        [ "$attempt" = 3 ] || sleep $((attempt * 10)); \
+    done; exit 1
 # Module build files + the dependency lockfiles (locking is ON — a missing lockfile fails the
 # resolution, which is the point), then sources.
 COPY gradle.lockfile settings-gradle.lockfile buildscript-gradle.lockfile ./
@@ -45,7 +52,11 @@ COPY server/src/ server/src/
 # installDist keeps every dependency as its own JAR, so Flyway's ServiceLoader
 # plugin discovery works exactly as under `:server:run` (a fat JAR collapses the
 # duplicate META-INF/services descriptors and breaks Flyway at startup).
-RUN ./gradlew :server:installDist --no-daemon
+RUN for attempt in 1 2 3; do \
+        ./gradlew :server:installDist --no-daemon && exit 0; \
+        echo "Gradle attempt $attempt of 3 failed" >&2; \
+        [ "$attempt" = 3 ] || sleep $((attempt * 10)); \
+    done; exit 1
 
 # ── Stage 3: runtime ──────────────────────────────────────────────────────────
 # Same Temurin build as the JDK stage (mise.toml and jvmToolchain(21)), tag-and-digest-pinned. When
