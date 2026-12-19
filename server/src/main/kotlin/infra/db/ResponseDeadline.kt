@@ -45,7 +45,7 @@ internal class DatabaseResponseTimeoutException(reason: String, cause: Throwable
 
 /**
  * Puts a CLIENT-side response deadline on every exchange with the database (`.claude/docs/persistence.md` "Response
- * deadline: every exchange below the pool"). r2dbc-postgresql 1.1.3 has no read deadline and a frozen server's kernel
+ * deadline: every exchange below the pool"). r2dbc-postgresql 1.1.4 has no read deadline and a frozen server's kernel
  * keeps ACKing, so a statement already on the wire when the server froze would otherwise wait until the thaw or TCP
  * gives up, holding one pool slot. Sits ABOVE [StatementTimeoutCachingConnectionFactory] and BELOW the pool; a [deadline]
  * of zero returns the inner connection unwrapped (`postgres.responseTimeoutSeconds = 0` = off).

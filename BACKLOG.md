@@ -208,17 +208,3 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
 - [new] **The jq pool queued under rich payloads.** `jq.queued` peaked at 4 at 1,000 rich
   entities (R2), with no value missing; the typical runs never queued. Watch it in telemetry before
   sizing the pool or caching a calculation per entity revision.
-
-- [new] **Upgrade r2dbc-postgresql to 1.1.4.RELEASE once it is on Maven Central.** The rare 500s
-  under 20 in flight are a driver race, captured 2026-12-14 by the probe's 500 capture (rich 10k, one
-  B3 `q=gateway` list at K=20): `ResponseQueueException: Response queue is full` (SQLSTATE 08006,
-  pgjdbc/r2dbc-postgresql#761) when a result longer than one 256-message batch is consumed off the
-  event loop under CPU contention, which fails every conversation on that connection; #759 then
-  leaves the backend `idle in transaction` until the 300 s timeout. Both are fixed for 1.1.4.RELEASE
-  (release tracked by #767; 1.1.3 is the newest on Central). Bump it with the lockfiles and
-  verification metadata regenerated together (`.claude/docs/dependency-reproducibility.md`), keep the
-  reactor-netty/Netty pin, and re-run rich 10k. Until then, options needing a decision: a one-shot
-  retry of read-only transactions on that cause chain. Since 2.60.0 the entity list and read no longer stream
-  whole target blueprints (a 20-row `service` page was 5,608 rows / 8.75 MB), which shrinks the exposure of
-  the race but does not remove it: the Entity graph, Errors and an inbound-aggregation page still read
-  long results.
