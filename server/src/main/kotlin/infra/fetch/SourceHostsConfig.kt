@@ -18,8 +18,11 @@ class SourceToken private constructor(private val value: String) {
 
     companion object {
         /** Null when [raw] is not a usable header value: printable ASCII without spaces, 1 to [MAX_LENGTH] characters. */
-        internal fun parse(raw: String): SourceToken? = raw.takeIf { it.length in 1..MAX_LENGTH && it.all { c -> c in '!'..'~' } }
-            ?.let(::SourceToken)
+        internal fun parse(raw: String): SourceToken? = raw.takeIf {
+            // Quotes are refused: a value pasted with its quotes (or as `github.com=<token>`) is a mistake worth a boot refusal.
+            it.length in 1..MAX_LENGTH && it.all { c -> c in '!'..'~' && c != '"' && c != '\'' } &&
+                !it.startsWith("github.com=", ignoreCase = true)
+        }?.let(::SourceToken)
 
         const val MAX_LENGTH = 512
     }
@@ -65,7 +68,7 @@ class SourceHostsConfig internal constructor(val github: SourceToken?, val gitla
             fun read(key: String): String = config.propertyOrNull("sourceHosts.$key")?.getString().orEmpty().trim()
             val github = read("github.token").takeIf { it.isNotEmpty() }?.let {
                 SourceToken.parse(it)
-                    ?: throw SourceHostsConfigException("$GITHUB_KEY is malformed: a token is printable ASCII without spaces")
+                    ?: throw SourceHostsConfigException("$GITHUB_KEY is malformed: a token is printable ASCII without spaces or quotes")
             }
             val gitlab = read("gitlab.tokens").takeIf { it.isNotEmpty() }?.let(::gitlabToken)
             return if (github == null && gitlab == null) NONE else SourceHostsConfig(github, gitlab)
@@ -83,7 +86,7 @@ class SourceHostsConfig internal constructor(val github: SourceToken?, val gitla
                 throw SourceHostsConfigException("$GITLAB_KEY may only name gitlab.com")
             }
             return SourceToken.parse(entry.substring(separator + 1).trim())
-                ?: throw SourceHostsConfigException("$GITLAB_KEY is malformed: a token is printable ASCII without spaces")
+                ?: throw SourceHostsConfigException("$GITLAB_KEY is malformed: a token is printable ASCII without spaces or quotes")
         }
     }
 }

@@ -500,6 +500,10 @@ describe("deployment and verification safety defaults", () => {
     const env = parse(appDeploymentSource).spec.template.spec.containers[0].env;
     const entries = env.filter((entry) => entry.name.startsWith("SOURCE_"));
     expect(entries.map((entry) => entry.name).sort()).toEqual(names);
+    // The YAML keys the server reads (SourceHostsConfig) sit under `sourceHosts`, one per variable.
+    const block = applicationYamlSource.match(/^sourceHosts:\n((?: {2}.*\n?)+)/m)[1];
+    expect(block).toMatch(/^ {2}github:\n(?: {4}#.*\n)* {4}token: "\$SOURCE_GITHUB_TOKEN:"$/m);
+    expect(block).toMatch(/^ {2}gitlab:\n(?: {4}#.*\n)* {4}tokens: "\$SOURCE_GITLAB_TOKENS:"$/m);
     for (const name of names) {
       // Empty by default: with no token Toadie behaves exactly as before. Never a value in a committed file.
       expect(environment[name]).toBe(`\${${name}:-}`);

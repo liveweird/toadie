@@ -881,7 +881,9 @@ the same commit** — this list is the coverage map, the scenario file is the de
   icon link out with `rel="noreferrer"`), the details page opens by the 64-hex key and lists
   exactly the linked entities, Export JSON downloads their bare array, the row menu's Details item
   reaches a location, and deleting a location's last entity turns its page into the "no longer
-  exists" state; both pages are axe-scanned.
+  exists" state; both pages are axe-scanned. Since 2.65.0 a second journey syncs a pinned public
+  fixture file: an entity changed in both places waits for a decision, keeping the Toadie version is
+  not asked about again and shows in its history, and Delete with "Unlink only" keeps the entities.
 - [`changelog.spec.ts`](scenarios/changelog.md) — the what's-new dot on a fresh device
   leads to the changelog via the version stamp and clears once read (no language switching
   — it runs as the seed admin; see `i18n.spec.ts`).

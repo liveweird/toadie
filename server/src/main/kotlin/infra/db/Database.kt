@@ -341,12 +341,7 @@ private fun Application.publishSourceRemoteState() {
     attributes.put(GitHostClientKey, gitHostClient)
     attributes.put(
         SourceRemoteStatesKey,
-        SourceRemoteStates(
-            gitHostClient,
-            okTtlMillis = { provider ->
-                if (sourceTokens().inUse(provider)) SourceRemoteStates.OK_TTL_AUTHENTICATED_MILLIS else SourceRemoteStates.OK_TTL_MILLIS
-            },
-        ),
+        SourceRemoteStates(gitHostClient, okTtlMillis = SourceRemoteStates.tokenAwareTtl(sourceTokens)),
     )
 }
 

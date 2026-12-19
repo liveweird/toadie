@@ -1,10 +1,12 @@
+import { useState } from "react";
 import { Alert, Menu, Stack, Table, Text } from "@mantine/core";
 import { useDebouncedValue } from "@mantine/hooks";
-import { IconDownload, IconListDetails, IconMapPin, IconRefresh } from "@tabler/icons-react";
+import { IconCloudDownload, IconDownload, IconListDetails, IconMapPin, IconRefresh, IconTrash } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
 import ClearableTextInput from "../components/ClearableTextInput";
 import DataTable from "../components/DataTable";
+import DeleteEntitySourceModal from "../components/DeleteEntitySourceModal";
 import EmptyState from "../components/EmptyState";
 import EntitySourceAddress from "../components/EntitySourceAddress";
 import EntitySourceExportAlert from "../components/EntitySourceExportAlert";
@@ -15,12 +17,14 @@ import PageHeader from "../components/PageHeader";
 import PaginationBar from "../components/PaginationBar";
 import RowActionsMenu from "../components/RowActionsMenu";
 import SortHeader from "../components/SortHeader";
+import SyncEntitySourceModal from "../components/SyncEntitySourceModal";
 import TableLoadingRow from "../components/TableLoadingRow";
 import { useEntitySourceExport } from "../hooks/useEntitySourceExport";
 import type { EntitySource } from "../api/entitySources";
 import { useEntitySourceRemote, useEntitySources } from "../hooks/useEntitySources";
 import { usePagedSort } from "../hooks/usePagedSort";
 import { isString, useStoredState } from "../hooks/useStoredState";
+import { isHttpsAddress } from "../utils/entitySourceSync";
 import { entitySourcePath } from "../utils/ontologyLinks";
 import { formatDateTime, relativeTimeAgo } from "../utils/relativeTime";
 import { loadErrorMessage } from "../utils/saveError";
@@ -59,6 +63,8 @@ export default function EntitySources() {
   );
   const { data, isLoading, isError, error } = useEntitySources({ q: searchText(debouncedQ) || undefined, page, pageSize, sort: sortParam });
   const exporter = useEntitySourceExport();
+  const [syncTarget, setSyncTarget] = useState<EntitySource | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<EntitySource | null>(null);
   const sortProps = { activeField: sortField, activeDir: sortDir, onToggle: toggleSort };
 
   return (
@@ -111,7 +117,7 @@ export default function EntitySources() {
             {isLoading && !data ? (
               <TableLoadingRow colSpan={COLUMN_COUNT} />
             ) : data && data.items.length > 0 ? (
-              data.items.map((source) => <EntitySourceRow key={source.key} source={source} exporter={exporter} />)
+              data.items.map((source) => <EntitySourceRow key={source.key} source={source} exporter={exporter} onSync={setSyncTarget} onDelete={setDeleteTarget} />)
             ) : !isError ? (
               <Table.Tr>
                 <Table.Td colSpan={COLUMN_COUNT}>
@@ -130,6 +136,9 @@ export default function EntitySources() {
         onPageChange={setPage}
         onPageSizeChange={setPageSize}
       />
+
+      <SyncEntitySourceModal target={syncTarget} onClose={() => setSyncTarget(null)} />
+      <DeleteEntitySourceModal target={deleteTarget} onClose={() => setDeleteTarget(null)} />
     </Stack>
   );
 }
@@ -139,7 +148,17 @@ export default function EntitySources() {
  * each (the server bounds them to two provider calls at a time and answers repeats from its cache) — and feeds the two cells that
  * show it plus the "Check now" menu item.
  */
-function EntitySourceRow({ source, exporter }: { source: EntitySource; exporter: ReturnType<typeof useEntitySourceExport> }) {
+function EntitySourceRow({
+  source,
+  exporter,
+  onSync,
+  onDelete,
+}: {
+  source: EntitySource;
+  exporter: ReturnType<typeof useEntitySourceExport>;
+  onSync: (source: EntitySource) => void;
+  onDelete: (source: EntitySource) => void;
+}) {
   const { t, i18n } = useTranslation();
   const remote = useEntitySourceRemote(source);
   return (
@@ -203,6 +222,13 @@ function EntitySourceRow({ source, exporter }: { source: EntitySource; exporter:
               {t("entitySources.action.checkNow")}
             </Menu.Item>
           )}
+          <Menu.Item leftSection={<IconCloudDownload size={14} />} disabled={!isHttpsAddress(source.sourceUrl)} onClick={() => onSync(source)}>
+            {t("entitySources.action.sync")}
+          </Menu.Item>
+          <Menu.Divider />
+          <Menu.Item color="red" leftSection={<IconTrash size={14} />} onClick={() => onDelete(source)}>
+            {t("entitySources.action.delete")}
+          </Menu.Item>
         </RowActionsMenu>
       </Table.Td>
     </Table.Tr>

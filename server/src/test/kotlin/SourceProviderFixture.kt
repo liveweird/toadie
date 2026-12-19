@@ -1,7 +1,10 @@
 package ch.nokillswit
 
+import ch.nokillswit.infra.fetch.SourceProvider
+import ch.nokillswit.infra.fetch.SourceToken
 import ch.nokillswit.infra.fetch.UrlFetcher
 import ch.nokillswit.infra.fetch.ValidatedFetchTarget
+import ch.nokillswit.infra.fetch.tokenBinding
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpsConfigurator
 import com.sun.net.httpserver.HttpsServer
@@ -112,6 +115,10 @@ class SourceProviderFixture : AutoCloseable {
             extra(builder)
         },
     )
+
+    /** A token-bound fetcher exactly as production builds one (`tokenBinding`), except that its origin port is this fixture's. */
+    fun tokenFetcher(provider: SourceProvider, token: SourceToken, timeout: Duration = Duration.ofSeconds(5)) =
+        fetcher(timeout, tokenBinding(provider, token, port))
 
     private fun target(raw: String): ValidatedFetchTarget {
         val logical = raw.toHttpUrl()

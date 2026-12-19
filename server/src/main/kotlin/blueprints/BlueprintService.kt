@@ -16,6 +16,7 @@ import ch.nokillswit.infra.db.ontologyRevisionExpression
 import ch.nokillswit.infra.db.wakeAfterCommit
 import ch.nokillswit.infra.fetch.MAX_FETCH_URL_LENGTH
 import ch.nokillswit.infra.fetch.SourceWrite
+import ch.nokillswit.infra.fetch.reviewedIsEntityUpdateOnly
 import ch.nokillswit.users.UserService
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.util.AttributeKey
@@ -323,6 +324,7 @@ class BlueprintService(
             // requireNoDocumentSourceUrl guarantees request.sourceUrl == null on every such path.
             SourceWrite.Keep -> Triple(null, 0L, null)
             is SourceWrite.Synced -> Triple(source.sourceUrl, now, baselineJson(request, definition))
+            is SourceWrite.Reviewed -> reviewedIsEntityUpdateOnly()
         }
         return Blueprints.insert {
             it[identifier] = request.identifier

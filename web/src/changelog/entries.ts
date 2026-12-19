@@ -17,10 +17,26 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.66.0",
+    date: "2026-12-19",
+    en: `**Read private repositories for source locations and URL imports.** An operator can now give Toadie one read-only token for GitHub (\`SOURCE_GITHUB_TOKEN\`) and one for GitLab (\`SOURCE_GITLAB_TOKENS\`, as \`gitlab.com=<token>\`). With a token, the **Source locations** checks and imports from a URL can read files and last-commit dates in private repositories, and Toadie asks the provider again after 5 minutes instead of 30. Without a token, nothing changes. If a token is rejected or cannot read a file, Toadie falls back to the public address. **With a token, every signed-in user can read through Toadie whatever that token can read**, so give it only the repositories your catalog needs.`,
+    pl: `**Czytaj prywatne repozytoria w lokalizacjach źródeł i importach z adresu URL.** Operator może teraz dać Toadie jeden token tylko do odczytu dla GitHuba (\`SOURCE_GITHUB_TOKEN\`) i jeden dla GitLaba (\`SOURCE_GITLAB_TOKENS\`, w postaci \`gitlab.com=<token>\`). Z tokenem sprawdzanie **Lokalizacji źródeł** i importy z adresu URL mogą czytać pliki i daty ostatnich zmian w prywatnych repozytoriach, a Toadie pyta dostawcę ponownie po 5 minutach zamiast po 30. Bez tokenu nic się nie zmienia. Jeśli token zostanie odrzucony albo nie może odczytać pliku, Toadie wraca do publicznego adresu. **Z tokenem każdy zalogowany użytkownik/każda zalogowana użytkowniczka może przez Toadie czytać wszystko, co ten token może czytać**, więc nadaj mu tylko repozytoria potrzebne katalogowi.`,
+  },
+  {
+    version: "2.65.0",
+    date: "2026-12-19",
+    en: `**Sync a whole source file, without losing your changes.** In **Source locations**, choose **Sync from source** to compare the file with the entities in Toadie. Changes made only in the file are ready to apply, and changes made only in Toadie are kept. If an entity changed in both places, Toadie shows the difference and asks which version to keep; anything you leave undecided stays as it is. If an entity is no longer in the file, you choose whether to keep, unlink or delete it. **Delete** removes a source location: it unlinks its entities or, if you choose so, also deletes them.`,
+    pl: `**Synchronizuj cały plik źródłowy bez utraty swoich zmian.** W **Lokalizacjach źródeł** wybierz **Synchronizuj ze źródła**, aby porównać plik z encjami w Toadie. Zmiany tylko w pliku są gotowe do zastosowania, a zmiany tylko w Toadie zostają. Jeśli encja zmieniła się w obu miejscach, Toadie pokazuje różnicę i pyta, którą wersję zostawić; to, czego nie rozstrzygniesz, zostaje bez zmian. Jeśli encji nie ma już w pliku, wybierasz, czy ją zostawić, odłączyć czy usunąć. **Usuń** usuwa lokalizację źródła: odłącza jej encje albo, jeśli tak wybierzesz, także je usuwa.`,
+  },
+  {
     version: "2.64.0",
     date: "2026-12-18",
-    en: `**See when a source file changes.** For public GitHub and GitLab files, **Source locations** now shows when the file was last modified in its repository and whether it **changed in the repository** after you imported it. Toadie asks GitHub or GitLab when you open the page and remembers the answer for a while; choose **Check now** to ask again. After an import from a URL, Toadie remembers which version of the file it read, so it also notices a change that was committed earlier but merged later.`,
-    pl: `**Zobacz, kiedy zmienia się plik źródłowy.** Dla publicznych plików z GitHuba i GitLaba strona **Lokalizacje źródeł** pokazuje teraz, kiedy plik ostatnio zmieniono w repozytorium i czy jest **zmieniony w repozytorium** po Twoim imporcie. Toadie pyta GitHuba lub GitLaba, gdy otwierasz stronę, i przez pewien czas pamięta odpowiedź; wybierz **Sprawdź teraz**, aby zapytać ponownie. Po imporcie z adresu URL Toadie zapamiętuje wczytaną wersję pliku, więc zauważa też zmianę, którą zatwierdzono wcześniej, a scalono później.`,
+    en: `**See when a source file changes.** For public GitHub and GitLab files, **Source locations** now shows when the file was last modified in its repository and whether it **changed in the repository** after you imported it. Toadie asks GitHub or GitLab when you open the page and remembers the answer for a while; choose **Check now** to ask again. After an import from a URL, Toadie remembers which version of the file it read, so it also notices a change that was committed earlier but merged later.
+
+**Telemetry charts no longer cover the buttons below them.** A chart with many lines now makes room for its whole legend, so administrators can open the **Pressure** section again.`,
+    pl: `**Zobacz, kiedy zmienia się plik źródłowy.** Dla publicznych plików z GitHuba i GitLaba strona **Lokalizacje źródeł** pokazuje teraz, kiedy plik ostatnio zmieniono w repozytorium i czy jest **zmieniony w repozytorium** po Twoim imporcie. Toadie pyta GitHuba lub GitLaba, gdy otwierasz stronę, i przez pewien czas pamięta odpowiedź; wybierz **Sprawdź teraz**, aby zapytać ponownie. Po imporcie z adresu URL Toadie zapamiętuje wczytaną wersję pliku, więc zauważa też zmianę, którą zatwierdzono wcześniej, a scalono później.
+
+**Wykresy telemetrii nie zasłaniają już przycisków pod nimi.** Wykres z wieloma liniami robi teraz miejsce na całą legendę, więc administratorzy znów mogą otworzyć sekcję **Obciążenie**.`,
   },
   {
     version: "2.63.0",

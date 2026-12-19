@@ -14,6 +14,7 @@ import ch.nokillswit.infra.db.EVENT_LOG_SORT_FIELDS
 import ch.nokillswit.infra.fetch.FetchSource
 import ch.nokillswit.infra.fetch.FetchSourceResponse
 import ch.nokillswit.infra.fetch.SourceRemoteStatesKey
+import ch.nokillswit.infra.fetch.SourceRemoteStatus
 import ch.nokillswit.infra.fetch.fetchForCaller
 import ch.nokillswit.infra.fetch.UrlFetcher
 import ch.nokillswit.infra.fetch.UrlFetcherKey
@@ -191,16 +192,16 @@ fun Application.configureEntityRoutes() {
                     // commit, so the import page can record the location as reconciled at that revision. Null (an address
                     // that is no unpinned repository file) omits `source`; a failed lookup names the location without a commit.
                     lookupSource = { rawUrl ->
-                        remoteStates.lookupForFetch(rawUrl)?.let { found ->
+                        remoteStates.lookupForFetch(rawUrl, caller.userId.toLong())?.let { found ->
                             val state = found.state
-                            if (state != null && state.calls > 0) {
+                            if (found.calls > 0) {
                                 audit(
                                     "entity_source.remote_checked",
                                     "byUserId" to caller.userId.toLong(),
                                     *sourceAuditFields(rawUrl, found.file),
-                                    "status" to state.status.name,
-                                    "calls" to state.calls,
-                                    "authenticated" to state.authenticated,
+                                    "status" to (state?.status ?: SourceRemoteStatus.UNAVAILABLE).name,
+                                    "calls" to found.calls,
+                                    "authenticated" to found.authenticated,
                                 )
                             }
                             FetchSource(

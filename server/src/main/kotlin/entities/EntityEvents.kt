@@ -64,7 +64,7 @@ data class EntityEventDescriptor(
  * [BULK] one row of the bulk change of a single field across a blueprint's entities
  * (`entities/EntityBulk.kt`; the event additionally carries the run's `bulkId`).
  */
-enum class EntityWriteKind(internal val origin: String?) {
+enum class EntityWriteKind(internal val origin: String?, internal val leavesDocumentUntouched: Boolean = false) {
     EDIT(null),
     SYNC(null),
     IMPORT("import"),
@@ -79,6 +79,23 @@ enum class EntityWriteKind(internal val origin: String?) {
      * exception holds only while the key is still undeclared in the CURRENT blueprint.
      */
     BULK_CLEAR_UNDECLARED("bulk"),
+
+    /**
+     * "Keep the Toadie version" of a source sync (2.65.0): the declined remote document becomes the baseline and NOTHING else changes —
+     * the document, the reference and `last_synced_at` stay as stored ([SourceWrite.Reviewed]). Always recorded as a SYNCED event with
+     * the origin `sync-kept-local`, changes or not. [leavesDocumentUntouched]: under the lock the request must equal the stored row
+     * ([requireUnchangedDocument]), so the strict findings gate (and the byte budget) has nothing to judge and a stale entity can be
+     * kept without first being repaired.
+     */
+    SYNC_KEPT_LOCAL("sync-kept-local", leavesDocumentUntouched = true),
+
+    /**
+     * Unlinking an entity from its source location (2.65.0): the ordinary [SourceWrite.FromRequest] reset of the reference
+     * (`sourceUrl` cleared, stamp 0, baseline dropped) over a request that equals the stored row, recorded as an UPDATED event through the
+     * existing `sourceUrl` change (no origin, and nothing when the entity was not linked). Like [SYNC_KEPT_LOCAL] it can never change a
+     * document, so the findings gate does not apply.
+     */
+    UNLINK(null, leavesDocumentUntouched = true),
 }
 
 /** The `origin` of an event minted by the rename cascade's rewrite of a referrer. */
@@ -295,8 +312,8 @@ internal fun entityCreationEvent(blueprint: String, kind: EntityWriteKind = Enti
 
 /**
  * The replace's event, per `.claude/docs/persistence.md` "Entity mutations and product history":
- * the entity's own re-sync ([EntityWriteKind.SYNC]) is ALWAYS recorded as SYNCED, changes or not
- * (pulling the remote copy is itself the act worth recording); an import row that stamps a sync
+ * the entity's own re-sync ([EntityWriteKind.SYNC]) and a kept-local review ([EntityWriteKind.SYNC_KEPT_LOCAL]) are ALWAYS recorded
+ * as SYNCED, changes or not (pulling the remote copy, or declining it, is itself the act worth recording); an import row that stamps a sync
  * ([synced], a batch `sourceUrl`) is UPDATED when it changed something and SYNCED otherwise; any
  * other write is UPDATED only when something changed — a no-op PUT mints nothing (null).
  * [cascaded] is the count of referrers a rename rewrote; [bulkId] is the bulk change run the write belongs to
@@ -310,7 +327,7 @@ internal fun replaceEvent(
     bulkId: String? = null,
 ): EntityEventDescriptor? {
     val type = when {
-        kind == EntityWriteKind.SYNC -> EntityEventType.SYNCED
+        kind == EntityWriteKind.SYNC || kind == EntityWriteKind.SYNC_KEPT_LOCAL -> EntityEventType.SYNCED
         synced -> if (changes.isEmpty) EntityEventType.SYNCED else EntityEventType.UPDATED
         changes.isEmpty -> return null
         else -> EntityEventType.UPDATED

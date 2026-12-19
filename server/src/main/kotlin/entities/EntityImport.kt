@@ -307,7 +307,10 @@ private const val STALE_APPEARED = "an entity with this identifier was created s
 internal const val STALE_CHANGED = "the entity changed since it was read"
 
 /** A STALE row's message: the reason, then what to do about it. */
-private fun staleMessage(reason: String) = "$reason — convert again"
+private fun staleMessage(reason: String) = "$reason$IMPORT_STALE_ADVICE"
+
+/** What the import appends to a STALE reason; the source sync strips it (its advice is its own — `entities/EntitySourceSyncApply.kt`). */
+internal const val IMPORT_STALE_ADVICE = " — convert again"
 
 /**
  * The reason a row's [expected] write-version no longer holds against the snapshot's counterpart
@@ -798,7 +801,7 @@ suspend fun EntityService.importCheck(
  * grammar accepts — the strings [EntityService.importSnapshot] pre-folds in the database. A document that fails to decode, sanitize or
  * validate is rejected by the planner anyway and needs no key.
  */
-private fun batchIdentifiers(documents: List<JsonObject>): List<String> = documents.mapNotNull { obj ->
+internal fun batchIdentifiers(documents: List<JsonObject>): List<String> = documents.mapNotNull { obj ->
     try {
         val request = decodeDocument<EntityRequest>(obj) ?: return@mapNotNull null
         sanitizedEntityRequest(request).identifier.also { requireEntityIdentifier(it, "identifier") }

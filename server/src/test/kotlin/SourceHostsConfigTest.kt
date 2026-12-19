@@ -4,6 +4,7 @@ import ch.nokillswit.infra.fetch.SourceHostsConfig
 import ch.nokillswit.infra.fetch.SourceHostsConfigException
 import ch.nokillswit.infra.fetch.SourceProvider
 import io.ktor.server.config.MapApplicationConfig
+import io.ktor.server.testing.testApplication
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.invariantSeparatorsPathString
@@ -72,6 +73,26 @@ class SourceHostsConfigTest {
     }
 
     @Test
+    fun `quotes and a pasted github dot com prefix are refused, naming only the key`() {
+        for (bad in listOf("\"fake-token\"", "'fake-token'", "fake-\"token", "github.com=fake-token", "GitHub.com=fake-token")) {
+            val message = refused("sourceHosts.github.token" to bad)
+            assertTrue("sourceHosts.github.token (SOURCE_GITHUB_TOKEN)" in message, message)
+            assertFalse("fake" in message, message)
+        }
+        for (bad in listOf("gitlab.com=\"fake-token\"", "gitlab.com='fake-token'")) {
+            val message = refused("sourceHosts.gitlab.tokens" to bad)
+            assertTrue("sourceHosts.gitlab.tokens (SOURCE_GITLAB_TOKENS)" in message, message)
+            assertFalse("fake" in message, message)
+        }
+    }
+
+    @Test
+    fun `a malformed value refuses a real application boot and names only the key`() = testApplication {
+        configureApp("sourceHosts.github.token" to "github.com=fake-token-never-printed")
+        assertStartupFails("sourceHosts.github.token") { startApplication() }
+    }
+
+    @Test
     fun `only gitlab dot com may be named, and only once`() {
         for (bad in listOf("gitlab.example.com=fake-token", "evil.com=fake-token", "gitlab.com=fake-a,gitlab.com=fake-b",
             "gitlab.com=fake-a,x.com=fake-b")) {
@@ -94,7 +115,7 @@ class SourceHostsConfigTest {
         assertEquals(listOf("infra/fetch/SourceHostsConfig.kt", "infra/fetch/SourceTokens.kt"), sites.sorted())
         val uses = Path.of("src/main/kotlin/infra/fetch/SourceTokens.kt").readText().lineSequence().filterNot(::isComment)
             .count { "reveal()" in it }
-        assertEquals(2, uses, "the GitLab and the GitHub header of the one bound interceptor")
+        assertEquals(1, uses, "the one Authorization header of the one bound interceptor")
     }
 
     @Test

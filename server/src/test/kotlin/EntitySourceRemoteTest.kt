@@ -10,6 +10,7 @@ import ch.nokillswit.entities.EntitySourceChangeBasis
 import ch.nokillswit.entities.EntitySourceRemoteStateResponse
 import ch.nokillswit.entities.EntitySourcePageResponse
 import ch.nokillswit.entities.EntitySourceResponse
+import ch.nokillswit.entities.MAX_REVIEW_READ_AGE_MILLIS
 import ch.nokillswit.entities.SyncEntityRequest
 import ch.nokillswit.infra.fetch.FetchSourceResponse
 import ch.nokillswit.infra.fetch.FetchUrlRequest
@@ -62,7 +63,7 @@ class EntitySourceRemoteTest {
     )
 
     @Serializable
-    private data class Review(val revision: String? = null)
+    private data class Review(val revision: String? = null, val readMillisAgo: Long? = null)
 
     private suspend fun HttpClient.createBlueprint(identifier: String) =
         postJson("/api/v1/blueprints", BlueprintRequest(identifier = identifier, title = "T", schema = BlueprintSchema()))
@@ -83,7 +84,8 @@ class EntitySourceRemoteTest {
     private suspend fun HttpClient.remoteState(key: String, refresh: Boolean? = null) =
         get("/api/v1/entity-sources/$key/remote-state") { refresh?.let { parameter("refresh", it) } }
 
-    private suspend fun HttpClient.review(key: String, revision: String?) = putJson("/api/v1/entity-sources/$key/review", Review(revision))
+    private suspend fun HttpClient.review(key: String, revision: String?, readMillisAgo: Long? = null) =
+        putJson("/api/v1/entity-sources/$key/review", Review(revision, readMillisAgo))
 
     private suspend fun HttpClient.location(key: String): EntitySourceResponse = get("/api/v1/entity-sources/$key").body()
 
@@ -259,7 +261,8 @@ class EntitySourceRemoteTest {
 
                 val event = assertNotNull(capture.events.firstOrNull { it.message == "entity_source.reviewed" })
                 assertTrue(event.hasKeyValue("host", "github.com"))
-                assertTrue(event.hasKeyValue("revisionRecorded", true))
+                assertTrue(event.hasKeyValue("sourceKey", key))
+                assertTrue(event.hasKeyValue("revision", sha1))
                 assertFalse(event.keyValuePairs.joinToString { "${it.key}=${it.value}" }.contains("catalog.json"))
             }
 
@@ -268,6 +271,13 @@ class EntitySourceRemoteTest {
             val again = client.review(key, null)
             assertEquals(HttpStatusCode.OK, again.status)
             assertTrue(assertNotNull(again.body<EntitySourceResponse>().reviewedAt) > reviewedFirst)
+
+            // Dated by the READ of the file, so a commit made while somebody was still deciding reads as a change.
+            val before = System.currentTimeMillis()
+            val dated = assertNotNull(client.review(key, null, 20 * 60_000L).body<EntitySourceResponse>().reviewedAt)
+            assertTrue(dated in before - 20 * 60_000L..System.currentTimeMillis() - 20 * 60_000L)
+            assertEquals(HttpStatusCode.BadRequest, client.review(key, null, -1).status)
+            assertEquals(HttpStatusCode.BadRequest, client.review(key, null, MAX_REVIEW_READ_AGE_MILLIS + 1).status)
 
             // A SHA-256 repository's commit id fits the column.
             assertEquals(HttpStatusCode.OK, client.review(key, "ab".repeat(32)).status)

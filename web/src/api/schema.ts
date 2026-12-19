@@ -1120,6 +1120,14 @@ export interface paths {
          *     Fetch worker/queue capacity exhaustion also answers `502`. Native DNS may outlive
          *     cancellation on a bounded worker; the deadline bounds the caller's wait, not native
          *     execution. Cancelled resolution cannot initiate a later HTTP request.
+         *
+         *     2.66.0, opt-in: when the operator configured a read-only source-host token (`SOURCE_GITHUB_TOKEN`, `SOURCE_GITLAB_TOKENS`)
+         *     and the address is a file of that provider, the content is read through the provider's API with that token — any file
+         *     the token can read is readable by every signed-in user through this route (blueprints: an ADMIN), and what is imported
+         *     stays in the workspace. If that read fails for any reason the fetch falls back to exactly what it does without a token
+         *     (the address given), and a failure of that is the answer. The whole request, lookup and fallback included, is bounded at
+         *     20 seconds (`502`). An address longer than the accepted maximum is refused with the uniform `400` before anything parses
+         *     it. With no token configured nothing changes.
          */
         post: operations["fetchCatalogUrl"];
         delete?: never;
@@ -2157,6 +2165,14 @@ export interface paths {
          *     the response body is capped at 1 MB, and one 10-second deadline covers validation,
          *     DNS resolution, connection/headers, and the complete response body. Upstream
          *     failures (non-200, deadline expiry, body-read failure, oversize) answer `502`.
+         *
+         *     2.66.0, opt-in: when the operator configured a read-only source-host token (`SOURCE_GITHUB_TOKEN`, `SOURCE_GITLAB_TOKENS`)
+         *     and the address is a file of that provider, the content is read through the provider's API with that token — any file
+         *     the token can read is readable by every signed-in user through this route (blueprints: an ADMIN), and what is imported
+         *     stays in the workspace. If that read fails for any reason the fetch falls back to exactly what it does without a token
+         *     (the address given), and a failure of that is the answer. The whole request, lookup and fallback included, is bounded at
+         *     20 seconds (`502`). An address longer than the accepted maximum is refused with the uniform `400` before anything parses
+         *     it. With no token configured nothing changes.
          */
         post: operations["fetchBlueprintUrl"];
         delete?: never;
@@ -2379,8 +2395,10 @@ export interface paths {
         /**
          * The remote file of a source location, and whether it changed after the import
          * @description Any authenticated user. Reads the last commit that touched the location's repository file — its id and its committer
-         *     date — from the PUBLIC API of github.com or gitlab.com (2.64.0), and says whether the file changed AFTER its entities
-         *     were imported or synced. Never the file's content, never a request to the address as written: the call is built by the
+         *     date — from the API of github.com or gitlab.com (2.64.0; the PUBLIC API unless the operator configured a read-only
+         *     source-host token for that provider, 2.66.0 — then private repositories the token can read are answered too, a rejected
+         *     token falls back to the public API, and an `OK` answer is believed 5 minutes instead of 30), and says whether the file changed AFTER its entities
+         *     were imported or synced. Never the file's content (a token, when configured, is sent only to the provider's fixed API origin and never in any response), never a request to the address as written: the call is built by the
          *     server from the parsed address and a fixed provider origin, through the same SSRF-guarded fetcher as every other
          *     outbound call (no redirects, no proxy, one ten-second deadline, the bounded shared pool).
          *
@@ -2397,7 +2415,7 @@ export interface paths {
          *     for it, makes the answer `UNKNOWN`. A single entity's own sync is NOT a review and never clears the verdict.
          *
          *     Answers are cached in memory (30 minutes for a good one, 10 for not found or forbidden, 1 for unavailable, until the
-         *     reset for a rate limit). `refresh=true` bypasses the cache at most once per 30 seconds per location; a refresh asked
+         *     reset for a rate limit). `refresh=true` bypasses the cache at most once per 30 seconds per file; a refresh asked
          *     sooner is simply answered from the cache. At most two provider calls run at once across the whole server.
          */
         get: operations["getEntitySourceRemoteState"];
@@ -2434,6 +2452,99 @@ export interface paths {
          */
         put: operations["reviewEntitySource"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/entity-sources/{key}/sync/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A source location's key: the lowercase hex SHA-256 of its exact `sourceUrl` (UTF-8), 64 characters. The URL itself never travels in a path. */
+                key: components["parameters"]["EntitySourceKey"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compare a source file's documents with what Toadie stores for the location
+         * @description Any authenticated user (2.65.0). The client fetched and parsed the location's file (`POST /api/v1/entities/fetch`) and sends
+         *     the entity documents it holds, in file order. The answer is one row per document, then one `MISSING` row per entity linked to
+         *     the location that no document names — never the documents themselves. Every document is compared with the STORED entity
+         *     (never the computed view) and with the baseline recorded at the last sync or the last "keep the Toadie version"; "changed
+         *     in Toadie" is decided by content against that baseline, never by `updatedAt`. Rows decide, first match wins: `AMBIGUOUS`
+         *     (no `blueprint`, and not exactly one entity linked to this location carries the identifier — one fills the blueprint in),
+         *     `INVALID` (shape, unknown blueprint, strict findings under the CURRENT blueprint, or the workspace budget — `findings`),
+         *     `DUPLICATE` (the same blueprint and identifier more than once in the file; every occurrence), then for an entity linked to
+         *     THIS location `IN_SYNC`, `REMOTE_CHANGED`, `LOCAL_CHANGED`, `CONFLICT`, `CONVERGED`, or — when it has no usable baseline —
+         *     `UNTRACKED_SAME` / `UNTRACKED_DIFFERENT`; otherwise `NEW` (no active entity has that identity), `UNLINKED` (the entity has no
+         *     source) or `LINKED_ELSEWHERE` (`linkedSourceUrl`); `MISSING` is a linked entity no document names; `STALE` an entity that
+         *     vanished while the check read. A document's identifier is compared in the STORED spelling. `index` is the document's position
+         *     in the request (absent on `MISSING`); `updatedAt` is the write-version a later apply must send back; `order` is the
+         *     position of a valid document in the apply order (dependencies first); `sameContent` says stored equals file.
+         *
+         *     Order: `401`, then `404` (the key is malformed, or no ACTIVE entity carries a location with it), then `400` (the body: at
+         *     most 2000 documents, each a JSON object). A pure read: no audit event, no history event, nothing stored. The stored
+         *     documents are admitted through the read ledger like any whole-workspace content read; `429` (with `Retry-After`) means
+         *     other reads hold the room, `400` that the location alone exceeds the server's read budget.
+         */
+        post: operations["checkEntitySourceSync"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/entity-sources/{key}/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A source location's key: the lowercase hex SHA-256 of its exact `sourceUrl` (UTF-8), 64 characters. The URL itself never travels in a path. */
+                key: components["parameters"]["EntitySourceKey"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply the user's decisions for a source location (report & skip)
+         * @description Any authenticated user (2.65.0). Applies up to 200 decisions made from `checkEntitySourceSync`, one result per row, in
+         *     request order. One row failing never fails its siblings and nothing is rolled back across rows; every written entity is an
+         *     ordinary entity write with its own history event and its own audit line (the existing `entity.created` / `entity.updated` /
+         *     `entity.deleted` events, plus `sourceSync: true` and the run's `syncId`; never the address or a document).
+         *
+         *     `action`: `TAKE_REMOTE` — write the file's `document` over the entity `id` and record it as the baseline (an entity that has
+         *     no source, or is linked elsewhere, is linked here — the user chose it; a `CONVERGED` / `UNTRACKED_SAME` row only records);
+         *     `CREATE` — store a new entity from `document`, linked and synced; `KEEP_LOCAL` — leave the entity untouched and record the
+         *     declined `document` as its baseline (history origin `sync-kept-local`), so the same conflict is not asked again but a later
+         *     remote change is; `UNLINK` — clear the entity's source reference (nothing else); `DELETE` — soft-delete the entity.
+         *     `KEEP_LOCAL`, `UNLINK` and `DELETE` touch only an entity that is linked to THIS location when the write happens (else
+         *     `STALE`). `TAKE_REMOTE`, `KEEP_LOCAL` and `CREATE` carry the `document` the user was shown; `UNLINK` and `DELETE` need none
+         *     (the Delete-location dialog uses them without a file). Every row naming an existing entity needs `id` and
+         *     `expectedUpdatedAt` (the `updatedAt` the check returned); `CREATE` names neither.
+         *
+         *     Row `status`: `CREATED`, `UPDATED`, `KEPT`, `UNLINKED`, `DELETED` (written); `UNCHANGED` (nothing to write: the entity is
+         *     already in sync, or its baseline already is the declined document); `INVALID` (shape, strict findings or budget — the
+         *     check's verdict, `findings`); `STALE` (the entity's `updatedAt` moved, it vanished, is no longer linked here, an entity with
+         *     the identifier appeared since a `CREATE` was planned, or the document no longer names the row's entity — nothing is
+         *     written, never an overwrite; check again); `REFERENCED` (a `DELETE` of an entity other entities still refer to —
+         *     `referrers` lists `blueprint/identifier` of up to 50 of them, `message` says how many; deletes run LAST and are retried
+         *     while progress is made, so a referrer deleted in the same request goes first); `CONFLICT` (two rows name the same entity
+         *     or the same new identity); `ERROR` (an unexpected storage failure; a row stored without its deferred references also
+         *     reports its `id`). Rows that create or take run in dependency order, so a new entity may refer to another new one of the
+         *     same request; a reference cycle spanning two requests needs a second run.
+         *
+         *     Order: `401`, then `404` (key malformed or unknown), then `400` (the body: 1 to 200 rows, an action's required members, no
+         *     `id` on `CREATE`, a negative `expectedUpdatedAt`). The documents are read against the stored side through the read
+         *     ledger: `429` (with `Retry-After`) when other reads hold the room, `400` when the location alone exceeds the read budget.
+         *     When a location's last entity is unlinked, deleted or moved away, its review record is removed.
+         */
+        post: operations["applyEntitySourceSync"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2974,7 +3085,7 @@ export interface paths {
          *     host resolves ONLY to public addresses — anything else (http, userinfo, loopback,
          *     private/link-local/unique-local ranges, unresolvable hosts) is a uniform `400` that
          *     never echoes what was probed. Redirects are not followed (`502` — use the final URL),
-         *     the response body is capped at 1 MB, and one 10-second deadline covers validation,
+         *     the response body is capped at 1 MB, and one 10-second deadline per download covers validation,
          *     DNS resolution, connection/headers, and the complete response body. Upstream
          *     failures (non-200, deadline expiry, body-read failure, oversize) answer `502`.
          *
@@ -2984,6 +3095,14 @@ export interface paths {
          *     cached copy. The lookup is bounded (three seconds, a provider call at most five) and best-effort: when
          *     the commit cannot be read the given address is fetched and `source` carries no `revision`; another
          *     kind of address, or a pinned commit, omits `source`. It never fails the fetch itself.
+         *
+         *     2.66.0, opt-in: when the operator configured a read-only source-host token (`SOURCE_GITHUB_TOKEN`, `SOURCE_GITLAB_TOKENS`)
+         *     and the address is a file of that provider, the content is read through the provider's API with that token — any file
+         *     the token can read is readable by every signed-in user through this route (blueprints: an ADMIN), and what is imported
+         *     stays in the workspace. If that read fails for any reason the fetch falls back to exactly what it does without a token
+         *     (the address given), and a failure of that is the answer. The whole request, lookup and fallback included, is bounded at
+         *     20 seconds (`502`). An address longer than the accepted maximum is refused with the uniform `400` before anything parses
+         *     it. With no token configured nothing changes.
          */
         post: operations["fetchEntityUrl"];
         delete?: never;
@@ -5208,6 +5327,11 @@ export interface components {
         EntitySourceReviewRequest: {
             /** @description The FULL repository commit id the file was read at (lowercase hex, 40 or 64 characters), when the client knows it; absent or null records the review without one. */
             revision?: string | null;
+            /**
+             * Format: int64
+             * @description How many milliseconds before this request the file was read (2.65.0; absent or null = just now). `reviewedAt` is dated by the read, so a commit made while a person was still deciding reads as a change.
+             */
+            readMillisAgo?: number | null;
         };
         EntitySourceRemoteState: {
             /**
@@ -5256,6 +5380,106 @@ export interface components {
              * @description Location count after filters, before pagination.
              */
             total: number;
+        };
+        EntitySourceSyncCheckRequest: {
+            /** @description The entity documents of the location's file, in file order (Port shape; `blueprint` may be omitted for an entity linked here). */
+            documents: {
+                [key: string]: unknown;
+            }[];
+        };
+        /**
+         * @description What one row of `checkEntitySourceSync` says; the first matching row of the table in that operation's description wins.
+         * @enum {string}
+         */
+        EntitySourceSyncStatus: "AMBIGUOUS" | "INVALID" | "DUPLICATE" | "IN_SYNC" | "REMOTE_CHANGED" | "LOCAL_CHANGED" | "CONFLICT" | "CONVERGED" | "UNTRACKED_SAME" | "UNTRACKED_DIFFERENT" | "NEW" | "MISSING" | "UNLINKED" | "LINKED_ELSEWHERE" | "STALE";
+        EntitySourceSyncRow: {
+            /**
+             * Format: int32
+             * @description The document's 0-based position in the request; absent on a `MISSING` row (no document).
+             */
+            index?: number;
+            /**
+             * Format: int32
+             * @description The stored entity the row concerns, when there is one.
+             */
+            id?: number;
+            /** @description The blueprint, when it could be determined. */
+            blueprint?: string;
+            /** @description The identifier in the STORED spelling when an entity exists, else the document's. */
+            identifier?: string;
+            status: components["schemas"]["EntitySourceSyncStatus"];
+            /**
+             * Format: int64
+             * @description The stored entity's write-version — send it back as `expectedUpdatedAt`. Absent when no entity is involved.
+             */
+            updatedAt?: number;
+            /** @description The other address a `LINKED_ELSEWHERE` entity is linked to. */
+            linkedSourceUrl?: string;
+            /** @description Whether the stored document equals the file's, wherever both exist. */
+            sameContent?: boolean;
+            /**
+             * Format: int32
+             * @description The position of a valid document in the apply order (dependencies first); absent on a row that is not a valid document.
+             */
+            order?: number;
+            message?: string;
+            /** @description Present on an `INVALID` row refused by the blueprint's rule table. */
+            findings?: components["schemas"]["EntityFinding"][];
+        };
+        EntitySourceSyncCheckResponse: {
+            /** @description One row per document in request order, then the `MISSING` rows (no `index`). Never a document. */
+            rows: components["schemas"]["EntitySourceSyncRow"][];
+        };
+        /** @enum {string} */
+        EntitySourceSyncAction: "TAKE_REMOTE" | "CREATE" | "KEEP_LOCAL" | "UNLINK" | "DELETE";
+        EntitySourceSyncApplyRow: {
+            action: components["schemas"]["EntitySourceSyncAction"];
+            /** @description Required for `TAKE_REMOTE`, `CREATE` and `KEEP_LOCAL` — the file's document the user was shown. Ignored on `UNLINK` and `DELETE`. */
+            document?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Format: int32
+             * @description Required for `TAKE_REMOTE`, `KEEP_LOCAL`, `UNLINK` and `DELETE`; a `400` on `CREATE`.
+             */
+            id?: number;
+            /**
+             * Format: int64
+             * @description Required with `id`; the `updatedAt` the check returned. A row whose stamp moved is `STALE`; a `400` on `CREATE`.
+             */
+            expectedUpdatedAt?: number;
+        };
+        EntitySourceSyncApplyRequest: {
+            rows: components["schemas"]["EntitySourceSyncApplyRow"][];
+        };
+        /** @enum {string} */
+        EntitySourceSyncResultStatus: "CREATED" | "UPDATED" | "KEPT" | "UNLINKED" | "DELETED" | "UNCHANGED" | "INVALID" | "STALE" | "REFERENCED" | "CONFLICT" | "ERROR";
+        EntitySourceSyncResult: {
+            /**
+             * Format: int32
+             * @description The row's 0-based position in the request.
+             */
+            index: number;
+            /**
+             * Format: int32
+             * @description The entity the row concerns, when there is one (a written or refused existing row; a created row).
+             */
+            id?: number;
+            blueprint?: string;
+            identifier?: string;
+            status: components["schemas"]["EntitySourceSyncResultStatus"];
+            /** @description Why the row was refused or left alone; absent on a clean write and on `UNCHANGED`. */
+            message?: string;
+            /** @description Present on an `INVALID` row refused by the blueprint's rule table. */
+            findings?: components["schemas"]["EntityFinding"][];
+            /** @description On `REFERENCED`, `blueprint/identifier` of the entities that still refer to the one not deleted (at most 50). */
+            referrers?: string[];
+        };
+        EntitySourceSyncApplyResponse: {
+            /** @description The run's server-minted identifier (UUID); it rides each written row's audit line and nothing else. */
+            syncId: string;
+            /** @description One result per request row, in request order. */
+            rows: components["schemas"]["EntitySourceSyncResult"][];
         };
         EntityImportRequest: {
             /** @description The entity documents to import (the supported Port-shaped request, one per entry). Unknown members, including upstream read-only metadata, are rejected as INVALID for that row. Toadie's exports omit response metadata. Each document is decoded and classified INDEPENDENTLY, so one malformed document never fails the batch. */
@@ -9864,7 +10088,7 @@ export interface operations {
     getEntitySourceRemoteState: {
         parameters: {
             query?: {
-                /** @description Ask the provider again instead of believing a cached answer (at most once per 30 seconds per location). */
+                /** @description Ask the provider again instead of believing a cached answer (at most once per 30 seconds per file). */
                 refresh?: boolean;
             };
             header?: never;
@@ -9919,6 +10143,72 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    checkEntitySourceSync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A source location's key: the lowercase hex SHA-256 of its exact `sourceUrl` (UTF-8), 64 characters. The URL itself never travels in a path. */
+                key: components["parameters"]["EntitySourceKey"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EntitySourceSyncCheckRequest"];
+            };
+        };
+        responses: {
+            /** @description One row per document in request order, then the `MISSING` rows */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntitySourceSyncCheckResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["PayloadTooLarge"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    applyEntitySourceSync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A source location's key: the lowercase hex SHA-256 of its exact `sourceUrl` (UTF-8), 64 characters. The URL itself never travels in a path. */
+                key: components["parameters"]["EntitySourceKey"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EntitySourceSyncApplyRequest"];
+            };
+        };
+        responses: {
+            /** @description The run's id and one result per row, in request order */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntitySourceSyncApplyResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["PayloadTooLarge"];
+            429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalServerError"];
         };
     };

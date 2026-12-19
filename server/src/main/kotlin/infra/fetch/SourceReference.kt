@@ -63,6 +63,8 @@ private fun minRefSegmentsOf(segments: List<String>): Int =
 
 /** [raw] read as a [SourceReference]; a value that is not an https URL at all is [SourceReference.Other]. */
 fun parseSourceReference(raw: String): SourceReference {
+    // Safe for ANY length (2.66.0): an address no fetch would accept is not parsed at all.
+    if (raw.length > MAX_FETCH_URL_LENGTH) return SourceReference.Other
     val uri = try {
         URI(raw.trim())
     } catch (_: URISyntaxException) {

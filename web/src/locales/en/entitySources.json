@@ -34,7 +34,9 @@
   },
   "action": {
     "details": "Details",
-    "checkNow": "Check now"
+    "checkNow": "Check now",
+    "sync": "Sync from source",
+    "delete": "Delete"
   },
   "provider": {
     "github": "GitHub",
@@ -69,5 +71,147 @@
     "unavailable": "Could not check the repository",
     "checkFailed": "The check failed. Try again.",
     "readAt": "Read {{when}}"
+  },
+  "sync": {
+    "title": "Sync from source",
+    "loading": "Reading the file and comparing it with Toadie",
+    "errorTitle": "The file could not be compared",
+    "error": {
+      "notJson": "The file is not valid JSON.",
+      "badItems": "The file holds items that are not entities. Fix the file and try again.",
+      "noEntities": "The file holds no entities.",
+      "onlyBlueprints": "The file holds only blueprints. Blueprints are never synced here.",
+      "tooMany": "The file holds {{count}} entities. At most {{max}} can be synced at once.",
+      "check": "Toadie could not compare the file. Try again.",
+      "applyUnknown": "The result of the last request is unknown, so some changes may have been saved. Check again before applying anything else.",
+      "applyRefused": "The server refused the request. Check again before applying anything else.",
+      "nothingSaved": "The server refused the request, so nothing was saved. Your choices are kept. Try again in a moment."
+    },
+    "blueprintsIgnored_one": "{{count}} blueprint in the file is ignored. Blueprints are never synced here.",
+    "blueprintsIgnored_other": "{{count}} blueprints in the file are ignored. Blueprints are never synced here.",
+    "fileCount_one": "{{count}} entity in the file",
+    "fileCount_other": "{{count}} entities in the file",
+    "group": {
+      "decide": "Needs your decision",
+      "updates": "Updates from the file",
+      "added": "New in the file",
+      "localOnly": "Changed only in Toadie",
+      "missing": "No longer in the file",
+      "notLinked": "In Toadie, not linked to this file",
+      "cannot": "Cannot be synced",
+      "unchanged": "Unchanged"
+    },
+    "groupHint": {
+      "decide": "Changed in both places, or never synced before. Nothing is chosen for you.",
+      "updates": "Changed in the file only. They are taken unless you choose otherwise.",
+      "added": "In the file, not in Toadie yet. They are added unless you choose otherwise.",
+      "localOnly": "The file has not changed them. The Toadie versions are kept.",
+      "missing": "Linked to this file, but the file no longer holds them. They are kept unless you choose otherwise.",
+      "notLinked": "They exist in Toadie without a link to this file. They are left alone unless you choose otherwise.",
+      "cannot": "These documents are skipped. Fix them in the file.",
+      "unchanged": "The same in the file and in Toadie."
+    },
+    "status": {
+      "CONFLICT": "Changed in both places",
+      "UNTRACKED_DIFFERENT": "Differs from the file, never synced",
+      "REMOTE_CHANGED": "Changed in the file",
+      "CONVERGED": "Same in both places",
+      "UNTRACKED_SAME": "Same as the file, never synced",
+      "NEW": "New in the file",
+      "LOCAL_CHANGED": "Changed in Toadie",
+      "MISSING": "No longer in the file",
+      "UNLINKED": "Not linked to any file",
+      "LINKED_ELSEWHERE": "Linked to another file",
+      "AMBIGUOUS": "Cannot tell which entity this is",
+      "INVALID": "Does not pass the checks",
+      "DUPLICATE": "Appears more than once in the file",
+      "STALE": "Changed in Toadie since the check",
+      "IN_SYNC": "Up to date"
+    },
+    "choice": {
+      "takeRemote": "Take version from file",
+      "keepToadie": "Keep Toadie version",
+      "decideLater": "Decide later",
+      "create": "Add to Toadie",
+      "skipNew": "Do not add",
+      "leave": "Leave as it is",
+      "keepLinked": "Keep, stays linked",
+      "unlink": "Unlink from this file",
+      "delete": "Delete from Toadie",
+      "overwriteLink": "Overwrite and link to this file",
+      "overwriteMove": "Overwrite and move to this file",
+      "markUpToDate": "Mark as up to date",
+      "aria": "Decision for {{name}}",
+      "undecided": "Not decided yet"
+    },
+    "keepAll": "Keep all Toadie versions",
+    "takeAll": "Take all file versions",
+    "showMore": "Show more ({{left}} left)",
+    "linkedTo": "Linked to: {{address}}",
+    "details": {
+      "show": "Show differences",
+      "hide": "Hide differences",
+      "failed": "Could not load the Toadie version of this entity.",
+      "label": "Differences for {{name}}",
+      "legendChange": "Lines marked − are the Toadie version. Lines marked + are the file's version.",
+      "legendNew": "Lines marked + are the document from the file.",
+      "changedInToadie": "Changed in Toadie since the last sync: {{fields}}",
+      "changedInFile": "Changed in the file since the last sync: {{fields}}"
+    },
+    "undecided_one": "{{count}} entity is still undecided. It is left alone and asked about again next time.",
+    "undecided_other": "{{count}} entities are still undecided. They are left alone and asked about again next time.",
+    "apply": "Apply sync",
+    "nothingToApply": "Nothing to apply with the current choices.",
+    "allUpToDate": "Everything is up to date.",
+    "overwriteWarning": "Applying overwrites or deletes entities in Toadie.",
+    "progress": "Sending: {{done}} of {{total}}",
+    "keepAndFinish": "Keep them and finish",
+    "checkAgain": "Check again",
+    "result": {
+      "title": "Result",
+      "tableLabel": "Sync results",
+      "summary": "Added or changed: {{written}}. Kept Toadie version: {{kept}}. Unlinked: {{unlinked}}. Deleted: {{deleted}}. Unchanged: {{unchanged}}. Failed: {{failed}}.",
+      "notSent": "Not sent: {{count}}. An earlier request failed.",
+      "notSentStatus": "Not sent",
+      "stale": "Changed in Toadie since the preview. Check again.",
+      "referencedBy": "Still referenced by: {{list}}",
+      "referencedNoList": "Other entities still refer to it.",
+      "column": {
+        "entity": "Entity",
+        "result": "Result",
+        "detail": "Details"
+      },
+      "status": {
+        "CREATED": "Added",
+        "UPDATED": "Changed",
+        "KEPT": "Kept Toadie version",
+        "UNLINKED": "Unlinked",
+        "DELETED": "Deleted",
+        "UNCHANGED": "Unchanged",
+        "INVALID": "Not accepted",
+        "STALE": "Changed since the check",
+        "REFERENCED": "Still referenced",
+        "CONFLICT": "Conflict",
+        "ERROR": "Failed"
+      }
+    }
+  },
+  "delete": {
+    "title": "Remove this source location?",
+    "intro": "Choose what happens to the entities linked to it.",
+    "groupLabel": "What happens to the entities",
+    "unlink_one": "Unlink only: keep the {{count}} entity and clear its source link",
+    "unlink_other": "Unlink only: keep the {{count}} entities and clear their source link",
+    "removeAll_one": "Also delete the {{count}} entity",
+    "removeAll_other": "Also delete the {{count}} entities",
+    "warning": "Deleted entities are removed from Toadie. Entities that other entities still refer to are refused and listed afterwards.",
+    "confirmUnlink": "Unlink entities",
+    "confirmDelete": "Delete entities",
+    "resultTitle": "Result",
+    "error": {
+      "loadFailed": "Could not read the entities of this location.",
+      "tooLarge": "This location holds {{count}} entities. At most {{max}} can be handled at once.",
+      "changed": "The entities of this location changed while they were read. Try again."
+    }
   }
 }

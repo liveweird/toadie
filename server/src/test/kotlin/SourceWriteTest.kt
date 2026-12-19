@@ -76,4 +76,13 @@ class SourceWriteTest {
         resolveSourceColumns(SourceWrite.Keep, current.sourceUrl, current, now = 999L) { invoked = true; "unused" }
         assertFalse(invoked)
     }
+
+    @Test
+    fun `Reviewed keeps the reference and the stamp and swaps in the declined baseline without invoking the builder`() {
+        val resolved = resolveSourceColumns(
+            SourceWrite.Reviewed(current.sourceUrl!!, "{\"declined\":true}"), "https://example.com/ignored.yaml", current, now = 999L,
+            baseline = ::failIfInvoked,
+        )
+        assertEquals(SourceColumns(current.sourceUrl, current.lastSyncedAt, "{\"declined\":true}"), resolved)
+    }
 }

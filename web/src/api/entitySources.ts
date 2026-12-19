@@ -46,13 +46,14 @@ export async function getEntitySourceRemoteState(
 }
 
 /**
- * Records the location as reconciled with its file now (2.64.0, V63), against the repository `revision` the file was read at
- * when the client knows it. Called after a clean import from the URL; a single entity's sync never calls it.
+ * Records the location as reconciled with its file (2.64.0, V63) as it was read `readMillisAgo` before now, against the repository
+ * `revision` it was read at when the client knows it. Called after a clean import from the URL and after a source sync that left
+ * nothing open; a single entity's sync never calls it.
  */
-export async function reviewEntitySource(key: string, revision?: string): Promise<EntitySource> {
+export async function reviewEntitySource(key: string, revision: string | undefined, readMillisAgo: number): Promise<EntitySource> {
   return jsonRequest<EntitySource>(`/api/v1/entity-sources/${encodeURIComponent(key)}/review`, {
     method: "PUT",
-    body: JSON.stringify(revision === undefined ? {} : { revision }),
+    body: JSON.stringify({ revision, readMillisAgo }),
   });
 }
 
@@ -97,4 +98,45 @@ export async function listAllEntitiesOfSource(key: string): Promise<Entity[]> {
     }
     if (complete) return [...items.values()];
   }
+}
+
+// -- Smart sync of one location (2.65.0): `POST …/{key}/sync/check` and `POST …/{key}/sync`; the key rides the path, the address
+// never does.
+
+export type EntitySourceSyncStatus = components["schemas"]["EntitySourceSyncStatus"];
+
+/** One row of the check: a document of the file (`index`, its position among the documents sent) or a linked entity the file no longer names. */
+export type EntitySourceSyncCheckRow = components["schemas"]["EntitySourceSyncRow"];
+
+export type EntitySourceSyncCheckResponse = components["schemas"]["EntitySourceSyncCheckResponse"];
+
+export type EntitySourceSyncApplyRow = components["schemas"]["EntitySourceSyncApplyRow"];
+
+export type EntitySourceSyncResultStatus = components["schemas"]["EntitySourceSyncResultStatus"];
+
+export type EntitySourceSyncResult = components["schemas"]["EntitySourceSyncResult"];
+
+export type EntitySourceSyncApplyResponse = components["schemas"]["EntitySourceSyncApplyResponse"];
+
+/** The most documents one check takes, and the most rows one apply takes. */
+export const SOURCE_SYNC_MAX_DOCUMENTS = 2000;
+export const SOURCE_SYNC_APPLY_CHUNK = 200;
+
+/** Classifies the file's entity documents against what the location holds. Nothing is written; no document comes back. */
+export async function checkEntitySourceSync(key: string, documents: readonly Record<string, unknown>[]): Promise<EntitySourceSyncCheckResponse> {
+  return jsonRequest<EntitySourceSyncCheckResponse>(`/api/v1/entity-sources/${encodeURIComponent(key)}/sync/check`, {
+    method: "POST",
+    body: JSON.stringify({ documents }),
+  });
+}
+
+/** Applies the user's decisions (1 to 200 rows). The result rows carry the request position as `index`. */
+export async function applyEntitySourceSync(
+  key: string,
+  rows: readonly EntitySourceSyncApplyRow[],
+): Promise<EntitySourceSyncApplyResponse> {
+  return jsonRequest<EntitySourceSyncApplyResponse>(`/api/v1/entity-sources/${encodeURIComponent(key)}/sync`, {
+    method: "POST",
+    body: JSON.stringify({ rows }),
+  });
 }

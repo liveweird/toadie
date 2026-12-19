@@ -1,9 +1,12 @@
+import { useState } from "react";
 import { Alert, Anchor, Badge, Button, Group, Paper, Stack, Table, Text } from "@mantine/core";
-import { IconDownload, IconListDetails, IconRefresh } from "@tabler/icons-react";
+import { IconCloudDownload, IconDownload, IconListDetails, IconRefresh, IconTrash } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink, useParams } from "react-router-dom";
+import type { EntitySource as SourceLocation } from "../api/entitySources";
 import { ApiError } from "../api/http";
 import DataTable from "../components/DataTable";
+import DeleteEntitySourceModal from "../components/DeleteEntitySourceModal";
 import EmptyState from "../components/EmptyState";
 import EntitySourceAddress from "../components/EntitySourceAddress";
 import EntitySourceExportAlert from "../components/EntitySourceExportAlert";
@@ -13,12 +16,14 @@ import LoadingBlock from "../components/LoadingBlock";
 import PageHeader from "../components/PageHeader";
 import PaginationBar from "../components/PaginationBar";
 import SortHeader from "../components/SortHeader";
+import SyncEntitySourceModal from "../components/SyncEntitySourceModal";
 import SyncStateText, { syncStateSource } from "../components/SyncStateText";
 import TableLoadingRow from "../components/TableLoadingRow";
 import { useEntitySource, useEntitySourceEntities, useEntitySourceRemote } from "../hooks/useEntitySources";
 import { useEntitySourceExport } from "../hooks/useEntitySourceExport";
 import { usePagedSort } from "../hooks/usePagedSort";
 import { entityViewPath } from "../utils/entityLinks";
+import { isHttpsAddress } from "../utils/entitySourceSync";
 import { entitySourcesPath } from "../utils/ontologyLinks";
 import { formatDateTime, relativeTimeAgo } from "../utils/relativeTime";
 import { loadErrorMessage } from "../utils/saveError";
@@ -48,6 +53,9 @@ function EntitySourceView({ sourceKey }: { sourceKey: string }) {
   const { t, i18n } = useTranslation();
   const source = useEntitySource(sourceKey);
   const exporter = useEntitySourceExport();
+  // Snapshots, not flags: the last entity going away makes the location 404 under an open dialog, which must keep its result.
+  const [syncTarget, setSyncTarget] = useState<SourceLocation | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<SourceLocation | null>(null);
   const { page, setPage, pageSize, setPageSize, sortField, sortDir, sortParam, toggleSort } = usePagedSort<SortField>(
     "identifier",
     [sourceKey],
@@ -58,28 +66,43 @@ function EntitySourceView({ sourceKey }: { sourceKey: string }) {
   const sortProps = { activeField: sortField, activeDir: sortDir, onToggle: toggleSort };
   const back = { to: entitySourcesPath, label: t("entitySources.backToList") };
 
+  // One position for the dialogs in every return below, so they stay mounted when the page switches to "no longer exists".
+  const dialogs = (
+    <>
+      <SyncEntitySourceModal target={syncTarget} onClose={() => setSyncTarget(null)} />
+      <DeleteEntitySourceModal target={deleteTarget} onClose={() => setDeleteTarget(null)} />
+    </>
+  );
+
   if (source.isError) {
     const gone = source.error instanceof ApiError && source.error.status === 404;
     return (
+      <>
       <Stack gap="md">
         <PageHeader title={t("entitySources.detailsTitle")} backTo={back} />
         <Alert color={gone ? "gray" : "red"} variant="light">
           {gone ? t("entitySources.notFound") : loadErrorMessage(source.error, t)}
         </Alert>
       </Stack>
+      {dialogs}
+      </>
     );
   }
   if (!source.data) {
     return (
+      <>
       <Stack gap="md">
         <PageHeader title={t("entitySources.detailsTitle")} backTo={back} />
         <LoadingBlock />
       </Stack>
+      {dialogs}
+      </>
     );
   }
 
   const location = source.data;
   return (
+    <>
     <Stack gap="md">
       <PageHeader
         title={t("entitySources.detailsTitle")}
@@ -105,6 +128,17 @@ function EntitySourceView({ sourceKey }: { sourceKey: string }) {
               onClick={() => void exporter.exportSource(location)}
             >
               {t("ontology.export.button")}
+            </Button>
+            <Button
+              variant="default"
+              leftSection={<IconCloudDownload size={16} />}
+              disabled={!isHttpsAddress(location.sourceUrl)}
+              onClick={() => setSyncTarget(location)}
+            >
+              {t("entitySources.action.sync")}
+            </Button>
+            <Button variant="default" color="red" leftSection={<IconTrash size={16} />} onClick={() => setDeleteTarget(location)}>
+              {t("entitySources.action.delete")}
             </Button>
           </Group>
         }
@@ -223,6 +257,8 @@ function EntitySourceView({ sourceKey }: { sourceKey: string }) {
         onPageSizeChange={setPageSize}
       />
     </Stack>
+    {dialogs}
+    </>
   );
 }
 

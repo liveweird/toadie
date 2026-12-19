@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { expect, expectNoAccessibilityViolations, login, openFilters, rowOperation, test, uniqueText } from "./helpers";
+import { expect, expectNoAccessibilityViolations, login, openFilters, readyDialog, rowOperation, test, uniqueText } from "./helpers";
 
 // The Source locations journey (2.63.0, remote state 2.64.0) on one throwaway blueprint and four entities, with NO external
 // network: two entities share one never-fetched address on an unknown host (a "Not tracked" location with a count of 2), the
@@ -143,5 +144,143 @@ test("source locations group entities by address, open to their entities, export
       const deleted = await page.request.delete(`/api/v1/blueprints/${blueprintId}`, { headers });
       expect(deleted.status()).toBe(204);
     }
+  }
+});
+
+// Smart sync (2.65.0) against a REAL public file: `e2e/fixtures/entity-source-sync.json`, read from raw.githubusercontent.com at an
+// immutable COMMIT by the app container, the `blueprint-sync.spec.ts` idiom and its pin rule: after ANY edit of the fixture,
+// commit and push it FIRST, then set FIXTURE_COMMIT. The blueprint and identifiers are RESERVED for this journey; a leftover of a
+// crashed run is removed up front.
+const FIXTURE_REPO_PATH = "e2e/fixtures/entity-source-sync.json";
+const FIXTURE_COMMIT = "12fe09b45dc2b54006679fe400285e170dec0e55";
+const FIXTURE_SOURCE_URL = `https://raw.githubusercontent.com/liveweird/toadie/${FIXTURE_COMMIT}/${FIXTURE_REPO_PATH}`;
+const FIXTURE_BLUEPRINT = "e2e_source_sync_fixture";
+
+test("syncing a source file asks about an entity changed in both places, keeps the Toadie version, and does not ask again", async ({
+  page,
+}) => {
+  await login(page);
+  const token = await page.evaluate(() => localStorage.getItem("toadie.auth.token"));
+  expect(token !== null, "the admin login must provide setup/cleanup authorization").toBe(true);
+  const headers = { Authorization: `Bearer ${token}` };
+  type FixtureDocument = { blueprint: string; identifier: string; title: string; properties: Record<string, string> };
+  const fixture = JSON.parse(readFileSync(new URL("../fixtures/entity-source-sync.json", import.meta.url), "utf8")) as FixtureDocument[];
+
+  const entities = async () => {
+    const response = await page.request.get(`/api/v1/entities?blueprint=${FIXTURE_BLUEPRINT}&pageSize=100`, { headers });
+    expect(response.status()).toBe(200);
+    return (await response.json()).items as Array<{ id: number; identifier: string; title: string; updatedAt: number; sourceUrl?: string }>;
+  };
+  const cleanUp = async () => {
+    for (const entity of await entities()) {
+      expect((await page.request.delete(`/api/v1/entities/${entity.id}`, { headers })).status()).toBe(204);
+    }
+    const listed = await page.request.get("/api/v1/blueprints?pageSize=100", { headers });
+    const blueprint = ((await listed.json()).items as Array<{ id: number; identifier: string }>).find((b) => b.identifier === FIXTURE_BLUEPRINT);
+    if (blueprint) expect((await page.request.delete(`/api/v1/blueprints/${blueprint.id}`, { headers })).status()).toBe(204);
+  };
+
+  // The app, not the runner, must be able to read the file: missing outbound network skips locally and fails in CI.
+  const probe = await page.request.post("/api/v1/entities/fetch", { headers, data: { url: FIXTURE_SOURCE_URL } });
+  if (probe.status() !== 200) {
+    const detail = ((await probe.json().catch(() => ({}))) as { detail?: string }).detail ?? "";
+    const offline = !/HTTP \d+/.test(detail);
+    test.skip(offline && !process.env.CI, `the app cannot reach the pinned source file: ${detail}`);
+    expect(probe.status(), `the pinned source ${FIXTURE_SOURCE_URL} must be readable: ${detail}`).toBe(200);
+  }
+  expect(JSON.parse((await probe.json()).content), "the pinned source must equal the fixture in this checkout").toEqual(fixture);
+
+  await cleanUp();
+  try {
+    const blueprint = await page.request.post("/api/v1/blueprints", {
+      headers,
+      data: {
+        identifier: FIXTURE_BLUEPRINT,
+        title: "E2E Source Sync",
+        schema: { properties: { label: { type: "string", title: "Label" } }, required: [] },
+      },
+    });
+    expect(blueprint.status()).toBe(201);
+
+    // An earlier import of "the file": two entities in an older version, plus one the file no longer holds. The third is new.
+    const older = (document: FixtureDocument) => ({ ...document, properties: { label: "older" } });
+    const left = { ...older(fixture[0]), identifier: "e2e-source-sync-left", title: "Left the file" };
+    const seeded = await page.request.post("/api/v1/entities/import", {
+      headers,
+      data: { documents: [older(fixture[0]), older(fixture[1]), left], sourceUrl: FIXTURE_SOURCE_URL },
+    });
+    expect(seeded.status()).toBe(200);
+    // Then somebody edits one of them in Toadie.
+    const conflict = (await entities()).find((entity) => entity.identifier === fixture[1].identifier)!;
+    const edited = await page.request.put(`/api/v1/entities/${conflict.id}`, {
+      headers,
+      data: { ...older(fixture[1]), properties: { label: "edited in Toadie" }, sourceUrl: FIXTURE_SOURCE_URL },
+    });
+    expect(edited.status()).toBe(204);
+
+    // 1. The dialog sorts the file's entities by what happened to them, and decides nothing for the conflict.
+    await page.goto("/ontology/sources");
+    await openFilters(page);
+    await page.getByRole("textbox", { name: "Address" }).fill(FIXTURE_COMMIT);
+    await rowOperation(page, FIXTURE_SOURCE_URL, "Sync from source");
+    let dialog = await readyDialog(page, "Sync from source");
+    const decision = dialog.getByRole("radiogroup", { name: new RegExp(`Decision for .*${fixture[1].identifier}`) });
+    await expect(decision).toBeVisible();
+    await expect(decision.getByRole("radio", { checked: true })).toHaveCount(0);
+    for (const group of ["Needs your decision", "Updates from the file", "New in the file", "No longer in the file"]) {
+      await expect(dialog.getByRole("group", { name: group })).toBeVisible();
+    }
+    await expect(dialog.getByText(/1 entity is still undecided/)).toBeVisible();
+    // The differences say whose change is whose: both sides moved away from the version of the last sync.
+    await dialog.getByRole("group", { name: "Needs your decision" }).getByRole("button", { name: "Show differences" }).click();
+    await expect(dialog.getByText("Changed in Toadie since the last sync: properties.label")).toBeVisible();
+    await expect(dialog.getByText("Changed in the file since the last sync: properties.label")).toBeVisible();
+    await expectNoAccessibilityViolations(page);
+
+    // 2. Keep the Toadie version and apply.
+    await decision.getByRole("radio", { name: "Keep Toadie version" }).check();
+    await expect(dialog.getByText(/still undecided/)).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Apply sync" }).click();
+    await expect(dialog.getByRole("table", { name: "Sync results" })).toBeVisible();
+    await expect(dialog.getByText("Kept Toadie version", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("Added", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("Changed", { exact: true })).toBeVisible();
+
+    const label = async (identifier: string) => {
+      const entity = (await entities()).find((item) => item.identifier === identifier)!;
+      const detail = await page.request.get(`/api/v1/entities/${entity.id}`, { headers });
+      return ((await detail.json()).properties as Record<string, string>).label;
+    };
+    expect(await label(fixture[0].identifier)).toBe("from the file");
+    expect(await label(fixture[1].identifier)).toBe("edited in Toadie");
+    expect(await label(fixture[2].identifier)).toBe("from the file");
+    expect(await label(left.identifier)).toBe("older");
+
+    // 3. The same file asks nothing about that entity again: only the entity that left the file remains.
+    await dialog.getByRole("button", { name: "Check again" }).click();
+    await expect(dialog.getByRole("button", { name: "Keep them and finish" })).toBeVisible();
+    await expect(dialog.getByRole("group", { name: "Needs your decision" })).toHaveCount(0);
+    await expect(dialog.getByRole("group", { name: "Changed only in Toadie" })).toBeVisible();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByRole("dialog")).toBeHidden();
+
+    // 4. The entity's history says what was decided.
+    await page.goto(`/entities/${conflict.id}/edit`);
+    await expect(page.getByText(/Kept the Toadie version/)).toBeVisible();
+
+    // 5. Delete with "Unlink only": the entities stay, the location goes.
+    await page.goto("/ontology/sources");
+    await openFilters(page);
+    await page.getByRole("textbox", { name: "Address" }).fill(FIXTURE_COMMIT);
+    await rowOperation(page, FIXTURE_SOURCE_URL, "Delete");
+    dialog = await readyDialog(page, "Remove this source location?");
+    await expect(dialog.getByRole("radio", { name: /Unlink only/ })).toBeChecked();
+    await dialog.getByRole("button", { name: "Unlink entities" }).click();
+    await expect(dialog.getByText("Unlinked", { exact: true })).toHaveCount(4);
+    const remaining = await entities();
+    expect(remaining).toHaveLength(4);
+    expect(remaining.every((entity) => !entity.sourceUrl)).toBe(true);
+  } finally {
+    await cleanUp();
   }
 });

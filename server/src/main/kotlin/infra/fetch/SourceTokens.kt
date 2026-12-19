@@ -3,6 +3,7 @@ package ch.nokillswit.infra.fetch
 import io.ktor.util.AttributeKey
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicLong
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import org.slf4j.LoggerFactory
 
@@ -30,6 +31,7 @@ class SourceTokens(
         .mapNotNull { provider -> config.tokenOf(provider)?.let { provider to factory(provider, it) } }
         .toMap()
     private val rejectedUntil = mapOf(SourceProvider.GITHUB to AtomicLong(0), SourceProvider.GITLAB to AtomicLong(0))
+    private val forbiddenLoggedUntil = mapOf(SourceProvider.GITHUB to AtomicLong(0), SourceProvider.GITLAB to AtomicLong(0))
 
     /** True when [provider] has a configured token, rejected or not. */
     fun configured(provider: SourceProvider): Boolean = provider in fetchers
@@ -63,6 +65,29 @@ class SourceTokens(
         }
     }
 
+    /**
+     * [provider] answered a token-bearing call 403 without a rate-limit signal: the token may lack the scope this repository needs
+     * (or be one repository's doing). It is NOT marked rejected — that would hide the token from every other repository — but ONE
+     * spaced WARN names the variable so the operator can check its scope.
+     */
+    fun noteForbidden(provider: SourceProvider) {
+        val cell = forbiddenLoggedUntil[provider] ?: return
+        val now = clock()
+        while (true) {
+            val previous = cell.get()
+            if (previous > now) return
+            if (cell.compareAndSet(previous, now + REJECTED_WINDOW_MILLIS)) {
+                warn(
+                    "${hostOf(provider)} answered a request carrying the configured source token with HTTP 403: " +
+                        "the token (${variableOf(provider)}) " +
+                        "may lack the scope that repository needs. The request is repeated without the token. " +
+                        "Reported at most once per ${REJECTED_WINDOW_MILLIS / MILLIS_PER_MINUTE} minutes.",
+                )
+                return
+            }
+        }
+    }
+
     private fun hostOf(provider: SourceProvider) = if (provider == SourceProvider.GITLAB) "gitlab.com" else "github.com"
 
     private fun variableOf(provider: SourceProvider) =
@@ -84,29 +109,58 @@ internal fun tokenFetcher(provider: SourceProvider, token: SourceToken): UrlFetc
     UrlFetcher(customizeClient = tokenBinding(provider, token))
 
 /**
- * Adds [token] to a request when, and only when, it targets [provider]'s API origin and the fixed path prefix the fetch templates
- * start with (GitHub `/repos/`, GitLab `/api/v4/projects/`) over https; any other request is refused with an [IOException] that names
- * nothing. GitHub takes `Authorization: Bearer`, GitLab `PRIVATE-TOKEN`. Redirects are off in the client, so this sees only the one
- * request the fetch builds; the check is the second lock behind the URL builders, not the first.
+ * Adds [token] to a request when, and only when, it is EXACTLY one of the four fetch templates on [provider]'s API origin: a `GET`
+ * over https to the provider's API host on [port] (443; a test fixture passes its own), whose path and query have the exact shape of
+ * `GitHostClient`'s commit lookup or content download (GitHub `/repos/{owner}/{repo}/commits?sha&path&per_page` and
+ * `/repos/{owner}/{repo}/contents/{path…}?ref`; GitLab `/api/v4/projects/{project}/repository/commits?ref_name&path&per_page` and
+ * `/api/v4/projects/{project}/repository/files/{file}/raw?ref`), with no empty, `.` or `..` segment, no fragment and no userinfo.
+ * Any other request is refused with an [IOException] that names nothing. Both providers take `Authorization: Bearer` (GitLab documents
+ * it for personal, project and group tokens; OkHttp redacts and strips that header on a redirect). Redirects are off in the client, so
+ * this sees only the one request the fetch builds; the check is the second lock behind the URL builders, not the first.
  */
-internal fun tokenBinding(provider: SourceProvider, token: SourceToken): (OkHttpClient.Builder) -> Unit {
+internal fun tokenBinding(provider: SourceProvider, token: SourceToken, port: Int = HTTPS_PORT): (OkHttpClient.Builder) -> Unit {
     val host = if (provider == SourceProvider.GITLAB) GitHostClient.GITLAB_API_HOST else GitHostClient.GITHUB_API_HOST
-    val prefix = if (provider == SourceProvider.GITLAB) "/api/v4/projects/" else "/repos/"
     return { builder ->
         builder.addInterceptor { chain ->
             val request = chain.request()
             val url = request.url
-            if (!url.isHttps || url.host != host || !url.encodedPath.startsWith(prefix)) {
-                throw IOException("the token is bound to one origin")
-            }
-            val authorized = if (provider == SourceProvider.GITLAB) {
-                request.newBuilder().header("PRIVATE-TOKEN", token.reveal())
-            } else {
-                request.newBuilder().header("Authorization", "Bearer ${token.reveal()}")
-            }
-            chain.proceed(authorized.build())
+            val bound = request.method == "GET" && url.isHttps && url.host == host && url.port == port &&
+                url.username.isEmpty() && url.password.isEmpty() && url.fragment == null && isTemplate(provider, url)
+            if (!bound) throw IOException("the token is bound to one origin")
+            chain.proceed(request.newBuilder().header("Authorization", "Bearer ${token.reveal()}").build())
         }
     }
 }
+
+private const val HTTPS_PORT = 443
+
+/** True when [url]'s path and query have the exact shape of one of [provider]'s two templates. */
+internal fun isTemplate(provider: SourceProvider, url: HttpUrl): Boolean {
+    val segments = url.pathSegments
+    if (segments.any { it.isEmpty() || it == "." || it == ".." }) return false
+    val names = url.queryParameterNames
+    return when (provider) {
+        SourceProvider.GITHUB -> segments.size >= GITHUB_MIN_SEGMENTS && segments[0] == "repos" && when (segments[3]) {
+            "commits" -> segments.size == GITHUB_COMMITS_SEGMENTS && names == setOf("sha", "path", "per_page")
+            "contents" -> segments.size > GITHUB_COMMITS_SEGMENTS && names == setOf("ref")
+            else -> false
+        }
+        SourceProvider.GITLAB -> segments.size >= GITLAB_COMMITS_SEGMENTS && segments.take(GITLAB_PREFIX) == listOf("api", "v4",
+            "projects") &&
+            segments[GITLAB_PROJECT + 1] == "repository" && when (segments[GITLAB_PROJECT + 2]) {
+            "commits" -> segments.size == GITLAB_COMMITS_SEGMENTS && names == setOf("ref_name", "path", "per_page")
+            "files" -> segments.size == GITLAB_FILES_SEGMENTS && segments[GITLAB_FILES_SEGMENTS - 1] == "raw" && names == setOf("ref")
+            else -> false
+        }
+        SourceProvider.OTHER -> false
+    }
+}
+
+private const val GITHUB_MIN_SEGMENTS = 4
+private const val GITHUB_COMMITS_SEGMENTS = 4
+private const val GITLAB_PREFIX = 3
+private const val GITLAB_PROJECT = 3
+private const val GITLAB_COMMITS_SEGMENTS = 6
+private const val GITLAB_FILES_SEGMENTS = 8
 
 val SourceTokensKey = AttributeKey<SourceTokens>("SourceTokens")

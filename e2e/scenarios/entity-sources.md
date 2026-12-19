@@ -1,4 +1,4 @@
-# Source locations (2.63.0, remote state 2.64.0)
+# Source locations (2.63.0, remote state 2.64.0, sync and delete 2.65.0)
 
 - **Spec**: [tests/entity-sources.spec.ts](../tests/entity-sources.spec.ts)
 - **Actors**: the seed administrator (`admin@toadie.local`) — an ordinary user here (reading the
@@ -39,6 +39,30 @@
    - *Expected*: the page reads that the location **no longer exists** with a link back; the list,
      filtered by the marker, shows `2 total` and no repository-page row.
 7. Cleanup deletes the remaining entities and the blueprint.
+
+## Scenario: syncing a source file asks about an entity changed in both places, keeps the Toadie version, and does not ask again
+
+Owns the RESERVED blueprint `e2e_source_sync_fixture` and the identifiers `e2e-source-sync-…`; a leftover of a crashed run is
+removed up front. The file is `e2e/fixtures/entity-source-sync.json`, which the app reads from GitHub at a pinned commit (edit the
+fixture, push it, then move the pin). Without outbound network the journey is skipped locally and fails in CI.
+
+1. Via the API the admin creates the blueprint and imports, with the file's address as the source, older versions of two of its
+   three entities and one entity the file does not hold; then edits the second entity in Toadie.
+2. They open **Sync from source** from the location's Operations menu.
+   - *Expected*: the groups **Needs your decision**, **Updates from the file**, **New in the file** and **No longer in the file**.
+     The entity changed in both places has no choice selected, and the dialog says one entity is undecided. Its **Show differences** names the fields changed in Toadie and the fields changed in
+     the file since the last sync. No WCAG A/AA violations.
+3. They choose **Keep Toadie version** and click **Apply sync**.
+   - *Expected*: the result table reads **Kept Toadie version**, **Added** and **Changed**. The kept entity still holds its own
+     value, the updated and the added one hold the file's, and the entity that left the file is untouched.
+4. They click **Check again**.
+   - *Expected*: nothing needs a decision. The kept entity is under **Changed only in Toadie**, and the button reads **Keep them
+     and finish**.
+5. They open the kept entity.
+   - *Expected*: its history says the Toadie version was kept.
+6. They choose **Delete** for the location, leave **Unlink only** selected and confirm.
+   - *Expected*: four entities read **Unlinked**; all four still exist and none has a source link.
+7. Cleanup deletes the entities and the blueprint.
 
 ## Not covered here (and why)
 

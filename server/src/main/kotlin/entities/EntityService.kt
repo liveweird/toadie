@@ -27,6 +27,8 @@ import ch.nokillswit.infra.db.ontologyReadTransaction
 import ch.nokillswit.infra.db.wakeAfterCommit
 import ch.nokillswit.infra.fetch.MAX_FETCH_URL_LENGTH
 import ch.nokillswit.infra.fetch.SourceWrite
+import ch.nokillswit.infra.fetch.requireExpectedSourceUrl
+import ch.nokillswit.infra.fetch.reviewedIsEntityUpdateOnly
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.users.UserService
 import io.ktor.server.plugins.BadRequestException
@@ -611,18 +613,24 @@ class EntityService(
     }
 
     /**
-     * The findings a write is refused for: all of [after], except for a [EntityWriteKind.BULK_CLEAR_UNDECLARED] write whose [clear]
-     * key is STILL undeclared in the CURRENT [definition] — the one documented exception to "every entity write is strict" (2.46.0) —
-     * which is refused only for those the STORED state, [stored] (computed lazily, under the same lock and snapshot), did not already
-     * have. A key a blueprint edit re-declared since the plan is judged strictly, like the ordinary CLEAR of a declared field.
+     * The findings a write is refused for: all of [after] (lazy: an untouched document is never judged), except (1) a write of a kind that [EntityWriteKind.leavesDocumentUntouched]
+     * (a kept-local review, an unlink — 2.65.0), whose request [requireUnchangedDocument] already proved identical to the stored row, so
+     * it is refused for none; and (2) a [EntityWriteKind.BULK_CLEAR_UNDECLARED] write whose [clear] key is STILL undeclared in the
+     * CURRENT [definition] — the other documented exception to "every entity write is strict" (2.46.0) — which is refused only for
+     * those the STORED state, [stored] (computed lazily, under the same lock and snapshot), did not already have. A key a blueprint
+     * edit re-declared since the plan is judged strictly, like the ordinary CLEAR of a declared field.
      */
     private fun strictFindings(
+        kind: EntityWriteKind,
         clear: UndeclaredClear?,
         definition: BlueprintDefinition,
-        after: List<EntityFinding>,
+        after: () -> List<EntityFinding>,
         stored: () -> List<EntityFinding>,
-    ): List<EntityFinding> =
-        if (clear != null && clear.isUndeclaredIn(definition)) newFindings(after, stored()) else after
+    ): List<EntityFinding> = when {
+        kind.leavesDocumentUntouched -> emptyList()
+        clear != null && clear.isUndeclaredIn(definition) -> newFindings(after(), stored())
+        else -> after()
+    }
 
     private fun requireNoFindings(findings: List<EntityFinding>) {
         if (findings.isNotEmpty()) {
@@ -644,6 +652,7 @@ class EntityService(
             // requireNoDocumentSourceUrl guarantees request.sourceUrl == null on every such path.
             SourceWrite.Keep -> Triple(null, 0L, null)
             is SourceWrite.Synced -> Triple(source.sourceUrl, now, baselineJson(request, document))
+            is SourceWrite.Reviewed -> reviewedIsEntityUpdateOnly()
         }
         return Entities.insert {
             it[Entities.blueprintId] = blueprintId
@@ -679,10 +688,11 @@ class EntityService(
         kind: EntityWriteKind = EntityWriteKind.EDIT,
         bulkId: String? = null,
         clear: UndeclaredClear? = null,
+        expectedSourceUrl: String? = null,
     ): EntityUpdateResult = writeTransaction {
         val row = Entities.selectAll().where { (Entities.id eq id) and active() }.singleOrNull()
             ?: return@writeTransaction EntityUpdateResult(0, emptyList(), null)
-        applyUpdate(id, row, request, actingUserId, source, expectedUpdatedAt, kind, bulkId, clear)
+        applyUpdate(id, row, request, actingUserId, source, expectedUpdatedAt, kind, bulkId, clear, expectedSourceUrl)
     }
 
     /**
@@ -697,6 +707,10 @@ class EntityService(
      * rides that event when the write is one row of a bulk change. [clear] names the key of a
      * [EntityWriteKind.BULK_CLEAR_UNDECLARED] write (required for exactly that kind): under the lock the request must be the stored
      * row minus that key ([UndeclaredClear.requirePureClear]) and the lenient findings gate applies only while the key is still undeclared.
+     * The two document-untouched kinds ([EntityWriteKind.SYNC_KEPT_LOCAL], [EntityWriteKind.UNLINK], 2.65.0) require, under the same lock,
+     * that the request IS the stored row ([requireUnchangedDocument]) and are then refused for no finding and no byte budget; the first
+     * names its declined baseline through [SourceWrite.Reviewed] (whose reference must still be the stored one, else
+     * `SourceReferenceConflictException`), the second must clear the reference (`request.sourceUrl == null`, [SourceWrite.FromRequest]).
      */
     internal suspend fun applyUpdate(
         id: UInt,
@@ -708,11 +722,21 @@ class EntityService(
         kind: EntityWriteKind = EntityWriteKind.EDIT,
         bulkId: String? = null,
         clear: UndeclaredClear? = null,
+        expectedSourceUrl: String? = null,
     ): EntityUpdateResult {
         require((kind == EntityWriteKind.BULK_CLEAR_UNDECLARED) == (clear != null)) { "an undeclared clear names its key, and only it" }
+        require((kind == EntityWriteKind.SYNC_KEPT_LOCAL) == (source is SourceWrite.Reviewed)) {
+            "a kept-local review carries its baseline as SourceWrite.Reviewed, and only it"
+        }
+        require(kind != EntityWriteKind.UNLINK || (source == SourceWrite.FromRequest && request.sourceUrl == null)) {
+            "an unlink clears the reference through the ordinary request reset"
+        }
         if (expectedUpdatedAt != null && row[Entities.updatedAt] != expectedUpdatedAt) {
             throw EntityStaleException(STALE_CHANGED)
         }
+        if (source is SourceWrite.Reviewed) requireExpectedSourceUrl(source.sourceUrl, row[Entities.sourceUrl])
+        // The source sync's ownership rule (2.65.0): an unlink touches only an entity still linked to the location the user chose.
+        if (expectedSourceUrl != null && row[Entities.sourceUrl] != expectedSourceUrl) throw EntityStaleException(STALE_CHANGED)
         validateEntityRequest(request) // re-checked service-side so direct callers stay guarded
         val activeBlueprints = loadActiveBlueprints()
         val blueprintsByIdentifier = activeBlueprints.associateBy { it.identifier }
@@ -722,11 +746,14 @@ class EntityService(
         if (request.blueprint != currentBlueprint.identifier) {
             throw BadRequestException("blueprint must be '${currentBlueprint.identifier}' and cannot be changed")
         }
-        clear?.requirePureClear(row.toEventState(), request)
+        val storedState = row.toEventState()
+        clear?.requirePureClear(storedState, request)
+        if (kind.leavesDocumentUntouched) requireUnchangedDocument(storedState, request)
         val replacingBytes = row[Entities.document].toByteArray(Charsets.UTF_8).size.toLong() +
             (row[Entities.team]?.toByteArray(Charsets.UTF_8)?.size?.toLong() ?: 0L)
-        var document = request.toDocument()
-        var team = request.team
+        // A document-untouched write stores the stored document itself: equal in content to the request (just proved), identical in bytes.
+        var document = if (kind.leavesDocumentUntouched) storedState.document else request.toDocument()
+        var team = if (kind.leavesDocumentUntouched) storedState.team else request.team
         val currentIdentifier = row[Entities.identifier]
         val renamed = currentIdentifier != request.identifier
         // A rename must also rewrite this SAME entity's own self-reference before validation:
@@ -748,7 +775,7 @@ class EntityService(
         val now = System.currentTimeMillis()
         // Budgeted on the bytes that will actually be stored — AFTER the self-reference rewrite,
         // so a rename never drifts from what `octet_length` reports on the next write.
-        checkDocumentByteBudget(documentByteSize(document, team).toLong(), replacingBytes)
+        if (!kind.leavesDocumentUntouched) checkDocumentByteBudget(documentByteSize(document, team).toLong(), replacingBytes)
         val definitionsByIdentifierForTargets = blueprintsByIdentifier.mapValues { it.value.definition }
         val baseTargets = narrowTargets(listOf(currentBlueprint.definition), definitionsByIdentifierForTargets, computed = false)
         val baseSnapshot = loadReadSet(Op.FALSE, baseTargets, blueprintsByIdentifier, reservation = null, TARGETS_ONLY_ADMISSION).snapshot
@@ -761,9 +788,8 @@ class EntityService(
         }
         val definition = currentBlueprint.definition
         requireNoFindings(
-            strictFindings(clear, definition, entityFindings(document, definition, targetExists, team)) {
-                val stored = row.toEventState()
-                entityFindings(stored.document, definition, targetExists, stored.team)
+            strictFindings(kind, clear, definition, { entityFindings(document, definition, targetExists, team) }) {
+                entityFindings(storedState.document, definition, targetExists, storedState.team)
             },
         )
 
@@ -780,7 +806,7 @@ class EntityService(
         } else {
             emptyList()
         }
-        val changes = entityChanges(row.toEventState(), finalRequest.toEventState(resolved.sourceUrl), currentBlueprint.definition)
+        val changes = entityChanges(storedState, finalRequest.toEventState(resolved.sourceUrl), currentBlueprint.definition)
         replaceEvent(kind, source is SourceWrite.Synced, changes, cascaded.size, bulkId)
             ?.let { eventService.recordInTransaction(id, actingUserId, it) }
         return EntityUpdateResult(1, cascaded, if (renamed) currentIdentifier else null, updatedAt = now)
@@ -854,11 +880,21 @@ class EntityService(
     /**
      * Referrers = other active entities naming this one through a relation targeting this
      * blueprint, plus — for `_team`/`_user` (Phase 4) — the `team` column / `format: team|user`
-     * property values; a self-reference never blocks.
+     * property values; a self-reference never blocks. [expectedUpdatedAt] (2.65.0, the source sync's delete of a missing entity) is the
+     * write-version the caller read: compared against the row under the lock BEFORE the referrer scan and refused with
+     * [EntityStaleException] when it moved; null = unguarded, exactly as before. [expectedSourceUrl] likewise guards the reference.
      */
-    suspend fun delete(id: UInt, actingUserId: UInt): EntityDeleteResult = writeTransaction {
+    suspend fun delete(
+        id: UInt,
+        actingUserId: UInt,
+        expectedUpdatedAt: Long? = null,
+        expectedSourceUrl: String? = null,
+    ): EntityDeleteResult = writeTransaction {
         val row = Entities.selectAll().where { (Entities.id eq id) and active() }.singleOrNull()
             ?: return@writeTransaction EntityDeleteResult(0, null, null)
+        if (expectedUpdatedAt != null && row[Entities.updatedAt] != expectedUpdatedAt) throw EntityStaleException(STALE_CHANGED)
+        // [expectedSourceUrl] (2.65.0): the source sync deletes only an entity still linked to ITS location (else the same STALE).
+        if (expectedSourceUrl != null && row[Entities.sourceUrl] != expectedSourceUrl) throw EntityStaleException(STALE_CHANGED)
         val activeBlueprints = loadActiveBlueprints()
         val blueprintsById = activeBlueprints.associateBy { it.id }
         val blueprintId = row[Entities.blueprintId].value

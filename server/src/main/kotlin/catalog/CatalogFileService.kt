@@ -12,6 +12,7 @@ import ch.nokillswit.infra.db.octetLength
 import ch.nokillswit.infra.db.sourceUrlChange
 import ch.nokillswit.infra.fetch.MAX_FETCH_URL_LENGTH
 import ch.nokillswit.infra.fetch.SourceWrite
+import ch.nokillswit.infra.fetch.reviewedIsEntityUpdateOnly
 import ch.nokillswit.infra.fetch.sanitizedSourceUrl
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.applyPaging
@@ -326,6 +327,7 @@ class CatalogFileService(
                 SourceWrite.FromRequest -> sanitizedSourceUrl(sourceUrl)
                 SourceWrite.Keep -> null // resolved from the current row below
                 is SourceWrite.Synced -> sanitizedSourceUrl(sourceWrite.sourceUrl)
+                is SourceWrite.Reviewed -> reviewedIsEntityUpdateOnly()
             }
             val stored = file.withNamespace(registryReader.resolveNamespace(file.metadata.namespace))
             val findings = requireOrWaive(stored, extraIdentities, allowInvalid, excludingId = id)

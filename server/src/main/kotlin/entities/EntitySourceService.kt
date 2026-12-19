@@ -20,9 +20,11 @@ import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.count
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.isNotNull
+import org.jetbrains.exposed.v1.core.notExists
 import org.jetbrains.exposed.v1.core.longLiteral
 import org.jetbrains.exposed.v1.core.max
 import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabase
+import org.jetbrains.exposed.v1.r2dbc.deleteWhere
 import org.jetbrains.exposed.v1.r2dbc.select
 import org.jetbrains.exposed.v1.r2dbc.selectAll
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
@@ -98,14 +100,19 @@ class EntitySourceService(
     }
 
     /**
-     * Records the location with [key] as reconciled with its file NOW, against the commit [revision] when the caller knows it
-     * (V63): an upsert, latest wins. Null when no ACTIVE entity carries an address that hashes to the key — nothing is written
-     * for a location that does not exist. The check and the write share one transaction; an entity deleted in the instant between
-     * them leaves one orphan row, which nothing reads (the list is derived from the entities' side).
+     * Records the location with [key] as reconciled with its file as it was [readMillisAgo] before now, against the commit
+     * [revision] when the caller knows it (V63): an upsert, latest wins. Null when no ACTIVE entity carries an address that
+     * hashes to the key — nothing is written for a location that does not exist. The check and the write share one transaction; an
+     * entity deleted in the instant between them leaves one orphan row, which nothing reads (the list is derived from the
+     * entities' side).
      */
-    internal suspend fun review(key: String, revision: String?): EntitySourceResponse? = suspendTransaction(database) {
+    internal suspend fun review(
+        key: String,
+        revision: String?,
+        readMillisAgo: Long = 0,
+    ): EntitySourceResponse? = suspendTransaction(database) {
         val (location, _) = locate(key) ?: return@suspendTransaction null
-        val now = clock()
+        val now = clock() - readMillisAgo
         EntitySources.upsert {
             it[sourceKey] = key
             it[sourceUrl] = location.sourceUrl
@@ -113,6 +120,20 @@ class EntitySourceService(
             it[reviewedRevision] = revision
         }
         location.copy(reviewedAt = now)
+    }
+
+    /**
+     * Removes the V63 review record of the location at [sourceUrl] when NO active entity carries it any more (2.65.0: the source sync's
+     * unlink, delete and move-away), so a later re-link of the same address never reads "changed" against a review nobody can see. One
+     * statement — the `NOT EXISTS` and the delete share a snapshot — so an entity linked in the same instant at worst loses an
+     * advisory record (the badge then falls back to the entities' own stamps); never a record a live entity still needs. True when a
+     * row was removed.
+     */
+    internal suspend fun pruneReview(sourceUrl: String): Boolean = suspendTransaction(database) {
+        EntitySources.deleteWhere {
+            (sourceKey eq sourceLocationKey(sourceUrl)) and
+                notExists(Entities.select(Entities.id).where { (Entities.sourceUrl eq sourceUrl) and (Entities.markedAsDeleted eq false) })
+        } > 0
     }
 
     private suspend fun locate(key: String): Pair<EntitySourceResponse, SourceReview?>? {
