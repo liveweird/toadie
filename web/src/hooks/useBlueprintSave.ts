@@ -7,6 +7,7 @@ import { toBlueprintRequest } from "../utils/blueprintFormMapping";
 import type { BlueprintFormValues } from "../utils/blueprintFormModel";
 import { blueprintSaveErrorMessage } from "../utils/blueprintFormValidation";
 import { blueprintsPath } from "../utils/blueprintLinks";
+import { sourceUrlToStore } from "../utils/sourceUrl";
 import { showSuccessToast } from "../utils/toast";
 
 /**
@@ -17,10 +18,13 @@ import { showSuccessToast } from "../utils/toast";
 export function useBlueprintSave({
   saveRequest,
   toastKey,
+  storedSourceUrl,
 }: {
   /** The transport call — create, or update bound to its id. */
   saveRequest: (body: BlueprintBody) => Promise<unknown>;
   toastKey: "blueprints.toast.created" | "blueprints.toast.saved";
+  /** The reference the blueprint already holds (edit only), sent back verbatim while untouched. */
+  storedSourceUrl?: string | null;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -32,7 +36,7 @@ export function useBlueprintSave({
     setError(null);
     setSubmitting(true);
     try {
-      await saveRequest({ ...toBlueprintRequest(values), sourceUrl: values.sourceUrl.trim() || undefined });
+      await saveRequest({ ...toBlueprintRequest(values), sourceUrl: sourceUrlToStore(values.sourceUrl, storedSourceUrl) });
       await queryClient.invalidateQueries({ queryKey: ["blueprints"] });
       // A hierarchy-relation edit changes both the Entity graph/hierarchy shaping AND every
       // affected entity's findings (a relation no longer marked as hierarchy, or newly marked,

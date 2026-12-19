@@ -170,6 +170,63 @@ class EntitySourceRemoteTest {
     }
 
     @Test
+    fun `with the checks switched off remote-state answers DISABLED, the entity fetch reads no commit, and no provider api is called`() =
+        SourceProviderFixture().use { fixture ->
+            testApplication {
+                configureApp("sourceHosts.checksEnabled" to "false")
+                application { attributes.put(UrlFetcherKey, fixture.fetcher(Duration.ofSeconds(5))) }
+                startApplication()
+                TestRefTargets.ensure()
+                val client = seededClient("esrc-disabled", UserRole.ADMIN)
+                val bp = unique("bp-esrc")
+                val identifier = unique("ent-esrc")
+                val marker = unique("esrc")
+                val url = "https://raw.githubusercontent.com/$marker/repo/main/entity.json"
+                val content = """{"blueprint":"bp","identifier":"e1","title":"T"}"""
+                fixture.handler = { seen ->
+                    if (seen.host.startsWith("api.github.com")) {
+                        commit(sha1, committedAt = 1_900_000_000_000)
+                    } else {
+                        SourceProviderFixture.Reply(body = content)
+                    }
+                }
+                try {
+                    client.createBlueprint(bp)
+                    client.createEntity(bp, identifier, url)
+                    withAuditCapture { capture ->
+                        val state = client.remoteState(sourceLocationKey(url), refresh = true).body<EntitySourceRemoteStateResponse>()
+                        assertEquals(SourceRemoteStatus.DISABLED, state.status)
+                        assertNull(state.revision)
+                        assertNull(state.committedAt)
+                        assertNull(state.retryAt)
+                        assertEquals(EntitySourceChange.UNKNOWN, state.change)
+                        assertNull(state.changeBasis)
+                        assertTrue(
+                            capture.events.none { it.message == "entity_source.remote_checked" },
+                            "a check that did not happen is not audited",
+                        )
+
+                        // A user-requested fetch of the CONTENT still works; it just names the location with no commit.
+                        val fetched = client.postJson("/api/v1/entities/fetch", FetchUrlRequest(url = url))
+                            .body<FetchUrlWithSourceResponse>()
+                        assertEquals(content, fetched.content)
+                        assertEquals(FetchSourceResponse(sourceLocationKey(url), SourceProvider.GITHUB), fetched.source)
+                        assertTrue(capture.events.none { it.message == "entity_source.remote_checked" })
+                    }
+                    assertEquals(
+                        listOf("raw.githubusercontent.com"),
+                        fixture.requests.map { it.host.substringBefore(':') },
+                        "the content address as given, and nothing for the provider's API",
+                    )
+                    assertEquals("/$marker/repo/main/entity.json", fixture.requests.single().rawPath)
+                } finally {
+                    TestEntities.remove(identifier)
+                    TestBlueprints.remove(bp)
+                }
+            }
+        }
+
+    @Test
     fun `an address with nothing to look up is answered without a call and without a remote_checked audit`() = withApp { client, fixture ->
         val bp = unique("bp-esrc")
         val ids = listOf(unique("ent-esrc"), unique("ent-esrc"))

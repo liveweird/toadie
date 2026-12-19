@@ -11,7 +11,7 @@ type Remote = { state: EntitySourceRemoteState | undefined; loading: boolean; fa
  * The Status cell of a location (2.64.0). An address that is not one repository file (a repository or tree page, another host) is
  * never looked up, so it keeps the text-only status of `EntitySourceStatus`. A repository file shows what the remote check
  * found: orange "Changed in repository", gray "Up to date" (with "by commit date" when no recorded commit id could be compared),
- * gray for pinned, unknown, rate-limited or unavailable, red for not found or no access. A
+ * gray for pinned, unknown, rate-limited, unavailable or turned off by the administrator (2.67.0), red for not found or no access. A
  * known change stays orange when a later check fails, with the failure beneath. The meaning is always in the words,
  * never the colour alone.
  */
@@ -74,6 +74,13 @@ export default function EntitySourceRemoteStatus({ reference, remote }: { refere
       );
     case "UNAVAILABLE":
       return <Gray label={t("entitySources.remote.unavailable")} />;
+    case "DISABLED":
+      return (
+        <Stack gap={2} align="flex-start">
+          <Gray label={t("entitySources.remote.disabled")} />
+          <Note>{t("entitySources.remote.disabledHint")}</Note>
+        </Stack>
+      );
     case "NOT_A_FILE":
     case "UNSUPPORTED_HOST":
       return <EntitySourceStatus reference={reference} />;

@@ -38,3 +38,17 @@ export function normalizeSourceUrl(url: string): string {
   }
   return trimmed.replace(/^(https:\/\/[^/]+\/.+)\/-\/blob\//, "$1/-/raw/");
 }
+
+/**
+ * The reference a save sends for what the user typed in the Source field: blank is omitted; a
+ * reference the user did not touch (the typed text equals the stored one) goes back verbatim,
+ * because respelling it would count as a NEW reference and reset the sync state; anything newly
+ * entered is stored through `normalizeSourceUrl`, the raw-file spelling an import from a URL
+ * stores, so one file is one source location. Shared by the entity, blueprint and catalog-file
+ * save flows.
+ */
+export function sourceUrlToStore(typed: string, stored?: string | null): string | undefined {
+  const value = typed.trim();
+  if (!value) return undefined;
+  return value === stored ? value : normalizeSourceUrl(value);
+}

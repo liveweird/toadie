@@ -8,8 +8,9 @@ import ch.nokillswit.infra.concurrency.WhenFull
  * What each user has spent of the provider allowance in the last hour (`.claude/docs/security.md` "Provider metadata calls" and
  * "Source host tokens"). The unauthenticated allowance is ONE pool for the whole instance, so a user's fetch-time lookups stop at
  * [UNAUTHENTICATED_CALLS_PER_USER] an hour; a source-host token has a far larger allowance of its own, so a user's token-bearing calls
- * (lookups and downloads alike) stop at [TOKEN_CALLS_PER_USER] an hour, after which the fetch runs without the token. The window starts
- * with a user's first call and is not extended by later ones. A thin policy over [BoundedTtlStore]; instance-local like every such store.
+ * (a fetch's lookups and downloads; the Source locations page's checks in an instance of their own) stop at [TOKEN_CALLS_PER_USER]
+ * an hour, after which the fetch runs without the token. The window starts with a user's first call and is not extended by later ones.
+ * A thin policy over [BoundedTtlStore]; instance-local like every such store.
  */
 class SourceCallBudgets(private val clock: () -> Long) {
     private class Spent(val calls: Int, val until: Long)

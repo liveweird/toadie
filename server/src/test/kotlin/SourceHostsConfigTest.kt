@@ -93,6 +93,38 @@ class SourceHostsConfigTest {
     }
 
     @Test
+    fun `the checks switch defaults to on, reads true and false in any letter case, and treats blank as unset`() {
+        assertTrue(config().checksEnabled)
+        assertTrue(config("sourceHosts.checksEnabled" to "").checksEnabled)
+        assertTrue(config("sourceHosts.checksEnabled" to "  ").checksEnabled)
+        for (on in listOf("true", "TRUE", " True ")) assertTrue(config("sourceHosts.checksEnabled" to on).checksEnabled, on)
+        for (off in listOf("false", "FALSE", " False ")) assertFalse(config("sourceHosts.checksEnabled" to off).checksEnabled, off)
+        // Off with no token is its own state: never the shared NONE, which means "checks on".
+        assertTrue(SourceHostsConfig.NONE.checksEnabled)
+        assertNull(config("sourceHosts.checksEnabled" to "false").github)
+        // Off beside a token: both facts are kept (the switch wins at the lookup, not at configuration).
+        val both = config("sourceHosts.checksEnabled" to "false", "sourceHosts.github.token" to "fake-gh-token")
+        assertFalse(both.checksEnabled)
+        assertNotNull(both.github)
+        assertFalse("fake-gh-token" in both.toString(), both.toString())
+    }
+
+    @Test
+    fun `a malformed checks switch refuses to start and names only the key`() {
+        for (bad in listOf("yes", "1", "0", "off", "tru e", "nope-fake-value")) {
+            val message = refused("sourceHosts.checksEnabled" to bad)
+            assertTrue("sourceHosts.checksEnabled (SOURCE_CHECKS_ENABLED)" in message, message)
+            assertFalse(bad in message.replace("sourceHosts.checksEnabled (SOURCE_CHECKS_ENABLED)", ""), message)
+        }
+    }
+
+    @Test
+    fun `a malformed checks switch refuses a real application boot`() = testApplication {
+        configureApp("sourceHosts.checksEnabled" to "sometimes")
+        assertStartupFails("sourceHosts.checksEnabled") { startApplication() }
+    }
+
+    @Test
     fun `only gitlab dot com may be named, and only once`() {
         for (bad in listOf("gitlab.example.com=fake-token", "evil.com=fake-token", "gitlab.com=fake-a,gitlab.com=fake-b",
             "gitlab.com=fake-a,x.com=fake-b")) {

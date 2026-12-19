@@ -85,15 +85,14 @@ test("source locations group entities by address, open to their entities, export
     expect(asked(shared)).toBe(0);
     expect(asked(repoPage)).toBe(0);
     expect(remoteStateRequests.filter((url) => url.includes(marker))).toEqual([]);
-    // "Check now" is offered for the file only — never for an address that is not one.
-    await repoRow.getByRole("button", { name: /^Operations for / }).click();
-    await expect(page.getByRole("menuitem", { name: "Details" })).toBeVisible();
-    await expect(page.getByRole("menuitem", { name: "Check now" })).toHaveCount(0);
-    await page.keyboard.press("Escape");
-    await pinnedRow.getByRole("button", { name: /^Operations for / }).click();
-    await expect(page.getByRole("menuitem", { name: "Check now" })).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(page.getByRole("menuitem", { name: "Check now" })).toHaveCount(0);
+    // "Check now" is offered neither for an address that is not a file nor for a pinned commit, which cannot change (2.67.0).
+    for (const row of [repoRow, pinnedRow]) {
+      await row.getByRole("button", { name: /^Operations for / }).click();
+      await expect(page.getByRole("menuitem", { name: "Details" })).toBeVisible();
+      await expect(page.getByRole("menuitem", { name: "Check now" })).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("menuitem", { name: "Details" })).toHaveCount(0);
+    }
     await expectNoAccessibilityViolations(page);
 
     // 2. A location opens by key: its facts and the entities linked to it.

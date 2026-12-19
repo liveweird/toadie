@@ -138,6 +138,46 @@ describe("EditCatalogFile page", () => {
     });
   });
 
+  describe("the Source URL a save stores", () => {
+    const BLOB = "https://github.com/acme/repo/blob/main/catalog-info.yaml";
+    const RAW = "https://raw.githubusercontent.com/acme/repo/main/catalog-info.yaml";
+
+    async function savedSourceUrl(stored: string, typed?: string): Promise<string | undefined> {
+      mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+        const method = init?.method ?? "GET";
+        if (method === "GET" && url === "/api/v1/files/7") {
+          return Promise.resolve(jsonResponse(200, { ...STORED_FILE, sourceUrl: stored }));
+        }
+        if (method === "PUT" && url === "/api/v1/files/7") return Promise.resolve(new Response(null, { status: 204 }));
+        return Promise.resolve(jsonResponse(404, {}));
+      });
+      const user = userEvent.setup();
+      renderEdit();
+
+      const sourceInput = (await screen.findByLabelText("Source file URL")) as HTMLInputElement;
+      await waitFor(() => expect(sourceInput.value).toBe(stored));
+      if (typed !== undefined) {
+        await user.clear(sourceInput);
+        await user.paste(typed);
+      }
+      await user.click(screen.getByRole("button", { name: /^save$/i }));
+
+      await waitFor(() => expect(screen.getByTestId("probe")).toHaveTextContent("/files"));
+      const put = mockFetch.mock.calls.find(
+        ([url, init]) => (init as RequestInit | undefined)?.method === "PUT" && url === "/api/v1/files/7",
+      );
+      return (JSON.parse((put![1] as RequestInit).body as string) as { sourceUrl?: string }).sourceUrl;
+    }
+
+    test("an untouched stored browser link is sent back verbatim", async () => {
+      expect(await savedSourceUrl(BLOB)).toBe(BLOB);
+    });
+
+    test("a newly typed browser link is stored in its raw spelling", async () => {
+      expect(await savedSourceUrl("https://example.com/old.yaml", BLOB)).toBe(RAW);
+    });
+  });
+
   test("404 on load shows the not-found alert with a back link", async () => {
     mockFetch.mockImplementation(() => Promise.resolve(jsonResponse(404, { title: "nf", status: 404 })));
     renderEdit();

@@ -29,12 +29,20 @@ class SourceToken private constructor(private val value: String) {
 }
 
 /**
- * The validated `sourceHosts:` configuration (`application.yaml`, 2.66.0): an optional read-only token for github.com
- * (`SOURCE_GITHUB_TOKEN`) and one for gitlab.com (`SOURCE_GITLAB_TOKENS`, written `gitlab.com=<token>` so a later self-managed
+ * The validated `sourceHosts:` configuration (`application.yaml`, 2.66.0; the checks switch 2.67.0): an optional read-only token for
+ * github.com (`SOURCE_GITHUB_TOKEN`) and one for gitlab.com (`SOURCE_GITLAB_TOKENS`, written `gitlab.com=<token>` so a later self-managed
  * host can join the list). Blank = no token = Toadie behaves exactly as before. Follows `auth/sso/SsoConfig.kt`: [fromConfig]
  * throws [SourceHostsConfigException] naming the KEY only, [bootWarnings] states the exposure, and [toString] shows nothing secret.
  */
-class SourceHostsConfig internal constructor(val github: SourceToken?, val gitlab: SourceToken?) {
+class SourceHostsConfig internal constructor(
+    val github: SourceToken?,
+    val gitlab: SourceToken?,
+    /**
+     * The operator switch `sourceHosts.checksEnabled` (`SOURCE_CHECKS_ENABLED`, 2.67.0, default true). False = the server makes NO
+     * last-commit lookup at all, whatever tokens are set (`SourceRemoteStates`): not for the Source locations checks, not at fetch time.
+     */
+    val checksEnabled: Boolean = true,
+) {
     /** The token of [provider], or null (also for [SourceProvider.OTHER]: no token ever exists for another host). */
     fun tokenOf(provider: SourceProvider): SourceToken? = when (provider) {
         SourceProvider.GITHUB -> github
@@ -54,7 +62,7 @@ class SourceHostsConfig internal constructor(val github: SourceToken?, val gitla
             "the catalog repositories"
 
     /** Which tokens exist, never their values. */
-    override fun toString(): String = "SourceHostsConfig(github=${github != null}, gitlab=${gitlab != null})"
+    override fun toString(): String = "SourceHostsConfig(github=${github != null}, gitlab=${gitlab != null}, checksEnabled=$checksEnabled)"
 
     companion object {
         val NONE = SourceHostsConfig(null, null)
@@ -62,6 +70,7 @@ class SourceHostsConfig internal constructor(val github: SourceToken?, val gitla
         private const val GITHUB_KEY = "sourceHosts.github.token (SOURCE_GITHUB_TOKEN)"
         private const val GITLAB_KEY = "sourceHosts.gitlab.tokens (SOURCE_GITLAB_TOKENS)"
         private const val GITLAB_HOST = "gitlab.com"
+        private const val CHECKS_KEY = "sourceHosts.checksEnabled (SOURCE_CHECKS_ENABLED)"
 
         /** Reads `sourceHosts.*`. Every violation names the property, never its value (the token above all). */
         fun fromConfig(config: ApplicationConfig): SourceHostsConfig {
@@ -71,7 +80,17 @@ class SourceHostsConfig internal constructor(val github: SourceToken?, val gitla
                     ?: throw SourceHostsConfigException("$GITHUB_KEY is malformed: a token is printable ASCII without spaces or quotes")
             }
             val gitlab = read("gitlab.tokens").takeIf { it.isNotEmpty() }?.let(::gitlabToken)
-            return if (github == null && gitlab == null) NONE else SourceHostsConfig(github, gitlab)
+            val checksEnabled = checksEnabled(read("checksEnabled"))
+            return if (github == null && gitlab == null && checksEnabled) NONE else SourceHostsConfig(github, gitlab, checksEnabled)
+        }
+
+        /**
+         * `true`/`false` in any letter case (the `conformance.enabled` idiom); anything else refuses the boot, naming the key and never
+         * the value. Blank is "not set" = true: compose passes an unset variable through as the empty string.
+         */
+        private fun checksEnabled(raw: String): Boolean {
+            if (raw.isEmpty()) return true
+            return raw.lowercase().toBooleanStrictOrNull() ?: throw SourceHostsConfigException("$CHECKS_KEY must be true or false")
         }
 
         /** `gitlab.com=<token>`: exactly one entry, the host spelled gitlab.com, the token (everything after the first `=`) valid. */

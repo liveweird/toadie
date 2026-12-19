@@ -10,6 +10,7 @@ import {
   type DocumentCheckFinding,
 } from "../api/catalogFiles";
 import { isCatalogRevisionConflict, saveErrorMessage, type SaveErrorKeys } from "../utils/saveError";
+import { sourceUrlToStore } from "../utils/sourceUrl";
 import { showSuccessToast } from "../utils/toast";
 import { catalogFilesPath } from "../utils/catalogFileLinks";
 import type { CatalogFileFormValues } from "../utils/catalogFileForm";
@@ -33,11 +34,14 @@ export function useCatalogFileSave({
   saveRequest,
   toastKey,
   errorKeys,
+  storedSourceUrl,
 }: {
   /** The transport call — create, or update bound to its id. */
   saveRequest: (body: CatalogFileWriteRequest, options?: CatalogSaveOptions) => Promise<unknown>;
   toastKey: "catalog.toast.created" | "catalog.toast.saved";
   errorKeys: SaveErrorKeys;
+  /** The reference the file already holds (edit only), sent back verbatim while untouched. */
+  storedSourceUrl?: string | null;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -62,7 +66,8 @@ export function useCatalogFileSave({
     setError(null);
     setSubmitting(true);
     const request = toCatalogFileRequest(values);
-    const sourceUrl = values.sourceUrl.trim() || undefined;
+    // Fixed once per submit, so the Save-anyway retry sends the very same reference.
+    const sourceUrl = sourceUrlToStore(values.sourceUrl, storedSourceUrl);
     try {
       await save(request, sourceUrl, false);
     } catch (err) {

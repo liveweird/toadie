@@ -63,6 +63,15 @@ data class SavedEntityQueryCheckRequest(val check: Boolean, val expectedUpdatedA
 /** The row an admin was about to mark as a check changed after they read it → typed `409` `urn:toadie:entity-query-changed`. */
 class EntityQueryChangedException : ConflictException("The saved query changed since you reviewed it")
 
+/**
+ * The caller already has [MAX_SAVED_ENTITY_QUERIES_PER_USER] active saved queries (2.67.0) → a `400` with its own problem `type`
+ * `urn:toadie:saved-query-limit` (mapped in `plugins/ErrorHandling.kt`, the [ch.nokillswit.conformance.ConformanceRegistryFullException]
+ * pattern), so the SPA can tell the cap from every other plain `400` (a blank or over-long query, a control character).
+ */
+class SavedEntityQueryLimitException : BadRequestException(
+    "You already have $MAX_SAVED_ENTITY_QUERIES_PER_USER saved queries (the limit); delete one before saving another",
+)
+
 const val MAX_SAVED_ENTITY_QUERY_NAME_LENGTH = 100
 
 /**
@@ -71,6 +80,14 @@ const val MAX_SAVED_ENTITY_QUERY_NAME_LENGTH = 100
  * `ORDER BY id LIMIT` this value, so a flag set by other means still cannot widen the pass.
  */
 const val MAX_ERROR_CHECKS = 10
+
+/**
+ * The most ACTIVE saved queries one user may have created (2.67.0): the Errors report loads, parses and validates every query its
+ * caller can see on every request, so an unbounded creator would grow that work for everyone (2.46.0 audit, L10). A create past it is a
+ * `400` under the table lock ([SavedEntityQueryService.create]); a user already above it (rows made before the cap) keeps every
+ * query and may still edit and delete them. Soft-deleted queries do not count.
+ */
+const val MAX_SAVED_ENTITY_QUERIES_PER_USER = 100
 
 /**
  * Trims the name (the `sanitizeSingleLine` convention — control characters → 400) and the

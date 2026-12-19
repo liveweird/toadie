@@ -335,11 +335,15 @@ private fun Application.publishSourceRemoteState() {
     // resolved per call so a test can publish its own after this module loaded (the `UrlFetcherKey` idiom).
     val sourceHostsConfig = SourceHostsConfig.fromConfig(environment.config)
     sourceHostsConfig.bootWarnings().forEach { log.warn(it) }
+    if (!sourceHostsConfig.checksEnabled) {
+        log.info("Source provider checks are turned off (SOURCE_CHECKS_ENABLED=false): no last-commit lookup is made")
+    }
     attributes.put(SourceTokensKey, SourceTokens(sourceHostsConfig))
     val sourceTokens = { attributes[SourceTokensKey] }
     val gitHostClient = GitHostClient(fetcher = { attributes.getOrNull(UrlFetcherKey) ?: sourceFetcher }, tokens = sourceTokens)
     attributes.put(GitHostClientKey, gitHostClient)
-    attributes.put(SourceRemoteStatesKey, SourceRemoteStates(gitHostClient))
+    val remoteStates = SourceRemoteStates(gitHostClient, checksEnabled = sourceHostsConfig.checksEnabled)
+    attributes.put(SourceRemoteStatesKey, remoteStates)
 }
 
 /**

@@ -17,6 +17,20 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.67.0",
+    date: "2026-12-19",
+    en: `**Type any link to a source file.** When you enter a GitHub or GitLab browser link as the source in the blueprint or catalog file editor, Toadie now saves the raw-file address, as it already did for entities, so one file stays one source location. A link you do not change stays as it was.
+
+**Turn off checks against GitHub and GitLab.** Where Toadie cannot reach them, an operator can set \`SOURCE_CHECKS_ENABLED=false\`. Toadie then never asks when a file last changed, and **Source locations** says that checks are turned off. Importing from a URL still works.
+
+**Up to 100 saved queries per person.** You can no longer save a 101st entity query until you delete one. Queries you already have are kept, and you can still edit and delete them.`,
+    pl: `**Wpisz dowolny link do pliku źródłowego.** Gdy w edytorze blueprintu albo pliku katalogu podasz jako źródło link z przeglądarki do GitHuba lub GitLaba, Toadie zapisze teraz adres surowego pliku, tak jak dotąd w encjach, więc jeden plik to nadal jedna lokalizacja źródła. Link, którego nie zmienisz, zostaje taki, jaki był.
+
+**Wyłącz sprawdzanie w GitHubie i GitLabie.** Tam, gdzie Toadie nie ma do nich dostępu, operator może ustawić \`SOURCE_CHECKS_ENABLED=false\`. Toadie nie pyta wtedy, kiedy plik ostatnio się zmienił, a strona **Lokalizacje źródeł** informuje, że sprawdzanie jest wyłączone. Import z adresu URL nadal działa.
+
+**Do 100 zapisanych zapytań na osobę.** Sto pierwsze zapytanie o encje zapiszesz dopiero po usunięciu innego. Zapytania, które już masz, zostają, a Ty nadal możesz je edytować i usuwać.`,
+  },
+  {
     version: "2.66.0",
     date: "2026-12-19",
     en: `**Read private repositories for source locations and URL imports.** An operator can now give Toadie one read-only token for GitHub (\`SOURCE_GITHUB_TOKEN\`) and one for GitLab (\`SOURCE_GITLAB_TOKENS\`, as \`gitlab.com=<token>\`). With a token, the **Source locations** checks and imports from a URL can read files and last-commit dates in private repositories, and Toadie asks the provider again after 5 minutes instead of 30. Without a token, nothing changes. If a token is rejected or cannot read a file, Toadie falls back to the public address. **With a token, every signed-in user can read through Toadie whatever that token can read**, so give it only the repositories your catalog needs.`,

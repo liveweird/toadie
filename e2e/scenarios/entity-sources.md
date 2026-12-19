@@ -24,8 +24,8 @@
      both. The pinned file reads **Pinned to a commit**: the page asked the server for its remote
      state, and the server answered without any provider call. The browser made exactly ONE
      `remote-state` request — to a path ending in the 64-hex key, never the address — because the
-     other two addresses are not repository files. **Check now** is in the pinned file's
-     Operations menu and absent from the repository page's. The page has no WCAG A/AA violations.
+     other two addresses are not repository files. **Check now** is absent from
+     both Operations menus: neither answer can change. The page has no WCAG A/AA violations.
 3. They open the shared address from its row.
    - *Expected*: the details page (`/ontology/sources/<64 hex>` — the key, never the address) is
      titled **Source location**, lists exactly the two linked entities, and has no WCAG A/AA

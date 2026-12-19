@@ -76,6 +76,9 @@ fun ApplicationTestBuilder.configureApp(vararg overrides: Pair<String, String>) 
                 // `$SOURCE_GITHUB_TOKEN:` substitution reads the environment); token tests publish their own `SourceTokensKey`.
                 "sourceHosts.github.token" to "",
                 "sourceHosts.gitlab.tokens" to "",
+                // 2.67.0: the provider checks are on whatever SOURCE_CHECKS_ENABLED the developer's shell exports; the switch's tests
+                // pass their own.
+                "sourceHosts.checksEnabled" to "true",
                 *overrides,
             )
         )
@@ -810,6 +813,25 @@ object TestSavedEntityQueries {
         t.selectAll().map {
             RawRow(it[t.id].value, it[t.name], it[t.createdBy].value, it[t.markedAsDeleted], it[t.isCheck])
         }.toList()
+    }
+
+    /**
+     * Inserts [count] ACTIVE saved queries created by [userId] straight into the table (no cap, no validation: a row the API could
+     * not have produced past the per-user cap), named `<prefix>-<n>`. Returns their ids for [remove].
+     */
+    suspend fun insertFor(userId: UInt, count: Int, prefix: String): List<UInt> = suspendTransaction(sharedTestDatabase) {
+        val t = ch.nokillswit.entityquery.SavedEntityQueryService.EntityQueries
+        val now = System.currentTimeMillis()
+        List(count) { n ->
+            t.insert {
+                it[name] = "$prefix-$n"
+                it[visibility] = "PRIVATE"
+                it[query] = "MATCH (a) RETURN a"
+                it[createdBy] = userId
+                it[createdAt] = now
+                it[updatedAt] = now
+            }[t.id].value
+        }
     }
 
     /** Flags [id] as a check directly, bypassing the cap and every endpoint rule (a row the API could not have produced). */

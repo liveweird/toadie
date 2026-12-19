@@ -208,6 +208,14 @@ spec:
                   name: toadie-secrets
                   key: SOURCE_GITLAB_TOKENS
                   optional: true
+            # Operator switch for provider checks (2.67.0): "false" in toadie-config and a restart = NO last-commit lookup against GitHub
+            # or GitLab, whatever tokens are set (the Source locations page says so). Optional: an absent key keeps the checks on.
+            - name: SOURCE_CHECKS_ENABLED
+              valueFrom:
+                configMapKeyRef:
+                  name: toadie-config
+                  key: SOURCE_CHECKS_ENABLED
+                  optional: true
             # Outbound email (password reset, email MFA). Ships disabled — set "smtp" plus real
             # SMTP_HOST/MAIL_FROM to enable (production refuses the `log` transport). SMTP
             # credentials come from the Secret, the public URL from the ConfigMap below.

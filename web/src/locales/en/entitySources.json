@@ -69,6 +69,8 @@
     "rateLimited": "Rate limit reached",
     "nextCheck": "Next check {{when}}",
     "unavailable": "Could not check the repository",
+    "disabled": "Checks are turned off",
+    "disabledHint": "The administrator turned off the checks against GitHub and GitLab.",
     "checkFailed": "The check failed. Try again.",
     "readAt": "Read {{when}}"
   },

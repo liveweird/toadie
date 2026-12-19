@@ -160,6 +160,18 @@ describe("EntitySource details page", () => {
     expect(calls.every((url) => !url.includes("gitlab.example.test"))).toBe(true);
   });
 
+  test("checks the administrator turned off are said in words and offer no Check now", async () => {
+    const stub = renderPage(
+      () => Response.json(LOCATION),
+      () => Response.json(entitySourceRemoteStateResponse({ status: "DISABLED", committedAt: null, revision: null, change: "UNKNOWN", changeBasis: null })),
+    );
+    const facts = await screen.findByRole("group", { name: "Location facts" });
+    expect(await within(facts).findByText("Checks are turned off")).toBeInTheDocument();
+    expect(within(facts).getByText("The administrator turned off the checks against GitHub and GitLab.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Check now" })).toBeNull();
+    expect(stub.mock.calls.filter(([url]) => String(url).includes("remote-state"))).toHaveLength(1);
+  });
+
   test("a never-reviewed location says Never, and an address that is not a file offers no Check now", async () => {
     const stub = renderPage(() => Response.json({ ...LOCATION, reference: { provider: "GITLAB", file: false } }));
     const facts = await screen.findByRole("group", { name: "Location facts" });

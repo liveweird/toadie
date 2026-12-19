@@ -14,6 +14,7 @@ import ch.nokillswit.auth.sso.ssoErrorLocation
 import ch.nokillswit.catalog.CatalogRevisionConflictException
 import ch.nokillswit.conformance.ConformanceRegistryFullException
 import ch.nokillswit.entityquery.EntityQueryChangedException
+import ch.nokillswit.entityquery.SavedEntityQueryLimitException
 import ch.nokillswit.infra.fetch.SourceReferenceConflictException
 import ch.nokillswit.infra.validation.InvalidPayloadException
 import io.ktor.server.auth.jwt.JWTPrincipal
@@ -357,6 +358,15 @@ fun Application.configureErrorHandling() {
                 HttpStatusCode.BadRequest,
                 cause.message,
                 type = "urn:toadie:conformance-registry-full",
+            )
+        }
+        // 2.67.0: the per-user cap on saved entity queries is a 400 with its own type, so the SPA words it exactly (the subclass handler
+        // wins over the BadRequestException one above).
+        exception<SavedEntityQueryLimitException> { call, cause ->
+            call.respondProblem(
+                HttpStatusCode.BadRequest,
+                cause.message ?: "Saved query limit reached",
+                type = "urn:toadie:saved-query-limit",
             )
         }
         exception<PasswordNotSetException> { call, cause ->

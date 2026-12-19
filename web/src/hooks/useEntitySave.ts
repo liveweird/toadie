@@ -5,7 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { entitySaveFindings, type EntityBody, type EntityFinding } from "../api/entities";
 import { entitySaveErrorMessage, toEntityRequest, type EntityFormValues } from "../utils/entityForm";
 import { entitiesPath } from "../utils/entityLinks";
-import { normalizeSourceUrl } from "../utils/sourceUrl";
+import { sourceUrlToStore } from "../utils/sourceUrl";
 import { showSuccessToast } from "../utils/toast";
 import { ENTITY_SOURCE_REMOTE } from "./useEntitySources";
 import type { Blueprint } from "../api/blueprints";
@@ -46,11 +46,10 @@ export function useEntitySave({
     setFindings([]);
     setSubmitting(true);
     try {
-      const typed = values.sourceUrl.trim();
-      // A newly entered GitHub/GitLab browser link is stored in its raw spelling, the one an
-      // import from a URL stores, so one file is one source location.
-      const sourceUrl = typed === storedSourceUrl ? typed : normalizeSourceUrl(typed);
-      await saveRequest({ ...toEntityRequest(values, blueprint), sourceUrl: sourceUrl || undefined });
+      // A newly entered GitHub/GitLab browser link is stored in its raw spelling, an untouched
+      // one verbatim (`sourceUrlToStore`).
+      const sourceUrl = sourceUrlToStore(values.sourceUrl, storedSourceUrl);
+      await saveRequest({ ...toEntityRequest(values, blueprint), sourceUrl });
       await queryClient.invalidateQueries({ queryKey: ["entities"] });
       await queryClient.invalidateQueries({ queryKey: ENTITY_SOURCE_REMOTE });
       showSuccessToast(t(toastKey));

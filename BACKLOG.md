@@ -39,9 +39,6 @@ promotes it. A finished item is removed, not ticked.
   operator-only exception to the "never a widened address rule in `UrlFetch`" rule (`.claude/docs/security.md`
   "Operator-configured outbound HTTP"), which was not approved, and a reachable host to test against. Until then such files
   are imported by paste or upload, without change status or sync.
-- [new] **Add an operator switch for provider checks.** The Source locations page makes the server ask GitHub and GitLab
-  when a file last changed (2.64.0). Where outbound access is restricted, every row waits for a timeout and is retried each
-  minute; a setting should turn the checks off and the page should say so.
 
 ## Scaling constraint
 
@@ -88,10 +85,6 @@ promotes it. A finished item is removed, not ticked.
   long reconciler write each pin one connection; revisit if reconciliation of a large scope gets slow
   (a shorter lock, or a bounded queue for the write).
 
-- [new] **Store raw source links from the blueprint and catalog editors too.** Since 2.62.1 the entity
-  editor saves a newly entered GitHub/GitLab browser link in its raw spelling; the blueprint and
-  catalog file editors still store what was typed, so one file can appear under two addresses.
-
 - [new] **Bulk change over more than 200 entities.** 2.38.0 caps one bulk change at 200
   entities in one request (the import's cap) and disables Confirm above it. Larger selections would
   need client-side chunking into 200-entity requests with progress and partial-failure reporting.
@@ -109,11 +102,6 @@ promotes it. A finished item is removed, not ticked.
   can still learn which rules exist and which entities are in their scope (accepted risk in
   `.claude/docs/security.md`). Judge `MODE_MISMATCH` (the check id against the rule's effective one)
   first, or answer every row outside the key's own rules with one status; a contract change request.
-
-- [new] **Cap saved entity queries per user.** Nothing limits how many PUBLIC saved queries one user
-  can create, and since 2.5.0 the Port Errors report loads, parses and validates every saved query its
-  caller can see on every request (it never evaluates them; only the ten ADMIN-marked checks of 2.46.0
-  are evaluated). A per-user cap on active saved queries would bound that work (2.46.0 security audit, L10).
 
 - [new] **Refuse bidirectional marks in a rule's scope query (a contract CR).** T-CR-11 (2.45.0) refuses the
   bidi controls in a rule's `name`, `url` and `instructions`, but `scope.query` (6.3/6.4) still accepts U+061C,
