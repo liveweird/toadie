@@ -463,7 +463,8 @@ internal fun readSharedWorkspaceSwitch(config: ApplicationConfig): Boolean {
 
 /**
  * `entityRead.narrowReads` (`ENTITY_NARROW_READS`, 2.60.0): whether a list page and a single read fetch only the rows their answer
- * consults (`entities/EntityNarrowRead.kt`). Parsed like [readSharedWorkspaceSwitch]; `false` = exactly the 2.59.0 read.
+ * consults (`entities/EntityNarrowRead.kt`), and (2.69.0) whether an entity write probes the targets it names by identity
+ * (`entities/EntityWriteRead.kt`). Parsed like [readSharedWorkspaceSwitch]; `false` = exactly the 2.59.0 read and the 2.68.0 write.
  */
 internal fun readNarrowReadsSwitch(config: ApplicationConfig): Boolean {
     val key = "entityRead.narrowReads"
