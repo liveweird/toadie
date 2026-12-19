@@ -8,8 +8,8 @@ detekt = "1.23.8"
 # Exposed 1.4.0 stalled R2DBC work under full-suite load in Lettuce (a likely
 # connection-release regression; fine in isolation). The 1.5 line passes Toadie's full
 # suite. Re-verify every Exposed bump with a full :server:test --rerun-tasks.
-exposed = "1.6.1"
-flyway = "13.13.0"
+exposed = "1.6.2"
+flyway = "13.15.0"
 # Advisory floor (CVE-2026-102554, Guava DoS via unthrottled memory allocation during
 # deserialization, fixed in 33.7.2): Guava arrives only transitively; the constraint in
 # server/build.gradle.kts raises it. Policy: .claude/docs/dependency-reproducibility.md.
@@ -21,7 +21,7 @@ jackson-jq = "1.6.5"
 # Advisory floor (CVE-2026-68494/-68497/-89407/-89425/-91776/-91777, -54512/-54513): Jackson arrives
 # only transitively; the platform in server/build.gradle.kts raises it. Policy and the shaded-SCRAM
 # gap: .claude/docs/dependency-reproducibility.md.
-jackson-bom = "2.23.0"
+jackson-bom = "2.23.1"
 kotlin = "2.5.0"
 kover = "0.9.11"
 logback = "1.6.8"
@@ -41,7 +41,7 @@ mcp-kotlin-sdk = "0.16.0"
 netty = "4.2.22.Final"
 # Move together: each opentelemetry-ktor-3.0 alpha requires exactly one SDK (2.34.0-alpha -> 1.68.0);
 # a mismatched pair breaks at startup (NoClassDefFoundError from api-incubator).
-opentelemetry = "1.68.0"
+opentelemetry = "1.69.0"
 opentelemetry-ktor = "2.34.0-alpha"
 opentelemetry-semconv = "1.45.0"
 okhttp = "5.5.1"
