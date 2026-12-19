@@ -35,12 +35,13 @@ WORKDIR /src
 COPY gradlew settings.gradle.kts build.gradle.kts gradle.properties ./
 COPY gradle/ gradle/
 # A download can fail for a moment (the distribution, the plugin portal, Maven Central), so both Gradle
-# steps get three attempts. A retry keeps what the attempt before it fetched, and every attempt verifies
-# the same checksums.
-RUN for attempt in 1 2 3; do \
+# steps get four attempts spread over two minutes (an outage of the plugin portal outlasted three within
+# one minute, CI run 50529788705). A retry keeps what the attempt before it fetched, and every attempt
+# verifies the same checksums.
+RUN for attempt in 1 2 3 4; do \
         ./gradlew --version --no-daemon && exit 0; \
-        echo "Gradle attempt $attempt of 3 failed" >&2; \
-        [ "$attempt" = 3 ] || sleep $((attempt * 10)); \
+        echo "Gradle attempt $attempt of 4 failed" >&2; \
+        [ "$attempt" = 4 ] || sleep $((attempt * 20)); \
     done; exit 1
 # Module build files + the dependency lockfiles (locking is ON — a missing lockfile fails the
 # resolution, which is the point), then sources.
@@ -52,10 +53,10 @@ COPY server/src/ server/src/
 # installDist keeps every dependency as its own JAR, so Flyway's ServiceLoader
 # plugin discovery works exactly as under `:server:run` (a fat JAR collapses the
 # duplicate META-INF/services descriptors and breaks Flyway at startup).
-RUN for attempt in 1 2 3; do \
+RUN for attempt in 1 2 3 4; do \
         ./gradlew :server:installDist --no-daemon && exit 0; \
-        echo "Gradle attempt $attempt of 3 failed" >&2; \
-        [ "$attempt" = 3 ] || sleep $((attempt * 10)); \
+        echo "Gradle attempt $attempt of 4 failed" >&2; \
+        [ "$attempt" = 4 ] || sleep $((attempt * 20)); \
     done; exit 1
 
 # ── Stage 3: runtime ──────────────────────────────────────────────────────────
