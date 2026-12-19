@@ -73,7 +73,6 @@
     {"id": "api_adoption|storefront-bff-live-cart", "cluster": "service|storefront-bff"},
     {"id": "api_adoption|checkout-service-acquirer-rest", "cluster": "service|checkout-service"},
     {"id": "dataset_adoption|storefront-bff-product-catalog", "cluster": "service|storefront-bff"},
-    {"id": "dataset_adoption|legacy-invoicing-orders", "cluster": "service|legacy-invoicing"},
     {"id": "dataset_adoption|settlement-pipeline-orders", "cluster": "system|payments"}
   ],
   "edges": [
