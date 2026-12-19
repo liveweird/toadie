@@ -13,7 +13,8 @@ import {
 
 // Entity review (2.72.0): the review marker, the Review status filter, the last review on the
 // Entities list, the "Mark as reviewed" action with the actor in History, and the admin Review
-// policy page. Every journey owns one throwaway `e2e-erev-*` blueprint and its entities, seeded and
+// policy page; since 2.73.0 the bulk mark on the Bulk change page and the Review status filter the
+// Entities list carries there. Every journey owns one throwaway `e2e-erev-*` blueprint and its entities, seeded and
 // cleaned through the API (the journeys are about review, not about blueprint or entity curation).
 // The review policy is ONE global document: this file is its only in-run writer, changes it by a
 // single day at most, and restores the original values in a `finally`. Statuses come from the
@@ -298,6 +299,91 @@ test("the Entities list shows the review marker by shape, filters by review stat
     await expect(dialog).toBeHidden();
     await page.goto(`/entities/${marker}/${dueIdentifier}`);
     await expect(page.getByRole("img", { name: /^Review due/ })).toBeVisible();
+  } finally {
+    await cleanUp(page.request, headers, seed);
+  }
+});
+
+test("bulk-marking a selection as reviewed records each entity in its history and skips the one that is gone", async ({ page }) => {
+  await login(page);
+  const headers = await adminHeaders(page);
+  const seed: Seed = { entityIds: [] };
+  const marker = uniqueText("e2e-erev");
+  const identifiers = [`${marker}-a`, `${marker}-b`, `${marker}-c`];
+
+  try {
+    await createBlueprint(page.request, headers, seed, marker);
+    const ids: number[] = [];
+    for (const identifier of identifiers) {
+      ids.push(await createEntity(page.request, headers, seed, marker, identifier, `E2E Bulk Review ${identifier.slice(-1)}`));
+    }
+    const before = await Promise.all(ids.map((id) => readEntity(page.request, headers, id)));
+
+    // 1. The Entities list's Review status choice travels with the Bulk change link; the real server holds
+    // every fresh entity as current, so "Overdue" shows nothing and the banner says why.
+    await page.goto(`/entities?blueprint=${marker}`);
+    await openFilters(page);
+    await page.getByRole("combobox", { name: "Review status" }).click();
+    await page.getByRole("option", { name: "Overdue", exact: true }).click();
+    await expect(page).toHaveURL(/reviewStatus=overdue/);
+    const bulkLink = page.getByRole("link", { name: "Bulk change", exact: true });
+    await expect(bulkLink).toHaveAttribute("href", new RegExp(`blueprint=${marker}.*reviewStatus=overdue`));
+    await bulkLink.click();
+    await expect(page).toHaveURL(/\/entities\/bulk-change\?/);
+    const banner = page.getByRole("alert").filter({ hasText: "Showing only entities with review status: Overdue" });
+    await expect(banner).toBeVisible();
+    await expect(page.getByText("Nothing to show — no entities of this blueprint match.")).toBeVisible();
+
+    // 2. One click clears it: the filter leaves the URL and the three entities are listed.
+    await banner.getByRole("button", { name: "Show all", exact: true }).click();
+    await expect(banner).toHaveCount(0);
+    await expect(page).not.toHaveURL(/reviewStatus/);
+    await expect(page.getByText("Entities shown: 3", { exact: true })).toBeVisible();
+
+    // 3. Select all three, then one of them is deleted behind the page's back before the mark.
+    await page.getByRole("checkbox", { name: "Select all 3 entities" }).check();
+    await expect(page.getByText("Selected: 3", { exact: true })).toBeVisible();
+    const gone = ids[2];
+    const deleted = await page.request.delete(`/api/v1/entities/${gone}`, { headers });
+    expect(deleted.status()).toBe(204);
+    seed.entityIds = seed.entityIds.filter((id) => id !== gone);
+
+    // 4. ONE confirm names the count; the result lists a row per entity.
+    await page.getByRole("button", { name: "Mark as reviewed", exact: true }).click();
+    const dialog = await readyDialog(page, "Mark as reviewed");
+    await expect(dialog.getByText("Mark 3 entities as reviewed?")).toBeVisible();
+    const [marked] = await Promise.all([
+      waitForApi(page, { method: "POST", path: "/api/v1/entities/bulk-review" }),
+      dialog.getByRole("button", { name: "Mark 3 as reviewed", exact: true }).click(),
+    ]);
+    expect(marked.status()).toBe(200);
+    const body = (await marked.json()) as { bulkId: string; results: { id: number; status: string }[] };
+    expect(body.results.map((row) => [row.id, row.status])).toEqual([
+      [ids[0], "REVIEWED"],
+      [ids[1], "REVIEWED"],
+      [gone, "STALE"],
+    ]);
+    await expect(dialog.getByText("Reviewed: 2, not reviewed: 1.")).toBeVisible();
+    await expect(dialog.getByText("Skipped", { exact: true })).toBeVisible();
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(dialog).toBeHidden();
+
+    // 5. Each marked entity: the reviewer is the admin, its content stamp is untouched, and its History holds ONE bulk entry
+    // carrying the run's id.
+    for (const [index, id] of [ids[0], ids[1]].entries()) {
+      const after = await readEntity(page.request, headers, id);
+      expect(after.updatedAt, "a mark never writes updatedAt").toBe(before[index].updatedAt);
+      expect(after.lastReviewedAt).toBeGreaterThanOrEqual(before[index].lastReviewedAt);
+      expect(after.reviewerName, "the reviewer is recorded").toBeTruthy();
+      const events = await page.request.get(`/api/v1/entities/${id}/events?page=1&pageSize=10`, { headers });
+      const reviewed = ((await events.json()).items as { type: string; userName: string; params: Record<string, string> }[]).filter(
+        (event) => event.type === "REVIEWED",
+      );
+      expect(reviewed.map((event) => event.userName)).toEqual([after.reviewerName]);
+      expect(reviewed[0].params).toEqual({ origin: "bulk", bulkId: body.bulkId });
+    }
+    await page.goto(`/entities/${ids[0]}/edit`);
+    await expect(page.getByText("Marked as reviewed in a bulk action.", { exact: true })).toBeVisible();
   } finally {
     await cleanUp(page.request, headers, seed);
   }

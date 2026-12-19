@@ -32,6 +32,22 @@ const STATUS_LABEL: Record<"check" | "apply", Record<EntityBulkStatus, ParseKeys
   },
 };
 
+/** A result row's entity as plain text (identifier, then title; `#id` when it is gone) — shared with the bulk review's table. */
+export function BulkResultEntity({ row }: { row: { id: number; identifier?: string; title?: string } }) {
+  return (
+    <Group gap={6} wrap="wrap">
+      <Text size="sm" ff="monospace">
+        {row.identifier ?? `#${row.id}`}
+      </Text>
+      {row.title && (
+        <Text size="xs" c="dimmed">
+          {row.title}
+        </Text>
+      )}
+    </Group>
+  );
+}
+
 function ValueText({ value }: { value: unknown }) {
   const text = formatBulkValue(value);
   return text === null || text === "" ? (
@@ -106,16 +122,7 @@ export default function EntityBulkResults({
             {rows.map((row) => (
               <Table.Tr key={row.id}>
                 <Table.Td>
-                  <Group gap={6} wrap="wrap">
-                    <Text size="sm" ff="monospace">
-                      {row.identifier ?? `#${row.id}`}
-                    </Text>
-                    {row.title && (
-                      <Text size="xs" c="dimmed">
-                        {row.title}
-                      </Text>
-                    )}
-                  </Group>
+                  <BulkResultEntity row={row} />
                 </Table.Td>
                 <Table.Td>
                   <Badge variant="light" size="sm" color={STATUS_COLOR[row.status]}>

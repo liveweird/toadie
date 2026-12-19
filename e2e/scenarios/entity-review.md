@@ -1,4 +1,4 @@
-# Entity review (the review marker, filter, mark action and policy, 2.72.0)
+# Entity review (the review marker, filter, mark action and policy, 2.72.0; bulk mark 2.73.0)
 
 - **Spec**: [tests/entity-review.spec.ts](../tests/entity-review.spec.ts)
 - **Actors**: the seed administrator (`admin@toadie.local`) — an ordinary user for entities (no
@@ -68,6 +68,29 @@
    - *Expected*: the dialog opens and closes without a request; the page wears the "Review due"
      marker too.
 
+## Scenario: bulk-marking a selection as reviewed records each entity in its history and skips the one that is gone
+
+1. The admin seeds a blueprint with three entities through the API and, on the Entities list for
+   it, picks **Review status → Overdue** in the Filters.
+   - *Expected*: the **Bulk change** link's address carries both `blueprint=` and
+     `reviewStatus=overdue`.
+2. They follow the link.
+   - *Expected*: a banner "Showing only entities with review status: Overdue" with a **Show all**
+     button; the real server holds every fresh entity as current, so the tree says nothing matches.
+3. They press **Show all**.
+   - *Expected*: the banner goes, `reviewStatus` leaves the URL and "Entities shown: 3" appears.
+4. They select all three; one of them is then deleted through the API; they press **Mark as
+   reviewed** and read the dialog.
+   - *Expected*: ONE dialog that says "Mark 3 entities as reviewed?" with a "Mark 3 as reviewed" button.
+5. They confirm.
+   - *Expected*: `POST /entities/bulk-review` answers `200` with the two live entities `REVIEWED`
+     and the deleted one `STALE`, in request order; the dialog reads "Reviewed: 2, not reviewed:
+     1." and the deleted entity's row says **Skipped**.
+6. They read the two marked entities through the API and open one in the editor.
+   - *Expected*: each keeps its `updatedAt`, names the admin as reviewer, and has exactly ONE
+     `REVIEWED` event by the admin whose params are `origin: bulk` and the response's `bulkId`;
+     the editor's History shows "Marked as reviewed in a bulk action."
+
 ## Not covered here (and why)
 
 - **Thresholds against dates** (the due and overdue boundaries, the overlay, the filter statuses,
@@ -77,4 +100,10 @@
 - **A non-admin reading the policy read-only, the 403/400 save errors, Polish wording and every
   rendering branch** — pinned by `ReviewPolicy.test.tsx`, `Entities.review.test.tsx`,
   `ViewEntity.test.tsx` and `EditEntity.test.tsx`.
-- **Bulk "Mark as reviewed", the graph/hierarchy/Errors surfaces** — not part of 2.72.0.
+- **The bulk dialog's failure branches** (a refused request, a result of unknown outcome, the
+  singular wording, the polished Polish text) and **a bulk mark of entities that are really due or
+  overdue** — pinned by `EntityBulkReviewModal.test.tsx` and `EntityBulkChange.test.tsx`; the
+  server's per-row rules (a moved stamp is skipped, a failing row never stops its neighbours,
+  the events and audit lines) by `EntityBulkReviewTest` and `EntityAtomicHistoryTest`.
+- **The review filter on the Entity graph / hierarchy / Errors pages and the marker on their rows**
+  — not part of 2.73.0.

@@ -244,11 +244,12 @@ private suspend fun EntityService.sharedGraphBody(
 }
 
 /**
- * The graph whose body the shared workspace keeps: exactly no `blueprint`, no `q`, no `team` and no `query` (blank parameters are
- * dropped by the route already). A `blueprint` filter naming every blueprint is not it: it is answered, and encoded, per read.
+ * The graph whose body the shared workspace keeps: exactly no `blueprint`, no `q`, no `team`, no `query` and no review filter (blank
+ * parameters are dropped by the route already). A `blueprint` filter naming every blueprint is not it: it is answered, and encoded,
+ * per read.
  */
 private val EntityGraphFilter.isUnfiltered: Boolean
-    get() = blueprints.isEmpty() && q == null && team == null && query == null
+    get() = blueprints.isEmpty() && q == null && team == null && query == null && review == null
 
 // A node keeps its object, five or six String objects with their arrays and a list slot (~256 B before content); an edge its object, two
 // or three Strings and the hierarchies list (~160 B). The CONTENT is the strings' actual length at two bytes per char: a title or an

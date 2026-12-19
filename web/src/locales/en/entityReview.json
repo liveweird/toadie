@@ -64,5 +64,29 @@
       "saveFailed": "Save failed. Check your connection and try again."
     },
     "unit": "days"
+  },
+  "bulk": {
+    "title": "Mark as reviewed",
+    "body_one": "Mark {{count}} entity as reviewed? Its review timer restarts and you are recorded as the reviewer. The entity itself does not change.",
+    "body_other": "Mark {{count}} entities as reviewed? Their review timers restart and you are recorded as the reviewer. The entities themselves do not change.",
+    "confirm_one": "Mark {{count}} as reviewed",
+    "confirm_other": "Mark {{count}} as reviewed",
+    "marked_one": "Marked {{count}} entity as reviewed",
+    "marked_other": "Marked {{count}} entities as reviewed",
+    "summary": "Reviewed: {{reviewed}}, not reviewed: {{failed}}.",
+    "resultsTableLabel": "Bulk review results",
+    "status": {
+      "REVIEWED": "Reviewed",
+      "STALE": "Skipped",
+      "ERROR": "Failed"
+    },
+    "failedHint": "Entities that were not marked stay selected, so you can try again.",
+    "error": {
+      "invalid": "The server refused this request. Select fewer entities and try again.",
+      "unknown": "The result is unknown: the request failed or timed out, so some entities may already be marked. Reload the page to see their current state."
+    },
+    "filtered": "Showing only entities with review status: {{status}}",
+    "filteredHint": "Everything else is hidden, so a bulk action only reaches these.",
+    "filterClear": "Show all"
   }
 }

@@ -138,7 +138,7 @@ async function selectAllChildren(page: Page, world: World): Promise<void> {
 
 /** Confirm → Stage → Set → beta → Preview, returning the open dialog once the preview shows. */
 async function previewStageBeta(page: Page) {
-  await page.getByRole("button", { name: "Confirm", exact: true }).click();
+  await page.getByRole("button", { name: "Change a field", exact: true }).click();
   const dialog = await readyDialog(page, "Bulk change");
 
   await dialog.getByRole("combobox", { name: "Field to change" }).click();
@@ -365,7 +365,7 @@ test("a key the blueprint no longer declares is offered and cleared", async ({ p
 
     // 3. The field picker lists the key under "No longer declared", counted over the selection;
     // picking it selects Clear, the only operation it offers.
-    await page.getByRole("button", { name: "Confirm", exact: true }).click();
+    await page.getByRole("button", { name: "Change a field", exact: true }).click();
     const dialog = await readyDialog(page, "Bulk change");
     await dialog.getByRole("combobox", { name: "Field to change" }).click();
     await expect(page.getByText("No longer declared", { exact: true })).toBeVisible();

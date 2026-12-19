@@ -145,6 +145,33 @@ class EntityWriteSitesTest {
     }
 
     @Test
+    fun `the graph and Errors filter reads review status from the database through the route's own scope, never from a generation`() {
+        // 2.73.0: the generation, its rows and the graph mapping hold no review data at all (a mark bumps no revision), so not even the
+        // word `review` appears in their code; the filter reaches the reads only as `EntityGraphFilter.review`, read by the SQL predicate.
+        for (file in listOf("entities/SharedWorkspace.kt", "entities/EntityWorkspaceRead.kt", "entities/EntityGraph.kt")) {
+            val code = withoutComments(root.resolve(file).readText())
+            assertFalse(Regex("""(?i)review""").containsMatchIn(code), "$file holds no review data: a mark bumps no revision")
+        }
+        // The shared read asks the database for the matching ids (`sharedQMatches`), whatever the cached generation holds.
+        val shared = withoutComments(root.resolve("entities/EntitySharedRead.kt").readText())
+        assertTrue("filter.q == null && filter.review == null" in shared, "a review filter is read from the database like `q`")
+        // The kept unfiltered body is only the unfiltered graph: a review filter is a filter.
+        val graphRead = withoutComments(root.resolve("entities/EntityGraphRead.kt").readText())
+        assertTrue("query == null && review == null" in graphRead, "a review-filtered graph never serves or fills the kept body")
+        // The scope is attached by the graph and Errors routes only: the shared filter parser and the conversion export never read it.
+        val routes = withoutComments(root.resolve("entities/EntityRoutes.kt").readText())
+        assertEquals(2, Regex("""copy\(review = call\.reviewScope\(""").findAll(routes).count(), "the graph route and the Errors route")
+        val parser = routes.substringAfter("fun ApplicationCall.entityGraphFilter(").substringBefore("fun requireIdentifierFilterLength(")
+        assertFalse("review" in parser, "the shared parser (the conversion export reads it too) never parses reviewStatus")
+        for (file in listOf("conversion/ConversionMappingRoutes.kt", "entities/EntityExportRead.kt")) {
+            assertFalse(
+                Regex("""reviewScope|reviewStatus|\.review\b""").containsMatchIn(withoutComments(root.resolve(file).readText())),
+                "$file never filters by review status",
+            )
+        }
+    }
+
+    @Test
     fun `every site that mints a history event also stores a version, and the delete purges them`() {
         val service = withoutComments(root.resolve("entities/EntityService.kt").readText())
         val eventSites = Regex("""eventService\.recordInTransaction\(""").findAll(service).count()

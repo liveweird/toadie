@@ -123,6 +123,11 @@ class EntitiesRoute {
         class StaleFields(val parent: BulkChange = BulkChange())
     }
 
+    // 2.73.0: bulk "mark as reviewed" — a literal segment beating {id}, no dry run (one confirm names the count).
+    @Serializable
+    @Resource("bulk-review")
+    class BulkReview(val parent: EntitiesRoute = EntitiesRoute())
+
     // Phase 7 (2.0.0, entity query bar): a second literal segment, the same Import.Check shape.
     @Serializable
     @Resource("query")
@@ -194,7 +199,9 @@ fun Application.configureEntityRoutes() {
                 // `gzip`: the Compression plugin would answer this request gzip, so a kept unfiltered body also keeps (and is answered
                 // as) its compressed variant instead of being compressed again on every response.
                 val gzip = call.picksGzip()
-                val body = entityService.graphBody(call.entityGraphFilter(query), entityService.userReadWait(), gzip)
+                // 2.73.0: `reviewStatus` is resolved HERE, not inside [entityGraphFilter] — the conversion export's route reads that too.
+                val filter = call.entityGraphFilter(query).copy(review = call.reviewScope(reviewPolicy))
+                val body = entityService.graphBody(filter, entityService.userReadWait(), gzip)
                 call.respond(body.toContent(HttpStatusCode.OK, gzip))
             }
             // 2.5.0: the Port-world Errors report — a pure read, never audited (the
@@ -204,7 +211,8 @@ fun Application.configureEntityRoutes() {
             get<EntitiesRoute.Errors> {
                 val caller = call.caller()
                 val wait = entityService.userReadWait()
-                val body = entityService.errorsBody(call.entityGraphFilter(), caller.userId, errorConformance, wait)
+                val filter = call.entityGraphFilter().copy(review = call.reviewScope(reviewPolicy))
+                val body = entityService.errorsBody(filter, caller.userId, errorConformance, wait)
                 call.respond(body.toContent(HttpStatusCode.OK))
             }
             // 2.9.0: source references & HTTP re-sync — the SSRF-guarded fetch, verbatim from
@@ -438,6 +446,16 @@ fun Application.configureEntityRoutes() {
                 val caller = call.caller()
                 val request = call.receive<EntityBulkChangeRequest>()
                 val response = entityService.bulkChange(request, caller.userId) { commit -> auditBulkChangedEntity(caller.userId, commit) }
+                call.respondEntity(HttpStatusCode.OK, response)
+            }
+            // 2.73.0 bulk mark as reviewed: any authenticated user, one transaction, one REVIEWED event and one entity.reviewed
+            // audit line per marked row (the run's `bulkId` on each); a stale, missing or failed row never stops its neighbours.
+            post<EntitiesRoute.BulkReview> {
+                val caller = call.caller()
+                val request = call.receive<EntityBulkReviewRequest>()
+                val response = entityService.bulkReview(request, caller.userId) { commit ->
+                    auditReviewedEntity(caller.userId, commit.id, commit.result, commit.bulkId)
+                }
                 call.respondEntity(HttpStatusCode.OK, response)
             }
             // Phase 7 (2.0.0, entity query bar): the editor's live-diagnostics call — a pure

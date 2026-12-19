@@ -23,10 +23,23 @@ data class EntityReviewMarkRequest(val expectedUpdatedAt: Long? = null)
  * The entity changed since the caller read it, so "mark as reviewed" is refused (`409`, `urn:toadie:entity-changed`). A
  * [ConflictException] subclass, deliberately NOT [EntityStaleException], which never reaches a route.
  */
-class EntityChangedException : ConflictException("The entity changed since you opened it. Reload it before marking it as reviewed.")
+class EntityChangedException(
+    /** The stored write-version stamp the refusal found (2.73.0; a bulk row reports it so a retry is not stale forever). */
+    val currentUpdatedAt: Long? = null,
+) : ConflictException("The entity changed since you opened it. Reload it before marking it as reviewed.")
 
-/** [markReviewed]'s outcome: [affected] 0 = no such active entity (the route's 404); the identity names the audit. */
-internal class EntityReviewMarkResult(val affected: Int, val blueprint: String?, val identifier: String?, val reviewedAt: Long)
+/**
+ * [markReviewed]'s outcome: [affected] 0 = no such active entity (the route's 404); the identity names the audit. [title] and
+ * [updatedAt] (the stamp a mark leaves untouched) are what a bulk row's result shows.
+ */
+internal class EntityReviewMarkResult(
+    val affected: Int,
+    val blueprint: String?,
+    val identifier: String?,
+    val reviewedAt: Long,
+    val title: String? = null,
+    val updatedAt: Long? = null,
+)
 
 /**
  * "Mark as reviewed" (2.72.0, V65): someone confirmed the entity is still right. The FIFTH write to the `entities` table
@@ -46,7 +59,9 @@ internal suspend fun EntityService.markReviewed(
 ): EntityReviewMarkResult = writeTransaction {
     val row = joined().selectAll().where { (ReviewMarkRows.id eq id) and active() }.singleOrNull()
         ?: return@writeTransaction EntityReviewMarkResult(0, null, null, 0L)
-    if (expectedUpdatedAt != null && row[ReviewMarkRows.updatedAt] != expectedUpdatedAt) throw EntityChangedException()
+    if (expectedUpdatedAt != null && row[ReviewMarkRows.updatedAt] != expectedUpdatedAt) {
+        throw EntityChangedException(row[ReviewMarkRows.updatedAt])
+    }
     val now = System.currentTimeMillis()
     ReviewMarkRows.update({ (ReviewMarkRows.id eq id) and active() }) {
         it[lastReviewedAt] = now
@@ -54,5 +69,8 @@ internal suspend fun EntityService.markReviewed(
     }
     val params = if (bulkId == null) emptyMap() else mapOf("origin" to "bulk", "bulkId" to bulkId)
     eventService.recordInTransaction(id, actingUserId, EntityEventDescriptor(EntityEventType.REVIEWED, params))
-    EntityReviewMarkResult(1, row[BlueprintService.Blueprints.identifier], row[ReviewMarkRows.identifier], now)
+    EntityReviewMarkResult(
+        1, row[BlueprintService.Blueprints.identifier], row[ReviewMarkRows.identifier], now,
+        title = row[ReviewMarkRows.title], updatedAt = row[ReviewMarkRows.updatedAt],
+    )
 }

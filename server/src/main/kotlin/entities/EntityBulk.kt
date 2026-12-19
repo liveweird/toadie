@@ -193,6 +193,11 @@ internal fun requireBulkTargets(blueprint: String, ids: List<UInt>) {
     if (blueprint.length !in 1..MAX_BLUEPRINT_IDENTIFIER_LENGTH) {
         throw BadRequestException("blueprint must be 1-$MAX_BLUEPRINT_IDENTIFIER_LENGTH characters")
     }
+    requireBulkIds(ids)
+}
+
+/** The batch rules of every bulk write (2.73.0: the bulk review shares them, having no blueprint): 1..200 distinct entity ids. */
+internal fun requireBulkIds(ids: List<UInt>) {
     if (ids.isEmpty()) throw BadRequestException("$BULK_FIELD_ENTITIES must have at least 1 entry")
     requireBatchSize(ids.size, BULK_FIELD_ENTITIES)
     if (ids.toSet().size != ids.size) throw BadRequestException("$BULK_FIELD_ENTITIES must not name the same entity twice")

@@ -2613,7 +2613,11 @@ export interface paths {
          *     accent-insensitive substring match against `identifier` OR `title`, `team` is a
          *     case-insensitive match against the entity's EFFECTIVE team (Phase 4 ownership) OR
          *     the row itself being the named `_team` entity — so filtering by a team keeps that
-         *     team's own node in the graph alongside its owned entities. An edge is emitted only
+         *     team's own node in the graph alongside its owned entities, and `reviewStatus` (2.73.0,
+         *     repeatable) keeps the entities whose review status is any of the given values, decided in
+         *     the database from `lastReviewedAt` and the thresholds in force now (never from a cached
+         *     graph: an unfiltered graph keeps its cached answer, a review-filtered one is read afresh).
+         *     An edge is emitted only
          *     when BOTH of its ends are among the returned nodes — there are no virtual/MISSING
          *     nodes here (unlike the catalog graph): a relation value naming an entity the filter
          *     excluded, or one that no longer resolves, simply contributes no edge; the same rule
@@ -2787,11 +2791,11 @@ export interface paths {
          *     Filter semantics (REPORTED vs SHOWN, the catalog Errors report's own asymmetry):
          *     `blueprint` (any-of, case-insensitive, unknown identifiers ignored — an all-unknown list
          *     answers empty `entities`/`blueprints` but STILL reports every visible saved query) narrows
-         *     which entity AND blueprint rows are checked/reported; `q`/`team` narrow entity rows only.
+         *     which entity AND blueprint rows are checked/reported; `q`/`team`/`reviewStatus` (2.73.0) narrow entity rows only.
          *     Reference/target resolution stays workspace-wide regardless of these filters (the same
          *     `narrowTargets` widening the graph and list endpoints use), so narrowing the report never
          *     manufactures a finding a wider view would not also show. Saved queries are never narrowed
-         *     by any of the three filters — only by the caller's own visibility.
+         *     by any of the filters — only by the caller's own visibility.
          *
          *     Rows with zero findings/diagnostics are omitted; `checkedEntities`/`checkedBlueprints`/
          *     `checkedSavedQueries`/`checkedMappings`/`checkedRules` count everything considered, findings or not. Since 2.4.0 the
@@ -2963,6 +2967,43 @@ export interface paths {
          *     an entity of another blueprint is ignored) and the same read-budget `400`/`429`.
          */
         post: operations["bulkChangeStaleFields"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/entities/bulk-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark several entities as reviewed (report & skip)
+         * @description Any authenticated user — entities are a shared workspace, no admin gate (2.73.0, `.claude/docs/port-data-model.md`
+         *     "Bulk mark as reviewed"). Marks up to 200 entities, of any blueprints, as reviewed by the caller, in a single
+         *     request. Each is the ordinary mark of `markEntityReviewed` — `lastReviewedAt` becomes now, the reviewer the caller,
+         *     nothing else is written (not `updatedAt`, no version, no ontology revision) — in its OWN transaction, with its own
+         *     `REVIEWED` history entry (`origin: bulk`, `bulkId`) and its own `entity.reviewed` audit line. One row failing never
+         *     fails its siblings, and nothing is rolled back across rows. A bulk MARK counts as a review (a bulk CHANGE of a
+         *     field does not). There is no dry run: the client confirms the count once and shows the per-row results.
+         *
+         *     Per-row statuses: `REVIEWED` (marked; `updatedAt` is the entity's stamp, which a mark leaves unmoved), `STALE`
+         *     (the entity is no longer active, or the row's `updatedAt` differs from the stored write-version — checked
+         *     atomically under the write lock, nothing written; `updatedAt` then carries the CURRENT stamp so a retry with it is
+         *     not stale again), `ERROR` (an unexpected storage failure, nothing written).
+         *
+         *     `bulkId` is minted by the server for this run; it rides each marked entity's history event and its audit line, and
+         *     nothing else — there is no bulk log and no undo.
+         *
+         *     The `400` covers only the request itself (an undecodable body, no entity or more than 200, a repeated id, a
+         *     negative `updatedAt`). The request body is also bounded by the server-wide request-size limit (`413`).
+         */
+        post: operations["bulkReviewEntities"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5985,6 +6026,37 @@ export interface components {
             /** @description One result per requested entity, in request order. */
             results: components["schemas"]["EntityBulkResult"][];
         };
+        EntityBulkReviewRequest: {
+            /** @description The entities to mark, distinct ids, of any blueprints. */
+            entities: components["schemas"]["EntityBulkTarget"][];
+        };
+        /**
+         * @description REVIEWED — marked as reviewed. STALE — no longer active, or changed since it was read; nothing written. ERROR — an unexpected storage failure; nothing written.
+         * @enum {string}
+         */
+        EntityBulkReviewStatus: "REVIEWED" | "STALE" | "ERROR";
+        EntityBulkReviewResult: {
+            /** Format: int32 */
+            id: number;
+            /** @description The entity's identifier; absent when the entity is no longer active (or the row failed). */
+            identifier?: string;
+            /** @description The entity's title; absent when the entity is no longer active (or the row failed). */
+            title?: string;
+            status: components["schemas"]["EntityBulkReviewStatus"];
+            /** @description Present on every status except `REVIEWED`. */
+            message?: string;
+            /**
+             * Format: int64
+             * @description The entity's stored write-version: unchanged by a mark for `REVIEWED`, the CURRENT one for a `STALE` row of a changed entity (a retry with it is not stale again); absent when the entity is no longer active.
+             */
+            updatedAt?: number;
+        };
+        EntityBulkReviewResponse: {
+            /** @description The run's server-minted identifier (UUID); the `bulkId` param of each marked row's history event. */
+            bulkId: string;
+            /** @description One result per requested entity, in request order. */
+            results: components["schemas"]["EntityBulkReviewResult"][];
+        };
         EntityBulkStaleFieldsRequest: {
             /** @description The blueprint identifier (an unknown one is a `400`); entities of another blueprint are ignored. */
             blueprint: string;
@@ -7579,6 +7651,8 @@ export interface components {
         EntityBlueprintFilter: string[];
         /** @description Case-insensitive match against the entity's EFFECTIVE team — the stored value for Direct/absent ownership, the value computed along `ownership.path` for Inherited ownership, i.e. exactly what the response's `team` field carries — OR the row itself being the `_team` entity named by this value, so a team-filtered graph keeps that team's own node. Blank is absent; repetition is `400`. An Inherited entity whose path does not resolve has no team and never matches. */
         EntityTeamFilter: string;
+        /** @description The entities whose review status (2.73.0) is ANY of the given values; repeat the parameter for several. The same definition and thresholds as the `reviewStatus` of `GET /api/v1/entities`. Blank values are ignored; any other value is `400`. Combines with the other filters. */
+        EntityReviewStatusFilter: components["schemas"]["EntityReviewStatus"][];
         /** @description An entity query (2.0.0 — `.claude/docs/entity-query-language.md`): a read-only, openCypher-shaped subset (`MATCH`+, trailing `OPTIONAL MATCH`*, `WHERE` — and, since 2.36.0, the correlated `EXISTS { pattern }` predicate in it — `RETURN` of node variables only, `LIMIT`) evaluated over the FULL active workspace; the entities its `RETURN` variables bind to become the shown set, intersected with the other filters. Blank is absent; repetition is `400`; longer than 2000 characters is a plain `400`; a refused query is the `EntityQueryInvalid` `400` carrying `diagnostics`. Since 2.42.0 a node variable also reads `$rules` (the keys of the ADR-conformance rules the entity is in scope of, EXEMPT ones included) and `$violations` (the keys of those it is NON_COMPLIANT or STALE against): arrays of rule keys in ascending order, `[]` for an entity in no scope and while conformance is off. More than 100000 current conformance records across the active rules refuses a query that reads either with the `WORKSPACE_TOO_LARGE` diagnostic and its own message. */
         EntityQueryFilter: string;
     };
@@ -10692,6 +10766,8 @@ export interface operations {
                 q?: components["parameters"]["Q"];
                 /** @description Case-insensitive match against the entity's EFFECTIVE team — the stored value for Direct/absent ownership, the value computed along `ownership.path` for Inherited ownership, i.e. exactly what the response's `team` field carries — OR the row itself being the `_team` entity named by this value, so a team-filtered graph keeps that team's own node. Blank is absent; repetition is `400`. An Inherited entity whose path does not resolve has no team and never matches. */
                 team?: components["parameters"]["EntityTeamFilter"];
+                /** @description The entities whose review status (2.73.0) is ANY of the given values; repeat the parameter for several. The same definition and thresholds as the `reviewStatus` of `GET /api/v1/entities`. Blank values are ignored; any other value is `400`. Combines with the other filters. */
+                reviewStatus?: components["parameters"]["EntityReviewStatusFilter"];
                 /** @description An entity query (2.0.0 — `.claude/docs/entity-query-language.md`): a read-only, openCypher-shaped subset (`MATCH`+, trailing `OPTIONAL MATCH`*, `WHERE` — and, since 2.36.0, the correlated `EXISTS { pattern }` predicate in it — `RETURN` of node variables only, `LIMIT`) evaluated over the FULL active workspace; the entities its `RETURN` variables bind to become the shown set, intersected with the other filters. Blank is absent; repetition is `400`; longer than 2000 characters is a plain `400`; a refused query is the `EntityQueryInvalid` `400` carrying `diagnostics`. Since 2.42.0 a node variable also reads `$rules` (the keys of the ADR-conformance rules the entity is in scope of, EXEMPT ones included) and `$violations` (the keys of those it is NON_COMPLIANT or STALE against): arrays of rule keys in ascending order, `[]` for an entity in no scope and while conformance is off. More than 100000 current conformance records across the active rules refuses a query that reads either with the `WORKSPACE_TOO_LARGE` diagnostic and its own message. */
                 query?: components["parameters"]["EntityQueryFilter"];
             };
@@ -10725,6 +10801,8 @@ export interface operations {
                 q?: components["parameters"]["Q"];
                 /** @description Case-insensitive match against the entity's EFFECTIVE team — the stored value for Direct/absent ownership, the value computed along `ownership.path` for Inherited ownership, i.e. exactly what the response's `team` field carries — OR the row itself being the `_team` entity named by this value, so a team-filtered graph keeps that team's own node. Blank is absent; repetition is `400`. An Inherited entity whose path does not resolve has no team and never matches. */
                 team?: components["parameters"]["EntityTeamFilter"];
+                /** @description The entities whose review status (2.73.0) is ANY of the given values; repeat the parameter for several. The same definition and thresholds as the `reviewStatus` of `GET /api/v1/entities`. Blank values are ignored; any other value is `400`. Combines with the other filters. */
+                reviewStatus?: components["parameters"]["EntityReviewStatusFilter"];
             };
             header?: never;
             path?: never;
@@ -10853,6 +10931,34 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             413: components["responses"]["PayloadTooLarge"];
             429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    bulkReviewEntities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EntityBulkReviewRequest"];
+            };
+        };
+        responses: {
+            /** @description One result per requested entity, in request order */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntityBulkReviewResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            413: components["responses"]["PayloadTooLarge"];
             500: components["responses"]["InternalServerError"];
         };
     };
