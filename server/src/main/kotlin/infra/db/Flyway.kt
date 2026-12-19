@@ -17,7 +17,7 @@ private val DATABASE_NAME = Regex("^[A-Za-z0-9_.$-]+$")
 
 /**
  * Reduces an operator-supplied JDBC URL to `host[:port]/database` for logging (shaped after
- * Lettuce's `jdbcTarget` — `.claude/docs/observability.md`, "never log secrets"). Deliberately
+ * Lettuce's `jdbcTarget` — `.claude/docs/observability.md`, "Never log secrets"). Deliberately
  * string-based rather than `java.net.URI`: a `;`-delimited parameter block (`...app;password=x`)
  * sails through `URI`'s path component, and a password with an unescaped `@` or `/` confuses its
  * authority parsing. Fail-closed rules, in order:

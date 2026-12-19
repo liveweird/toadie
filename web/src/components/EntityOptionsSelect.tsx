@@ -48,7 +48,7 @@ const resultsOnly =
  * team|user` properties (`EntityPropertyField`'s `ReferencePropertyField`). Since 2.50.0 it is
  * LAZY: nothing is requested until the dropdown is first opened, then
  * `useEntityOptionSearch` loads the first 50 entities of `target` (labelled `identifier —
- * title`) and re-asks the server as the user types — see `web/CLAUDE.md` "Entity reference
+ * title`) and re-asks the server as the user types — see `.claude/docs/web/entity-sources.md` "Entity reference
  * pickers". The current value(s) are ALWAYS in `data`, so they keep displaying and can be
  * deselected whether or not a search returned them (the registry-Select idiom used throughout
  * the app); a value no loaded result has carried yet shows its bare identifier.

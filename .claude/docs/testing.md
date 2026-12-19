@@ -1,6 +1,8 @@
 ### Testing
 
-**Catalog history atomicity.** Inject a real PostgreSQL failure at history insertion and assert
+#### Catalog history atomicity
+
+Inject a real PostgreSQL failure at history insertion and assert
 that create, replace, sync, and soft delete roll back their entire file state with the event.
 Check content, source reference, timestamps, sync baseline, and deletion flag, not just the
 response status. Imports retain per-document transactions: a failed row has ERROR/no fileId,
@@ -10,7 +12,9 @@ overlap with an observed database lock barrier to verify the event diff's actual
 Fault injection belongs only in tests, scoped to uniquely owned fixtures, with cancellation-safe
 cleanup; never add production timing/failure hooks or alter applied migrations.
 
-**Catalog optimistic concurrency.** Exercise the optional `X-Expected-Revision` guard on PUT,
+#### Catalog optimistic concurrency
+
+Exercise the optional `X-Expected-Revision` guard on PUT,
 repo sync, and delete with real persisted revisions. Pin malformed/non-positive headers as
 `400`, stale guards as `409` with type `urn:toadie:catalog-revision-conflict`, and verify the
 losing request changes neither the row nor history. Cover document changes, source-only changes,
@@ -19,7 +23,9 @@ revision. An overlap regression must hold the real PostgreSQL row lock, queue tw
 with the same revision, then prove exactly one commits and one conflicts after observing the
 winner's increment; do not use sleeps or an in-process mutex.
 
-**Tag-category concurrency.** Exercise overlapping create/create, replace/replace, and
+#### Tag-category concurrency
+
+Exercise overlapping create/create, replace/replace, and
 create/replace claims against real PostgreSQL connections. Use a held database lock and
 observe blocked contenders before release, so the original check-then-write implementation
 fails deterministically; repeated ungated async calls are not proof of contention. Assert one
@@ -32,7 +38,9 @@ owned fixtures and cancellation-safe lock cleanup in `finally`; capacity tests m
 fill only free slots and remove only their fillers.
 Do not add production timing hooks, sleep-based race assertions, or an in-process mutex.
 
-**Graph-layout persistence.** Hook tests use deferred GET/PUT promises and controlled debounce
+#### Graph-layout persistence
+
+Hook tests use deferred GET/PUT promises and controlled debounce
 time to prove that edits wait for the full baseline, only one PUT is outstanding, and queued
 changes collapse into the newest complete document. Pin unseen positions/collapsed ids,
 same-turn functional updates, late GET responses, explicit retry after failure, and old
@@ -46,9 +54,11 @@ predicates match the exact user path and method; assert status after receiving t
 Match the saved document too when multiple writes overlap: a mode-only acknowledgement must
 not satisfy a drag waiter. Confirm the request contains that node's position before reloading;
 the checked Manual radio and moved canvas only prove local state, not completed persistence.
-The stub's `onInit` hands the page a fake instance whose `fitView` records the node ids the stub holds at call time; the `Graph`/`EntityGraph` re-fit cases assert the fit after an expand saw the re-added node (v2.2.1 — the fit must be keyed off the live `nodes`, not `baseLayout`).
+The stub's `onInit` hands the page a fake instance whose `fitView` records the node ids the stub holds at call time; the
+`Graph`/`EntityGraph` re-fit cases assert the fit after an expand saw the re-added node (v2.2.1 — the fit must be keyed
+off the live `nodes`, not `baseLayout`).
 
-**Graph layout worker (2.20.0).**
+#### Graph layout worker (2.20.0)
 
 - **Applies when:** changing `web/src/utils/graphLayout.ts`, the layout worker or its hook
   (`graphLayoutWorker.ts`, `useGraphLayoutWorker.ts`), the large-graph gate (`graphGate.ts`,
@@ -58,7 +68,7 @@ The stub's `onInit` hands the page a fake instance whose `fitView` records the n
   back to a synchronous layout, and the large-graph gate's choices are never written to the
   layout document (details in the reference below). Tests use fake timers and
   `test/fakeWorker.ts` — no sleeps, no real `Worker`.
-- **Reference:** `web/CLAUDE.md` "Layout off the main thread (2.20.0)" and "The large-graph
+- **Reference:** `.claude/docs/web/graph.md` "Layout off the main thread (2.20.0)" and "The large-graph
   gate (2.20.0)" under "The Graph page".
 - **Enforcement:** `useGraphLayoutWorker.test.tsx`, `graphLayoutWorker.test.ts`,
   `graphGate.test.ts`, `useLargeGraphGate.test.ts`, the "layout re-runs only on structural
@@ -66,22 +76,25 @@ The stub's `onInit` hands the page a fake instance whose `fitView` records the n
   `EntityGraph.layout.test.tsx`, plus the `entity-graph.spec.ts` large-graph journey.
 - **Exception:** none.
 
-**Virtualized long lists (2.20.1).**
+#### Virtualized long lists (2.20.1)
 
 - **Applies when:** changing the Hierarchy, Entity hierarchy or either Errors page
   (`Hierarchy.tsx`, `EntityHierarchy.tsx`, `Errors.tsx`, `EntityErrors.tsx`),
   `hooks/useVirtualRows.ts`, `utils/treeRows.ts`, or the `VirtualTreeList` / `VirtualTableFrame` /
   `VirtualSpacerRow` components.
 - **Requirement:** one render path with the 300-row threshold: at or below it every row renders and
-  tables are exactly the plain table (no spacers, no sticky header, no `data-index`/`aria-rowindex`) and tree rows differ from the pre-2.20.1 markup only by their flat `.treeLine` wrappers; above it only the
-  rows in view plus overscan are mounted, with MEASURED heights, a size cache keyed by row identity (`getKey`, so a collapse above the window cannot leave a stale height on a shifted row), a scroll margin re-measured when content above grows, and the window as the scroller.
+  tables are exactly the plain table (no spacers, no sticky header, no `data-index`/`aria-rowindex`) and tree rows
+  differ from the pre-2.20.1 markup only by their flat `.treeLine` wrappers; above it only the
+  rows in view plus overscan are mounted, with MEASURED heights, a size cache keyed by row identity (`getKey`, so a
+  collapse above the window cannot leave a stale height on a shifted row), a scroll margin re-measured when content
+  above grows, and the window as the scroller.
   Table rows stay `<tr>`s in flow between `aria-hidden` spacer rows; tree rows are flattened with
   the recursive renderer's `pathKey` chain, so collapse keys and the pin do not change. Unit
   tests stub the layout the way `test/virtualLayout.ts` does (happy-dom measures every element at
   0px, which would let the virtualizer mount everything). A spec asserting a row is ABSENT on a
   large list must narrow with a filter first: an unmounted row has count zero too, so
   `getByText(name)` + `toHaveCount(0)` false-passes.
-- **Reference:** `web/CLAUDE.md` "The hierarchy view", "Entity graph & hierarchy", the Errors bullet
+- **Reference:** `.claude/docs/web/catalog-files.md` "The hierarchy view", "Entity graph & hierarchy", the Errors bullet
   in the list-page template and "Entity errors".
 - **Enforcement:** `useVirtualRows.test.tsx` (incl. the index-shift and scroll-margin cases), `treeRows.test.ts`, the "long forest" / "long
   report" cases in `Hierarchy.test.tsx`, `EntityHierarchy.test.tsx`, `Errors.test.tsx` and
@@ -89,14 +102,18 @@ The stub's `onInit` hands the page a fake instance whose `fitView` records the n
 - **Exception:** the Entities list is server-paged (its DOM is bounded by the page size) and is
   not virtualized.
 
-**Refresh crossing sign-out.** Use held responses to exercise the shared transport after an
+#### Refresh crossing sign-out
+
+Use held responses to exercise the shared transport after an
 old protected request receives 401: hold refresh, perform the real best-effort logout with
 its revoke request failing, then release refresh. The browser session must remain cleared
 and the old mutation must not be replayed. Cover a new login before a delayed 401, refresh
 success/rejection/body completion, and concurrent requests in the same/new families. Do not
 print token values in diagnostics or replace the server's authentication checks with JWT decoding.
 
-**Bounded YAML diffs.** `yamlDiff.test.ts` pins detailed-comparison budget boundaries,
+#### Bounded YAML diffs
+
+`yamlDiff.test.ts` pins detailed-comparison budget boundaries,
 asymmetric inputs, repeated short lines, long lines, and the exact reconstruction of both
 inputs (including empty/trailing lines). Large API descriptors must remain valid through
 the real canonical generator and strict parser, with `spec.definition` within its 100,000
@@ -106,7 +123,9 @@ The shared view and both confirmation-modal regressions must cover complete fall
 bounded text-block count, accessible scroll regions, and unchanged full replacement payloads
 (including `sourceUrl` for ordinary PUT). Identical large documents still disable confirmation.
 
-**Outbound-fetch destinations, deadlines, and cancellation.** URL-fetch regressions use
+#### Outbound-fetch destinations, deadlines, and cancellation
+
+URL-fetch regressions use
 local HTTP/TLS fixtures and held resolution to exercise the single total deadline,
 pre-header/TLS/body stalls, caller cancellation and enclosing timeouts, truncated-body I/O,
 exact-limit/oversize bodies, and the route's conformant 502 response. Use started/release
@@ -133,7 +152,9 @@ passes, and the disconnect waits are bounded by that deadline plus slack — a g
 bound around an observed event, never a sleep.
 A raw incomplete chunked response makes the body stall independent of send-buffer capacity.
 
-**Hosted timing and loading regressions.** Catalog editor save-flow fixtures use user-event
+#### Hosted timing and loading regressions
+
+Catalog editor save-flow fixtures use user-event
 paste for complete text values; typing tests still exercise keystrokes. Do not spend the test
 budget re-rendering the entire form/preview for every character of unrelated fixture setup.
 Accessibility covers pending UI as well as completed pages: the Errors regression holds its
@@ -144,7 +165,9 @@ Mutation tests must wait for completed success UI (for example, the editor/confi
 dialog closing), not just a fetch spy recording a request: the response callback may still
 be updating modal state when the test otherwise tears down its DOM.
 
-**Dialog entrance readiness.** A post-merge Lenses trace showed a click at y≈397 while the
+#### Dialog entrance readiness
+
+A post-merge Lenses trace showed a click at y≈397 while the
 confirm button slid toward y≈427; no second file DELETE was sent, and ~37 seconds remained.
 `readyDialog(page, title)` in the E2E helpers waits for computed opacity one before callers
 interact. Playwright visibility ignores opacity, and two stable frames can precede the deferred
@@ -155,7 +178,9 @@ does not resolve, releases the hold in `finally`, then cancels. The Lenses journ
 matches exact resource URLs/methods, asserts status outside the response predicate (a failed
 HTTP response must fail directly, not be ignored until timeout), and awaits completed UI.
 
-**Form-modal focus and keyboard-picked options.** Two lost-input races found in parallel-run
+#### Form-modal focus and keyboard-picked options
+
+Two lost-input races found in parallel-run
 traces (2026-10-25).
 
 - **Applies when:** an E2E step interacts with a field inside a Mantine form modal, or picks an
@@ -175,7 +200,9 @@ traces (2026-10-25).
 - **Enforcement:** manual review; the CI fail-on-flaky policy surfaces a regression.
 - **Exception:** none.
 
-**One-time password capture.** The shared E2E `createUserViaUi` helper must wait for the
+#### One-time password capture
+
+The shared E2E `createUserViaUi` helper must wait for the
 named "User created" dialog to finish entering and for the reveal control to expose
 "Hide password" with `aria-pressed=true` before reading its code block. A successful
 Playwright click is not proof that the UI changed. The PR #6 Types trace captured the
@@ -189,7 +216,9 @@ pins entrance readiness. Do not add fixed frame counts or relax assertion timeou
 The test owns a unique throwaway user and removes only that user in `finally`; diagnostics
 must compare credential relationships without printing the values.
 
-**Session lifecycle regressions (V25).** `AuthSessionServiceTest` injects a clock and tests
+#### Session lifecycle regressions (V25)
+
+`AuthSessionServiceTest` injects a clock and tests
 expiry, cross-instance revocation, stale-epoch issuance, competing credential writes, and
 logout/renewal races. `SessionRevocationTest` checks current and superseded pairs, independent
 logins, foreign-token logout bodies, account changes/deletion, and malformed family/identity
@@ -198,7 +227,9 @@ a JWT timestamp boundary: the account epoch is exact. Tests must never rely on a
 administrator's stale token to perform protected operations. The users browser journey checks
 the required re-login after self password change, with its scenario/coverage-map entry updated.
 
-**Anonymous sweep (2.13.1).** `AnonymousAccessTest`'s spec-driven case parses
+#### Anonymous sweep (2.13.1)
+
+`AnonymousAccessTest`'s spec-driven case parses
 `openapi/documentation.yaml` with the same library `OpenApiConformance` already loads it with
 (`OpenApiSpec.parsed`), computes every `/api/v1/` operation's EFFECTIVE security (the global
 `security: [bearerAuth]` requirement unless an operation overrides it with an empty
@@ -215,30 +246,124 @@ pair: a valid login JWT against `POST /integration/graphql` fails the integratio
 `toadie_int_...` grammar at all) and a valid integration key against `GET /api/v1/blueprints`
 fails the ordinary JWT challenge — each credential opens exactly one door.
 
-**Automatic CI.** `.github/workflows/ci.yml` runs every push/PR, merge group, and manual dispatch without path filters. Backend: `./gradlew build :server:koverXmlReport :server:installDist --dependency-verification strict`, then a `git diff --exit-code` tripwire over the lockfiles and `gradle/verification-metadata.xml`; the **Gradle advisory scan** job (below); the **Container image** job (`.github/scripts/image-check.sh`: builds the Dockerfile for linux/amd64 and linux/arm64 without pushing, then runs a blocking Trivy scan of the amd64 image's OS layer for fixed HIGH/CRITICAL vulnerabilities, see `.claude/docs/dependency-reproducibility.md` "Rule: the image's OS layer"); frontend: locked `npm ci --legacy-peer-deps`, `lint:api`, `check:api`, build, lint, knip, and coverage. The reusable E2E workflow runs TypeScript/scenario parity and browser journeys. The aggregate **Quality gate** (backend, frontend, scan, image, E2E) fails if any dependency fails, is cancelled, or is skipped; make it a required repository status after pushing (repository settings, not something YAML activates). E2E owns a disposable `toadie-ci` project on a fresh GitHub-hosted runner, waits for `/readyz` and Mailpit, collects diagnostics, and always removes only that project's volume. Never move it to a shared self-hosted Docker daemon. Retries collect evidence but `failOnFlakyTests` keeps flaky tests red; missing Mailpit fails CI instead of skipping MFA/reset coverage. `web/src/test/infrastructure.test.js` guards demo bindings and CI wiring; this Node filesystem test stays JavaScript so it needs no Node globals in the SPA's TypeScript configuration. A long browser journey that legitimately exceeds the 60s default `timeout` on the hosted runner is marked `test.slow()` (`graph.spec.ts`'s ~200-action journey measured at 60.7s on CI vs 19.6s locally) — never given looser per-`expect` timeouts. Throwaway rows created mid-journey are removed through the API in `finally`, not through UI round trips inside the `try`, keeping teardown fast and reachable even when the journey fails partway through. The separate `dependabot-gradle-fixup` workflow (Dependabot Gradle PRs and manual dispatch) is not a gate and not a **Quality gate** dependency: it only computes locks and checksums for a maintainer to apply, see `.claude/docs/dependency-reproducibility.md` "Rule: the Dependabot fix-up is computed without privilege and applied by a person". The `anubis-reports` CI job is reporting only, likewise outside the **Quality gate**: it merges the backend's Kover XML and JUnit XML with the frontend's `web/coverage/coverage-summary.json` (vitest's `json-summary` reporter) into one artifact of that exact name, kept 14 days, which Anubis (the quality assessor) reads through the GitHub API.
+#### Automatic CI
 
-**Gradle advisory scan.** The `gradle-vulnerability-scan` CI job runs Trivy (pinned by tag and digest) over all seven committed lockfiles and fails on any HIGH/CRITICAL advisory, or on a lockfile missing from Trivy's scanned targets; it is part of the **Quality gate**. The version-floor rule, the shaded-SCRAM exception, the local run and the regeneration command are in `.claude/docs/dependency-reproducibility.md`; `web/src/test/infrastructure.test.js` pins the job, the digest and that every `*gradle.lockfile` is in its copy list.
+`.github/workflows/ci.yml` runs every push/PR, merge group, and manual dispatch without path filters. Backend:
+`./gradlew build :server:koverXmlReport :server:installDist --dependency-verification strict`, then a
+`git diff --exit-code` tripwire over the lockfiles and `gradle/verification-metadata.xml`; the **Gradle advisory scan**
+job (below); the **Container image** job (`.github/scripts/image-check.sh`: builds the Dockerfile for linux/amd64 and
+linux/arm64 without pushing, then runs a blocking Trivy scan of the amd64 image's OS layer for fixed HIGH/CRITICAL
+vulnerabilities, see `.claude/docs/dependency-reproducibility.md` "Rule: the image's OS layer"); frontend: locked
+`npm ci --legacy-peer-deps`, `lint:api`, `check:api`, build, lint, knip, and coverage. The reusable E2E workflow runs
+TypeScript/scenario parity and browser journeys. The aggregate **Quality gate** (backend, frontend, scan, image, E2E)
+fails if any dependency fails, is cancelled, or is skipped; make it a required repository status after pushing
+(repository settings, not something YAML activates). E2E owns a disposable `toadie-ci` project on a fresh GitHub-hosted
+runner, waits for `/readyz` and Mailpit, collects diagnostics, and always removes only that project's volume. Never move
+it to a shared self-hosted Docker daemon. Retries collect evidence but `failOnFlakyTests` keeps flaky tests red; missing
+Mailpit fails CI instead of skipping MFA/reset coverage. `web/src/test/infrastructure.test.js` guards demo bindings and
+CI wiring; this Node filesystem test stays JavaScript so it needs no Node globals in the SPA's TypeScript configuration.
+A long browser journey that legitimately exceeds the 60s default `timeout` on the hosted runner is marked `test.slow()`
+(`graph.spec.ts`'s ~200-action journey measured at 60.7s on CI vs 19.6s locally) — never given looser per-`expect`
+timeouts. Throwaway rows created mid-journey are removed through the API in `finally`, not through UI round trips inside
+the `try`, keeping teardown fast and reachable even when the journey fails partway through. The separate
+`dependabot-gradle-fixup` workflow (Dependabot Gradle PRs and manual dispatch) is not a gate and not a **Quality gate**
+dependency: it only computes locks and checksums for a maintainer to apply, see
+`.claude/docs/dependency-reproducibility.md` "Rule: the Dependabot fix-up is computed without privilege and applied by a
+person". The `anubis-reports` CI job is reporting only, likewise outside the **Quality gate**: it merges the backend's
+Kover XML and JUnit XML with the frontend's `web/coverage/coverage-summary.json` (vitest's `json-summary` reporter) into
+one artifact of that exact name, kept 14 days, which Anubis (the quality assessor) reads through the GitHub API.
 
-**OrbStack discovery.** If Docker CLI works but Testcontainers cannot find a daemon, set `DOCKER_HOST` to the endpoint printed by `docker context inspect --format '{{.Endpoints.docker.Host}}'` for that invocation. The CLI's selected context is not automatically inherited by Testcontainers. Never bake a developer's socket path into repository configuration.
+#### Gradle advisory scan
 
-Backend tests live flat in `server/src/test/kotlin/` (kotlin.test + `io.ktor.server.testing.testApplication`) and override the `postgres.*` config keys via `MapApplicationConfig` to point at a Testcontainers `PostgreSQLContainer("postgres:18-alpine")` started lazily by `PostgresTestSupport` and **shared by every class of the same test JVM** (`:server:test` runs three forks by default, `-PtestForks=N`, so three containers; each `*SqlPlanTest` gets one of its own; see "Parallel test forks"). Running tests requires a working Docker daemon (Docker Desktop, OrbStack, etc.). The container runs **all** Flyway migrations, so the V3 seed admin (`admin@toadie.local`) is present — tests scope their assertions with unique prefixes/filters (`uniqueEmail("marker")`) rather than asserting absolute counts.
+The `gradle-vulnerability-scan` CI job runs Trivy (pinned by tag and digest) over all seven committed lockfiles and
+fails on any HIGH/CRITICAL advisory, or on a lockfile missing from Trivy's scanned targets; it is part of the **Quality
+gate**. The version-floor rule, the shaded-SCRAM exception, the local run and the regeneration command are in
+`.claude/docs/dependency-reproducibility.md`; `web/src/test/infrastructure.test.js` pins the job, the digest and that
+every `*gradle.lockfile` is in its copy list.
+
+#### OrbStack discovery
+
+If Docker CLI works but Testcontainers cannot find a daemon, set `DOCKER_HOST` to the endpoint printed by
+`docker context inspect --format '{{.Endpoints.docker.Host}}'` for that invocation. The CLI's selected context is not
+automatically inherited by Testcontainers. Never bake a developer's socket path into repository configuration.
+
+Backend tests live flat in `server/src/test/kotlin/` (kotlin.test + `io.ktor.server.testing.testApplication`) and
+override the `postgres.*` config keys via `MapApplicationConfig` to point at a Testcontainers
+`PostgreSQLContainer("postgres:18-alpine")` started lazily by `PostgresTestSupport` and **shared by every class of the
+same test JVM** (`:server:test` runs three forks by default, `-PtestForks=N`, so three containers; each `*SqlPlanTest`
+gets one of its own; see "Parallel test forks"). Running tests requires a working Docker daemon (Docker Desktop,
+OrbStack, etc.). The container runs **all** Flyway migrations, so the V3 seed admin (`admin@toadie.local`) is present —
+tests scope their assertions with unique prefixes/filters (`uniqueEmail("marker")`) rather than asserting absolute
+counts.
+
+#### The `TestEnvironment.kt` harness
 
 **The `TestEnvironment.kt` harness** — use it instead of hand-rolling setup:
 
-- `configureApp(vararg overrides)` points the app at the shared container (with CSRF off) WITHOUT starting it — tests that assert startup behavior (the fail-closed checks) add their overrides and call `startApplication()` themselves; `usePostgresTestcontainer()` is the configure-and-start shorthand.
-- `jsonClient()` / `authedClient(email, password)` — the standard HTTP clients; both go through `toadieTestClientDefaults()` (JSON + `application/problem+json` negotiation + the `OpenApiConformance` plugin), and `authedClient` logs in and attaches the bearer on every request.
-- `LogCapture(loggerName)` + `hasKeyValue` — a Logback `ListAppender` for asserting the audit trail (`ch.nokillswit.audit`); `awaitEvent` polls for asynchronously produced events. Detach in a finally.
-- `TestUsers.seed(email, password, name, role)` (bcrypt cost 4 for speed; defaults to ADMIN — pass `UserRole.USER` for a non-privileged caller) — every seeded user funnels through `UserService.create`, so they carry the inverted-default MFA-disabled row and log in single-step and `TestUsers.softDelete(id)` (direct table update, bypassing the delete endpoint's guards) and `TestUsers.withSoloAdmins(ids) { }` (temporarily parks every other active admin — the last-admin-protection pin). `seededClient(prefix, role)` is the one-line seed+login fixture. `TestCatalogFiles.service` for direct service access (contracts the routes can't reach, e.g. blank-filter rules); catalog fixtures (`componentFile`, `groupFile`, …, `createCatalogFile`) live in `CatalogFixtures.kt`.
-- `postJson`/`putJson` (the JSON body ceremony) + `HttpClient.login` (the raw login POST), `withAuditCapture { }` (attach/detach on the audit logger), `withSeedRestored { }` and `assertStartupFails(part) { }` for bootstrap/fail-closed tests — use these instead of re-rolling the blocks they replaced.
-- `TestNamespaces` — the namespaces dictionary is SHARED suite state (like the seed admin): `ensure(vararg values)` appends unique throwaway values via an append-preserving whole-document replace keeping every default flag (returning their ids), `remove(...)` drops them, `rawRows()` reads soft-deleted rows too (soft-delete-over-removal asserts), `snapshotValues()`/`replaceDocument()` back document-mutating tests' restore-in-finally, and `withDefaultNamespace(value) { }` temporarily flips the DEFAULT flag (blank-namespace resolution tests) and restores it. Everything else only ever appends unique values.
-- `TestLabels` — the label registry is SHARED suite state too: `ensure(key, values, kinds)` (create-if-missing, update-in-place otherwise) → id, `remove(vararg keys)` (soft-deletes), `rawRows()` (soft-deleted rows included). Tests only ever mint UNIQUE keys — `uniqueLabel(prefix, values, kinds)` in `CatalogFixtures.kt` is the one-line mint used by catalog tests applying labels to files.
-- `TestTagCategories` — the tag-category registry is SHARED suite state too, same shape as `TestLabels`: `ensure(name, tags, kinds)` → id, `remove(vararg names)`, `rawRows()`. Catalog tests applying tags mint through `uniqueTagCategory(prefix, tags, kinds)` + `uniqueTag(prefix)` in `CatalogFixtures.kt`.
-- The younger registry fixtures follow the same shapes: `TestLifecycles` (`ensure`/`remove` — the LIFECYCLE-dictionary sibling of `TestNamespaces`, append-only), `TestAnnotationKeys` (`ensure(key, kinds)`/`remove`/`rawRows` + `uniqueAnnotationKey(prefix, kinds)` in `CatalogFixtures.kt`), and `TestEntityTypes` (`rawRows`/`current` + `withKindTypes(kind, types) { }` — the type dictionaries are seeded SINGLETONS, so tests mutate a kind's list only inside that restore-in-finally wrapper). `TestLenses` (`rawRows` only — the soft-delete-over-removal asserts; lens tests mint unique names per test), and `TestRefTargets.ensure()` (no-arg, JVM-once) seeds the standard resolvable reference targets, while `TestCatalogFiles.overwriteContent(...)` plants legacy-invalid content past the write-time validators.
-- `TestBlueprints` (`service`/`rawRows`/`remove(vararg identifiers)`) — the blueprint registry is SHARED suite state like the labels: every test mints unique `bp-<uuid8>` identifiers and removes what it creates; there is no seed to protect. `remove` skips `_`-prefixed identifiers (the V31 system rows are never deleted) and the new `restoreSystemBlueprints()` PUTs `_team`/`_user` back to their seeded shape (`hierarchyRelations: {"composition": "parent"}` on `_team`, none on `_user`) — used in `finally` by any test that extends them. `remove` first removes the blueprint's own active ENTITIES (via `TestEntities`) before soft-deleting the blueprint itself — the V28 delete-with-entities `409` would otherwise fail teardown.
-- `TestEntities` (`service`/`rawRows`/`remove(vararg ids)`) — the entity registry is SHARED suite state too, the `TestBlueprints` shape one level down: every test mints unique identifiers within its own throwaway blueprint(s) and removes what it creates; there is no seed to protect. Both also have a `removeInBulk(vararg identifiers)` for fixtures that load dozens of rows (the sample sets): one transaction soft-deletes the rows (and a blueprint's entities) matched case-insensitively by identifier across all blueprints (system `_` blueprints skipped), with no per-row referrer check (dangling references are tolerated) or history event, and bumps the ontology revision once when anything matched — `remove` runs the production delete per row, whose referrer scan decodes every candidate document, which made the sample tests' cleanup the bulk of their runtime. `TestEntities.seedBare(blueprint, identifiers, creatorId)` plants bare active rows in ONE transaction (valid only for a blueprint with no required property or relation), paired with `removeInBulk`, only for a test whose subject is a READ over many stored entities (`EntityTest`'s 200-target aggregation: 200 service creates and deletes cost 7.5–15 s on CI); a test about the write path still creates through the service or the routes.
-- `TestSeedState.restoreSeedAccounts()` — bootstrap/production-mode tests rotate the seed admin's password in the SHARED container; call this afterwards so later tests (and re-runs) see the pristine V3 state. Production-mode boots must also override `"mail.transport" to "disabled"` — the dev-default `log` transport is refused in production (`MailTransportTest`).
+- `configureApp(vararg overrides)` points the app at the shared container (with CSRF off) WITHOUT starting it — tests
+  that assert startup behavior (the fail-closed checks) add their overrides and call `startApplication()` themselves;
+  `usePostgresTestcontainer()` is the configure-and-start shorthand.
+- `jsonClient()` / `authedClient(email, password)` — the standard HTTP clients; both go through
+  `toadieTestClientDefaults()` (JSON + `application/problem+json` negotiation + the `OpenApiConformance` plugin), and
+  `authedClient` logs in and attaches the bearer on every request.
+- `LogCapture(loggerName)` + `hasKeyValue` — a Logback `ListAppender` for asserting the audit trail
+  (`ch.nokillswit.audit`); `awaitEvent` polls for asynchronously produced events. Detach in a finally.
+- `TestUsers.seed(email, password, name, role)` (bcrypt cost 4 for speed; defaults to ADMIN — pass `UserRole.USER` for a
+  non-privileged caller) — every seeded user funnels through `UserService.create`, so they carry the inverted-default
+  MFA-disabled row and log in single-step and `TestUsers.softDelete(id)` (direct table update, bypassing the delete
+  endpoint's guards) and `TestUsers.withSoloAdmins(ids) { }` (temporarily parks every other active admin — the
+  last-admin-protection pin). `seededClient(prefix, role)` is the one-line seed+login fixture.
+  `TestCatalogFiles.service` for direct service access (contracts the routes can't reach, e.g. blank-filter rules);
+  catalog fixtures (`componentFile`, `groupFile`, …, `createCatalogFile`) live in `CatalogFixtures.kt`.
+- `postJson`/`putJson` (the JSON body ceremony) + `HttpClient.login` (the raw login POST), `withAuditCapture { }`
+  (attach/detach on the audit logger), `withSeedRestored { }` and `assertStartupFails(part) { }` for
+  bootstrap/fail-closed tests — use these instead of re-rolling the blocks they replaced.
+- `TestNamespaces` — the namespaces dictionary is SHARED suite state (like the seed admin): `ensure(vararg values)`
+  appends unique throwaway values via an append-preserving whole-document replace keeping every default flag (returning
+  their ids), `remove(...)` drops them, `rawRows()` reads soft-deleted rows too (soft-delete-over-removal asserts),
+  `snapshotValues()`/`replaceDocument()` back document-mutating tests' restore-in-finally, and
+  `withDefaultNamespace(value) { }` temporarily flips the DEFAULT flag (blank-namespace resolution tests) and restores
+  it. Everything else only ever appends unique values.
+- `TestLabels` — the label registry is SHARED suite state too: `ensure(key, values, kinds)` (create-if-missing,
+  update-in-place otherwise) → id, `remove(vararg keys)` (soft-deletes), `rawRows()` (soft-deleted rows included). Tests
+  only ever mint UNIQUE keys — `uniqueLabel(prefix, values, kinds)` in `CatalogFixtures.kt` is the one-line mint used by
+  catalog tests applying labels to files.
+- `TestTagCategories` — the tag-category registry is SHARED suite state too, same shape as `TestLabels`:
+  `ensure(name, tags, kinds)` → id, `remove(vararg names)`, `rawRows()`. Catalog tests applying tags mint through
+  `uniqueTagCategory(prefix, tags, kinds)` + `uniqueTag(prefix)` in `CatalogFixtures.kt`.
+- The younger registry fixtures follow the same shapes: `TestLifecycles` (`ensure`/`remove` — the LIFECYCLE-dictionary
+  sibling of `TestNamespaces`, append-only), `TestAnnotationKeys` (`ensure(key, kinds)`/`remove`/`rawRows` +
+  `uniqueAnnotationKey(prefix, kinds)` in `CatalogFixtures.kt`), and `TestEntityTypes` (`rawRows`/`current` +
+  `withKindTypes(kind, types) { }` — the type dictionaries are seeded SINGLETONS, so tests mutate a kind's list only
+  inside that restore-in-finally wrapper). `TestLenses` (`rawRows` only — the soft-delete-over-removal asserts; lens
+  tests mint unique names per test), and `TestRefTargets.ensure()` (no-arg, JVM-once) seeds the standard resolvable
+  reference targets, while `TestCatalogFiles.overwriteContent(...)` plants legacy-invalid content past the write-time
+  validators.
+- `TestBlueprints` (`service`/`rawRows`/`remove(vararg identifiers)`) — the blueprint registry is SHARED suite state
+  like the labels: every test mints unique `bp-<uuid8>` identifiers and removes what it creates; there is no seed to
+  protect. `remove` skips `_`-prefixed identifiers (the V31 system rows are never deleted) and the new
+  `restoreSystemBlueprints()` PUTs `_team`/`_user` back to their seeded shape
+  (`hierarchyRelations: {"composition": "parent"}` on `_team`, none on `_user`) — used in `finally` by any test that
+  extends them. `remove` first removes the blueprint's own active ENTITIES (via `TestEntities`) before soft-deleting the
+  blueprint itself — the V28 delete-with-entities `409` would otherwise fail teardown.
+- `TestEntities` (`service`/`rawRows`/`remove(vararg ids)`) — the entity registry is SHARED suite state too, the
+  `TestBlueprints` shape one level down: every test mints unique identifiers within its own throwaway blueprint(s) and
+  removes what it creates; there is no seed to protect. Both also have a `removeInBulk(vararg identifiers)` for fixtures
+  that load dozens of rows (the sample sets): one transaction soft-deletes the rows (and a blueprint's entities) matched
+  case-insensitively by identifier across all blueprints (system `_` blueprints skipped), with no per-row referrer check
+  (dangling references are tolerated) or history event, and bumps the ontology revision once when anything matched —
+  `remove` runs the production delete per row, whose referrer scan decodes every candidate document, which made the
+  sample tests' cleanup the bulk of their runtime. `TestEntities.seedBare(blueprint, identifiers, creatorId)` plants
+  bare active rows in ONE transaction (valid only for a blueprint with no required property or relation), paired with
+  `removeInBulk`, only for a test whose subject is a READ over many stored entities (`EntityTest`'s 200-target
+  aggregation: 200 service creates and deletes cost 7.5–15 s on CI); a test about the write path still creates through
+  the service or the routes.
+- `TestSeedState.restoreSeedAccounts()` — bootstrap/production-mode tests rotate the seed admin's password in the SHARED
+  container; call this afterwards so later tests (and re-runs) see the pristine V3 state. Production-mode boots must
+  also override `"mail.transport" to "disabled"` — the dev-default `log` transport is refused in production
+  (`MailTransportTest`).
 
-**Hung-database regressions.**
+#### Hung-database regressions
 
 - **Applies when:** a test needs the database to stop ANSWERING (not refuse connections) —
   checking the pool's validation/creation bounds, `statement_timeout`, or `/readyz` behaviour.
@@ -265,7 +390,9 @@ Backend tests live flat in `server/src/test/kotlin/` (kotlin.test + `io.ktor.ser
   so a late thaw can never fake a "still frozen" assertion. Use short bounds (`maxValidationTimeSeconds=1`,
   `maxCreateConnectionTimeSeconds=1..2`, `maxAcquireTimeSeconds=2..3`, and `responseTimeoutSeconds=2` over
   `statementTimeoutSeconds=1`, which the boot invariant requires to be non-zero and strictly smaller) and expect a few seconds per case
-  (`DatabaseHangTest`, with `maxCreateConnectionTimeSeconds=2` and `maxAcquireTimeSeconds=2` (the `/readyz` probe's 2 s deadline against a 3 s acquire is pinned by `ConnectionPoolTest`), sends its request and the `/readyz` probe against the paused database
+  (`DatabaseHangTest`, with `maxCreateConnectionTimeSeconds=2` and `maxAcquireTimeSeconds=2` (the `/readyz` probe's 2 s
+  deadline against a 3 s acquire is pinned by `ConnectionPoolTest`), sends its request and the `/readyz` probe against
+  the paused database
   at once instead of one after the other; its dedicated container starts in a `@BeforeClass`, so the in-flight statement's two-second response deadline and the
   schema migration of its fresh database are what is left of the testcase's cost; allow extra wall when the container image is not cached).
 - **Reference:** `server/src/test/kotlin/FreezableRelay.kt`, `ConnectionPoolTest` (the relay cases),
@@ -274,27 +401,111 @@ Backend tests live flat in `server/src/test/kotlin/` (kotlin.test + `io.ktor.ser
   side effect); a pause of the shared container would surface as every later test timing out.
 - **Exception:** none.
 
-**Prepared-statement cache.** `PreparedStatementCacheTest` runs on a ONE-connection pool (`postgres.pool.maxSize=1`) so `pg_prepared_statements`, which is per session, shows everything the driver cached; it pins the bound, the LRU eviction order, `0` = off, the shipped default and the startup range. `InListQuantizationTest` pins the `IN`-list padding (bucket sizes, Exposed text count, same rows as the unpadded list). A new request-sized `IN` in `conformance/` pads with `quantizedForInList` (`.claude/docs/persistence.md` "Prepared statements").
+#### Prepared-statement cache
 
-**Coverage gates.** Backend Kover enforces line- and branch-coverage floors in `server/build.gradle.kts` (`minBound(97)` line, `minBound(79)` branch, wired into `check` via `koverVerify`). The floors sit just below current actuals — the convention is to **re-measure and raise** them as coverage improves, never to lower them for new code: `check` runs only `koverVerify`, so run `./gradlew :server:koverXmlReport` for fresh actuals. Frontend vitest enforces thresholds in `web/vite.config.ts` (`test.coverage.thresholds`: 97 lines / 96 statements / 95 functions / 92 branches, same re-measure convention — the current actuals are noted in a comment beside them); run `cd web && npm run test:coverage`. One class-scoped Kover exclusion exists (`server/build.gradle.kts`, commented in place): the sixteen pure-data blueprint DTOs in `blueprints/Blueprint.kt` (2.18.0 added `BlueprintTiers`; its rules live in `BlueprintTiers.kt` and stay measured), the four logic-free entity DTOs in `entities/Entity.kt`, the six ontology-import DTOs, the four entity-query wire DTOs in `entityquery/EntityQuery.kt` (`QueryDiagnostic`, `EntityQueryProblem`, `EntityQueryCheckRequest`/`Response`), and the two findings-bearing problem bodies (`EntityInvalidProblem`, `CatalogFileInvalidProblem`), whose compiler/kotlinx-serialization synthetic constructors carry one unreachable branch per optional field — a logic-free @Serializable family is the ONLY thing that may join that list.
+`PreparedStatementCacheTest` runs on a ONE-connection pool (`postgres.pool.maxSize=1`) so `pg_prepared_statements`,
+which is per session, shows everything the driver cached; it pins the bound, the LRU eviction order, `0` = off, the
+shipped default and the startup range. `InListQuantizationTest` pins the `IN`-list padding (bucket sizes, Exposed text
+count, same rows as the unpadded list). A new request-sized `IN` in `conformance/` pads with `quantizedForInList`
+(`.claude/docs/persistence.md` "Prepared statements").
 
-**Static analysis (detekt).** `./gradlew detekt` runs detekt over `core` + `server` (plain rule sets, no type resolution) and rides `check`, so `build` fails on any finding — the gate is zero findings with **no baseline file**. Repo tuning lives in `config/detekt/detekt.yml`, layered on the bundled defaults; every override there carries a one-line comment naming the deliberate idiom it protects (wildcard Ktor imports, the flat feature-package layout, declarative `*Routes.kt` registrars, the validation-throw convention, guard-clause returns). Fix new findings in code first; extend the config only for a genuinely deliberate idiom, and prefer a config override over `@Suppress` (a per-site `@Suppress` needs a one-line justifying comment, on its line or directly above it — pinned by `SuppressCommentTest`) — with one deliberate inversion: `TooGenericExceptionCaught` stays ACTIVE and each of the twelve best-effort boundaries across seven files (import loops, URL fetch, mail sends, jq evaluation) carries its own justified `@Suppress`, so a new generic catch is a finding until it earns one. Runs in seconds, no Docker — safe to run anytime, unlike the test suite.
+#### Coverage gates
 
-**Frontend static analysis (sonarjs + knip).** The SPA's counterpart, same zero-findings/no-baseline policy: `cd web && npm run lint` carries `eslint-plugin-sonarjs` (recommended set) plus core size/complexity backstops tuned generously for React's one-function-per-page architecture (`cognitive-complexity` 40, `complexity` 50 — backstops against future monsters, not targets); every override in `web/eslint.config.js` carries the idiom comment. `cd web && npm run knip` is the dead-code gate (unused files/exports/dependencies; test files count as entries, so a flagged export is unused even by tests) — the generated `src/api/schema.ts` is excluded from eslint only (type-checked by `tsc`, not style-linted); knip traces it like any module, and since knip 6.36 an export used only inside its own file counts as unused.
+Backend Kover enforces line- and branch-coverage floors in `server/build.gradle.kts` (`minBound(97)` line,
+`minBound(79)` branch, wired into `check` via `koverVerify`). The floors sit just below current actuals — the convention
+is to **re-measure and raise** them as coverage improves, never to lower them for new code: `check` runs only
+`koverVerify`, so run `./gradlew :server:koverXmlReport` for fresh actuals. Frontend vitest enforces thresholds in
+`web/vite.config.ts` (`test.coverage.thresholds`: 97 lines / 96 statements / 95 functions / 92 branches, same re-measure
+convention — the current actuals are noted in a comment beside them); run `cd web && npm run test:coverage`. One
+class-scoped Kover exclusion exists (`server/build.gradle.kts`, commented in place): the sixteen pure-data blueprint
+DTOs in `blueprints/Blueprint.kt` (2.18.0 added `BlueprintTiers`; its rules live in `BlueprintTiers.kt` and stay
+measured), the four logic-free entity DTOs in `entities/Entity.kt`, the six ontology-import DTOs, the four entity-query
+wire DTOs in `entityquery/EntityQuery.kt` (`QueryDiagnostic`, `EntityQueryProblem`,
+`EntityQueryCheckRequest`/`Response`), and the two findings-bearing problem bodies (`EntityInvalidProblem`,
+`CatalogFileInvalidProblem`), whose compiler/kotlinx-serialization synthetic constructors carry one unreachable branch
+per optional field — a logic-free @Serializable family is the ONLY thing that may join that list.
 
-**Frontend tests.** Vitest + happy-dom + Testing Library, **co-located** next to the source (`Foo.test.tsx` beside `Foo.tsx`). `src/test/setup.ts` imports `../i18n` and forces `en`, so text assertions match the English resources; `src/test/render.tsx` is the shared wrapper and — like every file-local `MantineProvider` — must pass **`env="test"`** (since Mantine 9.4 the Popover/Combobox dropdown is `display: none` until Floating UI sees a real bounding box, which never happens in happy-dom, so Select-option clicks silently fail without it). `src/test/http.ts` holds the fetch-stubbing helpers. `locales/parity.test.ts` enforces EN↔PL key parity for every shipped language (auto-discovers language folders; also pins folders == `SUPPORTED_LANGUAGES`).
+#### Static analysis (detekt)
 
-**Runtime OpenAPI conformance.** Every `/api/` interaction the server test suite produces is validated against `documentation.yaml` by the `OpenApiConformance` Ktor client plugin (`server/src/test/kotlin/OpenApiConformance.kt`), installed via the shared `toadieTestClientDefaults()` — so `jsonClient()`/`authedClient()` traffic is checked automatically and drift (undeclared endpoint/method/status, response-schema or content-type mismatch) fails the exercising test with the validation report. Response side is fully validated; request-side validation is ignored except unknown-path/method (tests deliberately send malformed payloads and missing tokens). The published OpenAPI **3.0.3** spec is fed to the validator verbatim, exactly as external consumers receive it; The validator injects `additionalProperties: false` into every schema (strictness: an undeclared response member fails), which is why the three findings-bearing problem bodies REPEAT `ProblemDetail`'s members instead of composing them: an `allOf` is validated per branch, so each branch rejects the other's members, and the library's `withResolveCombinators(true)` merges branches but drops `nullable` (2.3.1 tried both — keep the copies). `OpenApiSpecTest` pins the version, nullable-response validation, and that the document stays 3.0-compatible (use `nullable:`, never `type: [..., "null"]`) plus static invariants (unique operationIds, 401/500 declared, paths under `/api/v1/`). `-Dopenapi.conformance=warn|off` relaxes enforcement for drift triage only (default `fail`). A coverage report (exercised vs. declared operation/status pairs) is written to `server/build/reports/openapi-conformance/coverage.md` after each test run (each JVM writes its raw hits to `raw/<task>/<worker>.txt` and re-renders the report from the union of every raw file under a file lock; each Test task clears only its own raw directory when it starts) — a report, not a gate; the one gap class left deliberately unexercised is every operation's declared `500` (the public API offers no honest way to force one — don't chase them). Tests that use `testApplication`'s default `client` bypass the plugin — prefer `jsonClient()`. `NegativeIdTest` GETs/DELETEs `-1` on every by-id operation so the pre-routing negative-id `400` stays declared on each (the conformance plugin fails an undeclared status).
+`./gradlew detekt` runs detekt over `core` + `server` (plain rule sets, no type resolution) and rides `check`, so
+`build` fails on any finding — the gate is zero findings with **no baseline file**. Repo tuning lives in
+`config/detekt/detekt.yml`, layered on the bundled defaults; every override there carries a one-line comment naming the
+deliberate idiom it protects (wildcard Ktor imports, the flat feature-package layout, declarative `*Routes.kt`
+registrars, the validation-throw convention, guard-clause returns). Fix new findings in code first; extend the config
+only for a genuinely deliberate idiom, and prefer a config override over `@Suppress` (a per-site `@Suppress` needs a
+one-line justifying comment, on its line or directly above it — pinned by `SuppressCommentTest`) — with one deliberate
+inversion: `TooGenericExceptionCaught` stays ACTIVE and each of the twelve best-effort boundaries across seven files
+(import loops, URL fetch, mail sends, jq evaluation) carries its own justified `@Suppress`, so a new generic catch is a
+finding until it earns one. Runs in seconds, no Docker — safe to run anytime, unlike the test suite.
 
-**Production-mode HTTP posture.** `ProductionHttpTest` boots the REAL Netty engine (`EngineMain.createServer` with `-P:` overrides, `ktor.development=false`, `mail.transport=disabled`, rotated seed password + strong JWT secret) because Ktor's test engine never surfaces the header-after-commit failure the HTTPS redirect used to hit: it pins the 301 with the security headers, `X-Forwarded-Proto: https` skipping the redirect (the k8s probe contract, incl. `/healthz` + `/readyz`), and that only `X-Forwarded-Host` may name the redirect target. `ForwardedHeadersTest` pins `http.proxyHops` (rate-limit buckets key on the LAST `X-Forwarded-For` value, more hops than entries falls back to the last, an all-blank header leaves the direct address, a junk `X-Forwarded-Port` is ignored) and `RawForwardedForLinesTest` — the ONLY test that pins header-LINE folding, since ktor-client merges repeated `header()` calls into one wire line — the genuinely separate lines via a raw socket; `HealthTest` the two probe endpoints in development mode. Restore the seed accounts in `finally` (the production boot rotates the admin).
+#### Frontend static analysis (sonarjs + knip)
 
-**Sample catalogs.** `SampleCatalogTest` loads
+The SPA's counterpart, same zero-findings/no-baseline policy: `cd web && npm run lint` carries `eslint-plugin-sonarjs`
+(recommended set) plus core size/complexity backstops tuned generously for React's one-function-per-page architecture
+(`cognitive-complexity` 40, `complexity` 50 — backstops against future monsters, not targets); every override in
+`web/eslint.config.js` carries the idiom comment. `cd web && npm run knip` is the dead-code gate (unused
+files/exports/dependencies; test files count as entries, so a flagged export is unused even by tests) — the generated
+`src/api/schema.ts` is excluded from eslint only (type-checked by `tsc`, not style-linted); knip traces it like any
+module, and since knip 6.36 an export used only inside its own file counts as unused.
+
+#### Frontend tests
+
+Vitest + happy-dom + Testing Library, **co-located** next to the source (`Foo.test.tsx` beside `Foo.tsx`).
+`src/test/setup.ts` imports `../i18n` and forces `en`, so text assertions match the English resources;
+`src/test/render.tsx` is the shared wrapper and — like every file-local `MantineProvider` — must pass **`env="test"`**
+(since Mantine 9.4 the Popover/Combobox dropdown is `display: none` until Floating UI sees a real bounding box, which
+never happens in happy-dom, so Select-option clicks silently fail without it). `src/test/http.ts` holds the
+fetch-stubbing helpers. `locales/parity.test.ts` enforces EN↔PL key parity for every shipped language (auto-discovers
+language folders; also pins folders == `SUPPORTED_LANGUAGES`).
+
+#### Runtime OpenAPI conformance
+
+Every `/api/` interaction the server test suite produces is validated against `documentation.yaml` by the
+`OpenApiConformance` Ktor client plugin (`server/src/test/kotlin/OpenApiConformance.kt`), installed via the shared
+`toadieTestClientDefaults()` — so `jsonClient()`/`authedClient()` traffic is checked automatically and drift (undeclared
+endpoint/method/status, response-schema or content-type mismatch) fails the exercising test with the validation report.
+Response side is fully validated; request-side validation is ignored except unknown-path/method (tests deliberately send
+malformed payloads and missing tokens). The published OpenAPI **3.0.3** spec is fed to the validator verbatim, exactly
+as external consumers receive it; The validator injects `additionalProperties: false` into every schema (strictness: an
+undeclared response member fails), which is why the three findings-bearing problem bodies REPEAT `ProblemDetail`'s
+members instead of composing them: an `allOf` is validated per branch, so each branch rejects the other's members, and
+the library's `withResolveCombinators(true)` merges branches but drops `nullable` (2.3.1 tried both — keep the copies).
+`OpenApiSpecTest` pins the version, nullable-response validation, and that the document stays 3.0-compatible (use
+`nullable:`, never `type: [..., "null"]`) plus static invariants (unique operationIds, 401/500 declared, paths under
+`/api/v1/`). `-Dopenapi.conformance=warn|off` relaxes enforcement for drift triage only (default `fail`). A coverage
+report (exercised vs. declared operation/status pairs) is written to
+`server/build/reports/openapi-conformance/coverage.md` after each test run (each JVM writes its raw hits to
+`raw/<task>/<worker>.txt` and re-renders the report from the union of every raw file under a file lock; each Test task
+clears only its own raw directory when it starts) — a report, not a gate; the one gap class left deliberately
+unexercised is every operation's declared `500` (the public API offers no honest way to force one — don't chase them).
+Tests that use `testApplication`'s default `client` bypass the plugin — prefer `jsonClient()`. `NegativeIdTest`
+GETs/DELETEs `-1` on every by-id operation so the pre-routing negative-id `400` stays declared on each (the conformance
+plugin fails an undeclared status).
+
+#### Production-mode HTTP posture
+
+`ProductionHttpTest` boots the REAL Netty engine (`EngineMain.createServer` with `-P:` overrides,
+`ktor.development=false`, `mail.transport=disabled`, rotated seed password + strong JWT secret) because Ktor's test
+engine never surfaces the header-after-commit failure the HTTPS redirect used to hit: it pins the 301 with the security
+headers, `X-Forwarded-Proto: https` skipping the redirect (the k8s probe contract, incl. `/healthz` + `/readyz`), and
+that only `X-Forwarded-Host` may name the redirect target. `ForwardedHeadersTest` pins `http.proxyHops` (rate-limit
+buckets key on the LAST `X-Forwarded-For` value, more hops than entries falls back to the last, an all-blank header
+leaves the direct address, a junk `X-Forwarded-Port` is ignored) and `RawForwardedForLinesTest` — the ONLY test that
+pins header-LINE folding, since ktor-client merges repeated `header()` calls into one wire line — the genuinely separate
+lines via a raw socket; `HealthTest` the two probe endpoints in development mode. Restore the seed accounts in `finally`
+(the production boot rotates the admin).
+
+#### Sample catalogs
+
+`SampleCatalogTest` loads
 `sample-data/backstage/commerce-payments/catalog-info.yaml` through the real import API and pins
 the 40 `CREATED` / 2 `CREATED_WITH_FINDINGS` result, the four intentional reference findings,
 and the 42 report-only `SOURCE_MISSING` findings. The frontend's
 `sampleCatalogImport.test.ts` parses the same moved fixture with the production YAML parser.
 
-**Conversion export (phase 2).** The Port -> Backstage engine is tested in four layers, none leaning on
+#### Conversion export (phase 2)
+
+The Port -> Backstage engine is tested in four layers, none leaning on
 the real ontology's names except the last: `CodecsTest` (each codec's export half and the `DocBuilder`
 write rules, plus the drift guard that `specOf`/`specStrings`/`specLists` cover every field the
 catalog's own `SPEC_SHAPES` declares), `BackstageExportTest` (the whole pure pipeline over the
@@ -315,8 +526,14 @@ entity counts, the two `OWNER_TRUNCATED` rows, every row's `unmapped` inside the
 the raw export response — the first step of regenerating the Backstage sample
 (`sample-data/backstage/commerce-payments/README.md`).
 
-**Conversion import (phase 4).** The Backstage -> Port engine mirrors the export's layers, again on the
-`ExportFixtures` world: `PortImportSafetyTest` (the never-lose-Port-data cases: a partly resolved many-valued relation, two rules shadowing one field, unknown tags, `links: rest` item merging and claimed titles, inexpressible tag values, shadowed and duplicated import targets, placeholder namespaces, the entity value rules keeping a document and its referrers' relations out of the batch), `ImportCodecsTest` (each codec's import half and the `Leaf` verdict algebra, plus
+#### Conversion import (phase 4)
+
+The Backstage -> Port engine mirrors the export's layers, again on the
+`ExportFixtures` world: `PortImportSafetyTest` (the never-lose-Port-data cases: a partly resolved many-valued relation,
+two rules shadowing one field, unknown tags, `links: rest` item merging and claimed titles, inexpressible tag values,
+shadowed and duplicated import targets, placeholder namespaces, the entity value rules keeping a document and its
+referrers' relations out of the batch), `ImportCodecsTest` (each codec's import half and the `Leaf` verdict algebra,
+plus
 the property that `import(export(x)) == x` over a whole fixture workspace modulo the pairs' declared
 lossy properties and the single-owner truncation), `PortImportTest` (selector pairs and the fallback,
 `dependsOn` partitioned by the target's blueprint, dropped references and owners reported, namespace
@@ -326,11 +543,15 @@ icon preserved, `Absent` removing only a cleanly absent leaf and `Kept` never re
 absent from `documents`), `ConversionImportRoutesTest` (the endpoint over a throwaway mapping: the
 export-import-convert-again identity, no audit, `404`/`400`/`409`, the ledger `400`/`429` at the service
 seam with every reservation released, no `null` member) and `SampleImportConversionTest` — **flagship test B**
-(see `conversion-mapping.md`; a second test converts the sample OVER the loaded Port sample with `merge` and asserts only the two unavoidable difference classes): each deviation is a `(identity, path, converted value, Port value)` record whose
+(see `conversion-mapping.md`; a second test converts the sample OVER the loaded Port sample with `merge` and asserts
+only the two unavoidable difference classes): each deviation is a `(identity, path, converted value, Port value)` record
+whose
 converted value is asserted before the Port side is consulted, with no wildcard and no field overwritten
 wholesale.
 
-**Catalog import `replaceExisting`.** `CatalogImportReplaceTest` pins: the flag off or omitted
+#### Catalog import `replaceExisting`
+
+`CatalogImportReplaceTest` pins: the flag off or omitted
 behaves as before (`CONFLICT`, file untouched); `UPDATED` in place (same `fileId`, revision +1, the
 UPDATED event with the field diff, dry-run `UPDATED` with a null `fileId` and nothing stored);
 `UPDATED_WITH_FINDINGS` with the `catalog_file.updated` audit (`waivedFindings`, `import`,
@@ -384,7 +605,9 @@ values and snapshots the prior dictionary, including entry IDs. Cleanup removes 
 and blueprint references before restoring that dictionary. Every case must pass independently
 on a freshly migrated database; never rely on another sample test having added `deployment`.
 
-**Blueprints (V27).** `BlueprintValidationTest` is the pure rule table (one case per rule in
+#### Blueprints (V27)
+
+`BlueprintValidationTest` is the pure rule table (one case per rule in
 `.claude/docs/port-data-model.md`, no database); `BlueprintReferencesTest` pins the pure
 target/rename helpers; `BlueprintTest` drives the routes with Port-shaped JSON bodies and pins
 that a response carries NO `null` members (assert on the raw body, not a decoded DTO — the
@@ -429,7 +652,9 @@ seeded definitions equal `SYSTEM_BLUEPRINT_BASES`, DELETE 409, PUT rename 400, P
 `hierarchyRelations` 204 and read back, POST `_foo` 400, and `blueprint.updated` carrying
 `system: true`.
 
-**Entities (V28).** `EntityValidationTest` is the pure rule table (one case per row in
+#### Entities (V28)
+
+`EntityValidationTest` is the pure rule table (one case per row in
 `.claude/docs/port-data-model.md` "Entities", no database); `EntityReferencesTest` pins the
 pure target/rename helpers; `EntityWireNamesTest` pins the wire field names (the Port shape,
 not Kotlin defaults); `EntityOwnershipTest` (v1.26.0, phase 4 — 19 cases) is the pure ownership
@@ -459,7 +684,9 @@ concurrency (V28)": a relation create racing its target's delete (one wins, neve
 target), a blueprint delete racing an entity create against it (no orphaned entity survives),
 and a `_team` delete racing an entity create against it (same rule applied to ownership).
 
-**Computed properties (phase 5, v1.27.0).** `JqCalculationTest` is the pure jq-bridge suite
+#### Computed properties (phase 5, v1.27.0)
+
+`JqCalculationTest` is the pure jq-bridge suite
 (`entities/JqCalculation.kt`, no database): a plain value, string interpolation, a JSON `null`
 result → absent, `empty` → absent, the first-of-`.a, .b` win, `range(1e9)` aborting promptly
 instead of iterating, a compile error / `error("x")` / a type error (`.a.b` on a number) →
@@ -515,7 +742,9 @@ the STORED count, matching `entity.updated`, never the larger computed-inclusive
 count; and a dedicated case aggregates across roughly 200 target entities to prove correctness
 at that scale, without asserting on timing.
 
-**Entity graph (V29/V30).** `EntityGraphTest` is the pure builder (`entities/EntityGraph.kt`,
+#### Entity graph (V29/V30)
+
+`EntityGraphTest` is the pure builder (`entities/EntityGraph.kt`,
 no database): the both-ends rule including a hidden or stale relation target dropped rather
 than surfaced as a MISSING node, relation array-value expansion and edge dedupe, the
 `hierarchies` list carrying exactly the ids whose entry in the SOURCE entity's blueprint's
@@ -535,17 +764,27 @@ versa. On the frontend, `web/src/test/reactFlowStub.tsx` is the shared React Flo
 tests and the new `EntityGraph`/`EntityHierarchy` page tests drive, so the canvas contract is
 pinned once rather than duplicated per page.
 
-**Entity read budget (2.4.0, prepaid admission 2.19.0).** `EntityReadBudgetTest` is the pure suite
+#### Entity read budget (2.4.0, prepaid admission 2.19.0)
+
+`EntityReadBudgetTest` is the pure suite
 (no database): `estimatedHeapBytes` per shape (`JsonNull`, a scalar, an array, an object, nesting),
 the write-cap pin (`MAX_WORKSPACE_DOCUMENT_BYTES x ENTITY_SKELETON_ROW_RATIO <= READ_BUDGET_BYTES`, one
 invariant for the paged readers and, since 2.47.0, the graph/Errors scan: a whole-workspace read over a cap-sized workspace
-always fits alone; and the per-row admission model: an ASCII workspace at the cap with 10,000 rows fits `READ_BUDGET_BYTES` with its per-row objects and peeked row, a worst-case non-Latin-1 workspace's line is lower (12 MiB fits, 14 MiB does not), and `peeks` prepays the largest SHOWN row or, for the scope read with nothing shown, the largest row of all), and the calibration pin — the baseline ontology's sample documents AND three committed probe-shaped
+always fits alone; and the per-row admission model: an ASCII workspace at the cap with 10,000 rows fits
+`READ_BUDGET_BYTES` with its per-row objects and peeked row, a worst-case non-Latin-1 workspace's line is lower (12 MiB
+fits, 14 MiB does not), and `peeks` prepays the largest SHOWN row or, for the scope read with nothing shown, the largest
+row of all), and the calibration pin — the baseline ontology's sample documents AND three committed probe-shaped
 fixtures (`server/src/test/resources/read-budget/{lean,typical,rich}.json`, ~200 entities each, emitted from the capacity probe's
 `generateOrg` in `EntityRequest` shape) decode within `ENTITY_FULL_ROW_RATIO` and `ENTITY_SKELETON_ROW_RATIO` (workspace-level
 sums; the ESTIMATOR's figures, not a heap measurement). `QueryReadsTest` pins `Query.propertyReads()` (none / named blueprints /
-all, `OPTIONAL MATCH`, `EXISTS`, inline maps and `$fillTier` counted, the metas not; a later clause's label never narrows an earlier clause's `WHERE` read). `EntityReadLineTest` pins the line itself on a
+all, `OPTIONAL MATCH`, `EXISTS`, inline maps and `$fillTier` counted, the metas not; a later clause's label never
+narrows an earlier clause's `WHERE` read). `EntityReadLineTest` pins the line itself on a
 workspace between capacity / 8 and capacity / 3: the graph, a property-free query (also by `$identifier`) and the Errors report
-answer, the conversion export and a query that reads a property refuse with the named 400 at a private ledger sized for the others (service level), and over HTTP the property-reading query is the ordinary 429 beside a sibling that leaves exactly the others' room (the export's 429 is not pinned there). It also pins that a UTF-16 document is admitted at twice its characters (the same shape in ASCII and with one emoji differ by about their character count). `ReadLedgerTest` is the pure ledger suite
+answer, the conversion export and a query that reads a property refuse with the named 400 at a private ledger sized for
+the others (service level), and over HTTP the property-reading query is the ordinary 429 beside a sibling that leaves
+exactly the others' room (the export's 429 is not pinned there). It also pins that a UTF-16 document is admitted at
+twice its characters (the same shape in ASCII and with one emoji differ by about their character count).
+`ReadLedgerTest` is the pure ledger suite
 (`infra/concurrency/ReadLedger.kt`): `reserve` admits its whole estimate at once and releases it
 on close, an estimate that alone exceeds capacity is `ownRequest = true`, one that only fails
 beside a SIBLING is `ownRequest = false` and leaves the sibling's room untouched, decode charges
@@ -568,17 +807,77 @@ capacity P admits it (peak still P, nothing in flight afterwards) and P - 1 refu
 without concurrency: a second reservation pre-reserves the shared ledger (`reserve(capacity - 1)`), so `list` and `graph`
 answer `TooManyRequestsException` (never the own-request `400`) and succeed once it closes with
 zero bytes left in flight; the writer exemption is pinned by `create`/`update` succeeding on a
-capacity-1 ledger that refuses every read. 2.47.0 adds the response side: `ReadLedgerTest` pins `recycle()` (after it a charge moves the shared total only past `held`, and a sibling still sees the room as occupied), `ChargedJsonBodyTest` the chunked encoding (byte-identical to `blueprintJson.encodeToString` for ASCII and non-Latin-1 text and across chunk boundaries, one 64 KiB charge per chunk, a refusal surfacing unchanged), and `EntityResponseBodyTest` the routes (same bytes, `Content-Type`, `Content-Length`, gzip) and the refusals when the response outweighs the decode estimate (private ledger capacity = the read's measured `peak`: `400` alone; a sibling leaving exactly that room on a roomy ledger: `429`; over HTTP the app's ledger gets the sibling, the `429` is the response's and one chunk more room answers it). Existing
+capacity-1 ledger that refuses every read. 2.47.0 adds the response side: `ReadLedgerTest` pins `recycle()` (after it a
+charge moves the shared total only past `held`, and a sibling still sees the room as occupied), `ChargedJsonBodyTest`
+the chunked encoding (byte-identical to `blueprintJson.encodeToString` for ASCII and non-Latin-1 text and across chunk
+boundaries, one 64 KiB charge per chunk, a refusal surfacing unchanged), and `EntityResponseBodyTest` the routes (same
+bytes, `Content-Type`, `Content-Length`, gzip) and the refusals when the response outweighs the decode estimate (private
+ledger capacity = the read's measured `peak`: `400` alone; a sibling leaving exactly that room on a roomy ledger: `429`;
+over HTTP the app's ledger gets the sibling, the `429` is the response's and one chunk more room answers it). Existing
 pins across `EntityTest`, `EntityQueryRouteTest`, `EntityGraphTest`, `QueryEvaluatorTest`,
 `QueryEvaluatorScaleTest`, `QueryTckCasesTest`, and `EntityAggregationTest` stay GREEN unchanged
 (the default-capacity ledger never trips at ordinary test-fixture scale) — `EntityGraphTest`'s
 own fixtures were mechanically updated for `EntityGraphSource.relations` replacing `.document`.
 
-**Narrow list and read (2.60.0).** Five suites pin that a page or a single read fetches only the rows its answer consults (`.claude/docs/security.md` "A page or single read fetches only the rows its answer consults"). `EntityNarrowReadParityTest` builds TWO service instances over one database (`TestEntities.tunedService(narrowReads = false)`, exactly the 2.59.0 read, and the narrowed one — the suite itself runs with the switch ON) and compares the encoded `EntityResponse` items, `total` and `revision` as text, plus `abandons == 0` on every corpus (a fallback would answer correctly and hide the gap): the sample ontology loaded through the import (every blueprint and the no-blueprint list, page sizes 1/20/100 over every page, three sorts, `q`, `team` Direct and Inherited, `identifier`, a single read of every entity), 24 seeded randomized ontologies planted VERBATIM beside `seedBare` (`TestBlueprints.plant`/`TestEntities.plant`, no validation, any document text: self relations and cycles, mirror depth 0-3 with every terminal kind, Inherited chains whole and broken, every aggregation shape, `format: team|user` values, and hostile references: dangling, case-variant, non-ASCII, soft-deleted twins, NUL, over-long, an unpaired surrogate; every assertion message names its seed; no time-based `average` aggregation, `list` reads the clock), and a fixed hostile-reference fixture. `EntityNarrowReadBudgetTest` pins the reservations with `ReadLedger.peak`: a reference-free page answers on a one-byte ledger, the peak does not grow when unreferenced rows are added to a target blueprint, the exact peak admits and one byte less is the own-request `400` with nothing in flight, a sibling holding capacity minus one is a `429` and the read answers once it lets go, an aggregation page's peak follows its source blueprint only, each cap (injected `NarrowReadLimits`) returns the whole path's response, counts once and never double-books, and a service page of 20 on the sample ontology prints its before/after peak. `NarrowEntityIndexTest` (pure) pins demand recording, known absence, a whole blueprint, a blueprint outside the allowed set, a sealed miss, an inbound question over a non-whole source, the caps and `storable`; `EntityProbeCompletenessTest` (pure, randomized) pins that every lookup `computedProperties`, the effective team and `entityFindings` make is one `probeComputedLookups` makes or concerns an `inboundAggregationBlueprints` blueprint; `EntityIdentityProbeSqlPlanTest` pins the shipped probe's plan. A test that relied on list/read reserving whole target blueprints is updated by giving it a real content demand (a mirror through the relation), never by weakening its assertion.
+#### Narrow list and read (2.60.0)
 
-**Narrow writes (2.69.0).** Three suites pin `.claude/docs/security.md` "A write judges a document against the rows it names, not the rows it might name". `EntityWriteParityTest` builds two service instances over one database (`TestEntities.tunedService(narrowReads = false)` is 2.68.0's write) and drives each through the SAME script in its OWN universe (a private prefix on every blueprint and identifier, normalised before comparing): creates with responses (mirrors, a calculation, an inbound aggregation, an Inherited team), a case variant, a soft-deleted target, NUL, a lone surrogate, an empty and an over-long reference, a self reference, an undeclared relation and property, a duplicated `many` value, missing teams and users, a missing required property, 3,000 and 5,000 references in one document, updates with a self reference and a ghost, a rename that renames its own reference, cascading renames of a target and of a `_team`, the lenient and the strict undeclared-key clear, an unlink, a source sync (refused, then applied) and a two-pass import (a deferred cycle, a refused row, an existing row, a replace), and a create that a dangling reference already names (its response's inbound count is non-zero); the transcript of outcomes, then every stored row and every history event, is compared as text. One run uses the default bounds (exactly the 5,000-reference write falls back, `abandons == 1`), one a one-identity bound (nearly every write falls back and still answers the same). `EntityWriteStatementsTest` gives the service its own database handle whose connection factory records every statement text the driver is asked to prepare: the import create and the public create execute the same statements in a workspace of three targets and of 600 more, read no content row of a related blueprint except by its id, and the whole twin DOES (the detector's own control); with the switch off an import create executes exactly the public create's statements; a third test pins that a create on a blueprint with an inbound aggregation loads the response's rows whole ONCE before the insert, probes only for its findings and fetches no content row by id (no rehearsal, no inbound evaluation under the lock), with the response's inbound count equal to the whole twin's; it prints the lists. `EntityWriteCapsTest` plants bare rows (one blueprint to 1,999, then the registry to 9,999) and crosses each boundary on the narrowed service while both twins refuse with the same messages in the same order (registry, then blueprint, then bytes). A fourth case pins the byte boundary to the byte: an active row with a team and a soft-deleted row with a large document and team leave exactly `bytes(active documents + teams) + incoming` of room, which both twins accept, and one byte less, which both refuse (dropping the team sum, or counting the deleted row, fails it). The existing `EntityImport*`, `EntityAtomicHistory*`, `EntityBulk*`, `EntitySync*`, `EntitySourceSync*`, `EntityNarrow*`, `EntityTest`, `EntityConcurrencyTest` and the blueprint cascade suites run unchanged.
+Five suites pin that a page or a single read fetches only the rows its answer consults (`.claude/docs/security.md` "A
+page or single read fetches only the rows its answer consults"). `EntityNarrowReadParityTest` builds TWO service
+instances over one database (`TestEntities.tunedService(narrowReads = false)`, exactly the 2.59.0 read, and the narrowed
+one — the suite itself runs with the switch ON) and compares the encoded `EntityResponse` items, `total` and `revision`
+as text, plus `abandons == 0` on every corpus (a fallback would answer correctly and hide the gap): the sample ontology
+loaded through the import (every blueprint and the no-blueprint list, page sizes 1/20/100 over every page, three sorts,
+`q`, `team` Direct and Inherited, `identifier`, a single read of every entity), 24 seeded randomized ontologies planted
+VERBATIM beside `seedBare` (`TestBlueprints.plant`/`TestEntities.plant`, no validation, any document text: self
+relations and cycles, mirror depth 0-3 with every terminal kind, Inherited chains whole and broken, every aggregation
+shape, `format: team|user` values, and hostile references: dangling, case-variant, non-ASCII, soft-deleted twins, NUL,
+over-long, an unpaired surrogate; every assertion message names its seed; no time-based `average` aggregation, `list`
+reads the clock), and a fixed hostile-reference fixture. `EntityNarrowReadBudgetTest` pins the reservations with
+`ReadLedger.peak`: a reference-free page answers on a one-byte ledger, the peak does not grow when unreferenced rows are
+added to a target blueprint, the exact peak admits and one byte less is the own-request `400` with nothing in flight, a
+sibling holding capacity minus one is a `429` and the read answers once it lets go, an aggregation page's peak follows
+its source blueprint only, each cap (injected `NarrowReadLimits`) returns the whole path's response, counts once and
+never double-books, and a service page of 20 on the sample ontology prints its before/after peak.
+`NarrowEntityIndexTest` (pure) pins demand recording, known absence, a whole blueprint, a blueprint outside the allowed
+set, a sealed miss, an inbound question over a non-whole source, the caps and `storable`; `EntityProbeCompletenessTest`
+(pure, randomized) pins that every lookup `computedProperties`, the effective team and `entityFindings` make is one
+`probeComputedLookups` makes or concerns an `inboundAggregationBlueprints` blueprint; `EntityIdentityProbeSqlPlanTest`
+pins the shipped probe's plan. A test that relied on list/read reserving whole target blueprints is updated by giving it
+a real content demand (a mirror through the relation), never by weakening its assertion.
 
-**Shared workspace (2.49.0).** `ReadLedgerSharedTest` is the pure suite of the ledger's `SharedHold`
+#### Narrow writes (2.69.0)
+
+Three suites pin `.claude/docs/security.md` "A write judges a document against the rows it names, not the rows it might
+name". `EntityWriteParityTest` builds two service instances over one database
+(`TestEntities.tunedService(narrowReads = false)` is 2.68.0's write) and drives each through the SAME script in its OWN
+universe (a private prefix on every blueprint and identifier, normalised before comparing): creates with responses
+(mirrors, a calculation, an inbound aggregation, an Inherited team), a case variant, a soft-deleted target, NUL, a lone
+surrogate, an empty and an over-long reference, a self reference, an undeclared relation and property, a duplicated
+`many` value, missing teams and users, a missing required property, 3,000 and 5,000 references in one document, updates
+with a self reference and a ghost, a rename that renames its own reference, cascading renames of a target and of a
+`_team`, the lenient and the strict undeclared-key clear, an unlink, a source sync (refused, then applied) and a
+two-pass import (a deferred cycle, a refused row, an existing row, a replace), and a create that a dangling reference
+already names (its response's inbound count is non-zero); the transcript of outcomes, then every stored row and every
+history event, is compared as text. One run uses the default bounds (exactly the 5,000-reference write falls back,
+`abandons == 1`), one a one-identity bound (nearly every write falls back and still answers the same).
+`EntityWriteStatementsTest` gives the service its own database handle whose connection factory records every statement
+text the driver is asked to prepare: the import create and the public create execute the same statements in a workspace
+of three targets and of 600 more, read no content row of a related blueprint except by its id, and the whole twin DOES
+(the detector's own control); with the switch off an import create executes exactly the public create's statements; a
+third test pins that a create on a blueprint with an inbound aggregation loads the response's rows whole ONCE before the
+insert, probes only for its findings and fetches no content row by id (no rehearsal, no inbound evaluation under the
+lock), with the response's inbound count equal to the whole twin's; it prints the lists. `EntityWriteCapsTest` plants
+bare rows (one blueprint to 1,999, then the registry to 9,999) and crosses each boundary on the narrowed service while
+both twins refuse with the same messages in the same order (registry, then blueprint, then bytes). A fourth case pins
+the byte boundary to the byte: an active row with a team and a soft-deleted row with a large document and team leave
+exactly `bytes(active documents + teams) + incoming` of room, which both twins accept, and one byte less, which both
+refuse (dropping the team sum, or counting the deleted row, fails it). The existing `EntityImport*`,
+`EntityAtomicHistory*`, `EntityBulk*`, `EntitySync*`, `EntitySourceSync*`, `EntityNarrow*`, `EntityTest`,
+`EntityConcurrencyTest` and the blueprint cascade suites run unchanged.
+
+#### Shared workspace (2.49.0)
+
+`ReadLedgerSharedTest` is the pure suite of the ledger's `SharedHold`
 (`infra/concurrency/ReadLedger.kt`, `.claude/docs/security.md` "A long-lived shared holder is charged to the read ledger and makes
 way under pressure"): settling keeps what was charged and releases the unused estimate, a hold counts toward the in-flight total and
 the interval peak, a read `beside` a hold it can never fit beside is its own request (one that fits later is contention), an idle
@@ -600,7 +899,8 @@ null), the build-lock wait (no budget: refused at once; at most `SHARED_BUILD_MA
 leaves it and the lock free), the build-lock refusal naming no bytes (inside a waiting reservation it is rethrown at once and
 counted once, never a zero-byte wait), cancellation of a builder (nothing booked, lock free) and of a reader (lease released), the
 background reader (never waits, yields to a queued reader), a generation that leaves room for a whole graph read but not for a
-scope read (never published, its revision unshareable), giving a generation up (`giveWay`) and the room figures. `SharedWorkspaceLoadTest` runs the loader against the database through
+scope read (never published, its revision unshareable), giving a generation up (`giveWay`) and the room figures.
+`SharedWorkspaceLoadTest` runs the loader against the database through
 `TestEntities.tunedService(sharedWorkspace = true)`: the rows strictly in id order, the test's own decoded and present, no
 soft-deleted row, every row's blueprint an active one (the shape of the shared database, never its absolute contents), one snapshot
 even when a write commits between the revision read and the rows (the loader's `afterRevisionRead` seam), the held bytes rising by
@@ -647,9 +947,18 @@ one `runBlocking` thread with a gate: a reader without the body lock in time bui
 served the kept body), a body that leaves no room for the wider of a whole graph read and a scope read beside the generation
 (`widestRoom`) is served and not kept, and a body
 finished after its generation was retired is served and not kept.
-The gzip variant (`SharedGeneration.keepGzipVariant`, `ChargedJsonBody.gzipVariant`) adds, over HTTP, that two gzip requests and a mix of identity-only ones (`identity`, `gzip;q=0`, `br`) cost one compression (the variant carrying exactly one `Vary` line) and answer the identity bytes under the plugin's own label (`identity`, or none), and a battery of twenty `Accept-Encoding` values answered by the Compression plugin (the filtered graph) and by the kept variant (the unfiltered one) must name the same `Content-Encoding` and `Vary` lines (and a body under the plugin's 200-byte floor is answered identity) — the parity that pins `picksGzip` to Ktor's rule; and, on the service, one compression per revision with its bytes on the hold and gone with it, plus the hand-made-hold cases (a body under 200 bytes gets no variant, declined without room and not retried, a contention refusal keeps nothing and is retried, a retired hold drops it).
+The gzip variant (`SharedGeneration.keepGzipVariant`, `ChargedJsonBody.gzipVariant`) adds, over HTTP, that two gzip
+requests and a mix of identity-only ones (`identity`, `gzip;q=0`, `br`) cost one compression (the variant carrying
+exactly one `Vary` line) and answer the identity bytes under the plugin's own label (`identity`, or none), and a battery
+of twenty `Accept-Encoding` values answered by the Compression plugin (the filtered graph) and by the kept variant (the
+unfiltered one) must name the same `Content-Encoding` and `Vary` lines (and a body under the plugin's 200-byte floor is
+answered identity) — the parity that pins `picksGzip` to Ktor's rule; and, on the service, one compression per revision
+with its bytes on the hold and gone with it, plus the hand-made-hold cases (a body under 200 bytes gets no variant,
+declined without room and not retried, a contention refusal keeps nothing and is retried, a retired hold drops it).
 
-**Bounded TTL store.** `BoundedTtlStoreTest` is the pure suite of the bounded TTL primitive
+#### Bounded TTL store
+
+`BoundedTtlStoreTest` is the pure suite of the bounded TTL primitive
 (`infra/concurrency/BoundedTtlStore.kt`, injected clock, no database): `admit` reports `ADMITTED` then
 `DUPLICATE` and re-admits a key after expiry, `REFUSE` at capacity answers `FULL`/null with live entries
 untouched and expiry reopening admission (the sweep precedes the capacity decision), `EVICT_OLDEST`
@@ -665,7 +974,9 @@ exactly capacity; these are probabilistic races that a missing lock fails often,
 and 32 concurrent wrong guesses under `maxAttempts = 5` give 4 `wrong_code`, 1 `too_many_attempts` and
 27 `unknown_challenge`.
 
-**Catalog read budget (2.19.0).** `CatalogFileReadBudgetTest` drives a private service via
+#### Catalog read budget (2.19.0)
+
+`CatalogFileReadBudgetTest` drives a private service via
 `TestCatalogFiles.tunedService(readLedger)` (the `TestEntities.tunedService` shape), no timing: a
 capacity-1 ledger makes `graph`/`errors`/`export` answer `BadRequestException` (a unique fixture
 file first, so the workspace is never empty); capacity 8 MiB with all but one byte pre-reserved by
@@ -675,7 +986,9 @@ peak P and pins capacity P admits it (peak still P) while P - 1 refuses; and the
 `read`, `check` and the `importCheck` dry-run succeed on a capacity-1 ledger without ever touching
 it (`peak` 0). `ReadLedgerTest` and the entity suites are the shared mechanics (above).
 
-**Entity bulk change (2.38.0).** `EntityBulkPlanTest` is the pure planner (`entities/EntityBulk.kt` + `EntityBulkPlan.kt`, no database): the
+#### Entity bulk change (2.38.0)
+
+`EntityBulkPlanTest` is the pure planner (`entities/EntityBulk.kt` + `EntityBulkPlan.kt`, no database): the
 request-level shape and field rules, `SET`/`CLEAR`/`ADD`/`REMOVE` semantics (set-like order-preserving ADD, a REMOVE that empties a list, a
 bare-string `team` as a one-item list), then one case per classification step in its documented order (inactive -> `STALE`, other blueprint ->
 `INVALID`, client stamp -> `STALE`, no recorded difference -> `UNCHANGED` even over an already-invalid entity, PUT shape, whole-document findings,
@@ -684,9 +997,17 @@ the running byte budget, `UPDATED`) plus the 2,000-character `valuesOmitted` cap
 parity row by row with nothing stored/recorded by the check, the audit line (`bulk`/`bulkId`/`field`, never the value) and the `origin=bulk`
 history event, a stale client stamp and an edit landing under the write lock (a row trigger moves the next row's `updated_at`) each leaving the
 foreign edit intact with no audit line and no event, list/relation/team fields end to end, and the read ledger's `400`/`429` through
-`TestEntities.tunedService(readLedger = ...)` with every reservation released. The undeclared-key clear (2.46.0) adds: the resolution rules, `requireStoredSomewhere`, `newFindings` and the stale-fields planner in `EntityBulkPlanTest`; `EntityBulkChangeTest` plants stale documents straight in the table (`plantDocument`) for the row-by-row dry-run parity, the null-valued and computed-shadowed key, the stored-by-none `400`, the strict gate under the lock (`EntityService.update` with `EntityWriteKind.BULK_CLEAR_UNDECLARED`: a pre-existing finding is left, a new one refused) and the discovery endpoint with its ledger `400`/`429`; `EntityEventsTest` pins the always-a-change rule for a disappearing undeclared key.
+`TestEntities.tunedService(readLedger = ...)` with every reservation released. The undeclared-key clear (2.46.0) adds:
+the resolution rules, `requireStoredSomewhere`, `newFindings` and the stale-fields planner in `EntityBulkPlanTest`;
+`EntityBulkChangeTest` plants stale documents straight in the table (`plantDocument`) for the row-by-row dry-run parity,
+the null-valued and computed-shadowed key, the stored-by-none `400`, the strict gate under the lock
+(`EntityService.update` with `EntityWriteKind.BULK_CLEAR_UNDECLARED`: a pre-existing finding is left, a new one refused)
+and the discovery endpoint with its ledger `400`/`429`; `EntityEventsTest` pins the always-a-change rule for a
+disappearing undeclared key.
 
-**Ontology import (v1.28.0).** `BlueprintImportPlanTest` and `EntityImportPlanTest` are the pure
+#### Ontology import (v1.28.0)
+
+`BlueprintImportPlanTest` and `EntityImportPlanTest` are the pure
 planners (`blueprints/BlueprintImport.kt`/`entities/EntityImport.kt`, no database): one case per
 rule in `.claude/docs/port-data-model.md` "Import and export" — decode/validate failures, the
 reserved-identifier and unknown-blueprint rules, in-batch duplicates (`CONFLICT`), `EXISTS` vs
@@ -725,7 +1046,9 @@ every re-GET definition matching the two-pass `SampleData.loadBlueprints` shape;
 files POSTed as ONE `/entities/import` batch answer all rows `CREATED` with empty `findings` on
 re-GET, and an identical second run answers every row `EXISTS`.
 
-**Entity source sync (2.9.0).** `EntitySyncTest.kt` is the `SyncTest.kt` (catalog files) case
+#### Entity source sync (2.9.0)
+
+`EntitySyncTest.kt` is the `SyncTest.kt` (catalog files) case
 list retargeted one level up, no waiver: create with `sourceUrl` (response/list/`GET …/sync`
 `lastSyncedAt 0`), invalid URLs `400` on POST/PUT, sync overwrites and stamps
 `updatedAt == lastSyncedAt` from a baseline equal to the submitted request-shaped document
@@ -749,19 +1072,86 @@ and the header Sync action), `ImportOntology.test.tsx` (the fetch-from-URL wirin
 `entity-sync.spec.ts`, the `source-sync.spec.ts` twin: the fetch→diff→overwrite happy path is
 deliberately server-/unit-tested, never run against external network.
 
-**Smart source sync (2.65.0).** `EntitySourceSyncTest` runs the real routes against real stored entities: the `401`/`404`/`400` order (unknown, uppercase and short keys beat an invalid body; every request-level `400` of both bodies; a plain USER may call), fourteen of the check's fifteen statuses on one stored set (`STALE` needs a row that vanishes mid-read and is pinned in the pure plan test) (including the blueprint fill-in and the answer carrying no document), every apply action with its stored effect (the take's baseline and `import`-origin event, the keep's baseline-only write with a `sync-kept-local` SYNCED event and an unmoved `lastSyncedAt`, the unlink's cleared reference, the delete) and every result status, a storage failure injected through a `BEFORE INSERT` trigger on `entity_events` leaving the neighbours stored, the keep-local round trip (asked once, then `LOCAL_CHANGED`, asked again on a later remote change), ownership by location (a `STALE` unlink/delete/keep of an entity linked elsewhere or nowhere, a take that re-links, the write-time guards called directly), the moved-stamp/appeared-identity/vanished-entity cases, delete order (a referrer in the same set goes first; mutual and outside referrers stay `REFERENCED` with the referrers named), create order, the review record's pruning, the audit fields (`sourceSync`, `syncId`; never the address or a document) and the read ledger (`400` too large, `429` contention with nothing stored, a waiting read that answers once the room frees, the write-set hold smaller than the read peak, released after).
+#### Smart source sync (2.65.0)
 
-**Entity review (2.72.0).** The review thresholds are one global row, so `EntityReviewPolicyTest` (server) and `entity-review.spec.ts`
+`EntitySourceSyncTest` runs the real routes against real stored entities: the `401`/`404`/`400` order (unknown,
+uppercase and short keys beat an invalid body; every request-level `400` of both bodies; a plain USER may call),
+fourteen of the check's fifteen statuses on one stored set (`STALE` needs a row that vanishes mid-read and is pinned in
+the pure plan test) (including the blueprint fill-in and the answer carrying no document), every apply action with its
+stored effect (the take's baseline and `import`-origin event, the keep's baseline-only write with a `sync-kept-local`
+SYNCED event and an unmoved `lastSyncedAt`, the unlink's cleared reference, the delete) and every result status, a
+storage failure injected through a `BEFORE INSERT` trigger on `entity_events` leaving the neighbours stored, the
+keep-local round trip (asked once, then `LOCAL_CHANGED`, asked again on a later remote change), ownership by location (a
+`STALE` unlink/delete/keep of an entity linked elsewhere or nowhere, a take that re-links, the write-time guards called
+directly), the moved-stamp/appeared-identity/vanished-entity cases, delete order (a referrer in the same set goes first;
+mutual and outside referrers stay `REFERENCED` with the referrers named), create order, the review record's pruning, the
+audit fields (`sourceSync`, `syncId`; never the address or a document) and the read ledger (`400` too large, `429`
+contention with nothing stored, a waiting read that answers once the room frees, the write-set hold smaller than the
+read peak, released after).
+
+#### Entity review (2.72.0)
+
+The review thresholds are one global row, so `EntityReviewPolicyTest` (server) and `entity-review.spec.ts`
 (e2e) are the only tests that write it, and both put it back in a `finally`. Every other test uses dates that hold under any valid
 thresholds: twenty years ago is overdue, just now is current.
 
-**Source locations (2.63.0).** `SourceReferenceTest` is a pure table (no Docker): GitHub blob/raw/`raw.githubusercontent.com`, `refs/heads|tags` refs, pinned 40/64-hex commits, GitLab nested groups, every not-a-file page, the "Other" hosts (`http://`, port 8443, userinfo, look-alike hosts such as `github.com.evil.test`, non-URIs), host case, query/fragment ignored, percent-decoding, the refused segments (`..`, `.`, `//`, `%2F`, `%5C`, `%00`, bad UTF-8) and the key (the SHA-256 of "abc" pinned). `EntitySourceListTest` runs the real routes: grouping and the counts of a shared address (two synced at different moments, one never: newest, oldest, never-synced), a non-ASCII address whose Kotlin key finds its rows through the SQL key on BOTH `GET …/entity-sources/{key}` and `GET /entities?sourceKey=`, the GitHub file and repository-page references, the soft-deleted exclusion (a location of only deleted entities is a `404`), `q`, every sort in both directions, paging that tiles the set against one total, `401` on both routes, `404` for an unknown or malformed (uppercase, short, long, non-hex) key, the filter's `400` (shape, repetition) with blank = absent, and `TestEntities.tunedService(narrowReads = false)` against the narrowed service answering the `sourceKey` filter identically with zero abandons. Every address carries a per-test `esrc-` marker so the shared suite state is never asserted absolutely.
+#### Source locations (2.63.0)
 
-**Source host tokens (2.66.0).** The same fixture serves the token tests: `Seen` also records `Authorization`, `PRIVATE-TOKEN` (always absent: both providers get `Authorization: Bearer`) and `Accept`, and `fixture.tokenFetcher(provider, token)` wraps the production `tokenBinding(provider, token, port)` (only the origin port is the fixture's), so the interceptor under test is the real one. `TestEnvironment.configureApp` blanks `sourceHosts.github.token` and `sourceHosts.gitlab.tokens`, so a variable exported in the developer's shell can never reach a real provider from the suite. A GitHub contents reply in these tests carries `Content-Type: application/vnd.github.raw+json`, as the real one does for a file. `SourceTokensTest` is Docker-free; `SourceHostsConfigTest` is too except its one real-boot refusal (fake tokens such as `fake-github-token-for-tests`, a movable clock and a captured `warn` sink for the once-per-window line); `SourceTokenFetchRoutesTest` boots the app, publishes a fixture-backed `SourceTokens` through `SourceTokensKey` after module load (the `UrlFetcherKey` idiom) and drives the three fetch routes. No test may use a realistic token or a real provider.
+`SourceReferenceTest` is a pure table (no Docker): GitHub blob/raw/`raw.githubusercontent.com`, `refs/heads|tags` refs,
+pinned 40/64-hex commits, GitLab nested groups, every not-a-file page, the "Other" hosts (`http://`, port 8443,
+userinfo, look-alike hosts such as `github.com.evil.test`, non-URIs), host case, query/fragment ignored,
+percent-decoding, the refused segments (`..`, `.`, `//`, `%2F`, `%5C`, `%00`, bad UTF-8) and the key (the SHA-256 of
+"abc" pinned). `EntitySourceListTest` runs the real routes: grouping and the counts of a shared address (two synced at
+different moments, one never: newest, oldest, never-synced), a non-ASCII address whose Kotlin key finds its rows through
+the SQL key on BOTH `GET …/entity-sources/{key}` and `GET /entities?sourceKey=`, the GitHub file and repository-page
+references, the soft-deleted exclusion (a location of only deleted entities is a `404`), `q`, every sort in both
+directions, paging that tiles the set against one total, `401` on both routes, `404` for an unknown or malformed
+(uppercase, short, long, non-hex) key, the filter's `400` (shape, repetition) with blank = absent, and
+`TestEntities.tunedService(narrowReads = false)` against the narrowed service answering the `sourceKey` filter
+identically with zero abandons. Every address carries a per-test `esrc-` marker so the shared suite state is never
+asserted absolutely.
 
-**Source remote state and review (2.64.0).** No test calls a real provider: `SourceProviderFixture` is one local `HttpsServer` on 127.0.0.1 whose certificate names `api.github.com`, `gitlab.com` and `raw.githubusercontent.com`; the resolver seam rewrites ONLY the port (the address rule is never widened) and `customizeClient` trusts the fixture's certificate. It records each request (host, path, raw query), the peak number in flight and the answer a test scripts. `GitHostClientTest` (no Docker) pins both providers' verified shapes — GitHub 200 with one item / `[]` for an unknown path / 404 for an unknown ref, GitLab 200 `[]` for both unknowns and a zone offset in `committed_date` — the ref/path split order and its four-candidate bound, the rate-limit header parsing (`Retry-After`, `X-RateLimit-*`, `RateLimit-*`, negatives ignored) and the provider block it sets, `FORBIDDEN` against `RATE_LIMITED`, malformed answers as `UNAVAILABLE`, the two-call limit (peak in flight 2 over ten concurrent lookups), a stuck provider bounded by the per-call budget while a plain fetch still completes, and cancellation propagating unchanged. `SourceRemoteStatesTest` (no Docker, a controllable clock) pins the TTL per status, retention of the last good commit, the per-location refresh spacing (a refresh within 30 seconds is answered from the cache, not refused), the no-call addresses and `lookupForFetch`'s bound. `EntitySourceChangeTest` is the pure verdict table (revision before date, the oldest-stamp anchor, `UNKNOWN` for a never-synced entity, `CHANGED` never softened). `EntitySourceRemoteTest` runs the real routes: `401`/`404`/`400` order, the audit event only on an actual provider call and never carrying the address, a review refused for a location with no active entity (`404`) before its body is judged (`400`), the record shown on the location and the list, **a per-entity sync never writing a review and never marking the location reconciled**, a page-sized burst held to two provider calls in flight, the `source` member of `POST /entities/fetch` (present with the commit the content was downloaded at, never the branch address; absent when the provider refuses the commit address, on a provider failure, a pinned commit or a stuck provider, and never delaying the content), and the SPA-facing wire shapes against `OpenApiSpecTest`. `UrlFetchTest` is unchanged and passing — the new `exchange` seam is the old ladder with the non-200 refusal returned instead of thrown.
+#### Source host tokens (2.66.0)
 
-**Blueprint source sync (2.10.0).** `BlueprintSyncTest.kt` is the `EntitySyncTest.kt` case list
+The same fixture serves the token tests: `Seen` also records `Authorization`, `PRIVATE-TOKEN` (always absent: both
+providers get `Authorization: Bearer`) and `Accept`, and `fixture.tokenFetcher(provider, token)` wraps the production
+`tokenBinding(provider, token, port)` (only the origin port is the fixture's), so the interceptor under test is the real
+one. `TestEnvironment.configureApp` blanks `sourceHosts.github.token` and `sourceHosts.gitlab.tokens`, so a variable
+exported in the developer's shell can never reach a real provider from the suite. A GitHub contents reply in these tests
+carries `Content-Type: application/vnd.github.raw+json`, as the real one does for a file. `SourceTokensTest` is
+Docker-free; `SourceHostsConfigTest` is too except its one real-boot refusal (fake tokens such as
+`fake-github-token-for-tests`, a movable clock and a captured `warn` sink for the once-per-window line);
+`SourceTokenFetchRoutesTest` boots the app, publishes a fixture-backed `SourceTokens` through `SourceTokensKey` after
+module load (the `UrlFetcherKey` idiom) and drives the three fetch routes. No test may use a realistic token or a real
+provider.
+
+#### Source remote state and review (2.64.0)
+
+No test calls a real provider: `SourceProviderFixture` is one local `HttpsServer` on 127.0.0.1 whose certificate names
+`api.github.com`, `gitlab.com` and `raw.githubusercontent.com`; the resolver seam rewrites ONLY the port (the address
+rule is never widened) and `customizeClient` trusts the fixture's certificate. It records each request (host, path, raw
+query), the peak number in flight and the answer a test scripts. `GitHostClientTest` (no Docker) pins both providers'
+verified shapes — GitHub 200 with one item / `[]` for an unknown path / 404 for an unknown ref, GitLab 200 `[]` for both
+unknowns and a zone offset in `committed_date` — the ref/path split order and its four-candidate bound, the rate-limit
+header parsing (`Retry-After`, `X-RateLimit-*`, `RateLimit-*`, negatives ignored) and the provider block it sets,
+`FORBIDDEN` against `RATE_LIMITED`, malformed answers as `UNAVAILABLE`, the two-call limit (peak in flight 2 over ten
+concurrent lookups), a stuck provider bounded by the per-call budget while a plain fetch still completes, and
+cancellation propagating unchanged. `SourceRemoteStatesTest` (no Docker, a controllable clock) pins the TTL per status,
+retention of the last good commit, the per-location refresh spacing (a refresh within 30 seconds is answered from the
+cache, not refused), the no-call addresses and `lookupForFetch`'s bound. `EntitySourceChangeTest` is the pure verdict
+table (revision before date, the oldest-stamp anchor, `UNKNOWN` for a never-synced entity, `CHANGED` never softened).
+`EntitySourceRemoteTest` runs the real routes: `401`/`404`/`400` order, the audit event only on an actual provider call
+and never carrying the address, a review refused for a location with no active entity (`404`) before its body is judged
+(`400`), the record shown on the location and the list, **a per-entity sync never writing a review and never marking the
+location reconciled**, a page-sized burst held to two provider calls in flight, the `source` member of
+`POST /entities/fetch` (present with the commit the content was downloaded at, never the branch address; absent when the
+provider refuses the commit address, on a provider failure, a pinned commit or a stuck provider, and never delaying the
+content), and the SPA-facing wire shapes against `OpenApiSpecTest`. `UrlFetchTest` is unchanged and passing — the new
+`exchange` seam is the old ladder with the non-200 refusal returned instead of thrown.
+
+#### Blueprint source sync (2.10.0)
+
+`BlueprintSyncTest.kt` is the `EntitySyncTest.kt` case list
 retargeted one level up, ADMIN via `seededClient`, no waiver: create with `sourceUrl` (`GET
 …/sync` `lastSyncedAt 0`), invalid URLs `400` on POST/PUT, sync overwrites and stamps
 `updatedAt == lastSyncedAt` from a baseline equal to the sanitized, merged submitted request
@@ -769,7 +1159,12 @@ without `sourceUrl`, `blueprint.synced` audited, `400` without a reference, `400
 `document.sourceUrl`, a validation-failing sync answering `400` with the row byte-identical
 afterward (no waiver), the **`hierarchyRelations` trio** (a body omitting the map keeps the
 stored one on GET and in the baseline; a present map replaces it; an omitting body whose remote
-dropped the named relation is `400` naming `hierarchyRelations.<k>`), the **tiers regressions** (2.18.0, V44: `BlueprintTest`'s "tiers change no logic" pin — an entity whose blueprint has an empty tier-1 property saves and reads with NO findings; `BlueprintSyncTest`'s tiers trio plus an explicit `tiers: {}` — kept and pruned when absent or empty, replaced when present, recorded in the baseline; `BlueprintImportTest`/`BlueprintImportPlanTest` — a deferred relation's tier is dropped from pass 1 and restored by pass 2, `replaceExisting` without tiers clears them), `_team` extended via sync
+dropped the named relation is `400` naming `hierarchyRelations.<k>`), the **tiers regressions** (2.18.0, V44:
+`BlueprintTest`'s "tiers change no logic" pin — an entity whose blueprint has an empty tier-1 property saves and reads
+with NO findings; `BlueprintSyncTest`'s tiers trio plus an explicit `tiers: {}` — kept and pruned when absent or empty,
+replaced when present, recorded in the baseline; `BlueprintImportTest`/`BlueprintImportPlanTest` — a deferred relation's
+tier is dropped from pass 1 and restored by pass 2, `replaceExisting` without tiers clears them), `_team` extended via
+sync
 (`system=true` audited) and `_team` renamed via sync `400`, a rename via sync cascading with
 `renamedFrom`, a rename onto a taken identifier `409`, USER `403` on `POST …/sync` and fetch (200
 on `GET …/sync`), `404` on unknown ids (even with a structurally invalid document), and the
@@ -793,7 +1188,9 @@ checkout's fixture; no outbound https skips locally and fails in CI (the Mailpit
 a different body always fails. After editing the fixture, commit/push it first, then bump the pin.
 The import page's own fetch refusal is NOT duplicated (already covered by `entity-sync.spec.ts`).
 
-**Port sync source guard and confirm readiness.** Applies when changing either Port sync
+#### Port sync source guard and confirm readiness
+
+Applies when changing either Port sync
 endpoint or modal. Requirement: backend regressions cover matching, changed, and cleared
 `expectedSourceUrl` under the write transaction, with rejected requests leaving the document,
 sync state, and audit unchanged; omitted guards retain `/api/v1` compatibility. Frontend
@@ -801,7 +1198,7 @@ regressions hold detail, sync state, remote fetch, and pre-flight independently,
 POST is possible until the comparison and matching pre-flight succeed. Test a stale opening
 row, a changed source URL, an invalid/failed/empty pre-flight, and candidate changes while a
 prior check is pending. Reference: `.claude/docs/persistence.md` "Source-bound sync" and
-`web/CLAUDE.md` source-sync sections. Enforcement: `EntitySyncTest`, `BlueprintSyncTest`,
+`.claude/docs/web/entity-sources.md` and `.claude/docs/web/blueprints.md`. Enforcement: `EntitySyncTest`, `BlueprintSyncTest`,
 `SyncEntityModal.test.tsx`, `SyncBlueprintModal.test.tsx`. Exception: external network success
 is covered at the route/unit boundary, not browser E2E — except the blueprint modal's
 pinned-public-file journey above (`blueprint-sync.spec.ts`).
@@ -811,19 +1208,50 @@ stripping computed properties or building the comparison. Pin a cached blueprint
 computed property became a stored optional property, plus a fresh registry missing the entity's
 blueprint; a cached success or background refetch must never authorize the old candidate.
 
-**Dependency locking.** The Gradle build resolves against the committed lockfiles (`core/` + `server/gradle.lockfile`, the root `gradle.lockfile`, `settings-` and `buildscript-gradle.lockfile`; enabled in the root `build.gradle.kts`, DEFAULT lock mode): a transitive version outside the lock state fails resolution. After a dependency change regenerate the lockfiles AND `gradle/verification-metadata.xml` together (the empty-`GRADLE_USER_HOME` command in `.claude/docs/dependency-reproducibility.md`) and commit them; the Dockerfile copies the lockfiles and the `gradle/` directory (verification metadata included) into the build stage, so a forgotten file also fails the image build.
+#### Dependency locking
 
-**Schemathesis (optional manual fuzz pass, not in CI).** Property-based fuzzing of the running stack from the spec: `docker compose up --build` (compose ships dev mode, so `/openapi` is exposed), grab a token — `TOKEN=$(curl -s -X POST localhost:8081/api/v1/login -H 'Content-Type: application/json' -d '{"email":"admin@toadie.local","password":"changeme"}' | jq -r .token)` — then `uvx schemathesis run -c all -H "Authorization: Bearer $TOKEN" --exclude-path /api/v1/logout http://localhost:8081/openapi/documentation.yaml --url http://localhost:8081`. The `/logout` exclusion is load-bearing: fuzzing it **revokes the bearer token** (everything after 401s). Login fuzzing also trips the per-account lockout for `admin@toadie.local` (the spec's example email) — in-memory, so `docker compose restart app` clears it. Expect residual noise from stateful invariants the spec cannot express (rate-limit 429s, TRACE probes); a **`Server error` count above zero is the real signal**. It complements, not replaces, the suite-piggybacked conformance layer above; fuzz junk lives only in the compose volume (`docker compose down -v` resets). Needs `uv` (or `pipx`); no Python dependency lives in the repo.
+The Gradle build resolves against the committed lockfiles (`core/` + `server/gradle.lockfile`, the root
+`gradle.lockfile`, `settings-` and `buildscript-gradle.lockfile`; enabled in the root `build.gradle.kts`, DEFAULT lock
+mode): a transitive version outside the lock state fails resolution. After a dependency change regenerate the lockfiles
+AND `gradle/verification-metadata.xml` together (the empty-`GRADLE_USER_HOME` command in
+`.claude/docs/dependency-reproducibility.md`) and commit them; the Dockerfile copies the lockfiles and the `gradle/`
+directory (verification metadata included) into the build stage, so a forgotten file also fails the image build.
 
-**E2E scenarios (design artifacts).** The Playwright suite in `e2e/` is governed by `e2e/README.md` (run recipes, the parallel state-ownership rulebook, the coverage map). Every spec has a **natural-language scenario file** in `e2e/scenarios/` — versioned, deliberately non-executable design artifacts (actors, owned state, numbered user-level steps, expected outcomes; `## Scenario:` headings equal the `test()` titles verbatim). `e2e/scenarios/README.md` holds the format and the **compiler contract** — the house rules any human/agent/tool must satisfy when turning a scenario into spec code.
+#### Schemathesis (optional manual fuzz pass, not in CI)
+
+Property-based fuzzing of the running stack from the spec: `docker compose up --build` (compose ships dev mode, so
+`/openapi` is exposed), grab a token —
+`TOKEN=$(curl -s -X POST localhost:8081/api/v1/login -H 'Content-Type: application/json' -d '{"email":"admin@toadie.local","password":"changeme"}' | jq -r .token)`
+— then
+`uvx schemathesis run -c all -H "Authorization: Bearer $TOKEN" --exclude-path /api/v1/logout http://localhost:8081/openapi/documentation.yaml --url http://localhost:8081`.
+The `/logout` exclusion is load-bearing: fuzzing it **revokes the bearer token** (everything after 401s). Login fuzzing
+also trips the per-account lockout for `admin@toadie.local` (the spec's example email) — in-memory, so
+`docker compose restart app` clears it. Expect residual noise from stateful invariants the spec cannot express
+(rate-limit 429s, TRACE probes); a **`Server error` count above zero is the real signal**. It complements, not replaces,
+the suite-piggybacked conformance layer above; fuzz junk lives only in the compose volume (`docker compose down -v`
+resets). Needs `uv` (or `pipx`); no Python dependency lives in the repo.
+
+#### E2E scenarios (design artifacts)
+
+The Playwright suite in `e2e/` is governed by `e2e/README.md` (run recipes, the parallel state-ownership rulebook, the
+coverage map). Every spec has a **natural-language scenario file** in `e2e/scenarios/` — versioned, deliberately
+non-executable design artifacts (actors, owned state, numbered user-level steps, expected outcomes; `## Scenario:`
+headings equal the `test()` titles verbatim). `e2e/scenarios/README.md` holds the format and the **compiler contract** —
+the house rules any human/agent/tool must satisfy when turning a scenario into spec code.
 
 - **Applies when**: a new or behaviorally changed Playwright `test()` lands.
-- **Requirement**: it ships, in the same commit, with its scenario file in `e2e/scenarios/` (headings matching its `test()` titles verbatim) and its one-line entry in `e2e/README.md`'s coverage map.
+- **Requirement**: it ships, in the same commit, with its scenario file in `e2e/scenarios/` (headings matching its
+  `test()` titles verbatim) and its one-line entry in `e2e/README.md`'s coverage map.
 - **Reference**: `e2e/scenarios/README.md` (format + compiler contract).
-- **Enforcement**: `cd e2e && npm run check:scenarios` (spec ↔ scenario-file existence and title/heading parity, both directions; spec ↔ coverage-map bullet, both directions, orphans included); `npm run typecheck` separately covers what Playwright's transpile-only TS handling never checks.
-- **Exception**: `accessibility.spec.ts`'s parameterized titles are exempt from the title/heading parity check (the template-title skip in `scenarios/README.md`).
+- **Enforcement**: `cd e2e && npm run check:scenarios` (spec ↔ scenario-file existence and title/heading parity, both
+  directions; spec ↔ coverage-map bullet, both directions, orphans included); `npm run typecheck` separately covers what
+  Playwright's transpile-only TS handling never checks.
+- **Exception**: `accessibility.spec.ts`'s parameterized titles are exempt from the title/heading parity check (the
+  template-title skip in `scenarios/README.md`).
 
-**Entity query language (phase 7, v2.0.0).** The engine's suites are pure (no Docker):
+#### Entity query language (phase 7, v2.0.0)
+
+The engine's suites are pure (no Docker):
 `QueryLexerTest`, `QueryParserTest` (one case per production, EVERY `UNSUPPORTED` message, every
 cap), `QueryValidatorTest` (each diagnostic code with position + suggestion, including the
 title-based suggestion and the "targets `Y`, not `Z`" relation check), `SuggestionsTest`,
@@ -881,13 +1309,57 @@ invisible to others / public read-only; a multi-line text kept verbatim, a contr
 `400`; a syntax-invalid text → the `EntityQueryProblem` 400 with positioned diagnostics on POST
 and PUT; the PUT verdict before validation; the three audit events), `MigrationChecksumTest` pins
 V35; frontend `EntityQueryPicker.test.tsx` is the `LensPicker.test.tsx` clone plus one bar
-integration case; e2e `entity-queries.spec.ts`. **Canvas actions (v2.2.0):** `queryTemplates.test.ts` pins each builder's text incl. backtick/escape cases; the `EntityGraph`/`EntityHierarchy` page tests drive the node context menu (through the stub's `onNodeContextMenu`) and the row menu's Query group and assert the graph refetch's `query=` equals the builder's text; e2e `entity-query.spec.ts` gains the "canvas context actions generate and run a query on both canvases" journey.
+integration case; e2e `entity-queries.spec.ts`. **Canvas actions (v2.2.0):** `queryTemplates.test.ts` pins each
+builder's text incl. backtick/escape cases; the `EntityGraph`/`EntityHierarchy` page tests drive the node context menu
+(through the stub's `onNodeContextMenu`) and the row menu's Query group and assert the graph refetch's `query=` equals
+the builder's text; e2e `entity-query.spec.ts` gains the "canvas context actions generate and run a query on both
+canvases" journey.
 
-**Check queries (2.46.0).** `EntityQueryCheckFlagTest` pins the ADMIN flag endpoint (403 before 400/404 even for an unknown id, 404 for an unknown, deleted or foreign-PRIVATE row, 409 for a PRIVATE one, a mark without `expectedUpdatedAt` a 400 and one of a row edited since it was read a typed 409, an idempotent repeat with no audit, an ADMIN marking a foreign PUBLIC row, the cap by filling only the free slots, two concurrent marks at one slot below the cap behind a `LOCK TABLE ... IN SHARE MODE` barrier observed in `pg_locks`, and the mark racing the creator's PUT and DELETE on ONE row behind the same barrier — mark queued first, creator second, both must answer 204; without the creator's `ROW EXCLUSIVE` lock first that interleaving is a `40P01` deadlock); `SavedEntityQueryTest` the clear/keep rules of the creator's replace (a non-admin's rename clears too) and delete and their `checkCleared`/`check` audit fields; `EntityErrorsQueryChecksTest` the Errors report side — rows for a non-admin caller narrowed by the filters, a stale or `$rules`-reading check, each refusal row forced through `TestEntities.tunedService` (the `queryClock` jump for the deadline and the phase budget, `queryPermits = 1` held for no permit, a capacity-1 and a nearly-full `ReadLedger` for too large and contention, the `maxEntities` parameter for too broad, a clock that throws inside the first check for the unexpected-failure row), the `team` filter narrowing `CHECK_MATCHED`, eight concurrent `errors` calls on one service asserting `errorChecksCache.evaluations == 1` (and a write, an edited check and a held permit each forcing another), the 11th flagged row never loaded (`TestSavedEntityQueries.forceCheck`) and no check meaning no permit; `TestSavedEntityQueries.remove` also clears the flag. The two checks of the e2e suite are one mark each (`entity-queries.spec.ts`, `entity-errors.spec.ts`), so the workspace-wide cap of ten is never approached.
+#### Check queries (2.46.0)
 
-**Shared repository addresses (2.68.0).** `EntityErrorsSharedRepositoryTest` pins `REPOSITORY_SHARED` (`.claude/docs/conformance.md` "The repository index"): an `ssh` and an `https` spelling of one address both reported and naming each other (and the entity itself and a third save staying clean), three holders naming the other two sorted and five naming three then `and 1 more` (created out of order; a holder inside the first four and one outside), a deleted holder stopping at once and the last holder no longer shared, the finding following the index (an edit shows only after `refreshRepositoryIndex`), conformance off reading and reporting nothing (service and route), the route under the configured property name while enabled, a `blueprint`/`q` filter hiding rows while the filtered-out holder is still named, the encoded body carrying it and equal across `ENTITY_SHARED_WORKSPACE` true and false (every report case goes through `bothPaths`, which asserts the two services answer identically), the bounded read (a count of six, four names, one group object shared by every holder), the reservation charge (`ErrorInputs.charge`, refused on a tiny ledger, nothing booked while off; BOTH call sites pinned by the peak of a private ledger exceeding the conformance-off peak, on the plain and the shared-workspace service, with a ledger of the conformance-off peak refusing the read and one of the conformance-on peak answering it), the booked estimate covering every finding and structured member built, holders outside the named four sharing one message and one member instance, the member's ids, order and `more` for two, three and five holders, absent while conformance is off and in the ontology-only shape (the GraphQL schema carries neither name), the response estimate counting it row by row, a `team`-filtered read (the unshared branch of a shared-workspace service) answering the same, the order within a row (own findings, `SOURCE_MISSING`, `REPOSITORY_SHARED`, `CHECK_MATCHED`) and the pure message builder. No `*SqlPlanTest` and no query-count test was added: the statement is one scan of a table capped at the entity cap joined by primary key, and no neighbouring Errors read has either.
+`EntityQueryCheckFlagTest` pins the ADMIN flag endpoint (403 before 400/404 even for an unknown id, 404 for an unknown,
+deleted or foreign-PRIVATE row, 409 for a PRIVATE one, a mark without `expectedUpdatedAt` a 400 and one of a row edited
+since it was read a typed 409, an idempotent repeat with no audit, an ADMIN marking a foreign PUBLIC row, the cap by
+filling only the free slots, two concurrent marks at one slot below the cap behind a `LOCK TABLE ... IN SHARE MODE`
+barrier observed in `pg_locks`, and the mark racing the creator's PUT and DELETE on ONE row behind the same barrier —
+mark queued first, creator second, both must answer 204; without the creator's `ROW EXCLUSIVE` lock first that
+interleaving is a `40P01` deadlock); `SavedEntityQueryTest` the clear/keep rules of the creator's replace (a non-admin's
+rename clears too) and delete and their `checkCleared`/`check` audit fields; `EntityErrorsQueryChecksTest` the Errors
+report side — rows for a non-admin caller narrowed by the filters, a stale or `$rules`-reading check, each refusal row
+forced through `TestEntities.tunedService` (the `queryClock` jump for the deadline and the phase budget,
+`queryPermits = 1` held for no permit, a capacity-1 and a nearly-full `ReadLedger` for too large and contention, the
+`maxEntities` parameter for too broad, a clock that throws inside the first check for the unexpected-failure row), the
+`team` filter narrowing `CHECK_MATCHED`, eight concurrent `errors` calls on one service asserting
+`errorChecksCache.evaluations == 1` (and a write, an edited check and a held permit each forcing another), the 11th
+flagged row never loaded (`TestSavedEntityQueries.forceCheck`) and no check meaning no permit;
+`TestSavedEntityQueries.remove` also clears the flag. The two checks of the e2e suite are one mark each
+(`entity-queries.spec.ts`, `entity-errors.spec.ts`), so the workspace-wide cap of ten is never approached.
 
-**Entity errors report (2.5.0).** `EntityErrorsCheckTest` is the pure checker suite (no
+#### Shared repository addresses (2.68.0)
+
+`EntityErrorsSharedRepositoryTest` pins `REPOSITORY_SHARED` (`.claude/docs/conformance.md` "The repository index"): an
+`ssh` and an `https` spelling of one address both reported and naming each other (and the entity itself and a third save
+staying clean), three holders naming the other two sorted and five naming three then `and 1 more` (created out of order;
+a holder inside the first four and one outside), a deleted holder stopping at once and the last holder no longer shared,
+the finding following the index (an edit shows only after `refreshRepositoryIndex`), conformance off reading and
+reporting nothing (service and route), the route under the configured property name while enabled, a `blueprint`/`q`
+filter hiding rows while the filtered-out holder is still named, the encoded body carrying it and equal across
+`ENTITY_SHARED_WORKSPACE` true and false (every report case goes through `bothPaths`, which asserts the two services
+answer identically), the bounded read (a count of six, four names, one group object shared by every holder), the
+reservation charge (`ErrorInputs.charge`, refused on a tiny ledger, nothing booked while off; BOTH call sites pinned by
+the peak of a private ledger exceeding the conformance-off peak, on the plain and the shared-workspace service, with a
+ledger of the conformance-off peak refusing the read and one of the conformance-on peak answering it), the booked
+estimate covering every finding and structured member built, holders outside the named four sharing one message and one
+member instance, the member's ids, order and `more` for two, three and five holders, absent while conformance is off and
+in the ontology-only shape (the GraphQL schema carries neither name), the response estimate counting it row by row, a
+`team`-filtered read (the unshared branch of a shared-workspace service) answering the same, the order within a row (own
+findings, `SOURCE_MISSING`, `REPOSITORY_SHARED`, `CHECK_MATCHED`) and the pure message builder. No `*SqlPlanTest` and no
+query-count test was added: the statement is one scan of a table capped at the entity cap joined by primary key, and no
+neighbouring Errors read has either.
+
+#### Entity errors report (2.5.0)
+
+`EntityErrorsCheckTest` is the pure checker suite (no
 database): one case per rule in `.claude/docs/port-data-model.md` "Computed-property health",
 including the `OWNERSHIP_UNRESOLVED`/`OWNERSHIP_PATH_STALE` suppression matrix and both
 `pathFilter` directions for `AGGREGATION_PATH_STALE`. `EntityErrorsTest` drives the route: `401`
@@ -912,49 +1384,173 @@ checker false positive. The same test also proves the source-less path still rep
 one sample blueprint's `sourceUrl` via an ordinary PUT (`BlueprintResponse.asRequest()` carries
 none) surfaces `SOURCE_MISSING` as that row's ONLY finding.
 
-**World switch (v2.3.0).** The four unit suites: `navigation.test.ts` pins the world model (worlds, `sectionsFor` filtering per world, `worldOf` longest-prefix resolution), `hooks/useWorld.test.tsx` pins the storage key, `readStoredWorld` fallback, the route-driven sidebar flip, and `switchTo` navigation, `components/WorldSwitch.test.tsx` pins the segment control + navigation, `App.test.tsx` cases pin the route-to-world mapping and the redirects at `/`. E2E: `helpers.ts` `switchWorld(page, "Backstage" | "Port")` switches the sidebar; a fresh Playwright context after sign-in lands on Port, so a spec opening a Backstage leaf calls `switchWorld` first. `world-switch.spec.ts` journey "the world switch follows the route, remembers the last world, and scopes the command palette" pins that deep-linking to a Backstage leaf flips the sidebar, the switch's click navigates to the other world's home, and the palette's pages/actions change. `accessibility.spec.ts`'s `AUTHED_PAGES` lists `/hierarchy` (never `/`) plus the Port pages, and both suite's headings after sign-in are asserted with `exact: true` (the "Entity hierarchy" vs "Hierarchy" substring trap).
+#### World switch (v2.3.0)
 
-**Quality-review regressions (2.3.2).** Throttle capacity/eviction cases in `LoginThrottleTest`/`PasswordResetThrottleTest` and the 255-character email 400s; the entity rename + stale self-relation case in `EntityTest` and the catalog rename + stale `subcomponentOf` case in `CatalogFileTest`; the relation-key/hierarchy-id collision cases in `QueryEvaluatorTest`; the reused-variable property case in `QueryValidatorTest`; the pure pass-2 storage-failure classifier cases for both importers; the control-character ordering cases in `LensTest`/`SavedEntityQueryTest`; the `roles: ["USER"]` 400 in `UserRoutesTest`; the held-lock label/annotation-key create cases; and on the web side the auth-boundary cache clear, the ownership-aware logout in `api.test.ts`, the world-switch write-sequence case in `useWorld.test.tsx` (spy on localStorage writes, never a sleep), and the ontology-import redefinition case. None adds a production timing hook; the world-switch e2e journey stays as the integration pin.
+The four unit suites: `navigation.test.ts` pins the world model (worlds, `sectionsFor` filtering per world, `worldOf`
+longest-prefix resolution), `hooks/useWorld.test.tsx` pins the storage key, `readStoredWorld` fallback, the route-driven
+sidebar flip, and `switchTo` navigation, `components/WorldSwitch.test.tsx` pins the segment control + navigation,
+`App.test.tsx` cases pin the route-to-world mapping and the redirects at `/`. E2E: `helpers.ts`
+`switchWorld(page, "Backstage" | "Port")` switches the sidebar; a fresh Playwright context after sign-in lands on Port,
+so a spec opening a Backstage leaf calls `switchWorld` first. `world-switch.spec.ts` journey "the world switch follows
+the route, remembers the last world, and scopes the command palette" pins that deep-linking to a Backstage leaf flips
+the sidebar, the switch's click navigates to the other world's home, and the palette's pages/actions change.
+`accessibility.spec.ts`'s `AUTHED_PAGES` lists `/hierarchy` (never `/`) plus the Port pages, and both suite's headings
+after sign-in are asserted with `exact: true` (the "Entity hierarchy" vs "Hierarchy" substring trap).
 
-**Conformance reconciler (2.39.0).** `ConformanceReconcilerTest` constructs a `ConformanceReconciler` directly with an injected clock and calls `runCycle(setOf(key))` — or `turn()` for the loop's schedule (full-cycle deadline, retry backoff; `retryBaseMillis` is the seam) — never the loop itself, never a sleep — restricted to its own unique `ADR-<digits>` keys (a shared-container cycle over every rule would also touch other tests' rules); membership moves by editing entities or pushing the rule at a higher revision with another query, and each test mints a unique `bp-cr-*` blueprint and purges its rules (`TestConformance.purge`, records first) in `finally`. The failure paths use the entity service's own seams (`TestEntities.tunedService`: a ticking `queryClock` for `SCOPE_EVALUATION_FAILED`, a one-byte `ReadLedger` for the workspace-too-large case, `queryPermits = 1` held by the test for the skipped cycle); the revision-bump-between-evaluation-and-write race is pinned by pushing from inside the injected query clock. `ConformanceRecordsRoutesTest` drives the SAME application's reconciler by hand: it parks the loop in its first-cycle delay with `ConformanceOverridesKey` (put from `application {}`, the `TelemetryOverridesKey` idiom) and calls `runCycle` on the instance published as `ConformanceReconcilerKey`; only its push-wakes-the-loop test and `ConformanceLifecycleTest` poll, because they are about the loop. A poll never goes through the per-key HTTP allowance (120 per minute): read the service instead. **One clock (2.40.0):** the reconciler's `entered_at` AND the reads' `today` come from `ConformanceOverrides.clock` (`Application.conformanceClock()` resolves it on every call), so `ConformanceManualStatusTest` moves one `AtomicLong` and every date follows; results are written straight into `conformance_results` by `TestConformance.result(...)` (the helper controls `checked_at`, the source and the reporter name), and `TestConformance.purge` deletes a rule's results before its records. The registry-full `400` is asserted over HTTP for the row cap (`conformance.maxRules` = rows held + 1) and at service level only for the byte cap.
+#### Quality-review regressions (2.3.2)
 
-**Parallel test forks.**
+Throttle capacity/eviction cases in `LoginThrottleTest`/`PasswordResetThrottleTest` and the 255-character email 400s;
+the entity rename + stale self-relation case in `EntityTest` and the catalog rename + stale `subcomponentOf` case in
+`CatalogFileTest`; the relation-key/hierarchy-id collision cases in `QueryEvaluatorTest`; the reused-variable property
+case in `QueryValidatorTest`; the pure pass-2 storage-failure classifier cases for both importers; the control-character
+ordering cases in `LensTest`/`SavedEntityQueryTest`; the `roles: ["USER"]` 400 in `UserRoutesTest`; the held-lock
+label/annotation-key create cases; and on the web side the auth-boundary cache clear, the ownership-aware logout in
+`api.test.ts`, the world-switch write-sequence case in `useWorld.test.tsx` (spy on localStorage writes, never a sleep),
+and the ontology-import redefinition case. None adds a production timing hook; the world-switch e2e journey stays as the
+integration pin.
 
-- **Applies when:** changing `maxParallelForks` or `testForks` in `server/build.gradle.kts`, `PostgresTestSupport`, or a test that holds process-wide or on-disk state.
-- **Requirement:** `:server:test` runs `maxParallelForks = 3` (measured on GitHub's four-core runners on 2026-12-19, same machine type: 3 forks finished in 11.5 min, 2 in 13.2 to 13.6, 4 in 12.7 to 12.8; `-PtestForks=N`; `-PtestForks=1` restores one JVM and is the first thing to try when a test fails only in CI). Every fork is its own JVM and so owns its own `PostgresTestSupport` container, so classes never share database state across forks; classes of one fork still run one after the other against it. A test therefore may not assume it sees ANOTHER class's rows, or the whole suite's: no assertion about a table's absolute contents, no fixed path under `build/` (use `Files.createTemp*`), no fixed port (`ServerSocket(0)`/`InetSocketAddress(.., 0)`; a port reserved and released before reuse, as `FlywayConnectRetriesTest` does, can in theory be taken by another fork between the two), and a time-bounded wait is sized for a loaded machine. The OpenAPI coverage report is merged across JVMs (see "Runtime OpenAPI conformance"). `planTest` keeps `forkEvery = 1` (its isolation) and runs `maxParallelForks = 2`: every class has a PostgreSQL of its own, so two at a time share nothing.
+#### Conformance reconciler (2.39.0)
+
+`ConformanceReconcilerTest` constructs a `ConformanceReconciler` directly with an injected clock and calls
+`runCycle(setOf(key))` — or `turn()` for the loop's schedule (full-cycle deadline, retry backoff; `retryBaseMillis` is
+the seam) — never the loop itself, never a sleep — restricted to its own unique `ADR-<digits>` keys (a shared-container
+cycle over every rule would also touch other tests' rules); membership moves by editing entities or pushing the rule at
+a higher revision with another query, and each test mints a unique `bp-cr-*` blueprint and purges its rules
+(`TestConformance.purge`, records first) in `finally`. The failure paths use the entity service's own seams
+(`TestEntities.tunedService`: a ticking `queryClock` for `SCOPE_EVALUATION_FAILED`, a one-byte `ReadLedger` for the
+workspace-too-large case, `queryPermits = 1` held by the test for the skipped cycle); the
+revision-bump-between-evaluation-and-write race is pinned by pushing from inside the injected query clock.
+`ConformanceRecordsRoutesTest` drives the SAME application's reconciler by hand: it parks the loop in its first-cycle
+delay with `ConformanceOverridesKey` (put from `application {}`, the `TelemetryOverridesKey` idiom) and calls `runCycle`
+on the instance published as `ConformanceReconcilerKey`; only its push-wakes-the-loop test and
+`ConformanceLifecycleTest` poll, because they are about the loop. A poll never goes through the per-key HTTP allowance
+(120 per minute): read the service instead. **One clock (2.40.0):** the reconciler's `entered_at` AND the reads' `today`
+come from `ConformanceOverrides.clock` (`Application.conformanceClock()` resolves it on every call), so
+`ConformanceManualStatusTest` moves one `AtomicLong` and every date follows; results are written straight into
+`conformance_results` by `TestConformance.result(...)` (the helper controls `checked_at`, the source and the reporter
+name), and `TestConformance.purge` deletes a rule's results before its records. The registry-full `400` is asserted over
+HTTP for the row cap (`conformance.maxRules` = rows held + 1) and at service level only for the byte cap.
+
+#### Parallel test forks
+
+- **Applies when:** changing `maxParallelForks` or `testForks` in `server/build.gradle.kts`, `PostgresTestSupport`, or a
+  test that holds process-wide or on-disk state.
+- **Requirement:** `:server:test` runs `maxParallelForks = 3` (measured on GitHub's four-core runners on 2026-12-19,
+  same machine type: 3 forks finished in 11.5 min, 2 in 13.2 to 13.6, 4 in 12.7 to 12.8; `-PtestForks=N`;
+  `-PtestForks=1` restores one JVM and is the first thing to try when a test fails only in CI). Every fork is its own
+  JVM and so owns its own `PostgresTestSupport` container, so classes never share database state across forks; classes
+  of one fork still run one after the other against it. A test therefore may not assume it sees ANOTHER class's rows, or
+  the whole suite's: no assertion about a table's absolute contents, no fixed path under `build/` (use
+  `Files.createTemp*`), no fixed port (`ServerSocket(0)`/`InetSocketAddress(.., 0)`; a port reserved and released before
+  reuse, as `FlywayConnectRetriesTest` does, can in theory be taken by another fork between the two), and a time-bounded
+  wait is sized for a loaded machine. The OpenAPI coverage report is merged across JVMs (see "Runtime OpenAPI
+  conformance"). `planTest` keeps `forkEvery = 1` (its isolation) and runs `maxParallelForks = 2`: every class has a
+  PostgreSQL of its own, so two at a time share nothing.
 - **Reference:** `server/build.gradle.kts`, `PostgresTestSupport.kt`, `OpenApiConformance.kt`.
-- **Enforcement:** the full `:server:test` in CI runs under the default forks (a cross-fork assumption fails there), and `PlanTestSourcePinTest` keeps the plan tests out of it; the rest is manual review.
+- **Enforcement:** the full `:server:test` in CI runs under the default forks (a cross-fork assumption fails there), and
+  `PlanTestSourcePinTest` keeps the plan tests out of it; the rest is manual review.
 - **Exception:** none.
 
-**Test database connections.**
+#### Test database connections
 
 - **Applies when:** a fixture or a test reaches the shared test database without going through the application.
-- **Requirement:** use `sharedDatabaseForTests()`/`inTestTransaction`/the `Test*` helpers, which share ONE pooled `R2dbcDatabase`. Never add a plain `R2dbcDatabase.connect(url, user, password)` for ordinary work: unpooled, Exposed opens, authenticates and closes one PostgreSQL connection per TRANSACTION, which was more than half of the suite's test time until 2026-12-19 (830 s to 366 s locally). The test role is created with `scram_iterations=1` (`PostgresTestSupport.INITDB_ARGS`) because a throwaway database needs no slow login.
+- **Requirement:** use `sharedDatabaseForTests()`/`inTestTransaction`/the `Test*` helpers, which share ONE pooled
+  `R2dbcDatabase`. Never add a plain `R2dbcDatabase.connect(url, user, password)` for ordinary work: unpooled, Exposed
+  opens, authenticates and closes one PostgreSQL connection per TRANSACTION, which was more than half of the suite's
+  test time until 2026-12-19 (830 s to 366 s locally). The test role is created with `scram_iterations=1`
+  (`PostgresTestSupport.INITDB_ARGS`) because a throwaway database needs no slow login.
 - **Reference:** `TestEnvironment.kt` (`sharedTestDatabase`), `PostgresTestSupport.kt`.
 - **Enforcement:** manual review; a regression shows in the slowest-classes list and the weekly trend ("CI times").
-- **Exception:** a test ABOUT connections (`ConnectionPoolTest`, `StatementTimeoutCacheTest`, `BlocklistOutageTest`, the recording factories) builds the one it needs.
+- **Exception:** a test ABOUT connections (`ConnectionPoolTest`, `StatementTimeoutCacheTest`, `BlocklistOutageTest`, the
+  recording factories) builds the one it needs.
 
-**CI times.**
+#### CI times
 
 - **Applies when:** a CI job gets slower, or a `timeout-minutes` is about to be raised.
-- **Requirement:** look at the numbers first. The weekly `ci-times` workflow (Monday, or by hand) compares each job's median of the past seven days with the four weeks before and turns red when a job is more than 20% and more than a minute slower, or when its slowest tenth of runs uses more than 80% of its `timeout-minutes`; runs that hit the limit count, restarted ones included. It needs ten runs on both sides and reads the newest 100 of each week. A run titled "could not be read" means GitHub did not answer, not that a job is slow. It is never a gate. Every Backend run also lists its number of tests and its slowest classes on its summary page. The same commit varies by about 60% between GitHub's machine types (8.4 to 13.6 min for the same tests), so judge medians, never one run. Find the cause (a profile: `-XX:StartFlightRecording` through `jvmArgs`) before raising a limit, and never drop or weaken a test for time.
+- **Requirement:** look at the numbers first. The weekly `ci-times` workflow (Monday, or by hand) compares each job's
+  median of the past seven days with the four weeks before and turns red when a job is more than 20% and more than a
+  minute slower, or when its slowest tenth of runs uses more than 80% of its `timeout-minutes`; runs that hit the limit
+  count, restarted ones included. It needs ten runs on both sides and reads the newest 100 of each week. A run titled
+  "could not be read" means GitHub did not answer, not that a job is slow. It is never a gate. Every Backend run also
+  lists its number of tests and its slowest classes on its summary page. The same commit varies by about 60% between
+  GitHub's machine types (8.4 to 13.6 min for the same tests), so judge medians, never one run. Find the cause (a
+  profile: `-XX:StartFlightRecording` through `jvmArgs`) before raising a limit, and never drop or weaken a test for
+  time.
 - **Reference:** `.github/scripts/ci-times.mjs` (`trend`, `tests`), `.github/workflows/ci-times.yml`, the "List the slowest server tests" step of `ci.yml`.
 - **Enforcement:** `web/src/test/ciTimes.test.js` (the rules, the limits read from the workflows, read-only permissions, never a gate).
 - **Exception:** none.
 
-**SQL plan-shape tests.**
+#### SQL plan-shape tests
 
-- **Applies when:** adding or changing a test that asserts a PostgreSQL `EXPLAIN` plan (the `Conformance*SqlPlanTest` classes: `ConformanceDueSqlPlanTest`, `ConformanceLatestHeadSqlPlanTest`, `ConformanceQueryFactsSqlPlanTest`, `ConformanceHistorySqlPlanTest`, `ConformanceReopenSqlPlanTest`, and the entity read's `EntityIdentityProbeSqlPlanTest`). The pure planners (`EntityBulkPlanTest`, `EntityImportPlanTest`, `BlueprintImportPlanTest`) are not SQL plans and keep their names.
-- **Requirement:** read the plan through `explainOverSeededData` (`PlanTestSupport.kt`): ONE transaction, rolled back at the end, that seeds rows the test created itself (never `SELECT ... FROM entities LIMIT n` over other tests' rows; the harness skips foreign-key triggers for the seed alone, `session_replication_role = replica`), runs `SET LOCAL default_statistics_target = 10000` (at the default target each `ANALYZE` samples at random and gives a different plan input per run; `ANALYZE` in a rolled-back transaction still leaves `pg_class.reltuples` behind, so the statistics must not depend on a SEPARATE transaction either), `ANALYZE`s every table the statement reads (the caller names them), and only then `EXPLAIN`s the shipped statement with its placeholders bound by `bindPlanLiterals`. A plan assertion is never weakened to fit a flaky plan: make the data or the statistics deterministic instead.
-- **Reference:** `PlanTestSupport.kt`, the six classes above. Each class starts its PostgreSQL container and migrates it once in a `@BeforeClass` (`startPlanTestFixture`, one throwaway app boot), so the roughly ten seconds of per-class fixture are not charged to the first testcase; each test still boots its own app against that migrated container (Flyway then only validates).
-- **Enforcement:** `PlanTestSourcePinTest` (every test source containing an `EXPLAIN` statement is a `*SqlPlanTest.kt` or `PlanTestSupport.kt`) and the Gradle `planTest` task (`server/build.gradle.kts`: runs exactly `**/*SqlPlanTest.class`, `forkEvery = 1` so each class gets its own JVM and its own PostgreSQL container started with `autovacuum=off` through the `toadie.test.postgres.autovacuum` property; `test` excludes them, `check` depends on it, Kover instruments both tasks so `:server:koverXmlReport` and `koverVerify` count its coverage; `-Dopenapi.coverage.report=off` keeps its JVMs from overwriting the main task's `coverage.md`). `./gradlew :server:planTest` runs them alone, and a single plan class is selected with `./gradlew :server:planTest --tests "ch.nokillswit.<Class>SqlPlanTest"` (`--tests` on `:server:test` finds nothing there: `test` excludes `*SqlPlanTest`). The pin matches the keyword in any case followed by whitespace.
+- **Applies when:** adding or changing a test that asserts a PostgreSQL `EXPLAIN` plan (the `Conformance*SqlPlanTest`
+  classes: `ConformanceDueSqlPlanTest`, `ConformanceLatestHeadSqlPlanTest`, `ConformanceQueryFactsSqlPlanTest`,
+  `ConformanceHistorySqlPlanTest`, `ConformanceReopenSqlPlanTest`, and the entity read's
+  `EntityIdentityProbeSqlPlanTest`). The pure planners (`EntityBulkPlanTest`, `EntityImportPlanTest`,
+  `BlueprintImportPlanTest`) are not SQL plans and keep their names.
+- **Requirement:** read the plan through `explainOverSeededData` (`PlanTestSupport.kt`): ONE transaction, rolled back at
+  the end, that seeds rows the test created itself (never `SELECT ... FROM entities LIMIT n` over other tests' rows; the
+  harness skips foreign-key triggers for the seed alone, `session_replication_role = replica`), runs
+  `SET LOCAL default_statistics_target = 10000` (at the default target each `ANALYZE` samples at random and gives a
+  different plan input per run; `ANALYZE` in a rolled-back transaction still leaves `pg_class.reltuples` behind, so the
+  statistics must not depend on a SEPARATE transaction either), `ANALYZE`s every table the statement reads (the caller
+  names them), and only then `EXPLAIN`s the shipped statement with its placeholders bound by `bindPlanLiterals`. A plan
+  assertion is never weakened to fit a flaky plan: make the data or the statistics deterministic instead.
+- **Reference:** `PlanTestSupport.kt`, the six classes above. Each class starts its PostgreSQL container and migrates it
+  once in a `@BeforeClass` (`startPlanTestFixture`, one throwaway app boot), so the roughly ten seconds of per-class
+  fixture are not charged to the first testcase; each test still boots its own app against that migrated container
+  (Flyway then only validates).
+- **Enforcement:** `PlanTestSourcePinTest` (every test source containing an `EXPLAIN` statement is a `*SqlPlanTest.kt`
+  or `PlanTestSupport.kt`) and the Gradle `planTest` task (`server/build.gradle.kts`: runs exactly
+  `**/*SqlPlanTest.class`, `forkEvery = 1` so each class gets its own JVM and its own PostgreSQL container started with
+  `autovacuum=off` through the `toadie.test.postgres.autovacuum` property; `test` excludes them, `check` depends on it,
+  Kover instruments both tasks so `:server:koverXmlReport` and `koverVerify` count its coverage;
+  `-Dopenapi.coverage.report=off` keeps its JVMs from overwriting the main task's `coverage.md`).
+  `./gradlew :server:planTest` runs them alone, and a single plan class is selected with
+  `./gradlew :server:planTest --tests "ch.nokillswit.<Class>SqlPlanTest"` (`--tests` on `:server:test` finds nothing
+  there: `test` excludes `*SqlPlanTest`). The pin matches the keyword in any case followed by whitespace.
 - **Exception:** none.
 
-**Conformance history tests (2.46.0).** `ConformanceHistoryTest` (attestations across records and deleted twins, and a rename onto a deleted identifier adopting its history), `ConformanceResultHistoryTest` (the runner result history: verdict order, run ids, the discounted flag, the shared resolution) and `ConformanceHistorySqlPlanTest` (the shipped count and rows statements, `HISTORY_COUNT_SQL` and `historyRowsSql`, reach the deleted twins through V61's `idx_entities_deleted_identity`, both EXPLAINed over 30,000 rolled-back deleted rows, the `ConformanceReopenSqlPlanTest` idiom, now `explainOverSeededData`) seed records and results through `TestConformance` (raw rows where the test needs a closed record or a foreign blueprint's twin) and the real routes (attest, `/results`, entity delete and re-create under another identifier case, a discounted key through `IntegrationClientService.setResultsDiscount`); every identity is unique per test. The SPA half: `ConformanceResultsModal.test.tsx` (every verdict, the runner's text as characters never HTML, the evidence host only, the discounted badge and a discounted row's evidence as plain text with no link, the closed and deleted labels, paging, Polish), `ConformanceAttestModal.test.tsx` (the labels, EN and PL) and `EntityRules.test.tsx` (the AUTOMATED-only button and its focus return).
+#### Conformance history tests (2.46.0)
 
-**Conformance e2e (2.39.0, extended 2.40.0).** `e2e/tests/conformance.spec.ts` is the one browser journey: the HTTP half is a throwaway `rules`-scope integration client (minted inline like `integration-clients.spec.ts`, its key never logged or put in an assertion message), two rules under unique `ADR-<nine digits>` keys over a unique `e2e-conf-*` blueprint, and a BOUNDED `expect.poll` on the rule `GET`'s `lastReconciledAt` (two-second interval, so two keys never approach the per-key 120-a-minute allowance) instead of a sleep; the browser half asserts the entity editor's Rules section and the Conformance page, and (2.40.0) ATTESTS the MANUAL rule as the admin: Attest opens the dialog (`readyFormDialog`), the passing verdict, a note and a unique https evidence link are entered, the attestation `POST` is registered with `waitForApi` BEFORE the click and its `201` asserted outside the predicate, then the row reads Compliant with the evidence link (typed `href`, `target=_blank`, text `Evidence (host)`) and `Review due in \d+ days` (never an exact N: a run may cross UTC midnight), the AUTOMATED row has no Attest button, and the rule's drill-down shows the Compliant tile at 1 and a Review column. One attest per run stays far below the per-user `CONFORMANCE_ATTESTATIONS_PER_MINUTE` (30); attestations stay with their closed records after the cleanup, by design. The stack must run with `CONFORMANCE_ENABLED=true` (and the integration API): locally the test skips on `GET /api/v1/conformance/status` `{enabled:false}`, under `CI` it FAILS instead (the `sso.spec.ts` idiom), and `.github/workflows/e2e.yml` sets the flag on "Start isolated stack" (`infrastructure.test.js` pins it, with the optional k8s keys). Teardown pushes both rules as `WITHDRAWN` + `deleted:true` at the next revision before revoking the client. Throwaway local check: a separate compose project (`-p`, its own ports) with both flags on — never the long-lived stack.
+`ConformanceHistoryTest` (attestations across records and deleted twins, and a rename onto a deleted identifier adopting
+its history), `ConformanceResultHistoryTest` (the runner result history: verdict order, run ids, the discounted flag,
+the shared resolution) and `ConformanceHistorySqlPlanTest` (the shipped count and rows statements, `HISTORY_COUNT_SQL`
+and `historyRowsSql`, reach the deleted twins through V61's `idx_entities_deleted_identity`, both EXPLAINed over 30,000
+rolled-back deleted rows, the `ConformanceReopenSqlPlanTest` idiom, now `explainOverSeededData`) seed records and
+results through `TestConformance` (raw rows where the test needs a closed record or a foreign blueprint's twin) and the
+real routes (attest, `/results`, entity delete and re-create under another identifier case, a discounted key through
+`IntegrationClientService.setResultsDiscount`); every identity is unique per test. The SPA half:
+`ConformanceResultsModal.test.tsx` (every verdict, the runner's text as characters never HTML, the evidence host only,
+the discounted badge and a discounted row's evidence as plain text with no link, the closed and deleted labels, paging,
+Polish), `ConformanceAttestModal.test.tsx` (the labels, EN and PL) and `EntityRules.test.tsx` (the AUTOMATED-only button
+and its focus return).
 
-**Conformance S3 time travel (2.40.0, manual check, never in CI).** A MANUAL record goes STALE only when its newest result is older than the rule's cadence, which no e2e can wait for, so the joint check BACK-DATES the stored rows instead. Run it against the DISPOSABLE database only: the container name is the guard, `toadie-sandbox-postgres`, NEVER `toadie-postgres` (the long-lived stack). Use the rule's cadence plus one for `days` (Hammurabi caches a summary for 60 seconds):
+#### Conformance e2e (2.39.0, extended 2.40.0)
+
+`e2e/tests/conformance.spec.ts` is the one browser journey: the HTTP half is a throwaway `rules`-scope integration
+client (minted inline like `integration-clients.spec.ts`, its key never logged or put in an assertion message), two
+rules under unique `ADR-<nine digits>` keys over a unique `e2e-conf-*` blueprint, and a BOUNDED `expect.poll` on the
+rule `GET`'s `lastReconciledAt` (two-second interval, so two keys never approach the per-key 120-a-minute allowance)
+instead of a sleep; the browser half asserts the entity editor's Rules section and the Conformance page, and (2.40.0)
+ATTESTS the MANUAL rule as the admin: Attest opens the dialog (`readyFormDialog`), the passing verdict, a note and a
+unique https evidence link are entered, the attestation `POST` is registered with `waitForApi` BEFORE the click and its
+`201` asserted outside the predicate, then the row reads Compliant with the evidence link (typed `href`,
+`target=_blank`, text `Evidence (host)`) and `Review due in \d+ days` (never an exact N: a run may cross UTC midnight),
+the AUTOMATED row has no Attest button, and the rule's drill-down shows the Compliant tile at 1 and a Review column. One
+attest per run stays far below the per-user `CONFORMANCE_ATTESTATIONS_PER_MINUTE` (30); attestations stay with their
+closed records after the cleanup, by design. The stack must run with `CONFORMANCE_ENABLED=true` (and the integration
+API): locally the test skips on `GET /api/v1/conformance/status` `{enabled:false}`, under `CI` it FAILS instead (the
+`sso.spec.ts` idiom), and `.github/workflows/e2e.yml` sets the flag on "Start isolated stack" (`infrastructure.test.js`
+pins it, with the optional k8s keys). Teardown pushes both rules as `WITHDRAWN` + `deleted:true` at the next revision
+before revoking the client. Throwaway local check: a separate compose project (`-p`, its own ports) with both flags on —
+never the long-lived stack.
+
+#### Conformance S3 time travel (2.40.0, manual check, never in CI)
+
+A MANUAL record goes STALE only when its newest result is older than the rule's cadence, which no e2e can wait for, so
+the joint check BACK-DATES the stored rows instead. Run it against the DISPOSABLE database only: the container name is
+the guard, `toadie-sandbox-postgres`, NEVER `toadie-postgres` (the long-lived stack). Use the rule's cadence plus one
+for `days` (Hammurabi caches a summary for 60 seconds):
 
 ```sh
 docker exec -i toadie-sandbox-postgres psql -U toadie -d toadie -v ON_ERROR_STOP=1 -v key=ADR-0042 -v days=8 <<'SQL'
@@ -969,17 +1565,96 @@ COMMIT;
 SQL
 ```
 
-Sync points between the two applications follow the reconciler's schedule, so recreate ONLY the app container of the disposable project with `CONFORMANCE_RECONCILE_INTERVAL_SECONDS=60` for the check and put it back afterwards (`docker compose -p toadie-sandbox ... up -d app`). The Hammurabi disposable stack joins the `toadie-sandbox_default` network and calls `http://toadie-sandbox-app:8081`. After `toadie-sandbox` is rebuilt on a new phase, check the backfill on its real earlier rows with `SELECT key, mode, cadence_days FROM conformance_rules`.
+Sync points between the two applications follow the reconciler's schedule, so recreate ONLY the app container of the
+disposable project with `CONFORMANCE_RECONCILE_INTERVAL_SECONDS=60` for the check and put it back afterwards
+(`docker compose -p toadie-sandbox ... up -d app`). The Hammurabi disposable stack joins the `toadie-sandbox_default`
+network and calls `http://toadie-sandbox-app:8081`. After `toadie-sandbox` is rebuilt on a new phase, check the backfill
+on its real earlier rows with `SELECT key, mode, cadence_days FROM conformance_rules`.
 
-**Conformance runner e2e (2.41.0).** `e2e/tests/conformance-runner.spec.ts` is the second conformance journey: an AUTOMATED rule (unique check id, `freshnessDays` 7, no `complyBy`) over a throwaway blueprint with string properties `zone` and `repository` and four entities (one in scope, two in-scope twins sharing a repository, one out of scope), a `rules` key and a `report` key minted inline (neither key is ever logged or put in a title or assertion message). The entities exist BEFORE the push, so its reconcile cycle also refreshes the repository index, but that index lands at the END of the cycle, after `lastReconciledAt` commits inside the rule's transaction: a bounded `expect.poll` on `lastReconciledAt` and then a bounded `expect.poll` on `/due` (all three in-scope entities listed AND the in-scope entity's `repository` equal to its normalised address) replace any sleep. The runner is the REAL kit script `tools/conformance-report/report.sh`, launched with Node `execFile` (`sh <path>`, the path resolved from the spec file with `import.meta.url`) with the key ONLY in the child's `env` (`TOADIE_CONFORMANCE_KEY`) and `TOADIE_URL` set to the Playwright origin, so the spec needs `sh` and `curl` on the machine that drives the browser (present on `ubuntu-latest` and macOS). The journey: `GET .../due?checkId=` lists the three in-scope entities as `UNKNOWN` and the Rules row reads Unknown and "Not checked yet"; a PASS with `--checked-at` 29 days ago (the API accepts up to 30) makes the chip Stale ("Stale since"); a PASS now with an evidence link flips it to Compliant ("Fresh until", the report client's name, the message and the evidence link); the same run id exits 0 with `DUPLICATE`, the twins' repository exits 2 with `AMBIGUOUS_ENTITY`, the out-of-scope repository exits 0 with `NOT_IN_SCOPE`; **Request re-check** (the `POST` registered before the click) shows "Re-check requested", `/due` lists the entity as `RECHECK` and a new PASS (its `checkedAt` 30 s ahead, so a small (up to 30 s) host/stack clock skew cannot place it before the request) removes it. Teardown withdraws the rule, revokes both clients, then deletes the entities and the blueprint; reported results stay with the closed record by design. Skips without `CONFORMANCE_ENABLED`, fails under `CI`; `.github/workflows/e2e.yml` already sets the flag. The kit's own contract (exit-code matrix, key handling, the refusal matrix, the action's hostile-input run) is Docker-free and lives in the "conformance runner kit" suite of `web/src/test/infrastructure.test.js` (`sh`, plus `dash` when installed, against a loopback fake Toadie and a `curl` stub).
+#### Conformance runner e2e (2.41.0)
 
-**Conformance S4 time travel (2.41.0, manual check, never in CI).** An AUTOMATED record goes STALE when its newest decisive result is older than the rule's `freshnessDays`, which no e2e can wait for (the runner spec reports a 29-day-old `checkedAt` instead, which is a real result, not a back-dated row). To watch a record cross the line without a second result, BACK-DATE its stored results by `freshnessDays + 1` days with the rule-scoped, `::bigint`-cast block of the S3 check above (the `-v days=` value is `freshnessDays + 1`; never an inline `UPDATE` without the rule's `WHERE`, and the `::bigint` cast is what keeps `days * 86400000` from overflowing int4), then re-read `GET /integration/conformance/v1/due` (the record is listed with `reason` `STALE`) and the entity's Rules row ("Stale since"). **Only ever on a DISPOSABLE stack's database** (`toadie-sandbox-postgres` of the `-p toadie-sandbox` project), NEVER on the long-lived `toadie-postgres`: the rows are the only evidence a runner reported and cannot be reconstructed. A runner's next accepted result puts the record back.
+`e2e/tests/conformance-runner.spec.ts` is the second conformance journey: an AUTOMATED rule (unique check id,
+`freshnessDays` 7, no `complyBy`) over a throwaway blueprint with string properties `zone` and `repository` and four
+entities (one in scope, two in-scope twins sharing a repository, one out of scope), a `rules` key and a `report` key
+minted inline (neither key is ever logged or put in a title or assertion message). The entities exist BEFORE the push,
+so its reconcile cycle also refreshes the repository index, but that index lands at the END of the cycle, after
+`lastReconciledAt` commits inside the rule's transaction: a bounded `expect.poll` on `lastReconciledAt` and then a
+bounded `expect.poll` on `/due` (all three in-scope entities listed AND the in-scope entity's `repository` equal to its
+normalised address) replace any sleep. The runner is the REAL kit script `tools/conformance-report/report.sh`, launched
+with Node `execFile` (`sh <path>`, the path resolved from the spec file with `import.meta.url`) with the key ONLY in the
+child's `env` (`TOADIE_CONFORMANCE_KEY`) and `TOADIE_URL` set to the Playwright origin, so the spec needs `sh` and
+`curl` on the machine that drives the browser (present on `ubuntu-latest` and macOS). The journey:
+`GET .../due?checkId=` lists the three in-scope entities as `UNKNOWN` and the Rules row reads Unknown and "Not checked
+yet"; a PASS with `--checked-at` 29 days ago (the API accepts up to 30) makes the chip Stale ("Stale since"); a PASS now
+with an evidence link flips it to Compliant ("Fresh until", the report client's name, the message and the evidence
+link); the same run id exits 0 with `DUPLICATE`, the twins' repository exits 2 with `AMBIGUOUS_ENTITY`, the out-of-scope
+repository exits 0 with `NOT_IN_SCOPE`; **Request re-check** (the `POST` registered before the click) shows "Re-check
+requested", `/due` lists the entity as `RECHECK` and a new PASS (its `checkedAt` 30 s ahead, so a small (up to 30 s)
+host/stack clock skew cannot place it before the request) removes it. Teardown withdraws the rule, revokes both clients,
+then deletes the entities and the blueprint; reported results stay with the closed record by design. Skips without
+`CONFORMANCE_ENABLED`, fails under `CI`; `.github/workflows/e2e.yml` already sets the flag. The kit's own contract
+(exit-code matrix, key handling, the refusal matrix, the action's hostile-input run) is Docker-free and lives in the
+"conformance runner kit" suite of `web/src/test/infrastructure.test.js` (`sh`, plus `dash` when installed, against a
+loopback fake Toadie and a `curl` stub).
 
-**Conformance not-applicable tests (2.52.0, A-CR-1).** `ConformanceStatusTest` pins the new branch (fresh, exactly at `freshUntil`, one millisecond after, grace period, waiver, MANUAL refusal, severity order, `byStatus` order); `ConformanceNotApplicableTest` sends the two contract fixtures `results-request-not-applicable.json` / `records-page-not-applicable.json` through the real endpoints with a pinned clock and, over a mixed rule, the records order (between EXEMPT and COMPLIANT), the `status=NOT_APPLICABLE` filter, the seven-key summary, due work (a fresh NOT_APPLICABLE is not due, a stale one is STALE), `$rules` versus `$violations`, an older NOT_APPLICABLE behind a newer ERROR, and a re-check cleared only by a decisive result; `ConformanceLatestHeadTest` pins the verdict literals of the reads against V62's index predicate and a NOT_APPLICABLE winning a same-millisecond tie; the runner-head plan test seeds NOT_APPLICABLE rows under the same `Limit -> Index Scan` pin; the attestation tests refuse `NOT_APPLICABLE` as a `400`. The SPA half: `utils/conformance.test.ts`, `ConformanceRule.test.tsx`, `EntityRules.test.tsx`, and `infrastructure.test.js` for `report.sh --verdict not-applicable`.
+#### Conformance S4 time travel (2.41.0, manual check, never in CI)
 
-**Conformance waivers e2e (2.42.0).** `e2e/tests/conformance-waivers.spec.ts` is the third conformance journey: an AUTOMATED rule (unique check id, `freshnessDays` 7, no `complyBy`) with ONE override (entity B, MANUAL, `cadenceDays` 30, its own instructions) over a throwaway blueprint with the string property `zone` and two in-scope entities (A for the waiver, B for the override) and a `rules` key minted inline (never logged or put in a title or assertion message). A bounded `expect.poll` on `lastReconciledAt` replaces any sleep; nothing else is polled, because every status the journey reads is derived when it is read (a waiver needs no reconcile). The journey: A's Rules row reads Automated, Unknown and **Request re-check** with no Attest; B's reads **Manual review**, Unknown and Attest, and the Attest dialog (`readyFormDialog`, the `POST` registered with `waitForApi` before the click) shows the OVERRIDE's instructions, then a Fails verdict turns the row Non-compliant; `PUT …/rules/{key}/waivers` for A at revision 1 (`until` thirty days out) answers `{key, revision: 1, applied: true}` and the same revision again `applied: false`; A's row reads **Exempt** with "Waived until", `\d+ days? left` (never an exact N: a run may cross UTC midnight), the reason, "Approved by" plus the name and the link `Open waiver (host), opens in a new tab` (typed `href`, `target=_blank`); the rule page's tiles read In scope 2, Exempt 1, Non-compliant 1, the records table's Mode column reads Automated and Manual review, and the Status filter's Exempt option keeps A and hides B; its **In scope** and **Violations** links (they write the account-scoped query state and navigate, so the journey clicks them instead of typing a query) open the Entity graph on exactly 2 and then 1 nodes; the scope preview of a query reading `$rules` answers `200` with an `UNSUPPORTED` diagnostic; `[]` at revision 2 puts A back to Unknown. Teardown pushes `[]` at the next waiver revision, withdraws the rule with `deleted: true` and `overrides: []`, revokes the key, then deletes the entities and the blueprint; B's attestation stays with its closed record by design. Skips without `CONFORMANCE_ENABLED`, fails under `CI`. Expiry by elapsed time, the bounds and refusals of the push and the override matrix are server-suite territory (`ConformanceWaiversTest`, `ConformanceWaiverValidationTest`, `ConformanceOverridesTest`, `ConformanceStatusTest`); the MCP tools are pinned by `IntegrationMcpConformanceTest`.
+An AUTOMATED record goes STALE when its newest decisive result is older than the rule's `freshnessDays`, which no e2e
+can wait for (the runner spec reports a 29-day-old `checkedAt` instead, which is a real result, not a back-dated row).
+To watch a record cross the line without a second result, BACK-DATE its stored results by `freshnessDays + 1` days with
+the rule-scoped, `::bigint`-cast block of the S3 check above (the `-v days=` value is `freshnessDays + 1`; never an
+inline `UPDATE` without the rule's `WHERE`, and the `::bigint` cast is what keeps `days * 86400000` from overflowing
+int4), then re-read `GET /integration/conformance/v1/due` (the record is listed with `reason` `STALE`) and the entity's
+Rules row ("Stale since"). **Only ever on a DISPOSABLE stack's database** (`toadie-sandbox-postgres` of the
+`-p toadie-sandbox` project), NEVER on the long-lived `toadie-postgres`: the rows are the only evidence a runner
+reported and cannot be reconstructed. A runner's next accepted result puts the record back.
 
-**Conformance S5 time travel (2.42.0, manual check, never in CI).** A waiver ends the day after its `until` (UTC), which no e2e can wait for. The status is derived when it is read, so BACK-DATING the stored waiver's `until` makes the row leave EXEMPT at once while the stored row stays; it is gone after the next waiver push (Hammurabi's sweep) replaces the set. Run it against the DISPOSABLE database only: the container name is the guard, `toadie-sandbox-postgres`, NEVER `toadie-postgres` (the long-lived stack), and never against any database whose waivers cannot be re-pushed (Hammurabi re-sends the whole set on its next sync):
+#### Conformance not-applicable tests (2.52.0, A-CR-1)
+
+`ConformanceStatusTest` pins the new branch (fresh, exactly at `freshUntil`, one millisecond after, grace period,
+waiver, MANUAL refusal, severity order, `byStatus` order); `ConformanceNotApplicableTest` sends the two contract
+fixtures `results-request-not-applicable.json` / `records-page-not-applicable.json` through the real endpoints with a
+pinned clock and, over a mixed rule, the records order (between EXEMPT and COMPLIANT), the `status=NOT_APPLICABLE`
+filter, the seven-key summary, due work (a fresh NOT_APPLICABLE is not due, a stale one is STALE), `$rules` versus
+`$violations`, an older NOT_APPLICABLE behind a newer ERROR, and a re-check cleared only by a decisive result;
+`ConformanceLatestHeadTest` pins the verdict literals of the reads against V62's index predicate and a NOT_APPLICABLE
+winning a same-millisecond tie; the runner-head plan test seeds NOT_APPLICABLE rows under the same `Limit -> Index Scan`
+pin; the attestation tests refuse `NOT_APPLICABLE` as a `400`. The SPA half: `utils/conformance.test.ts`,
+`ConformanceRule.test.tsx`, `EntityRules.test.tsx`, and `infrastructure.test.js` for
+`report.sh --verdict not-applicable`.
+
+#### Conformance waivers e2e (2.42.0)
+
+`e2e/tests/conformance-waivers.spec.ts` is the third conformance journey: an AUTOMATED rule (unique check id,
+`freshnessDays` 7, no `complyBy`) with ONE override (entity B, MANUAL, `cadenceDays` 30, its own instructions) over a
+throwaway blueprint with the string property `zone` and two in-scope entities (A for the waiver, B for the override) and
+a `rules` key minted inline (never logged or put in a title or assertion message). A bounded `expect.poll` on
+`lastReconciledAt` replaces any sleep; nothing else is polled, because every status the journey reads is derived when it
+is read (a waiver needs no reconcile). The journey: A's Rules row reads Automated, Unknown and **Request re-check** with
+no Attest; B's reads **Manual review**, Unknown and Attest, and the Attest dialog (`readyFormDialog`, the `POST`
+registered with `waitForApi` before the click) shows the OVERRIDE's instructions, then a Fails verdict turns the row
+Non-compliant; `PUT …/rules/{key}/waivers` for A at revision 1 (`until` thirty days out) answers
+`{key, revision: 1, applied: true}` and the same revision again `applied: false`; A's row reads **Exempt** with "Waived
+until", `\d+ days? left` (never an exact N: a run may cross UTC midnight), the reason, "Approved by" plus the name and
+the link `Open waiver (host), opens in a new tab` (typed `href`, `target=_blank`); the rule page's tiles read In scope
+2, Exempt 1, Non-compliant 1, the records table's Mode column reads Automated and Manual review, and the Status filter's
+Exempt option keeps A and hides B; its **In scope** and **Violations** links (they write the account-scoped query state
+and navigate, so the journey clicks them instead of typing a query) open the Entity graph on exactly 2 and then 1 nodes;
+the scope preview of a query reading `$rules` answers `200` with an `UNSUPPORTED` diagnostic; `[]` at revision 2 puts A
+back to Unknown. Teardown pushes `[]` at the next waiver revision, withdraws the rule with `deleted: true` and
+`overrides: []`, revokes the key, then deletes the entities and the blueprint; B's attestation stays with its closed
+record by design. Skips without `CONFORMANCE_ENABLED`, fails under `CI`. Expiry by elapsed time, the bounds and refusals
+of the push and the override matrix are server-suite territory (`ConformanceWaiversTest`,
+`ConformanceWaiverValidationTest`, `ConformanceOverridesTest`, `ConformanceStatusTest`); the MCP tools are pinned by
+`IntegrationMcpConformanceTest`.
+
+#### Conformance S5 time travel (2.42.0, manual check, never in CI)
+
+A waiver ends the day after its `until` (UTC), which no e2e can wait for. The status is derived when it is read, so
+BACK-DATING the stored waiver's `until` makes the row leave EXEMPT at once while the stored row stays; it is gone after
+the next waiver push (Hammurabi's sweep) replaces the set. Run it against the DISPOSABLE database only: the container
+name is the guard, `toadie-sandbox-postgres`, NEVER `toadie-postgres` (the long-lived stack), and never against any
+database whose waivers cannot be re-pushed (Hammurabi re-sends the whole set on its next sync):
 
 ```sh
 docker exec -i toadie-sandbox-postgres psql -U toadie -d toadie -v ON_ERROR_STOP=1 -v key=ADR-0101 <<'SQL'
@@ -990,15 +1665,60 @@ UPDATE conformance_waivers w
 SQL
 ```
 
-Then re-read the rule's records page and the entity's Rules row (the row is back at its underlying status, `waiver` null, `dueOn`/`freshUntil` present again) and, for an AUTOMATED rule, `GET /integration/conformance/v1/due` (the entity is listed again with its own reason). After the Hammurabi side back-dates its own row and its sweep pushes, `SELECT count(*) FROM conformance_waivers` shows the waiver gone. After `toadie-sandbox` is rebuilt on a phase that adds a migration, check the backfill on its real earlier rows: `SELECT count(*) FROM conformance_overrides` and `SELECT mode, count(*) FROM conformance_records WHERE left_at IS NULL GROUP BY mode` (no open record has a `NULL` mode).
+Then re-read the rule's records page and the entity's Rules row (the row is back at its underlying status, `waiver`
+null, `dueOn`/`freshUntil` present again) and, for an AUTOMATED rule, `GET /integration/conformance/v1/due` (the entity
+is listed again with its own reason). After the Hammurabi side back-dates its own row and its sweep pushes,
+`SELECT count(*) FROM conformance_waivers` shows the waiver gone. After `toadie-sandbox` is rebuilt on a phase that adds
+a migration, check the backfill on its real earlier rows: `SELECT count(*) FROM conformance_overrides` and
+`SELECT mode, count(*) FROM conformance_records WHERE left_at IS NULL GROUP BY mode` (no open record has a `NULL` mode).
 
-**SSO login (2.32.0 server).** The rules are in `security.md` "SSO login (OIDC)"; the harness idiom is `SsoStubIdp.kt`: an in-process `HttpsServer` on 127.0.0.1 (okhttp-tls `HeldCertificate`, shared RSA key pairs, a java-jwt RS256 minter) serving discovery, the JWKS and a token endpoint that verifies `client_secret_basic`, the redirect URI, code single-use and the S256 PKCE verifier, so a request mistake fails the exchange rather than a mock. It reaches the app through the `SsoHttpKey` attribute (`OperatorHttp` with the stub's certificate trusted; production never sets it) and a movable clock through `SsoClockKey` for JWKS age, hand-off expiry and rotation; the browser is a client with `followRedirects = false` that carries the attempt cookie by hand (`toadie_sso` in development, `__Host-toadie_sso` in the production-mode case; so a test can tamper, drop or swap it). That app-and-browser harness (`ssoApp`, `browser`, `start`/`callback`/`exchange`/`signIn`/`signInAndExchange`, `assertRefused`, `stateOf`, `failureOf` and the path/cookie constants) lives in `SsoTestSupport.kt` so every SSO test shares it. `SsoLoginTest` boots the real app per scenario and `SsoUnlinkTest` (`DELETE /users/{id}/sso`: the status matrix, session revocation, re-link by email, the callback-to-exchange race, the `409` for a passwordless ADMIN or MFA-enabled account, the soft-deleted row's release, the route with SSO off, and the identity lookup's row lock/version read) drives the same harness; `SsoSignOutTest` (provider sign-out: the `200 {endSessionUrl}` with the retained token as `id_token_hint` and no `state`, refresh keeping the token, the configurable post-logout URI, absent/unusable `end_session_endpoint` as `204` + `unsupported` with one field-only warning, the oversized token not retained, a password session unchanged, a stored token with SSO off, revocation preceding the discovery read — the stub's `onDiscovery` hook counts the session rows at that instant over JDBC — bounded-stale discovery still redirecting and an exhausted one `unavailable`, a hung provider ended at the injectable `SsoSignOutDeadlineKey` deadline — the discovery handler blocks on a latch and the test asserts the response arrived while it was still unanswered; inside the stale window it is a redirect with ONE `(deadline)` WARN, past it a 204 `unavailable` whose single WARN contains `(deadline)` and not `OperatorHttpException`, which is what discriminates the deadline from `OperatorHttp`'s own 10 s timeout (also `unavailable`, but named by its exception) — the one leak-free WARN on both `unavailable` paths, and no token or URL in any audit event; the clock seam moves discovery age, never a sleep) also drives it; `IdTokenVerifierTest`, `SsoStoresTest` and `StaleServingCacheTest` (incl. a deadline-cancelled leader counting as an attempt) are Docker-free (the stub's `jwksStatus`/`discoveryStatus`/`stopServing()` simulate an issuer outage for the stale-serving rules; the stub owns one client pool, shut down with it); `SsoConfigTest` pins the boot refusals and, as a source grep, that `OperatorHttp(` is constructed only under `auth/sso/`. The throttled-callback case sends 1,000 cookie-less callbacks through a plain client (no conformance validation) before the 1,001st.
+#### SSO login (2.32.0 server)
+
+The rules are in `security.md` "SSO login (OIDC)"; the harness idiom is `SsoStubIdp.kt`: an in-process `HttpsServer` on
+127.0.0.1 (okhttp-tls `HeldCertificate`, shared RSA key pairs, a java-jwt RS256 minter) serving discovery, the JWKS and
+a token endpoint that verifies `client_secret_basic`, the redirect URI, code single-use and the S256 PKCE verifier, so a
+request mistake fails the exchange rather than a mock. It reaches the app through the `SsoHttpKey` attribute
+(`OperatorHttp` with the stub's certificate trusted; production never sets it) and a movable clock through `SsoClockKey`
+for JWKS age, hand-off expiry and rotation; the browser is a client with `followRedirects = false` that carries the
+attempt cookie by hand (`toadie_sso` in development, `__Host-toadie_sso` in the production-mode case; so a test can
+tamper, drop or swap it). That app-and-browser harness (`ssoApp`, `browser`,
+`start`/`callback`/`exchange`/`signIn`/`signInAndExchange`, `assertRefused`, `stateOf`, `failureOf` and the path/cookie
+constants) lives in `SsoTestSupport.kt` so every SSO test shares it. `SsoLoginTest` boots the real app per scenario and
+`SsoUnlinkTest` (`DELETE /users/{id}/sso`: the status matrix, session revocation, re-link by email, the
+callback-to-exchange race, the `409` for a passwordless ADMIN or MFA-enabled account, the soft-deleted row's release,
+the route with SSO off, and the identity lookup's row lock/version read) drives the same harness; `SsoSignOutTest`
+(provider sign-out: the `200 {endSessionUrl}` with the retained token as `id_token_hint` and no `state`, refresh keeping
+the token, the configurable post-logout URI, absent/unusable `end_session_endpoint` as `204` + `unsupported` with one
+field-only warning, the oversized token not retained, a password session unchanged, a stored token with SSO off,
+revocation preceding the discovery read — the stub's `onDiscovery` hook counts the session rows at that instant over
+JDBC — bounded-stale discovery still redirecting and an exhausted one `unavailable`, a hung provider ended at the
+injectable `SsoSignOutDeadlineKey` deadline — the discovery handler blocks on a latch and the test asserts the response
+arrived while it was still unanswered; inside the stale window it is a redirect with ONE `(deadline)` WARN, past it a
+204 `unavailable` whose single WARN contains `(deadline)` and not `OperatorHttpException`, which is what discriminates
+the deadline from `OperatorHttp`'s own 10 s timeout (also `unavailable`, but named by its exception) — the one leak-free
+WARN on both `unavailable` paths, and no token or URL in any audit event; the clock seam moves discovery age, never a
+sleep) also drives it; `IdTokenVerifierTest`, `SsoStoresTest` and `StaleServingCacheTest` (incl. a deadline-cancelled
+leader counting as an attempt) are Docker-free (the stub's `jwksStatus`/`discoveryStatus`/`stopServing()` simulate an
+issuer outage for the stale-serving rules; the stub owns one client pool, shut down with it); `SsoConfigTest` pins the
+boot refusals and, as a source grep, that `OperatorHttp(` is constructed only under `auth/sso/`. The throttled-callback
+case sends 1,000 cookie-less callbacks through a plain client (no conformance validation) before the 1,001st.
 
 ### Entity versions (2.70.0)
 
-The version tests live in the `EntityVersion*` classes and follow "Entity versions" in `persistence.md`. `TestEntityVersions` (in `TestEnvironment.kt`) reads `entity_versions` raw and `assertInvariants` is the one shared check: numbers strictly increasing, at most `kept` stored, `changedFields` positive, and the NEWEST version equal to the stored row (identifier/title/icon exactly, team and document as JSON values) — call it after every write a test makes. `TestEntities.tunedService(versionsKept = n)` builds a service with a small window. `TestEntities.plant`/`seedBare` bypass the service and so create no versions. The fault-injection idiom of `EntityAtomicHistoryTest` is repeated with a BEFORE INSERT trigger on `entity_versions` (`EntityVersionAtomicTest`). The baseline is tested by replaying V64's seed statement from the classpath inside a rolled-back transaction (`EntityVersionBaselineTest`, the `ConformanceEnforcementBackfillTest` idiom). `EntityVersionRecordSqlPlanTest` is a `*SqlPlanTest` (run it with `:server:planTest`).
+The version tests live in the `EntityVersion*` classes and follow "Entity versions" in `persistence.md`.
+`TestEntityVersions` (in `TestEnvironment.kt`) reads `entity_versions` raw and `assertInvariants` is the one shared
+check: numbers strictly increasing, at most `kept` stored, `changedFields` positive, and the NEWEST version equal to the
+stored row (identifier/title/icon exactly, team and document as JSON values) — call it after every write a test makes.
+`TestEntities.tunedService(versionsKept = n)` builds a service with a small window. `TestEntities.plant`/`seedBare`
+bypass the service and so create no versions. The fault-injection idiom of `EntityAtomicHistoryTest` is repeated with a
+BEFORE INSERT trigger on `entity_versions` (`EntityVersionAtomicTest`). The baseline is tested by replaying V64's seed
+statement from the classpath inside a rolled-back transaction (`EntityVersionBaselineTest`, the
+`ConformanceEnforcementBackfillTest` idiom). `EntityVersionRecordSqlPlanTest` is a `*SqlPlanTest` (run it with
+`:server:planTest`).
 
-**Field history (2.71.0).** `EntityVersionFieldHistoryTest` plants documents raw through `TestEntityVersions.plant`/`unstore` (a version row is
+#### Field history (2.71.0)
+
+`EntityVersionFieldHistoryTest` plants documents raw through `TestEntityVersions.plant`/`unstore` (a version row is
 written or removed directly, because the recorder never writes a document PostgreSQL refuses) and asserts the wire per version: absent against explicit
 `null`, an undeclared key, a computed id never present, `1` against `1.0`, `identifier`/`title`/`icon`, `team` as a string and as a list, relations, ids
 with quotes, dots, braces, `$`, SQL text and unicode, the 2,000-character boundary (1998 characters of string = 2,000 JSON characters stays inline), the
@@ -1006,7 +1726,14 @@ unprojectable version, a page boundary and a deleted version in between ("change
 rule, and that only the REST events route fills `version` (`listForEntity` and the MCP item never do). Never assert the shared registry state
 absolutely. `EntityVersionFieldSqlPlanTest` is a `*SqlPlanTest` (`:server:planTest`). On the SPA side `entityFieldHistory.test.ts` pins the pure
 parse/choices/value rules, `EntityFieldHistory.test.tsx` the table (text only, never a link or Markdown, a gap row, paging) and `EntityVersions.test.tsx`
-the address; the journeys are `e2e/tests/entity-versions.spec.ts` (4 and 5, plus the Polish assertions in 3). `EntityVersionFieldLoadTest` adds the review fixes: a document holding every kind of escaped-backslash text (`\\ud83d`, `[^\\u0000]`, an even run) keeps its OTHER properties readable, a raw unescaped NUL/surrogate (and a raw one in `team`) answers `fieldUnreadable` with no claim on the version after it, an entity soft-deleted with its versions kept answers nothing (`TestEntityVersions.markEntityDeletedKeepingVersions`), `fieldPermits = 1` held by the test gives the `429` (`retryAfterSeconds` 1) at once and after a short wait, a place freed inside the wait is used and given back, and a recording connection factory proves a History page resolves its versions in ONE statement however many entries it lists (2 against 25).
+the address; the journeys are `e2e/tests/entity-versions.spec.ts` (4 and 5, plus the Polish assertions in 3).
+`EntityVersionFieldLoadTest` adds the review fixes: a document holding every kind of escaped-backslash text (`\\ud83d`,
+`[^\\u0000]`, an even run) keeps its OTHER properties readable, a raw unescaped NUL/surrogate (and a raw one in `team`)
+answers `fieldUnreadable` with no claim on the version after it, an entity soft-deleted with its versions kept answers
+nothing (`TestEntityVersions.markEntityDeletedKeepingVersions`), `fieldPermits = 1` held by the test gives the `429`
+(`retryAfterSeconds` 1) at once and after a short wait, a place freed inside the wait is used and given back, and a
+recording connection factory proves a History page resolves its versions in ONE statement however many entries it lists
+(2 against 25).
 
 ### Conversion mappings
 
@@ -1018,7 +1745,8 @@ codec; `UNKNOWN_*`; `COMPUTED_PROPERTY`; `FIELD_NOT_ALLOWED`; `AMBIGUOUS_SELECTO
 `UNDECLARED_FIELD`; `CODEC_TYPE_MISMATCH` across the codec matrix, the valueMap bijection, the
 export-only codecs, the Inherited-ownership team rule and `uniqueItems` tag arrays; `TARGET_UNMAPPED` and
 `REF_KIND_MISMATCH` for a reference's far end; the three overlapping-selector `AMBIGUOUS_SELECTOR` shapes;
-a required Port property/relation declared lossy; duplicate lossy entries and link titles; `REQUIRED_UNMAPPED`, incl. an import-only rule not satisfying it and a constant
+a required Port property/relation declared lossy; duplicate lossy entries and link titles; `REQUIRED_UNMAPPED`, incl. an
+import-only rule not satisfying it and a constant
 satisfying it) and per drift code (`VOCABULARY_DRIFT` for labels, lifecycles, namespaces, tag-category
 unions and the per-kind `spec.type` union; `REGISTRY_KEY_MISSING`; `REGISTRY_KIND_MISMATCH`;
 `BACKSTAGE_FIELD_UNMAPPED`). `ConversionMappingTest` is the HTTP suite (the OpenAPI-conformant
@@ -1026,7 +1754,9 @@ unions and the per-kind `spec.type` union; `REGISTRY_KEY_MISSING`; `REGISTRY_KIN
 reads but every mutation is `403` BEFORE the body is read or the id looked up, the findings-bearing
 `400` (and nothing stored), the not-an-object document and malformed body, PUT `404` before `400`,
 case-insensitive `409` on create and rename, name validation, the 256 KiB gate (answered before the
-document is judged), the 20-row cap, the audit events, and the stored-text rules (compact re-serialised JSON, a duplicated key collapsing to its last value, a GET-then-PUT storing the same bytes) and recomputation — a mapping created clean
+document is judged), the 20-row cap, the audit events, and the stored-text rules (compact re-serialised JSON, a
+duplicated key collapsing to its last value, a GET-then-PUT storing the same bytes) and recomputation — a mapping
+created clean
 becomes stale when its blueprint is removed (findings on `GET`, the list and the Errors report's
 `mappings` rows) without its stored document changing. `AnonymousAccessTest`'s spec sweep covers the new
 operations automatically; `MigrationChecksumTest` pins V45; `AuditCatalogTest` knows the
@@ -1047,7 +1777,7 @@ The Mailpit journey uses a throwaway account with cleanup in `finally`; isolated
 set `E2E_MAILPIT_URL` alongside `E2E_BASE_URL`. Never apply V26 to a user's running database
 merely to verify a changeset: use Testcontainers and a disposable Compose project/volume.
 
-**Quality-review regression boundaries (2.6.2).**
+#### Quality-review regression boundaries (2.6.2)
 
 - **Applies when:** changing account-bound browser state, login redirects, bootstrap/MFA
   admission, user audits, or ontology import restoration.
@@ -1083,22 +1813,42 @@ Browser coverage lives in `e2e/scenarios/integration-clients.md`. The Docker-fre
 `:server:checkGraphqlCompatibility` gate compares SDL against the relevant Git baseline and
 runs in `check`; see `api-guidelines/GRAPHQL-GUIDELINES.md` for selection and failure policy.
 
-**MCP endpoint (2.15.0).** `IntegrationMcpTest` drives `POST /integration/mcp` with raw JSON-RPC
+#### MCP endpoint (2.15.0)
+
+`IntegrationMcpTest` drives `POST /integration/mcp` with raw JSON-RPC
 2.0 bodies through `jsonClient()` (the conformance plugin ignores non-`/api/` paths; the SDK's
 transport requires `Accept: application/json, text/event-stream`), one stateless POST per call:
 disabled flag → 404; missing key / login JWT → 401 with `integration.auth_failed`; `initialize`
 answers `serverInfo.name == "toadie"`; `tools/list` is the same twelve tools for every key,
-regardless of scope (`IntegrationMcpConformanceTest` pins fifteen while `conformance.enabled`, plus the conformance tools' happy paths with the EXEMPT waiver and no `null` member (and `list_rules`' paging against the REST list, no `document`, `read`/`write` keys only), `NOT_FOUND`/`BAD_REQUEST`, one `integration.mcp_call` per call and `403` for `rules`/`report` keys); each read tool once (summary vs `full`, `NOT_FOUND`, filters, REST parity for
+regardless of scope (`IntegrationMcpConformanceTest` pins fifteen while `conformance.enabled`, plus the conformance
+tools' happy paths with the EXEMPT waiver and no `null` member (and `list_rules`' paging against the REST list, no
+`document`, `read`/`write` keys only), `NOT_FOUND`/`BAD_REQUEST`, one `integration.mcp_call` per call and `403` for
+`rules`/`report` keys); each read tool once (summary vs `full`, `NOT_FOUND`, filters, REST parity for
 `get_entity`, the dry-run storing nothing, the revision equal to `TestOntologyRevision.current()`);
 the write tools end to end — `upsert_entity` CREATED with `created_by` equal to the client's
 service account, the revision advancing by one and `entity.created` carrying that `byUserId` plus
 `clientId`, then UPDATED, `sourceUrl` stamping `lastSyncedAt`, an invalid document as an `INVALID`
 tool result with `findings`, a batch with one `INVALID` row, `delete_entity` then `NOT_FOUND`, and
 the referrer `CONFLICT` naming `referrers`; a `read` key calling a write tool gets a `FORBIDDEN`
-tool result audited `integration.scope_denied` and stores nothing; 2.46.0's `get_entity_history` (the REST events, newest first, paged, case-insensitive identifier, `NOT_FOUND`) and `bulk_change_entities` (`FORBIDDEN` for a read key in BOTH modes, `dryRun` required, the dry run storing nothing and minting no `bulkId`, the write attributed to the service account with `origin=bulk`, `bulkId` and a `clientId` audit line, a stamp-guarded `STALE` row, the request-level `BAD_REQUEST`s, one undeclared-key clear leaving the entity's other findings, and a non-finite number never running); a JSON-RPC BATCH runs its calls
+tool result audited `integration.scope_denied` and stores nothing; 2.46.0's `get_entity_history` (the REST events,
+newest first, paged, case-insensitive identifier, `NOT_FOUND`) and `bulk_change_entities` (`FORBIDDEN` for a read key in
+BOTH modes, `dryRun` required, the dry run storing nothing and minting no `bulkId`, the write attributed to the service
+account with `origin=bulk`, `bulkId` and a `clientId` audit line, a stamp-guarded `STALE` row, the request-level
+`BAD_REQUEST`s, one undeclared-key clear leaving the entity's other findings, and a non-finite number never running); a
+JSON-RPC BATCH runs its calls
 serially under one request lock and rate-charges the shared per-client bucket for every call after
 the first, answering `RATE_LIMITED` once it is exhausted; a body over 4 MiB is 413; every call
-audits `integration.mcp_call`, including a cancelled call (`ok=false`, the cancellation still rethrown — pinned in `McpToolsTest`); the body caps (`integration/Mcp.kt`, `integration/McpBodyScan.kt`) are pinned by the pure `McpBodyScanTest` (the 512-level depth cap with early stop, 64 vs 65 messages, early stop proven by a garbage tail, a 150 000-element `arguments` array, strings with structural characters, nested arrays counting as values, malformed input passing), by `IntegrationMcpTest` — a batch of 65 `tools/call` messages is a `400` problem with NO `integration.mcp_call` event (so no tool ran), exactly 64 `tools/list` is answered in full (pinning the replay), a malformed JSON body is the transport's `400`, never a `500`, a body over 4 MiB is a `413` problem, a 4 MiB body within the byte limit holding ~2M values is a `400` values-message problem, and a streaming body that writes 4 MiB + 1 byte and then never completes still gets its `413` promptly (the pre-read never keeps buffering) — and by `McpToolsTest` (a cancelled call audits `ok=false`, rethrows, and the same context serves the next call); since 2.15.1 the raw `initialize`/`tools/list`/`tools/call`/batch bodies carry
+audits `integration.mcp_call`, including a cancelled call (`ok=false`, the cancellation still rethrown — pinned in
+`McpToolsTest`); the body caps (`integration/Mcp.kt`, `integration/McpBodyScan.kt`) are pinned by the pure
+`McpBodyScanTest` (the 512-level depth cap with early stop, 64 vs 65 messages, early stop proven by a garbage tail, a
+150 000-element `arguments` array, strings with structural characters, nested arrays counting as values, malformed input
+passing), by `IntegrationMcpTest` — a batch of 65 `tools/call` messages is a `400` problem with NO
+`integration.mcp_call` event (so no tool ran), exactly 64 `tools/list` is answered in full (pinning the replay), a
+malformed JSON body is the transport's `400`, never a `500`, a body over 4 MiB is a `413` problem, a 4 MiB body within
+the byte limit holding ~2M values is a `400` values-message problem, and a streaming body that writes 4 MiB + 1 byte and
+then never completes still gets its `413` promptly (the pre-read never keeps buffering) — and by `McpToolsTest` (a
+cancelled call audits `ok=false`, rethrows, and the same context serves the next call); since 2.15.1 the raw
+`initialize`/`tools/list`/`tools/call`/batch bodies carry
 NO `null` member (the TypeScript client rejects explicit nulls — `.claude/docs/integration-api.md`).
 `McpToolsTest` also pins the request lock below the route (two concurrent `guarded` calls on one
 `McpToolContext` run strictly in order — the first holds a `CompletableDeferred` latch while the
@@ -1110,7 +1860,9 @@ check (`infra/paging/Paging.kt`) the MCP list tools and the GraphQL fetchers sha
 `CatalogRegistryReaderTest` reads `catalog/CatalogRegistryReader.kt` directly.
 Fixtures are throwaway blueprints/entities removed in `finally`.
 
-**Ontology revision (2.12.0).** `OntologyRevisionTest` covers the V39 monotonic counter
+#### Ontology revision (2.12.0)
+
+`OntologyRevisionTest` covers the V39 monotonic counter
 (`.claude/docs/persistence.md` "Ontology revision (V39)", `.claude/docs/integration-api.md`
 "Ontology revision") through `TestOntologyRevision.current()` (`TestEnvironment.kt`, a direct
 query — the counter has no REST surface of its own): blueprint create/update/delete each bump
@@ -1139,7 +1891,7 @@ remain in that transaction. Sync is
 not separately exercised with a live HTTP fixture: `BlueprintSync`/`EntitySync`'s
 `syncFromSource` both call straight into the same `applyUpdate` the PUT cases already cover.
 
-**Seeded GraphQL deployment checks.**
+#### Seeded GraphQL deployment checks
 
 - **Applies when:** changing integration deployment, service adapters, schema, or sample data.
 - **Requirement:** preserve sample parity through the packaged app and actual PostgreSQL, with
@@ -1152,7 +1904,7 @@ not separately exercised with a live HTTP fixture: `BlueprintSync`/`EntitySync`'
 
 ### Telemetry
 
-**The suite starts no sampler.**
+#### The suite starts no sampler
 
 - **Applies when:** writing or changing a test that boots the application, or a test of `telemetry/`.
 - **Requirement:** `configureApp` (`TestEnvironment.kt`) sets `telemetry.enabled=false`, so no test application samples into the
@@ -1179,21 +1931,26 @@ largest max, complete hours only, idempotent, forward-only), the strict prune bo
 the V46 CHECK and that `RAW_RESOLUTIONS` equals the widths it allows; `TelemetrySamplerTest` the tick, the failure isolation (one WARN
 and one "recovered" per episode, a database failure logged by class and SQLSTATE only), the savepoint undo, the once-per-interval
 cluster section across two samplers, the rollup + prune riding it (and no prune after a rollup that inserted nothing), the vanished
-process row and the tick budget. `MigrationChecksumTest` pins V46; the `ConnectionPoolTest` metrics case pins `pool.metrics`. The collectors: `LatencyCollectorTest`
+process row and the tick budget. `MigrationChecksumTest` pins V46; the `ConnectionPoolTest` metrics case pins
+`pool.metrics`. The collectors: `LatencyCollectorTest`
 (deltas, p50/p95, 5xx/429 over synthetic routes; the exclusions; unrouted requests registering nothing; every REAL rate-limited route
-counting each 429 once (`observability.md` "Telemetry" says exactly which routes and query strings are driven); the series names Ktor writes for Toadie's typed routes; and the `isLabelled`
+counting each 429 once (`observability.md` "Telemetry" says exactly which routes and query strings are driven); the
+series names Ktor writes for Toadie's typed routes; and the `isLabelled`
 rule against the real routing tree, which names the labelled routes (`observability.md` "Telemetry") so a new heavy route or a renamed one fails here),
 `StorageCollectorsTest` (every `public` table but Flyway's history in exactly one group; counts against an independent `count(*)`,
 soft-deleted rows excluded, a created event counted), `HeavyCollectorsTest` (storage claimed hourly, a failing heavy collector
 claims its marker and is not retried this interval, a stuck one cancelled at its budget with one WARN), `PressureCollectorTest`
 (each seam figure as a row, refusal deltas, no integration rows without the key, the keys the composition root publishes), `TelemetryCommitTest` (a
 failed insert loses no interval: the next tick reports both intervals' 5xx, refusals and the ledger peak; a collector that threw is not
-committed; a tick at or before the newest stored bucket, i.e. a clock step back, is skipped and its deltas roll forward), `MultiRowInsertTest` (the multi-row insert equals `batchInsert` column for column, hostile `'`/`?`/`\` values, chunking, NULLs, client defaults,
-first-write-wins on conflicts, the contract refusals) and the seam cases added to `ReadLedgerTest`, `IntegrationLimitsTest`, `JqCalculationTest`, `UrlFetchTest` and `EntityQueryRouteTest`.
+committed; a tick at or before the newest stored bucket, i.e. a clock step back, is skipped and its deltas roll
+forward), `MultiRowInsertTest` (the multi-row insert equals `batchInsert` column for column, hostile `'`/`?`/`\` values,
+chunking, NULLs, client defaults,
+first-write-wins on conflicts, the contract refusals) and the seam cases added to `ReadLedgerTest`,
+`IntegrationLimitsTest`, `JqCalculationTest`, `UrlFetchTest` and `EntityQueryRouteTest`.
 `telemetryStore()` and `wipeTelemetry` migrate the shared container once per JVM (Flyway, idempotent), so a telemetry test class run
 alone on a fresh container finds its tables.
 
-**The telemetry panel's web and e2e tests.**
+#### The telemetry panel's web and e2e tests
 
 - **Applies when:** writing or changing a test of the SPA's telemetry panel (`web/src/components/Telemetry*.tsx`, `FiguresDisclosure.tsx`,
   `hooks/useTelemetryPanel.ts`, `utils/telemetry*.ts`, `utils/chartColors.ts`) or of `e2e/tests/telemetry.spec.ts`.
@@ -1216,8 +1973,23 @@ alone on a fresh container finds its tables.
 
 ### 2.42.2 hardening regressions
 
-- **Applies when:** touching the request-body ceiling and `Content-Encoding` handling, the JSON body scan, the raw-path decisions, the outbound address guard, entity/blueprint/layout/aggregation number validation, or the OpenTelemetry/Logback wiring.
-- **Requirement:** keep the pins: `RequestDecompressionTest` (gzip and deflate bombs are a `413` on `POST /login` and `POST /files`, a 1 MiB one still decodes, `gzip, gzip` / truncated / non-gzip streams are the fixed `400` with no class name and no `500`, a gzip MCP or GraphQL body is refused), `JsonShapeLimitTest` (deep and wide bodies are a `400` on every entity, blueprint and conversion route and on catalog/lens/layout bodies, `//` and `%65` paths, UTF-16 refused, 401/403 first, gzip scanned decoded, a 200-document import still accepted; the attestation `413`-first order stays in `ConformanceAttestationTest`), `NormalizedPathTest` (the negative-id `400`, `no-store` on password reset and SSO options, the CSP exemption: each with `//` and `%`-encoded paths), `UrlFetchTest` (unfolded `::ffff:` forms built with `Inet6Address.getByAddress(null, bytes, -1)`, never `getByName`, which folds; 6to4, Teredo, IPv4-compatible, SIIT, `64:ff9b:1::/48`, `0/8`, `240/4`, and the public v4/v6 neighbours), `EntityNonFiniteNumberTest` (`1e999`, `-1e999`, `NaN`, `Infinity` in an entity, an import row, a bulk-change value, a blueprint definition and a graph layout are `400`/`INVALID`; an aggregation overflowing to `Infinity` reads as absent), `KtorServerTelemetryTest` (a server span records `User-Agent` and no other request header, through the application's own `configureToadieTelemetry`) and `LogbackConfigTest` (no WARN/deprecation status while the OTel appender starts, and an `audit(...)` event's key/values and an MDC entry still reach the OTel log record).
+- **Applies when:** touching the request-body ceiling and `Content-Encoding` handling, the JSON body scan, the raw-path
+  decisions, the outbound address guard, entity/blueprint/layout/aggregation number validation, or the
+  OpenTelemetry/Logback wiring.
+- **Requirement:** keep the pins: `RequestDecompressionTest` (gzip and deflate bombs are a `413` on `POST /login` and
+  `POST /files`, a 1 MiB one still decodes, `gzip, gzip` / truncated / non-gzip streams are the fixed `400` with no
+  class name and no `500`, a gzip MCP or GraphQL body is refused), `JsonShapeLimitTest` (deep and wide bodies are a
+  `400` on every entity, blueprint and conversion route and on catalog/lens/layout bodies, `//` and `%65` paths, UTF-16
+  refused, 401/403 first, gzip scanned decoded, a 200-document import still accepted; the attestation `413`-first order
+  stays in `ConformanceAttestationTest`), `NormalizedPathTest` (the negative-id `400`, `no-store` on password reset and
+  SSO options, the CSP exemption: each with `//` and `%`-encoded paths), `UrlFetchTest` (unfolded `::ffff:` forms built
+  with `Inet6Address.getByAddress(null, bytes, -1)`, never `getByName`, which folds; 6to4, Teredo, IPv4-compatible,
+  SIIT, `64:ff9b:1::/48`, `0/8`, `240/4`, and the public v4/v6 neighbours), `EntityNonFiniteNumberTest` (`1e999`,
+  `-1e999`, `NaN`, `Infinity` in an entity, an import row, a bulk-change value, a blueprint definition and a graph
+  layout are `400`/`INVALID`; an aggregation overflowing to `Infinity` reads as absent), `KtorServerTelemetryTest` (a
+  server span records `User-Agent` and no other request header, through the application's own
+  `configureToadieTelemetry`) and `LogbackConfigTest` (no WARN/deprecation status while the OTel appender starts, and an
+  `audit(...)` event's key/values and an MDC entry still reach the OTel log record).
 - **Reference:** the test files above.
 - **Enforcement:** `./gradlew :server:test` (rides `build`).
 - **Exception:** none.

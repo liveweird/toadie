@@ -22,7 +22,8 @@ Where Port's documentation states no explicit rule, the assumption Toadie made i
   "Entities" below).
 - **Tiers (Toadie, 2.18.0)** — an optional per-blueprint 1–4 fill-in priority for the blueprint, its properties and its relations
   (a visual hint only; see "Toadie extensions" below).
-- **Hierarchy relations (Toadie, v1.32.0)** — an optional per-blueprint map of hierarchy identifiers (active `HIERARCHY` dictionary values) to keys of this blueprint's own
+- **Hierarchy relations (Toadie, v1.32.0)** — an optional per-blueprint map of hierarchy identifiers (active `HIERARCHY`
+  dictionary values) to keys of this blueprint's own
   `many: false` relations, naming the entity hierarchy's parent link (phase 3, v1.25.0 — not a
   Port concept; see "Toadie extensions" below).
 - **Meta-properties** — attributes every entity carries automatically, `$`-prefixed:
@@ -273,7 +274,8 @@ or are all absent). They are envelope state like `updatedAt`: never part of the 
 predicate, so a threshold change moves every status without touching a row. A write counts as a review of the entity it writes when it
 changes a stored field (a create always, a kept-local source sync always); a bulk change, an unlink, a rename's rewrite of a referrer, a
 no-op save and a `sourceUrl`-only change do not; "Mark as reviewed" (`POST /api/v1/entities/{id}/review`) is the explicit review and
-changes nothing else, and "Bulk mark as reviewed" (2.73.0, below) does it for up to 200 entities at once. Rules and enforcement: `persistence.md` "V65: entity review"; the status is not readable from the entity query language.
+changes nothing else, and "Bulk mark as reviewed" (2.73.0, below) does it for up to 200 entities at once. Rules and
+enforcement: `persistence.md` "V65: entity review"; the status is not readable from the entity query language.
 
 ### Validation — `entityFindings`, a PURE function
 
@@ -433,7 +435,9 @@ or evaluates computed properties at all, see `.claude/docs/persistence.md`).
   - `MIRROR_PATH_STALE` (`mirrorProperties.<id>`) — split like `mirrorValue`'s own read-time
     walk: a hop's relation unknown or its target inactive, a terminal `$meta` outside the seven
     `mirrorValue` handles, a terminal naming a COMPUTED id of the landed blueprint, a terminal
-    not a `schema.properties` key of the landed blueprint (a 1-segment path walks no hop, so its terminal is checked against the blueprint's OWN schema — a relation and a same-named property make a working self-mirror, never a finding).
+    not a `schema.properties` key of the landed blueprint (a 1-segment path walks no hop, so its terminal is checked
+    against the blueprint's OWN schema — a relation and a same-named property make a working self-mirror, never a
+    finding).
   - `AGGREGATION_PATH_STALE` (`aggregationProperties.<id>`) — per `pathFilter` entry: a missing
     `fromBlueprint`/`path`, a `fromBlueprint` that is neither the blueprint's own nor `target`, a
     chain over `MAX_COMPUTED_HOPS`, a broken forward chain or one whose last hop does not reach
@@ -482,7 +486,8 @@ or evaluates computed properties at all, see `.claude/docs/persistence.md`).
   workspace-wide (the filters choose only the rows shown; the other holders' names appear even when filtered out) and
   absent from the ontology-only shape. The REST row also carries an optional structured `sharedRepository` member
   (`{repository, others: ≤3 {id, blueprint, identifier}, more}`, absent when the entity shares nothing; REST only, never in
-  GraphQL or MCP) that the SPA links the other holders from, so no client parses the English message. The rules and the memory accounting are `.claude/docs/conformance.md` "The repository index".
+  GraphQL or MCP) that the SPA links the other holders from, so no client parses the English message. The rules and the
+  memory accounting are `.claude/docs/conformance.md` "The repository index".
 - **Reference**: `entities/EntityErrors.kt` (the checkers), `EntityErrorsCheckTest` (one case
   per rule above).
 - **Enforcement**: `SampleBlueprintsTest`'s pin that the fifteen baseline blueprints report ZERO
@@ -584,7 +589,14 @@ Phase 3 (v1.25.0) adds one Toadie-only field that has no equivalent in Port's ow
 **Entity graph** bullet and its successors), and 2.18.0 the fill-in `tiers` (the **Tiers** bullet,
 after the entity hierarchies):
 
-- **Entity versions (2.70.0).** The whole stored state of an entity (identifier, title, icon, team, `properties`, `relations` — never `sourceUrl`, never a computed value) as it stood after each write that changed it, newest 50 per entity (`ENTITY_VERSIONS_KEPT`), read at `GET /api/v1/entities/{id}/versions[/{version}]` and compared client-side; an ADMIN may delete one old version permanently. Version 1 of an entity that existed at the upgrade is its state on upgrade day (`BASELINE`). The rule, the origins and the retention window are `persistence.md` "Entity versions". Since 2.71.0 one field's value in every stored version can be read (`?field=`, `persistence.md` "Entity versions") and each REST History entry carries the number of the version it created while that version is still stored; stored values only, never a computed property. Entities only: no blueprint, Backstage file, GraphQL or MCP surface has versions.
+- **Entity versions (2.70.0).** The whole stored state of an entity (identifier, title, icon, team, `properties`,
+  `relations` — never `sourceUrl`, never a computed value) as it stood after each write that changed it, newest 50 per
+  entity (`ENTITY_VERSIONS_KEPT`), read at `GET /api/v1/entities/{id}/versions[/{version}]` and compared client-side; an
+  ADMIN may delete one old version permanently. Version 1 of an entity that existed at the upgrade is its state on
+  upgrade day (`BASELINE`). The rule, the origins and the retention window are `persistence.md` "Entity versions". Since
+  2.71.0 one field's value in every stored version can be read (`?field=`, `persistence.md` "Entity versions") and each
+  REST History entry carries the number of the version it created while that version is still stored; stored values
+  only, never a computed property. Entities only: no blueprint, Backstage file, GraphQL or MCP surface has versions.
 - **Hierarchy relations** — `Blueprint.hierarchyRelations: Map<String, String>?`, an optional
   map of hierarchy identifiers to relation keys. The keys are active values from the `HIERARCHY`
   dictionary (e.g. `"composition"`, `"deployment"`); the values are KEYs of the blueprint's own
@@ -774,7 +786,12 @@ later document loses), `ERROR` (an unexpected storage failure, or a pass-2 resid
 below), `STALE` (2.29.0, ENTITY imports only — blueprints never emit it: the request's `expected`
 write-version for this document no longer holds because its counterpart changed, vanished or
 appeared since it was converted; nothing stored, `id` names the counterpart when one exists, rendered
-red as "Changed meanwhile"; see "Entity import expectations" below). The response is `200` even when every document failed. The status vocabulary is deliberately NOT the catalog import's (`CREATED`/`CREATED_WITH_FINDINGS`/`UPDATED`/`UPDATED_WITH_FINDINGS`/`UNCHANGED`/`INVALID`/`CONFLICT`/`ERROR`): a catalog import always waives soft findings and replaces only under its own `replaceExisting` (`.claude/docs/persistence.md` "Catalog import"), while an ontology import reports an untouched existing row (`EXISTS`) and a replaced one always as `UPDATED`.
+red as "Changed meanwhile"; see "Entity import expectations" below). The response is `200` even when every document
+failed. The status vocabulary is deliberately NOT the catalog import's
+(`CREATED`/`CREATED_WITH_FINDINGS`/`UPDATED`/`UPDATED_WITH_FINDINGS`/`UNCHANGED`/`INVALID`/`CONFLICT`/`ERROR`): a
+catalog import always waives soft findings and replaces only under its own `replaceExisting`
+(`.claude/docs/persistence.md` "Catalog import"), while an ontology import reports an untouched existing row (`EXISTS`)
+and a replaced one always as `UPDATED`.
 
 **Entity import expectations (2.29.0).** `EntityImportRequest.expected` is an optional list of
 `{index, updatedAt}`: the write-version each guarded document expects of its stored counterpart
@@ -915,17 +932,22 @@ and `entities/EntityBulkService.kt` (the `EntityService.bulkChange`/`bulkChangeC
   `before`/`after` show the field (each capped at 2,000 encoded characters, beyond that both are withheld and `valuesOmitted` is `true`).
 - **The real run** reads the targets' STORED documents (`readStoredEntities`, never the computed view) under one read-ledger
   reservation that is released once the plan exists, re-reserves only the planned writes' after-documents for the write loop
-  (`security.md` "Whole-workspace content reads are admitted through the one read ledger"), then writes each `UPDATED` row sequentially through `EntityService.update(…, SourceWrite.Keep, expectedUpdatedAt =
+  (`security.md` "Whole-workspace content reads are admitted through the one read ledger"), then writes each `UPDATED`
+  row sequentially through `EntityService.update(…, SourceWrite.Keep, expectedUpdatedAt =
   the stamp read with the document, EntityWriteKind.BULK, bulkId)` — its own transaction under the V28 lock, so an edit landing
   between the classification and the write is `STALE` (checked atomically; nothing stored), a refused write `INVALID`, a failed
   history insert or any other failure `ERROR` (one WARN on `ch.nokillswit.entities.EntityBulk` naming only the entity id, the run id and
   the exception class; `onCommitted`, hence the audit line, never fires for it); a write-time `STALE` row reports the entity's
   CURRENT stored `updatedAt` (so a retry with `result.updatedAt` is not stale again; absent only when the stamp cannot be read), or —
-  when the entity vanished in between — no `identifier`/`title`/`updatedAt` at all; one row never fails its siblings and nothing is rolled back across rows. A source-bound
+  when the entity vanished in between — no `identifier`/`title`/`updatedAt` at all; one row never fails its siblings and
+  nothing is rolled back across rows. A source-bound
   entity keeps its source reference and sync baseline and therefore reads as locally changed afterwards.
 - **Trail:** the server mints a `bulkId` (UUID) per real run. It rides each written row's history event (`origin: bulk`, `bulkId`;
   `persistence.md` "Entity mutations and product history") and its `entity.updated` audit line (`bulk: true`, `bulkId`, `field` —
-  never the value; `observability.md`). There is no bulk-log table and no undo. The same change is reachable from the MCP `bulk_change_entities` tool (2.46.0, write scope, a REQUIRED `dryRun` flag — `integration-api.md` "MCP"): the SAME planner (`bulkChangeCheck` / `bulkChange`), the service account as the actor, `origin=bulk` events and audit lines carrying the client id; the MCP history read is `get_entity_history`.
+  never the value; `observability.md`). There is no bulk-log table and no undo. The same change is reachable from the
+  MCP `bulk_change_entities` tool (2.46.0, write scope, a REQUIRED `dryRun` flag — `integration-api.md` "MCP"): the SAME
+  planner (`bulkChangeCheck` / `bulkChange`), the service account as the actor, `origin=bulk` events and audit lines
+  carrying the client id; the MCP history read is `get_entity_history`.
 - **Clearing a key the blueprint no longer declares (2.46.0, D2).** A blueprint edit leaves entities storing keys it no longer
   declares (`UNKNOWN_PROPERTY` / `UNKNOWN_RELATION`; a stored key shadowed by a computed property's id is `COMPUTED_PROPERTY`), and a
   strict write refuses such an entity until the key is gone. So `CLEAR` — and only `CLEAR`; every other operation on such a key keeps
@@ -955,7 +977,8 @@ and `entities/EntityBulkService.kt` (the `EntityService.bulkChange`/`bulkChangeC
     sees none (`null`, `[]`) — so the clear never classifies as `UNCHANGED` while the stored key is there (`keyedChanges`).
 - **Discovery.** `POST /api/v1/entities/bulk-change/stale-fields` `{blueprint, entities: [ids]}` (any authenticated user, a pure read, no
   audit) answers `{fields: [{field, entities}]}` — the undeclared keys the selected entities of the blueprint store with how many store
-  each, sorted, at most 100 (`truncated: true` when there are more — the list is then the first 100 by name), names and counts only: the same target rules as the change, `importSnapshot()` and ONE ledger reservation
+  each, sorted, at most 100 (`truncated: true` when there are more — the list is then the first 100 by name), names and
+  counts only: the same target rules as the change, `importSnapshot()` and ONE ledger reservation
   around `readStoredEntities` (`EntityService.bulkStaleFields`).
 - **Tests:** `EntityBulkPlanTest` (pure: the request rules, each operation, one case per classification step), `EntityBulkChangeTest`
   (HTTP + the real service), plus the bulk cases in `EntityEventsTest`, `EntityHistoryTest` and `EntityAtomicHistoryTest`.
@@ -986,21 +1009,134 @@ The review counterpart of the bulk change above (2.38.0), and the one operation 
 
 ## Source locations (2.63.0, remote state 2.64.0)
 
-The entity `sourceUrl` envelope (V37) is the one reference an imported file leaves behind: every entity of a Port JSON import carries the SAME address. A **source location** is that address seen from the other side — the distinct `source_url` values among the ACTIVE entities, with how many entities share each. Toadie-only (Port has no such notion) and **derived**: a location exists exactly as long as one active entity carries its address, so an entity save, sync, unlink or delete changes the list the next time it is read. The one stored fact beside it (2.64.0, V63 `entity_sources`) is the **review** — see below.
+The entity `sourceUrl` envelope (V37) is the one reference an imported file leaves behind: every entity of a Port JSON
+import carries the SAME address. A **source location** is that address seen from the other side — the distinct
+`source_url` values among the ACTIVE entities, with how many entities share each. Toadie-only (Port has no such notion)
+and **derived**: a location exists exactly as long as one active entity carries its address, so an entity save, sync,
+unlink or delete changes the list the next time it is read. The one stored fact beside it (2.64.0, V63 `entity_sources`)
+is the **review** — see below.
 
-- **Identity: the key.** `key` = the lowercase hex SHA-256 of the exact stored address in UTF-8. The address may carry credentials (a query-string token on a raw link), and a path or a query string reaches access logs and trace spans, so the key is the only identifier a route accepts. Kotlin computes it (`sourceLocationKey`, `infra/fetch/SourceReference.kt`) and PostgreSQL computes the same bytes (`encode(sha256(convert_to(source_url, 'UTF8')), 'hex')`, `SOURCE_KEY_SQL` in `entities/EntitySource.kt`), so a key resolves the same rows from either side — non-ASCII addresses included (`EntitySourceListTest`). Two spellings of one file (a trailing slash, a different case) are two locations: the stored text is the identity, it is never normalised.
-- **Routes** (any authenticated user; `list-endpoints.md` "Source locations", `authorization.md`): `GET /api/v1/entity-sources` (`q`, `sort` ∈ `sourceUrl`/`entityCount`/`lastSyncedAt`, paging), `GET /api/v1/entity-sources/{key}`, and the `sourceKey` filter on `GET /api/v1/entities` (the location's entities). Each response row: `key`, `sourceUrl`, `entityCount`, `lastSyncedAt` (the NEWEST stamp among its entities, 0 = none ever synced), `oldestSyncedAt` (the oldest stamp among the entities that WERE synced, 0 when none), `neverSyncedCount` (entities with stamp 0) and `reference`.
-- **`reference`: what the address is, read from its text alone** (`parseSourceReference`, pure, no I/O — it never resolves or requests anything): `provider` `GITHUB`, `GITLAB` or `OTHER`, and `file`. A GitHub `blob`/`raw` link, a `raw.githubusercontent.com` link, and a GitLab `…/-/blob/…` or `…/-/raw/…` link (nested groups included; the hosts are `github.com`, `raw.githubusercontent.com`, `gitlab.com`) name ONE file (`file: true`); any other address ON those hosts — a repository, tree, issue or malformed page — is `file: false` ("Not a file", with the hint to use the blob or raw link); every other host, and anything that is not an https address on the default port without credentials, is `OTHER` ("Not tracked"). A segment the parser refuses (empty, `.`/`..`, an encoded or literal slash or backslash, a control character, a bad percent escape) makes the address not a file rather than guessing. A pinned ref (a 40/64-hex commit) is recorded for the later change check.
-- **Scope.** 2.63.0 listed and opened locations (`/ontology/sources`, `/ontology/sources/:key`, `web/CLAUDE.md` "Source locations") and exported a location's entities client-side as one bare JSON array — refused above the 2,000-entity export cap rather than truncated. 2.64.0 adds the remote state and the review below. 2.65.0 adds sync-from-source and delete for a whole location, 2.66.0 optional tokens for github.com and gitlab.com. A self-managed GitLab is not supported (`BACKLOG.md`).
-- **Remote state (2.64.0).** `GET /api/v1/entity-sources/{key}/remote-state[?refresh=true|false]` tells when the repository file was last modified and whether that is AFTER the location was imported or synced. For a GitHub/GitLab FILE the SERVER (never the browser) asks the provider's PUBLIC API for the last commit that touched the path at the ref — GitHub `GET api.github.com/repos/{o}/{r}/commits?sha={ref}&path={path}&per_page=1`, GitLab `GET gitlab.com/api/v4/projects/{url-encoded project}/repository/commits?ref_name={ref}&path={path}&per_page=1` — which carries both the commit id and its committer date in one call (`infra/fetch/GitHostClient.kt`; never the file's content; no token unless the operator configured a source-host token for that provider (2.66.0, `security.md` "Source host tokens") — without one, private repositories and self-hosted GitLab answer `NOT_FOUND`/`FORBIDDEN`). A URL does not say where a branch name ends, so up to four ref/path splits are tried, shortest ref first; a 404 or an empty list means "try the next", `NOT_FOUND` only after the last. Response: `status` (`OK`, `PINNED`, `NOT_A_FILE`, `UNSUPPORTED_HOST`, `NOT_FOUND`, `FORBIDDEN`, `RATE_LIMITED` + `retryAt`, `UNAVAILABLE`, and since 2.67.0 `DISABLED` — the operator turned provider checks off with `SOURCE_CHECKS_ENABLED=false`: no call, no commit, `change` `UNKNOWN`, never cached, not audited, and `POST /entities/fetch` makes no lookup either, see `security.md` "Provider checks switch"; the SPA says "Checks are turned off" and offers no Check now), `committedAt`, `revision`, `checkedAt` (when those two were read — after a failed check they are the last GOOD ones, so the page can show the date with its age), `change` and `changeBasis`. A provider failure is the state's own `status` with a `200`, never a 5xx. An address that is not one repository file, and a file pinned to a commit id (it cannot change), are answered from the text alone, with no call. Order: `401`, `404` (unknown or malformed key), then `400` for a `refresh` that is not `true`/`false`.
-- **The change verdict** (`entities/EntitySourceRemote.kt`, pure; `EntitySourceChangeTest`). Strongest evidence first: (1) a review recorded WITH a revision against the remote commit id — differing = `CHANGED`, equal = `UNCHANGED`, basis `REVISION` (identity, not a date: a merge landing on the branch can carry an older committer date than the import); (2) otherwise the remote commit date against the review time, or — with no review — against the OLDEST entity sync stamp (the newest would let one entity's own sync clear the whole file's badge), basis `DATE`, which the SPA words "by commit date" — leaning five minutes towards `CHANGED` (`CACHE_MARGIN_MILLIS`), because without a commit id the content may have come from the provider's cache; (3) `UNKNOWN` when an entity of the location was never synced and nothing vouches for it, or when no commit was read. `CHANGED` is never softened to `UNKNOWN`.
-- **Smart sync (2.65.0).** `POST /api/v1/entity-sources/{key}/sync/check` takes `{documents}` (at most 2,000, the location's file parsed client-side) and answers `{rows}` — one row per document, then one `MISSING` per linked entity no document names, never a document: `status` (`AMBIGUOUS`, `INVALID`, `DUPLICATE`, `IN_SYNC`, `REMOTE_CHANGED`, `LOCAL_CHANGED`, `CONFLICT`, `CONVERGED`, `UNTRACKED_SAME`, `UNTRACKED_DIFFERENT`, `NEW`, `MISSING`, `UNLINKED`, `LINKED_ELSEWHERE`, `STALE`), `id`, `updatedAt` (the stamp the apply must send back), `linkedSourceUrl`, `sameContent`, `order`, `message`, `findings`. `POST …/sync` takes `{rows}` (1–200, each `{action, document?, id?, expectedUpdatedAt?}` with `action` ∈ `TAKE_REMOTE`/`CREATE`/`KEEP_LOCAL`/`UNLINK`/`DELETE`) and answers `{syncId, rows}` with a result per row in request order (`CREATED`, `UPDATED`, `KEPT`, `UNLINKED`, `DELETED`, `UNCHANGED`, `INVALID`, `STALE`, `REFERENCED` + `referrers`, `CONFLICT`, `ERROR`). The classification table, the keep-local baseline rule, the write order and the ownership guards are `persistence.md` "Smart source sync of a location". Order for both: `401`, `404` (unknown or malformed key), `400` (body). Any authenticated user.
-- **The review** (V63). `PUT /api/v1/entity-sources/{key}/review` with `{revision?}` (a FULL lowercase hex id, 40 or 64 — the verdict compares for equality) records the location as reconciled with its file NOW: one row per location key (`entity_sources`: `source_key`, `source_url`, `reviewed_at`, `reviewed_revision`), upserted. `404` when the location has no active entity (a review of nothing is refused), `400` for a bad revision only after that. The SPA calls it, best-effort, after a CLEAN import from a URL (mode import, every row `CREATED`/`UPDATED`) with the commit the content was read at, when the server knew it (`POST /entities/fetch`'s `source`). `EntitySource.reviewedAt` (null = never) is merged into the list and the location; `lastSyncedAt` keeps meaning "the newest entity stamp" and its sort is unchanged. **A single entity's sync (`POST /entities/{id}/sync`) never writes a review** — it must not mark the whole location reconciled — so after syncing one entity of three the badge keeps asking its question until a review is recorded; this is deliberately conservative. An orphan review row (its last entity deleted) is harmless and ignored by every read; since 2.65.0 the sync apply prunes the review of a location it emptied (`persistence.md` "V63").
-- **`POST /api/v1/entities/fetch` `source`** (2.64.0): for a repository FILE (not pinned) whose last commit could be read, the response gains `source: {key, provider, revision?, committedAt?}` and the content is downloaded AT that commit (`GitHostClient.contentUrl`), because a branch address may still serve the previous version from the provider's cache (GitHub's raw host caches for five minutes) — recording the new commit against the old content would hide the change for good. When the commit could not be read, or its address cannot be, the given URL is fetched and `source` is `{key, provider}` alone: the import is then recorded without a revision and judged by date, instead of leaving an older recorded revision to say "changed" after a good re-import. The lookup is sequential (first), a fresh read (cache bypassed, result cached), bounded at 3 seconds including the wait for a provider slot, and never fails the fetch; a commit address that cannot be read costs one more bounded download. For a non-file address or a pinned commit the member is ABSENT (the body is then byte-identical to the 2.63.0 one). The files and blueprints fetch twins are unchanged.
-- **Limits and cache** (`infra/fetch/SourceRemoteStates.kt`): at most TWO lookups in flight in the process (a suspending semaphore; a token-bearing download has one permit of its own since 2.67.0, together below the shared `url-fetch` pool's four workers, so a slow provider cannot starve a user's content fetch — a page of rows queues instead of bursting), each bounded at 5 seconds; a per-provider "blocked until" instant from `Retry-After` / `X-RateLimit-*` / `RateLimit-*` (clamped 1 s – 1 h, 60 s when only the status said so) stops every call to a provider whose allowance is spent. Answers live in one `BoundedTtlStore` (2,000 entries, oldest evicted) keyed by provider + project + ref-and-path: `OK` is believed 30 minutes — or 5 minutes when a source-host token gave the answer (2.66.0, `security.md` "Source host tokens": the allowance is far larger, so the answer may be believed for less time) — (without a token about thirty files fit the 60-per-hour unauthenticated GitHub limit, which is ONE pool shared by every user of the instance and anything else behind its address; a user's fetch-time lookups, which always read fresh, stop at 30 unauthenticated calls an hour — and, with a token, 300 token-bearing calls — after which a fetch goes on without a commit; page checks have 300 of their own (2.67.0), after which a check whose answer is no longer fresh reads `UNAVAILABLE` with the last good commit and its age), `NOT_FOUND`/`FORBIDDEN` 60 (such a file costs up to four calls each time; a `FORBIDDEN` given only because the token is rejected lasts the 10-minute rejected window, a negative answer read without a token that is in use one minute), `UNAVAILABLE` 1, `RATE_LIMITED` until the reset; they are retained 24 h so a failure can still show the last good commit. `refresh=true` bypasses freshness at most once per 30 seconds per file (a sooner one is answered from the cache, not refused). Identical checks at the same moment queue on a striped lock and share one provider answer, and a check waits at most 20 seconds before answering `UNAVAILABLE`; the page asks four rows at a time and drops the rest when it is left (`web/src/utils/limitConcurrency.ts`). A change already known stays on the page when a later check fails. The cache is instance-local (BACKLOG "Remove instance-local state before allowing multiple app replicas").
-- **Audit.** `entity_source.remote_checked` only when a provider was ACTUALLY called, `entity_source.reviewed` on a recorded review — host, provider and project, never the address, ref or path (`observability.md`).
-- **Reads and budget.** One grouped aggregate (`entities/EntitySourceService.kt`) over the active rows with a non-null address, plus one keyed read of `entity_sources` for the page's keys; neither selects a `document`/`content` column, so they reserve nothing in the read ledger (`security.md`, the exception list of "Whole-workspace content reads are admitted through the one read ledger"). The list and location reads emit no audit event.
-- **Tests:** `GitHostClientTest` (both providers' verified shapes, ref splits, rate-limit headers, the two-call limit, the per-call bound, cancellation), `SourceRemoteStatesTest` (TTLs, retention, refresh spacing, no-call addresses), `EntitySourceChangeTest` (the pure verdict table), `EntitySourceRemoteTest` (the routes, the review rules, a per-entity sync never reviewing, a page burst held to two in flight, the fetch `source`, a stuck provider), all against a local TLS fixture (`SourceProviderFixture`) — never a real provider. Beside them: `SourceReferenceTest` (pure table: hosts, shapes, refused segments, the key), `EntitySourceListTest` (grouping, counts, stamps, `q`, sort, paging, the soft-delete exclusion, the Kotlin/SQL key parity on a non-ASCII address, 401/404/400, the narrowed and whole entity reads answering `sourceKey` identically), `OpenApiSpecTest`.
+- **Identity: the key.** `key` = the lowercase hex SHA-256 of the exact stored address in UTF-8. The address may carry
+  credentials (a query-string token on a raw link), and a path or a query string reaches access logs and trace spans, so
+  the key is the only identifier a route accepts. Kotlin computes it (`sourceLocationKey`,
+  `infra/fetch/SourceReference.kt`) and PostgreSQL computes the same bytes
+  (`encode(sha256(convert_to(source_url, 'UTF8')), 'hex')`, `SOURCE_KEY_SQL` in `entities/EntitySource.kt`), so a key
+  resolves the same rows from either side — non-ASCII addresses included (`EntitySourceListTest`). Two spellings of one
+  file (a trailing slash, a different case) are two locations: the stored text is the identity, it is never normalised.
+- **Routes** (any authenticated user; `list-endpoints.md` "Source locations", `authorization.md`):
+  `GET /api/v1/entity-sources` (`q`, `sort` ∈ `sourceUrl`/`entityCount`/`lastSyncedAt`, paging),
+  `GET /api/v1/entity-sources/{key}`, and the `sourceKey` filter on `GET /api/v1/entities` (the location's entities).
+  Each response row: `key`, `sourceUrl`, `entityCount`, `lastSyncedAt` (the NEWEST stamp among its entities, 0 = none
+  ever synced), `oldestSyncedAt` (the oldest stamp among the entities that WERE synced, 0 when none), `neverSyncedCount`
+  (entities with stamp 0) and `reference`.
+- **`reference`: what the address is, read from its text alone** (`parseSourceReference`, pure, no I/O — it never
+  resolves or requests anything): `provider` `GITHUB`, `GITLAB` or `OTHER`, and `file`. A GitHub `blob`/`raw` link, a
+  `raw.githubusercontent.com` link, and a GitLab `…/-/blob/…` or `…/-/raw/…` link (nested groups included; the hosts are
+  `github.com`, `raw.githubusercontent.com`, `gitlab.com`) name ONE file (`file: true`); any other address ON those
+  hosts — a repository, tree, issue or malformed page — is `file: false` ("Not a file", with the hint to use the blob or
+  raw link); every other host, and anything that is not an https address on the default port without credentials, is
+  `OTHER` ("Not tracked"). A segment the parser refuses (empty, `.`/`..`, an encoded or literal slash or backslash, a
+  control character, a bad percent escape) makes the address not a file rather than guessing. A pinned ref (a 40/64-hex
+  commit) is recorded for the later change check.
+- **Scope.** 2.63.0 listed and opened locations (`/ontology/sources`, `/ontology/sources/:key`,
+  `.claude/docs/web/entity-sources.md` "Source locations") and exported a location's entities client-side as one bare
+  JSON array — refused above the 2,000-entity export cap rather than truncated. 2.64.0 adds the remote state and the
+  review below. 2.65.0 adds sync-from-source and delete for a whole location, 2.66.0 optional tokens for github.com and
+  gitlab.com. A self-managed GitLab is not supported (`BACKLOG.md`).
+- **Remote state (2.64.0).** `GET /api/v1/entity-sources/{key}/remote-state[?refresh=true|false]` tells when the
+  repository file was last modified and whether that is AFTER the location was imported or synced. For a GitHub/GitLab
+  FILE the SERVER (never the browser) asks the provider's PUBLIC API for the last commit that touched the path at the
+  ref — GitHub `GET api.github.com/repos/{o}/{r}/commits?sha={ref}&path={path}&per_page=1`, GitLab
+  `GET gitlab.com/api/v4/projects/{url-encoded project}/repository/commits?ref_name={ref}&path={path}&per_page=1` —
+  which carries both the commit id and its committer date in one call (`infra/fetch/GitHostClient.kt`; never the file's
+  content; no token unless the operator configured a source-host token for that provider (2.66.0, `security.md` "Source
+  host tokens") — without one, private repositories and self-hosted GitLab answer `NOT_FOUND`/`FORBIDDEN`). A URL does
+  not say where a branch name ends, so up to four ref/path splits are tried, shortest ref first; a 404 or an empty list
+  means "try the next", `NOT_FOUND` only after the last. Response: `status` (`OK`, `PINNED`, `NOT_A_FILE`,
+  `UNSUPPORTED_HOST`, `NOT_FOUND`, `FORBIDDEN`, `RATE_LIMITED` + `retryAt`, `UNAVAILABLE`, and since 2.67.0 `DISABLED` —
+  the operator turned provider checks off with `SOURCE_CHECKS_ENABLED=false`: no call, no commit, `change` `UNKNOWN`,
+  never cached, not audited, and `POST /entities/fetch` makes no lookup either, see `security.md` "Provider checks
+  switch"; the SPA says "Checks are turned off" and offers no Check now), `committedAt`, `revision`, `checkedAt` (when
+  those two were read — after a failed check they are the last GOOD ones, so the page can show the date with its age),
+  `change` and `changeBasis`. A provider failure is the state's own `status` with a `200`, never a 5xx. An address that
+  is not one repository file, and a file pinned to a commit id (it cannot change), are answered from the text alone,
+  with no call. Order: `401`, `404` (unknown or malformed key), then `400` for a `refresh` that is not `true`/`false`.
+- **The change verdict** (`entities/EntitySourceRemote.kt`, pure; `EntitySourceChangeTest`). Strongest evidence first:
+  (1) a review recorded WITH a revision against the remote commit id — differing = `CHANGED`, equal = `UNCHANGED`, basis
+  `REVISION` (identity, not a date: a merge landing on the branch can carry an older committer date than the import);
+  (2) otherwise the remote commit date against the review time, or — with no review — against the OLDEST entity sync
+  stamp (the newest would let one entity's own sync clear the whole file's badge), basis `DATE`, which the SPA words "by
+  commit date" — leaning five minutes towards `CHANGED` (`CACHE_MARGIN_MILLIS`), because without a commit id the content
+  may have come from the provider's cache; (3) `UNKNOWN` when an entity of the location was never synced and nothing
+  vouches for it, or when no commit was read. `CHANGED` is never softened to `UNKNOWN`.
+- **Smart sync (2.65.0).** `POST /api/v1/entity-sources/{key}/sync/check` takes `{documents}` (at most 2,000, the
+  location's file parsed client-side) and answers `{rows}` — one row per document, then one `MISSING` per linked entity
+  no document names, never a document: `status` (`AMBIGUOUS`, `INVALID`, `DUPLICATE`, `IN_SYNC`, `REMOTE_CHANGED`,
+  `LOCAL_CHANGED`, `CONFLICT`, `CONVERGED`, `UNTRACKED_SAME`, `UNTRACKED_DIFFERENT`, `NEW`, `MISSING`, `UNLINKED`,
+  `LINKED_ELSEWHERE`, `STALE`), `id`, `updatedAt` (the stamp the apply must send back), `linkedSourceUrl`,
+  `sameContent`, `order`, `message`, `findings`. `POST …/sync` takes `{rows}` (1–200, each
+  `{action, document?, id?, expectedUpdatedAt?}` with `action` ∈ `TAKE_REMOTE`/`CREATE`/`KEEP_LOCAL`/`UNLINK`/`DELETE`)
+  and answers `{syncId, rows}` with a result per row in request order (`CREATED`, `UPDATED`, `KEPT`, `UNLINKED`,
+  `DELETED`, `UNCHANGED`, `INVALID`, `STALE`, `REFERENCED` + `referrers`, `CONFLICT`, `ERROR`). The classification
+  table, the keep-local baseline rule, the write order and the ownership guards are `persistence.md` "Smart source sync
+  of a location". Order for both: `401`, `404` (unknown or malformed key), `400` (body). Any authenticated user.
+- **The review** (V63). `PUT /api/v1/entity-sources/{key}/review` with `{revision?}` (a FULL lowercase hex id, 40 or 64
+  — the verdict compares for equality) records the location as reconciled with its file NOW: one row per location key
+  (`entity_sources`: `source_key`, `source_url`, `reviewed_at`, `reviewed_revision`), upserted. `404` when the location
+  has no active entity (a review of nothing is refused), `400` for a bad revision only after that. The SPA calls it,
+  best-effort, after a CLEAN import from a URL (mode import, every row `CREATED`/`UPDATED`) with the commit the content
+  was read at, when the server knew it (`POST /entities/fetch`'s `source`). `EntitySource.reviewedAt` (null = never) is
+  merged into the list and the location; `lastSyncedAt` keeps meaning "the newest entity stamp" and its sort is
+  unchanged. **A single entity's sync (`POST /entities/{id}/sync`) never writes a review** — it must not mark the whole
+  location reconciled — so after syncing one entity of three the badge keeps asking its question until a review is
+  recorded; this is deliberately conservative. An orphan review row (its last entity deleted) is harmless and ignored by
+  every read; since 2.65.0 the sync apply prunes the review of a location it emptied (`persistence.md` "V63").
+- **`POST /api/v1/entities/fetch` `source`** (2.64.0): for a repository FILE (not pinned) whose last commit could be
+  read, the response gains `source: {key, provider, revision?, committedAt?}` and the content is downloaded AT that
+  commit (`GitHostClient.contentUrl`), because a branch address may still serve the previous version from the provider's
+  cache (GitHub's raw host caches for five minutes) — recording the new commit against the old content would hide the
+  change for good. When the commit could not be read, or its address cannot be, the given URL is fetched and `source` is
+  `{key, provider}` alone: the import is then recorded without a revision and judged by date, instead of leaving an
+  older recorded revision to say "changed" after a good re-import. The lookup is sequential (first), a fresh read (cache
+  bypassed, result cached), bounded at 3 seconds including the wait for a provider slot, and never fails the fetch; a
+  commit address that cannot be read costs one more bounded download. For a non-file address or a pinned commit the
+  member is ABSENT (the body is then byte-identical to the 2.63.0 one). The files and blueprints fetch twins are
+  unchanged.
+- **Limits and cache** (`infra/fetch/SourceRemoteStates.kt`): at most TWO lookups in flight in the process (a suspending
+  semaphore; a token-bearing download has one permit of its own since 2.67.0, together below the shared `url-fetch`
+  pool's four workers, so a slow provider cannot starve a user's content fetch — a page of rows queues instead of
+  bursting), each bounded at 5 seconds; a per-provider "blocked until" instant from `Retry-After` / `X-RateLimit-*` /
+  `RateLimit-*` (clamped 1 s – 1 h, 60 s when only the status said so) stops every call to a provider whose allowance is
+  spent. Answers live in one `BoundedTtlStore` (2,000 entries, oldest evicted) keyed by provider + project +
+  ref-and-path: `OK` is believed 30 minutes — or 5 minutes when a source-host token gave the answer (2.66.0,
+  `security.md` "Source host tokens": the allowance is far larger, so the answer may be believed for less time) —
+  (without a token about thirty files fit the 60-per-hour unauthenticated GitHub limit, which is ONE pool shared by
+  every user of the instance and anything else behind its address; a user's fetch-time lookups, which always read fresh,
+  stop at 30 unauthenticated calls an hour — and, with a token, 300 token-bearing calls — after which a fetch goes on
+  without a commit; page checks have 300 of their own (2.67.0), after which a check whose answer is no longer fresh
+  reads `UNAVAILABLE` with the last good commit and its age), `NOT_FOUND`/`FORBIDDEN` 60 (such a file costs up to four
+  calls each time; a `FORBIDDEN` given only because the token is rejected lasts the 10-minute rejected window, a
+  negative answer read without a token that is in use one minute), `UNAVAILABLE` 1, `RATE_LIMITED` until the reset; they
+  are retained 24 h so a failure can still show the last good commit. `refresh=true` bypasses freshness at most once per
+  30 seconds per file (a sooner one is answered from the cache, not refused). Identical checks at the same moment queue
+  on a striped lock and share one provider answer, and a check waits at most 20 seconds before answering `UNAVAILABLE`;
+  the page asks four rows at a time and drops the rest when it is left (`web/src/utils/limitConcurrency.ts`). A change
+  already known stays on the page when a later check fails. The cache is instance-local (BACKLOG "Remove instance-local
+  state before allowing multiple app replicas").
+- **Audit.** `entity_source.remote_checked` only when a provider was ACTUALLY called, `entity_source.reviewed` on a
+  recorded review — host, provider and project, never the address, ref or path (`observability.md`).
+- **Reads and budget.** One grouped aggregate (`entities/EntitySourceService.kt`) over the active rows with a non-null
+  address, plus one keyed read of `entity_sources` for the page's keys; neither selects a `document`/`content` column,
+  so they reserve nothing in the read ledger (`security.md`, the exception list of "Whole-workspace content reads are
+  admitted through the one read ledger"). The list and location reads emit no audit event.
+- **Tests:** `GitHostClientTest` (both providers' verified shapes, ref splits, rate-limit headers, the two-call limit,
+  the per-call bound, cancellation), `SourceRemoteStatesTest` (TTLs, retention, refresh spacing, no-call addresses),
+  `EntitySourceChangeTest` (the pure verdict table), `EntitySourceRemoteTest` (the routes, the review rules, a
+  per-entity sync never reviewing, a page burst held to two in flight, the fetch `source`, a stuck provider), all
+  against a local TLS fixture (`SourceProviderFixture`) — never a real provider. Beside them: `SourceReferenceTest`
+  (pure table: hosts, shapes, refused segments, the key), `EntitySourceListTest` (grouping, counts, stamps, `q`, sort,
+  paging, the soft-delete exclusion, the Kotlin/SQL key parity on a non-ASCII address, 401/404/400, the narrowed and
+  whole entity reads answering `sourceKey` identically), `OpenApiSpecTest`.
 
 ## Upstream pages snapshotted (2026-09-08)
 

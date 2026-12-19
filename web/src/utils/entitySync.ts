@@ -1,5 +1,5 @@
 // Pure machinery behind entity source-sync (the `entities/` counterpart of the catalog's
-// repo-sync — `.claude/docs/testing.md`/`web/CLAUDE.md` "Source references & repo sync"):
+// repo-sync — `.claude/docs/testing.md`/`.claude/docs/web/catalog-files.md` "Source references & repo sync"):
 // canonical JSON rendering for a stable side-by-side comparison, and picking the ONE document
 // out of a fetched/pasted source that matches a given entity, reusing the ontology-import
 // sanitizing/computed-property machinery so a source document round-trips the same way an

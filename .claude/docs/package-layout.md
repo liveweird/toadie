@@ -1,6 +1,9 @@
 ### Package layout (the annotated map)
 
-The per-package map of `server/src/main/kotlin/`, moved out of the root `CLAUDE.md` on 2026-10-01 so it loads on demand (`ls server/src/main/kotlin` shows the areas; this file says what each one owns, why, and which version shaped it). Read it before adding, splitting, or relocating a server feature; the flat-package idiom, the feature template, and the reference-examples table stay in the root `CLAUDE.md`.
+The per-package map of `server/src/main/kotlin/`, moved out of the root `CLAUDE.md` on 2026-10-01 so it loads on demand
+(`ls server/src/main/kotlin` shows the areas; this file says what each one owns, why, and which version shaped it). Read
+it before adding, splitting, or relocating a server feature; the flat-package idiom, the feature template, and the
+reference-examples table stay in the root `CLAUDE.md`.
 
 ```
 ch.nokillswit

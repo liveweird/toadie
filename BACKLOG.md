@@ -12,9 +12,11 @@ promotes it. A finished item is removed, not ticked.
 
 ## Deployment
 
-- [new] **Remove the temporary glibc upgrade from the runtime image.** Once a clean Temurin base
-  for the same Java update includes the fix for CVE-2026-136270, repin its multi-arch index digest,
-  remove the pinned apt upgrade from the Dockerfile, and verify the Container image check.
+- [new] **Remove the temporary OS upgrades from the runtime image.** The layer pins six exact Ubuntu package versions:
+  glibc and its companions (CVE-2026-136270) and, since December 2026, `login.defs` and `passwd` (CVE-2026-150246). Once a
+  clean Temurin base for the same Java update includes both fixes, repin its multi-arch index digest, remove the layer from
+  the Dockerfile, and verify the Container image check. An image build that cannot find one of the six versions probably means Ubuntu
+  replaced it: look for the clean base first, then move the pin.
   Follow the [OS-layer rule](.claude/docs/dependency-reproducibility.md#rule-the-images-os-layer-never-an-ignore-file).
 - [new] **Replace the ingress-nginx reference with a maintained Traefik deployment.** Inventory
   other workloads using the current controller before cutover. Verify TLS, HTTP-to-HTTPS
@@ -35,7 +37,7 @@ promotes it. A finished item is removed, not ticked.
   schedule and retention against those targets. The 10 GiB initial claim and isolated restore
   drill are already implemented; the procedure is in [k8s/BACKUP-RESTORE.md](k8s/BACKUP-RESTORE.md).
 
-- [new] **Read source files from a self-managed GitLab on a private network.** Parked on 2026-12-19: it needs an
+- [parked] **Read source files from a self-managed GitLab on a private network.** Parked on 2026-12-19: it needs an
   operator-only exception to the "never a widened address rule in `UrlFetch`" rule (`.claude/docs/security.md`
   "Operator-configured outbound HTTP"), which was not approved, and a reachable host to test against. Until then such files
   are imported by paste or upload, without change status or sync.
@@ -56,7 +58,10 @@ promotes it. A finished item is removed, not ticked.
   discovery/JWKS `StaleServingCache` copies (`SsoDiscovery`, `IdTokenVerifier`); the Source
   locations remote-state cache, its per-location refresh spacing and the per-provider rate-limit
   block plus the two-call semaphore (`infra/fetch/SourceRemoteStates.kt`, `GitHostClient.kt`,
-  2.64.0: with N replicas a provider sees N times the calls and each replica keeps its own block).
+  2.64.0: with N replicas a provider sees N times the calls and each replica keeps its own block); the source call budgets
+  (`infra/fetch/SourceCallBudgets.kt`) and the source-token rejection windows; the field-history read permits
+  (`entities/EntityVersionService.kt`); the shared decoded workspace with its cached graph body
+  (`entities/SharedWorkspace.kt`) and the check-query cache (`entities/EntityErrorChecks.kt`).
   Move or
   redesign those stores (`MfaChallenges`, `SsoHandoffs` and `SsoSeenStates` are thin policies
   over `infra/concurrency/BoundedTtlStore`, so a shared backend implements that one class; the
@@ -67,13 +72,15 @@ promotes it. A finished item is removed, not ticked.
 
 ## Ontology
 
-- [new] **Review entity history growth with real numbers.** 2.37.0 keeps `entity_events` forever
-  (immutable, like `catalog_file_events`): every event is bounded (40 paths, 4,000 characters of
-  values) and a no-op save mints nothing, but a write loop that really changes values, repeated syncs
-  and team renames (one event per referrer) all add rows. Watch "Entity history events" in the
-  telemetry Workspace section and decide on retention (newest N per entity, or an age prune) only
-  once there is data.
-
+- [new] **Decide how long history, versions and results are kept.** Three tables only grow, and one retention decision should
+  cover them, once the telemetry Workspace section shows real numbers. `entity_events` (2.37.0) is kept forever: every event is
+  bounded (40 paths, 4,000 characters of values) and a no-op save mints nothing, but write loops, repeated syncs and team
+  renames (one event per referrer) add rows. `entity_versions` (2.70.0) is bounded by COUNT only (the newest
+  `ENTITY_VERSIONS_KEPT` per entity, 50 by default): 10,000 entities changed 50 times each reach about 290 MB, outside the
+  16 MiB workspace cap. `conformance_results` (2.40.0) is append-only evidence, throttled per user and per `report` key but
+  never pruned. Options: the newest N per entity or record, an age prune, a byte budget, or only a telemetry warning.
+  Related: every attestation waits for the `conformance_rules` writer lock holding a pooled connection, so attests queued
+  behind a long reconciler write each pin one; revisit if reconciliation of a large scope gets slow.
 - [new] **Let an ADMIN redact the values of one History entry.** 2.70.0 lets an ADMIN delete one old
   VERSION permanently, but a short scalar value (up to 200 characters) pasted into an entity by
   mistake also stays in the `<path>.from`/`.to`/`.added`/`.removed` params of the History entries of
@@ -81,32 +88,15 @@ promotes it. A finished item is removed, not ticked.
   the recorded values of one entry (keeping the entry and the fact that the path changed), and say
   in `.claude/docs/security.md` "Entity versions" that the residual is closed.
 
-- [new] **A byte budget or a warning for `entity_versions`.** 2.70.0 bounds the table by COUNT only
-  (the newest `ENTITY_VERSIONS_KEPT` versions per entity, 50 by default): the 16 MiB workspace cap
-  covers current rows, so an entity can hold `kept` x 256 KiB of old states, and 10,000 entities
-  changed 50 times each reach about 290 MB. Decide from the "entity_versions" series in the
-  telemetry Workspace section whether to add a byte budget per entity or only a telemetry warning.
-
 - [new] **Restore an old version.** 2.70.0 compares versions but cannot make an old one current
   (the user's deferred decision). A restore would be its own release: an ordinary strict, stamp-guarded
   PUT of the old content (so a registry or reference that moved since is refused or waived the usual
   way), its own origin, and an answer for what a restore does to relations that now point nowhere.
 
-- [new] **One statement for all version inserts of a large rename cascade.** A `_team` or `_user`
-  rename rewrites every referrer and 2.70.0 stores each one's version with its own recorder
-  statement (one per referrer, in the rename's transaction). If a big rename proves slow, insert
-  the versions of one cascade in one `INSERT ... SELECT` over the rewritten ids and prune in a second.
-
-- [new] **Review conformance_results growth and retention.** 2.40.0 keeps `conformance_results`
-  forever (append-only evidence, like `entity_events`) with no per-record cap; the attestation write
-  is throttled per user (`conformance.attestationsPerMinute`, 30 by default) and, since 2.41.0, runner
-  traffic is bounded per `report` key by BOTH a per-minute and a per-day row budget
-  (`conformance.resultRowsPerMinute`, `conformance.resultRowsPerDay`), but the table still only
-  grows and retention is still open. Watch "conformance_results" in the telemetry Workspace section and decide on retention
-  (newest N per record, or an age prune) only once there is data. Related: every attestation waits
-  for the `conformance_rules` writer lock holding a pooled connection, so attests queued behind a
-  long reconciler write each pin one connection; revisit if reconciliation of a large scope gets slow
-  (a shorter lock, or a bounded queue for the write).
+- [new] **One import row with a control character refuses the whole batch.** A line break or another control character in a
+  document's `identifier` or `title` makes `planEntityImport` (`entities/EntityImport.kt`) throw outside the per-row guard, so
+  the entity import, its check, and a source sync answer `400` for every row instead of `INVALID` for that one. Sanitize the
+  row inside the guard, and test all three routes. Check the blueprint import for the same.
 
 - [new] **Bulk change over more than 200 entities.** 2.38.0 caps one bulk change at 200
   entities in one request (the import's cap) and disables Confirm above it. Larger selections would
@@ -144,14 +134,13 @@ Measured with the capacity probe (`e2e/README.md`, "Capacity probe") on owned st
 up to the 10,000-entity cap: typical payloads (~517 B per entity), rich (~1.1 KB), conformance
 on, 2 CPUs, and sources none and all. Each item quotes the probe figure that confirmed it.
 
-- [new] **Team-filtered reads decode their own workspace.** Since 2.49.0 the Entity graph, Errors
-  report, queries and scope reads share one decoded workspace per ontology revision, but a `team`
-  filter (graph and Errors) still takes the 2.48.0 path: its Inherited-ownership prologue is a
-  database read with database-side case folding. Match it in memory over the shared generation
-  (a folded team map built with it, parity-tested against the SQL predicate). The same generation-held
-  effective-team map and inbound index would also serve the narrowed list's team filter and its
+- [new] **Give team filters one effective-team map per revision.** Since 2.49.0 the Entity graph, Errors report, queries and
+  scope reads share one decoded workspace per ontology revision, but a `team` filter (graph and Errors) still takes the
+  2.48.0 path, because its Inherited-ownership prologue is a database read with database-side case folding; and on the
+  entity list the same prologue (`inheritedTeamMatches`) makes the filter cost up to 6x a plain list (B4 workload-by-squad
+  against B1 workload at the same rung). Keep a folded effective-team map with the shared generation, parity-tested against
+  the SQL predicate, and match in memory. With an inbound index beside it, it would also serve the narrowed list's
   inbound-aggregation source blueprints (2.60.0).
-
 - [new] **Entity findings are computed per read.** The shared workspace keeps relations and team
   decoded, but every Errors read and graph read still decodes each entity's properties to count its
   findings (about 17.7 MiB of short-lived garbage per typical 10,000-entity Errors read). Compute
@@ -169,13 +158,6 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
 - [new] **A browser that leaves before its answer is logged as a server error.** Ktor raises `CancellationException: Response was
   cancelled` while writing to a closed connection, and the catch-all (`plugins/ErrorHandling.kt`, `respondInternalError`) logs it at ERROR as
   an unhandled exception. Nobody sees a failure, but it hides real errors in the log. Log it at DEBUG, only when the connection is gone.
-
-- [new] **Import still does some O(workspace) work per document.** 2.69.0 removed the whole-blueprint loads from every entity write.
-  Measured 2026-12-19 (`probe:ontology`, one run per path, 9,990 documents): 47 s instead of 6 min 49 s, and 4.1 ms per document
-  in the first 1,000 entities against 5.1 ms between 5,000 and 10,000 (before: 9.2 and 57.2). What is left per document: one scan of the
-  active rows for the caps' counts and byte sum, every blueprint definition read and decoded (`loadActiveBlueprints`), and a rename's scan of
-  its referrer blueprints; a public create on a blueprint with an inbound aggregation still loads its source rows whole. Candidates only if
-  it ever matters: a counter row for the caps (a migration) and a definitions cache keyed by the ontology revision.
 
 - [new] **Aggregation pages still load their source blueprints whole.** Since 2.60.0 a list page or a
   GET fetches only the rows its answer consults, but an aggregation that can look inbound (no
@@ -196,15 +178,6 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
   is a root and the canvas is a single tall column. Fall back to a cheap grid/blueprint-banded
   placement, or to a bounded subset of relation edges.
 
-- [new] **The Inherited team filter costs up to 6x a plain list.** B4 workload-by-squad against B1
-  workload at the same rung. Precompute effective teams per ontology revision, or index them. Since 2.60.0
-  the page itself is narrowed; what remains of the 6x is the filter's whole-candidate-blueprint prologue
-  (`inheritedTeamMatches`), which a generation-held effective-team map would replace.
-
-- [new] **Memory headroom at 10,000 entities.** VmHWM peaked at 456–471 MiB of 512 (89–92%) from
-  5,000 entities, heap 214 of 256 MiB; no OOM kill. Revisit the container limit or the per-read
-  reservations together with the read-line item above.
-
-- [new] **The jq pool queued under rich payloads.** `jq.queued` peaked at 4 at 1,000 rich
-  entities (R2), with no value missing; the typical runs never queued. Watch it in telemetry before
-  sizing the pool or caching a calculation per entity revision.
+- [new] **Measure the memory headroom at 10,000 entities again.** On 2.46.0 the process peaked at 456–471 MiB of 512 (89–92%)
+  from 5,000 entities, heap 214 of 256 MiB, with no OOM kill. Five releases have changed how workspace reads use memory since
+  (2.47.0 to 2.69.0), so run the capacity probe before changing the container limit or the per-read reservations.

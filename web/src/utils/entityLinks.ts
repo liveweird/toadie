@@ -21,7 +21,7 @@ export function editEntityPath(id: number): string {
 // -- The entity page's address (2.44.0) -----------------------------------------------------
 // Built from the entity's IDENTITY (blueprint + identifier), never its numeric id, so a link
 // survives delete + re-import and means the same entity on another instance. Both address
-// forms are public and never renamed (`web/CLAUDE.md` "Entity page address"): the readable path
+// forms are public and never renamed (`.claude/docs/web/entities.md` "Entity page address"): the readable path
 // `/entities/<blueprint>/<identifier>`, and `/entities/view?blueprint=…&identifier=…` for the
 // identities a path cannot carry. `/entities/:id/edit` stays the editor and Hammurabi's address.
 

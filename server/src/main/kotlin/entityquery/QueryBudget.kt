@@ -5,7 +5,7 @@ import kotlin.coroutines.coroutineContext
 
 /**
  * The evaluator's cooperative execution budget (`.claude/docs/entity-query-language.md`
- * "Evaluation semantics"): a per-query deadline plus a cap on how many intermediate join rows
+ * "Semantics"): a per-query deadline plus a cap on how many intermediate join rows
  * (bindings) one evaluation may hold at once — the `computed.jq.deadlineMillis` idiom
  * (`entities/JqCalculation.kt`), as a COOPERATIVE Kotlin loop: the evaluator never blocks on
  * I/O, so [checkpoint] only needs to observe the caller's coroutine

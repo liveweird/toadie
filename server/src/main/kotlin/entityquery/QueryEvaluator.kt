@@ -5,8 +5,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import java.util.IdentityHashMap
 
 /**
- * The entity query language's evaluator (`.claude/docs/entity-query-language.md`, "Evaluation
- * semantics"): a plain in-memory join/BFS engine over a [QueryGraph], behind the [QueryExecutor]
+ * The entity query language's evaluator (`.claude/docs/entity-query-language.md`, "Semantics"): a plain in-memory join/BFS engine over a [QueryGraph], behind the [QueryExecutor]
  * seam so a future implementation (a real graph store) can swap in without touching the parser/
  * validator. Pure, DB-free, suspend throughout so [QueryBudget.checkpoint] can cooperate with
  * caller cancellation — no worker pool, unlike the jq evaluator (`entities/JqCalculation.kt`):

@@ -11,7 +11,11 @@ the Backstage round trip below is about. `sample-data/port/commerce-payments/que
 The design decisions, taken 2026-09-10: `service` + `library` rather than one `component` or a
 five-way split (a Port relation targets ONE blueprint, so every extra blueprint multiplies the
 dependency relations); the full runtime layer `environment` + `cluster` + `workload`; Kafka topics
-are `api` of type `asyncapi`; a minimal `user`; `product` (2.11.0, 2026-09-20): the commercial offering as its own blueprint rather than a `system.type` value — linked from the system side (`system.products`, many) so a shared platform lists every product it serves, suites via `parent_product`, add-ons via `depends_on`, Port-only since Backstage has no Product kind (its `type` is `payment-product|non-payment-product` since 2.35.0); `system.type` was `product|capability` and is a six-value taxonomy since 2.35.0 (below); `dataset`, `api_adoption`,
+are `api` of type `asyncapi`; a minimal `user`; `product` (2.11.0, 2026-09-20): the commercial offering as its own
+blueprint rather than a `system.type` value — linked from the system side (`system.products`, many) so a shared platform
+lists every product it serves, suites via `parent_product`, add-ons via `depends_on`, Port-only since Backstage has no
+Product kind (its `type` is `payment-product|non-payment-product` since 2.35.0); `system.type` was `product|capability`
+and is a six-value taxonomy since 2.35.0 (below); `dataset`, `api_adoption`,
 `dataset_adoption` (2.13.0, 2026-09-20): the data-side contract surface and declared usage join
 the model — `dataset` is the data-side interface surface the way `api` is the request-side one
 (`resource` says a store exists, not WHICH datasets it holds or who produces/consumes them), so
@@ -23,11 +27,20 @@ relations carry none — the `workload` precedent, service × environment × clu
 Inherited ownership via `consumer` and composition under `consumer` (the `workload` posture);
 both are declared, never observed — `declared_by` (format `user`) + `verified_at` only, no
 runtime-evidence fields, since Toadie observes nothing, so an absent
-`contract_version` (both adoptions carry it since 2.35.0; `api_adoption` called it `major_line` before) is a valid "undeclared" adoption; `dataset.contract_url` points at the
+`contract_version` (both adoptions carry it since 2.35.0; `api_adoption` called it `major_line` before) is a valid
+"undeclared" adoption; `dataset.contract_url` points at the
 published contract rather than a `data_contract` blueprint, since contract documents live in
-contract-management tools and Toadie only records that one exists (the calculated `covenant_contract` on `api`/`dataset`, 2.30.0, is the separate Covenant PAGE for that entity, not the ODCS document `contract_url` points at); an adoption coexisting with
+contract-management tools and Toadie only records that one exists (the calculated `covenant_contract` on
+`api`/`dataset`, 2.30.0, is the separate Covenant PAGE for that entity, not the ODCS document `contract_url` points at);
+an adoption coexisting with
 the consumer's own `consumes_apis`/`consumes_datasets` is a convention, never validated at write time (cross-checked on demand, below).
-**Double bookkeeping (2.35.0) is deliberate**: the relation says THAT a service consumes an API/dataset, the adoption says WHICH contract version and with what status; the blueprint descriptions say so and the two are cross-checked on demand, in both directions, by the four `Sample: … without …` saved queries (`NOT EXISTS`, 2.36.0; `queries/10`–`13`) — the sample carries two deliberate `retiring` declarations (`checkout-service-acquirer-rest`, `settlement-pipeline-orders`) whose consumer no longer lists the API or dataset, so each reverse-direction query shows a row (`dataset.consumer_count`, which counted the relation, was dropped — `adoption_count` counts the declarations). Surfacing that check as Errors-report rows is parked in `BACKLOG.md` ("Ontology").
+**Double bookkeeping (2.35.0) is deliberate**: the relation says THAT a service consumes an API/dataset, the adoption
+says WHICH contract version and with what status; the blueprint descriptions say so and the two are cross-checked on
+demand, in both directions, by the four `Sample: … without …` saved queries (`NOT EXISTS`, 2.36.0; `queries/10`–`13`) —
+the sample carries two deliberate `retiring` declarations (`checkout-service-acquirer-rest`,
+`settlement-pipeline-orders`) whose consumer no longer lists the API or dataset, so each reverse-direction query shows a
+row (`dataset.consumer_count`, which counted the relation, was dropped — `adoption_count` counts the declarations).
+Surfacing that check as Errors-report rows is parked in `BACKLOG.md` ("Ontology").
 `SampleBlueprintsTest` pins everything below that is
 mechanical, and `SampleEntitiesTest` proves the entity sample saves with zero findings (`.claude/docs/testing.md`).
 
@@ -101,10 +114,27 @@ the `ownership.path`. `_user.team` (many, optional) is membership, a relation to
 Required relations are always single (Port forbids `required` + `many`). Every blueprint except the
 two adoption relation entities (`api_adoption`/`dataset_adoption`, 2.13.0 — a declaration, not a
 thing with pages of its own) carries `links` (`array` of `object`, ↔ `metadata.links`) plus named
-link properties where the link has one meaning (`repository`, `docs`, `ci_pipeline`, `dashboard`, `logs`, `runbook`, `oncall_schedule`, `teams_channel`). Third parties are the `system.type` value `external` (2.35.0); there is no `external` boolean on `system`/`api` and no namespace rule — an export lands every document in the default namespace. `product_manager` (format: `user`) is the first `format: user` property — validated against `_user` entities on write, `USER_TARGET_MISSING` finding on read, renaming a `_user` cascades. `declared_by`
+link properties where the link has one meaning (`repository`, `docs`, `ci_pipeline`, `dashboard`, `logs`, `runbook`,
+`oncall_schedule`, `teams_channel`). Third parties are the `system.type` value `external` (2.35.0); there is no
+`external` boolean on `system`/`api` and no namespace rule — an export lands every document in the default namespace.
+`product_manager` (format: `user`) is the first `format: user` property — validated against `_user` entities on write,
+`USER_TARGET_MISSING` finding on read, renaming a `_user` cascades. `declared_by`
 (`api_adoption`/`dataset_adoption`, 2.13.0) is the second `format: user` property, validated the
 same way; `notes` (the same two blueprints) is the first `format: markdown` property — free
-text, no further validation. **Regulatory flags (2.17.0)** are plain `boolean` properties, never yes/no enums: `gdpr`/`pci_dss`/`banking_outsourcing` on `service`, `api`, `resource` and `dataset` (on the first three ↔ the `yes`/`no` labels `gdpr`/`pci-dss`/`banking-outsourcing` on Component/API/Resource — widened from Resource-only by V43; `dataset` is Port-only, no label) and `cash_flow_impact`/`dora_cif` on `service` (↔ `cash-flow-impact`/`dora-cif` on Component). **Types (2.35.0).** `system.type` is a six-value taxonomy — `value-creation` (realises a customer-facing offering on its own), `shared-service` (a building block several products share), `integration` (communication and real-time information exchange), `data-and-reporting`, `infrastructure-and-platform` and `external` (provided by a third party) — matching the V50 re-curation of the Backstage System type dictionary (the conversion mapping copies `system.type` onto `spec.type` verbatim, so the two lists must agree or the mapping reports drift); the five sample systems use three of the six (`SampleEntitiesTest` exempts this one dictionary from the exercised-in-full rule). `product.type` is `payment-product|non-payment-product`. **Fill-in tiers (2.18.0, shipped in the sample since 2.35.0).** Every sample blueprint carries `tiers`, aligned by one rule: the same property has the SAME tier on every blueprint that declares it (`description`/`repository` 1, `lifecycle` 2, `exposure`/`hosting_model`/the regulatory flags 3, and so on), and every required property or relation is tiered. `BlueprintSync` carries `tiers` when the synced document has them.
+text, no further validation. **Regulatory flags (2.17.0)** are plain `boolean` properties, never yes/no enums:
+`gdpr`/`pci_dss`/`banking_outsourcing` on `service`, `api`, `resource` and `dataset` (on the first three ↔ the
+`yes`/`no` labels `gdpr`/`pci-dss`/`banking-outsourcing` on Component/API/Resource — widened from Resource-only by V43;
+`dataset` is Port-only, no label) and `cash_flow_impact`/`dora_cif` on `service` (↔ `cash-flow-impact`/`dora-cif` on
+Component). **Types (2.35.0).** `system.type` is a six-value taxonomy — `value-creation` (realises a customer-facing
+offering on its own), `shared-service` (a building block several products share), `integration` (communication and
+real-time information exchange), `data-and-reporting`, `infrastructure-and-platform` and `external` (provided by a third
+party) — matching the V50 re-curation of the Backstage System type dictionary (the conversion mapping copies
+`system.type` onto `spec.type` verbatim, so the two lists must agree or the mapping reports drift); the five sample
+systems use three of the six (`SampleEntitiesTest` exempts this one dictionary from the exercised-in-full rule).
+`product.type` is `payment-product|non-payment-product`. **Fill-in tiers (2.18.0, shipped in the sample since 2.35.0).**
+Every sample blueprint carries `tiers`, aligned by one rule: the same property has the SAME tier on every blueprint that
+declares it (`description`/`repository` 1, `lifecycle` 2, `exposure`/`hosting_model`/the regulatory flags 3, and so on),
+and every required property or relation is tiered. `BlueprintSync` carries `tiers` when the synced document has them.
 `_user.employment_type` (`employee`/`contractor`) is a Port-only enum — Backstage User has no twin. No secrets,
 connection strings or hostnames as properties, ever.
 
