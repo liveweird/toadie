@@ -26,7 +26,7 @@ vi.mock("../utils/graphLayout", async (importOriginal) => {
 });
 
 import { layoutPositions } from "../utils/graphLayout";
-import { GRAPH, layoutPuts, mockGraph, renderPage, TOKEN_KEY, type FetchMock } from "../test/entityGraphPage";
+import { GRAPH, layoutPuts, mockGraph, renderPage, setReviewOverlay, TOKEN_KEY, type FetchMock } from "../test/entityGraphPage";
 
 // The Entity graph's layout pipeline: what re-runs dagre, the worker round trip, and the
 // large-graph gate (EntityGraph.test.tsx holds the page's other behaviour).
@@ -40,6 +40,7 @@ describe("EntityGraph layout", () => {
     localStorage.setItem("toadie.auth.userId", "9");
     fitViewCalls.length = 0;
     vi.mocked(layoutPositions).mockClear();
+    setReviewOverlay(null);
   });
 
   afterEach(() => {
@@ -100,6 +101,62 @@ describe("EntityGraph layout", () => {
       await flush();
       await flush();
       expect(layoutRuns()).toBe(before);
+    });
+
+    test("the review overlay arriving late stamps the nodes without laying out, fitting or remounting", async () => {
+      setReviewOverlay({ generatedAt: 1, due: [2], overdue: [1] });
+      mockGraph(mockFetch);
+      const release = holdGets((url) => url === "/api/v1/entities/review-status");
+      renderPage();
+
+      const checkout = await screen.findByTestId("node:service|checkout");
+      await flush();
+      expect(checkout).not.toHaveAttribute("data-review");
+      const layouts = layoutRuns();
+      const fits = fitViewCalls.length;
+
+      release();
+      await waitFor(() => expect(checkout).toHaveAttribute("data-review", "DUE"));
+      expect(screen.getByTestId("node:team|platform")).toHaveAttribute("data-review", "OVERDUE");
+      // A current entity carries no status, and the very same elements stay mounted.
+      expect(screen.getByTestId("node:service|solo")).not.toHaveAttribute("data-review");
+      expect(screen.getByTestId("node:service|checkout")).toBe(checkout);
+      await flush();
+      expect(layoutRuns()).toBe(layouts);
+      expect(fitViewCalls).toHaveLength(fits);
+      expect(mockFetch.mock.calls.filter(([url]) => url === "/api/v1/entities/review-status")).toHaveLength(1);
+    });
+
+    test("a canvas rebuilt after the overlay is known (a late graph, then manual mode) keeps its stamps", async () => {
+      setReviewOverlay({ generatedAt: 1, due: [2], overdue: [1] });
+      mockGraph(mockFetch);
+      const release = holdGets((url) => url.startsWith("/api/v1/entities/graph"));
+      const user = userEvent.setup();
+      renderPage();
+      await waitFor(() =>
+        expect(mockFetch.mock.calls.some(([url]) => url === "/api/v1/entities/review-status")).toBe(true),
+      );
+      await flush();
+
+      release();
+      expect(await screen.findByTestId("node:service|checkout")).toHaveAttribute("data-review", "DUE");
+      await waitFor(() => expect(screen.getByRole("radio", { name: "Manual" })).toBeEnabled());
+      await user.click(screen.getByRole("radio", { name: "Manual" }));
+      await waitFor(() => expect(screen.getByRole("radio", { name: "Manual" })).toBeChecked());
+      expect(screen.getByTestId("node:service|checkout")).toHaveAttribute("data-review", "DUE");
+      expect(screen.getByTestId("node:team|platform")).toHaveAttribute("data-review", "OVERDUE");
+    });
+
+    test("a failed review overlay leaves the graph drawn and unstamped", async () => {
+      mockGraph(mockFetch);
+      renderPage();
+
+      const checkout = await screen.findByTestId("node:service|checkout");
+      await waitFor(() =>
+        expect(mockFetch.mock.calls.some(([url]) => url === "/api/v1/entities/review-status")).toBe(true),
+      );
+      await flush();
+      expect(checkout).not.toHaveAttribute("data-review");
     });
 
     test("changing frame visibility repaints without laying out or fitting the canvas", async () => {

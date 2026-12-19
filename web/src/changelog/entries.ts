@@ -17,6 +17,16 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.74.0",
+    date: "2026-12-19",
+    en: `**See what needs a review wherever you work.** The small clock that marks an entity as **due** or **overdue** for review now also appears beside its name on the **Entity graph**, in the **Entity hierarchy**, in the headers of the **Entity matrix**, on the **Errors** page, on a source location's page, among a conformance rule's records and on an entity's **Versions** page. A folded node on the graph shows its own status, not that of the entities hidden inside it.
+
+The **Entity graph**, **Entity hierarchy** and **Errors** pages gained the **Review status** filter. On the graph and in the hierarchy it also follows you to **Bulk change**: show what is overdue, press **Bulk change** and mark it as reviewed.`,
+    pl: `**Zobacz, co wymaga przeglądu, wszędzie tam, gdzie pracujesz.** Mały zegar oznaczający, że przegląd encji jest **potrzebny** lub **zaległy**, pojawia się teraz obok jej nazwy także na stronie **Graf encji**, w widoku **Hierarchia encji**, w nagłówkach strony **Macierz encji**, na stronie **Błędy**, na stronie lokalizacji źródłowej, wśród zapisów reguły zgodności i na stronie **Wersje** encji. Zwinięty węzeł grafu pokazuje własny status, a nie status ukrytych w nim encji.
+
+Strony **Graf encji**, **Hierarchia encji** i **Błędy** dostały filtr **Status przeglądu**. Na grafie i w hierarchii przechodzi on z Tobą na stronę **Zmiana zbiorcza**: pokaż zaległe encje, kliknij **Zmiana zbiorcza** i oznacz je jako przejrzane.`,
+  },
+  {
     version: "2.73.0",
     date: "2026-12-19",
     en: `**Mark many entities as reviewed at once.** On the **Bulk change** page, tick entities and press **Mark as reviewed**. One confirmation names how many entities you are marking, then every one of them is listed as reviewed, skipped (it no longer exists) or failed, and the ones that were not marked stay selected so you can try again. Each marked entity gets its own entry in its **History**, with your name and a note that it was part of a bulk action. Unlike a bulk change of a field, a bulk mark counts as a review. The button that opens the bulk change itself is now called **Change a field** instead of **Confirm**.

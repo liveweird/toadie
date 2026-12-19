@@ -922,7 +922,7 @@ the same commit** — this list is the coverage map, the scenario file is the de
   address whose own Copy link matches the browser's URL, a sign-out/sign-in round trip returns the
   hostile address byte for byte, Edit opens the id-based editor whose own address is unchanged;
   a link matching nothing names its identity and a bare `/entities/view` lands on the list.
-- [`entity-review.spec.ts`](scenarios/entity-review.md) — entity review (2.72.0; bulk mark 2.73.0), five journeys on
+- [`entity-review.spec.ts`](scenarios/entity-review.md) — entity review (2.72.0; bulk mark 2.73.0; canvases 2.74.0), six journeys on
   API-seeded `e2e-erev-*` blueprints: an admin changes the Review policy by a day, reloads and
   restores it; marking an entity as reviewed records the admin in its History and leaves its
   content stamp alone, the editor's button is off while the form is dirty; a mark on an entity
@@ -930,7 +930,8 @@ the same commit** — this list is the coverage map, the scenario file is the de
   and overdue markers (stubbed overlay) by shape, filters by review status, sorts by last review
   and fits 1440 px; a bulk mark from the Bulk change page (the Entities list's review filter
   carried there and cleared with Show all) reviews the selection in one confirm, skips an entity
-  deleted meanwhile and leaves one bulk History entry per entity.
+  deleted meanwhile and leaves one bulk History entry per entity; the Entity graph nodes and the
+  Entity hierarchy rows wear the same markers and both canvases filter by review status.
 - [`entity-versions.spec.ts`](scenarios/entity-versions.md) — entity versions (2.70.0, field history 2.71.0), five
   journeys on API-seeded `e2e-evers-*` blueprints: an entity changed twice after its creation
   lists three versions newest first with their summaries and compares the two newest (a change

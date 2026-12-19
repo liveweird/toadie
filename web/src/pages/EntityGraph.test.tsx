@@ -96,6 +96,21 @@ describe("EntityGraph page", () => {
     expect(screen.getByText(/solo \[service\]/)).toBeInTheDocument();
   });
 
+  test("a stored Review status goes out as the server's statuses, is counted and rides the Bulk change link", async () => {
+    localStorage.setItem("toadie.viewSettings.entityGraph.filter.review", JSON.stringify("due-or-overdue"));
+    mockGraph(mockFetch);
+    renderPage();
+
+    await screen.findByText(/platform \[team\]/);
+    const graphUrls = mockFetch.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith("/api/v1/entities/graph"));
+    expect(graphUrls.filter((url) => !url.includes("/layout")).every((url) => url.includes("reviewStatus=DUE&reviewStatus=OVERDUE"))).toBe(true);
+    expect(screen.getByRole("button", { name: /^Filters/ })).toHaveTextContent("1");
+    expect(screen.getByRole("link", { name: "Bulk change" })).toHaveAttribute(
+      "href",
+      "/entities/bulk-change?reviewStatus=due-or-overdue",
+    );
+  });
+
   test("the Bulk change link carries the one visible blueprint, and none while several are shown", async () => {
     mockGraph(mockFetch);
     const user = userEvent.setup();

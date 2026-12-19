@@ -40,6 +40,27 @@ describe("EntityGraphNode", () => {
     expect(screen.getByRole("button", { name: /^Checkout/ })).toBeInTheDocument();
   });
 
+  test("an overdue or due status stamped on the node data shows the marker beside the title; none otherwise", () => {
+    const overdue = nodeProps();
+    (overdue.data as Record<string, unknown>).review = "OVERDUE";
+    const { unmount } = renderWithProviders(<EntityGraphNode {...overdue} />);
+    expect(screen.getByRole("img", { name: "Review overdue" })).toHaveAttribute("data-review-status", "OVERDUE");
+    // The face stays one button, named by its text (plus the marker's own words, like the findings badge).
+    expect(screen.getByRole("button", { name: /^Checkout/ })).toBeInTheDocument();
+    unmount();
+
+    const due = nodeProps();
+    (due.data as Record<string, unknown>).review = "DUE";
+    const second = renderWithProviders(<EntityGraphNode {...due} />);
+    expect(screen.getByRole("img", { name: "Review due" })).toBeInTheDocument();
+    second.unmount();
+
+    renderWithProviders(<EntityGraphNode {...nodeProps()} />);
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+    // Without a status the face keeps the exact accessible name the e2e locators rely on.
+    expect(screen.getByRole("button", { name: "Checkout checkout Service" })).toBeInTheDocument();
+  });
+
   test("marks an expanded frame root for tinting and keeps the face's accessible name", () => {
     const root = nodeProps();
     root.data.frameRoot = true;
@@ -128,6 +149,14 @@ describe("EntityGraphNode", () => {
       await user.click(toggle);
       expect(onToggle).toHaveBeenCalledTimes(1);
       expect(wrapperClick).not.toHaveBeenCalled();
+    });
+
+    test("collapsed: the marker is the node's own status, beside the Expand pill", () => {
+      const props = withFold({ collapsed: true, descendants: 3, onToggle: vi.fn() });
+      (props.data as Record<string, unknown>).review = "DUE";
+      renderWithProviders(<EntityGraphNode {...props} />);
+      expect(screen.getAllByRole("img", { name: /^Review / })).toHaveLength(1);
+      expect(screen.getByRole("button", { name: "Expand Checkout, 3 hidden" })).toBeInTheDocument();
     });
 
     test("collapsed: an Expand pill carrying the hidden count", () => {

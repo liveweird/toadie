@@ -218,4 +218,38 @@ describe("useEntityGraphFilterState", () => {
       expect(result.current.controls.focus).toBeNull();
     });
   });
+
+  test("the Review status filter is stored per view, sent as the server's statuses and counted", () => {
+    const render = () =>
+      renderHook(() => useEntityGraphFilterState(VIEW_KEY, ["team"], false, () => null, { review: true }));
+    const { result } = render();
+    expect(result.current.controls.review).toBeNull();
+    expect(result.current.values.reviewStatus).toBeUndefined();
+
+    act(() => result.current.controls.setReview?.("due-or-overdue"));
+    expect(result.current.values.reviewStatus).toEqual(["DUE", "OVERDUE"]);
+    expect(result.current.activeFilterCount).toBe(1);
+    expect(render().result.current.controls.review).toBe("due-or-overdue");
+
+    act(() => result.current.controls.setReview?.(null));
+    expect(result.current.values.reviewStatus).toBeUndefined();
+    expect(result.current.activeFilterCount).toBe(0);
+  });
+
+  test("a page that did not ask for the Review status filter neither offers, sends nor counts a stored one", () => {
+    localStorage.setItem(`toadie.viewSettings.${VIEW_KEY}.filter.review`, JSON.stringify("overdue"));
+    const { result } = renderHook(() => useEntityGraphFilterState(VIEW_KEY, ["team"]));
+    expect(result.current.controls.setReview).toBeUndefined();
+    expect(result.current.values.reviewStatus).toBeUndefined();
+    expect(result.current.activeFilterCount).toBe(0);
+  });
+
+  test("a stored Review status that is no choice reads as no filter", () => {
+    localStorage.setItem(`toadie.viewSettings.${VIEW_KEY}.filter.review`, JSON.stringify("OVERDUE"));
+    const { result } = renderHook(() =>
+      useEntityGraphFilterState(VIEW_KEY, ["team"], false, () => null, { review: true }),
+    );
+    expect(result.current.controls.review).toBeNull();
+    expect(result.current.values.reviewStatus).toBeUndefined();
+  });
 });

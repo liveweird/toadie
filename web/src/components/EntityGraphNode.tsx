@@ -7,6 +7,7 @@ import { asTier } from "../utils/tiers";
 import { COLLAPSED_FACE_STYLE, GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH, STATUS_STYLE } from "../utils/graphLayout";
 import EntityFindingsBadge from "./EntityFindingsBadge";
 import GraphFoldToggle from "./GraphFoldToggle";
+import ReviewStatusIcon from "./ReviewStatusIcon";
 import TierDot from "./TierDot";
 import classes from "../theme.module.css";
 
@@ -48,6 +49,9 @@ function EntityGraphNode({ data }: NodeProps<LaidOutNode<EntityGraphNodeApi>>) {
   const fold = data.fold;
   // The owning blueprint's fill-in tier, stamped on the node data by the page (2.18.0).
   const tier = asTier(data.tier);
+  // The review status, stamped on the node data by the page's decoration step (2.74.0) from the
+  // page's one overlay request; absent while it is pending, failed or the entity is current.
+  const review = data.review === "DUE" || data.review === "OVERDUE" ? data.review : undefined;
   return (
     <div style={{ position: "relative", width: GRAPH_NODE_WIDTH, height: GRAPH_NODE_HEIGHT }}>
       <Handle type="target" position={Position.Left} />
@@ -76,13 +80,15 @@ function EntityGraphNode({ data }: NodeProps<LaidOutNode<EntityGraphNodeApi>>) {
           ...(fold?.collapsed ? COLLAPSED_FACE_STYLE.STORED : {}),
         }}
       >
-        <Tooltip label={<NodeTooltipLabel node={node} />} multiline w={240} withArrow position="top">
-          <Group gap={4} wrap="nowrap" align="center">
+        {/* The marker has a tooltip of its own, so it sits outside the details tooltip's target: one opens, never both. */}
+        <Group gap={4} wrap="nowrap" align="center">
+          <Tooltip label={<NodeTooltipLabel node={node} />} multiline w={240} withArrow position="top">
             <Text size="sm" fw={600} truncate style={{ flex: 1, minWidth: 0 }}>
               {node.title}
             </Text>
-          </Group>
-        </Tooltip>
+          </Tooltip>
+          <ReviewStatusIcon status={review} />
+        </Group>
         <Group gap={6} wrap="nowrap" align="center" mt={2}>
           <Text size="xs" ff="monospace" truncate className={classes.entityGraphIdentifier}>
             {node.identifier}

@@ -6,6 +6,7 @@ import EntityMatrixWorkspace from "../components/EntityMatrixWorkspace";
 import matrixClasses from "../components/EntityMatrixTable.module.css";
 import HierarchyPicker from "../components/HierarchyPicker";
 import PageHeader from "../components/PageHeader";
+import { useEntityReviewStatus } from "../hooks/useEntityReviewStatus";
 import { useBlueprints } from "../hooks/useBlueprints";
 import { useHierarchies } from "../hooks/useHierarchies";
 import { isString, useStoredState } from "../hooks/useStoredState";
@@ -16,6 +17,8 @@ import { loadErrorMessage } from "../utils/saveError";
 export default function EntityMatrix() {
   const { t } = useTranslation();
   const registry = useBlueprints();
+  // The review overlay (2.74.0): one request for the page, read by entity id in every header.
+  const { statusOf } = useEntityReviewStatus();
   const dictionary = useHierarchies();
   const [storedBlueprint, setBlueprint] = useStoredState("entityMatrix.blueprint", "", isString);
   const [storedHierarchy, setHierarchy] = useStoredState("entityMatrix.hierarchy", "", isString);
@@ -64,6 +67,7 @@ export default function EntityMatrix() {
           blueprint={blueprint.identifier}
           blueprints={registry.blueprints}
           hierarchy={hierarchy}
+          statusOf={statusOf}
         />
       ) : (
         <Text size="sm" c="dimmed">{t(registry.blueprints.length ? "entityMatrix.choose" : "entityMatrix.noBlueprints")}</Text>

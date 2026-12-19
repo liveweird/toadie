@@ -1,4 +1,4 @@
-# Entity review (the review marker, filter, mark action and policy, 2.72.0; bulk mark 2.73.0)
+# Entity review (the review marker, filter, mark action and policy, 2.72.0; bulk mark 2.73.0; canvases 2.74.0)
 
 - **Spec**: [tests/entity-review.spec.ts](../tests/entity-review.spec.ts)
 - **Actors**: the seed administrator (`admin@toadie.local`) — an ordinary user for entities (no
@@ -91,6 +91,23 @@
      `REVIEWED` event by the admin whose params are `origin: bulk` and the response's `bulkId`;
      the editor's History shows "Marked as reviewed in a bulk action."
 
+## Scenario: the Entity graph and the Entity hierarchy wear the review marker beside the name and filter by review status
+
+1. The admin seeds a blueprint with three entities through the API and stubs the review-status
+   overlay (`GET /entities/review-status`) to name one as due and one as overdue.
+2. They open `/entity-graph` and narrow it to the run with the Search filter.
+   - *Expected*: the due node wears an image named "Review due", the overdue node one named "Review
+     overdue", the third node nothing; each node still shows its title and identifier.
+3. They open `/entity-hierarchy` and narrow it the same way.
+   - *Expected*: the due and overdue rows wear the same two markers beside the title, the current
+     row nothing, and the row's operations button keeps its name.
+4. In the hierarchy's Filters they set **Review status** to **Overdue**, then to **Current** (the
+   real server answers: three entities created a moment ago are all current).
+   - *Expected*: Overdue hides all three and the **Bulk change** link carries the choice; Current
+     brings them back.
+5. They go back to the Entity graph, set **Overdue** there, then **Current**.
+   - *Expected*: the graph remembers its own filters, the nodes disappear and come back.
+
 ## Not covered here (and why)
 
 - **Thresholds against dates** (the due and overdue boundaries, the overlay, the filter statuses,
@@ -105,5 +122,10 @@
   overdue** — pinned by `EntityBulkReviewModal.test.tsx` and `EntityBulkChange.test.tsx`; the
   server's per-row rules (a moved stamp is skipped, a failing row never stops its neighbours,
   the events and audit lines) by `EntityBulkReviewTest` and `EntityAtomicHistoryTest`.
-- **The review filter on the Entity graph / hierarchy / Errors pages and the marker on their rows**
-  — not part of 2.73.0.
+- **The marker on the matrix headers, the Errors rows, the source-location members, the rule's
+  records and the Versions header** — pinned by their page tests (`EntityMatrix.test.tsx`,
+  `EntityErrors.test.tsx`, `EntitySource.test.tsx`, `ConformanceRule.test.tsx`,
+  `EntityVersions.test.tsx`); the browser journey covers the two canvases, where the marker
+  is part of a React Flow node and of a virtualised tree row.
+- **The review filter on the Errors page** — pinned by `EntityErrors.test.tsx` and the server's
+  `EntityReviewGraphFilterTest`.

@@ -4,6 +4,7 @@ import { IconFilter } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import type { Blueprint } from "../api/blueprints";
 import type { EntityGraph } from "../api/entities";
+import type { EntityReviewStatus } from "../api/entityReview";
 import {
   buildMatrixIndex,
   matrixAxisGroups,
@@ -72,12 +73,14 @@ function RelationTypes({
 }
 
 export default function EntityMatrixWorkspace({
-  graph, blueprint, blueprints, hierarchy,
+  graph, blueprint, blueprints, hierarchy, statusOf,
 }: {
   graph: EntityGraph;
   blueprint: string;
   blueprints: readonly Blueprint[];
   hierarchy: string;
+  /** The review overlay's lookup (2.74.0), from the page's one request. */
+  statusOf: (id: number) => EntityReviewStatus | undefined;
 }) {
   const { t } = useTranslation();
   const [descendants, setDescendants] = useState(true);
@@ -154,6 +157,7 @@ export default function EntityMatrixWorkspace({
             />
           </Group>
         }
+        statusOf={statusOf}
         rowGroups={rowGroups}
         columnGroups={columnGroups}
         showParentGroups={showParentGroups}

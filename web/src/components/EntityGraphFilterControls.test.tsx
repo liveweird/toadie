@@ -108,4 +108,17 @@ describe("EntityGraphFilterControls", () => {
     rerender(<EntityGraphFilterControls controls={controls()} showFocus={false} />);
     expect(screen.queryByRole("combobox", { name: "Focus" })).not.toBeInTheDocument();
   });
+
+  test("the Review status select shows only where the page asked for it, and reports the choice", async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderWithProviders(<EntityGraphFilterControls controls={controls()} />);
+    expect(screen.queryByRole("combobox", { name: "Review status" })).not.toBeInTheDocument();
+    unmount();
+
+    const setReview = vi.fn();
+    renderWithProviders(<EntityGraphFilterControls controls={controls({ review: null, setReview })} />);
+    await user.click(screen.getByRole("combobox", { name: "Review status" }));
+    await user.click(await screen.findByRole("option", { name: "Overdue" }));
+    expect(setReview).toHaveBeenCalledWith("overdue");
+  });
 });

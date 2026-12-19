@@ -66,6 +66,9 @@ const BLUEPRINTS = [
   blueprintResponse({ id: 2, identifier: "service", title: "Service" }),
 ];
 
+/** The review overlay's answer (2.74.0); `null` = the request fails, which must show no marker. */
+let overlay: { generatedAt: number; due: number[]; overdue: number[] } | null = null;
+
 function mockGraph(
   mockFetch: FetchMock,
   body: unknown = GRAPH,
@@ -75,6 +78,8 @@ function mockGraph(
   blueprints: unknown = BLUEPRINTS,
 ) {
   mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+    if (url === "/api/v1/entities/review-status")
+      return Promise.resolve(overlay ? jsonResponse(200, overlay) : jsonResponse(500, {}));
     if (url.startsWith("/api/v1/blueprints")) return Promise.resolve(jsonResponse(200, { items: blueprints }));
     if (url.startsWith("/api/v1/dictionaries/hierarchies")) return Promise.resolve(jsonResponse(200, { items: hierarchies }));
     if (url.startsWith("/api/v1/entity-queries")) return Promise.resolve(jsonResponse(200, { items: [] }));
@@ -111,6 +116,7 @@ describe("EntityHierarchy page", () => {
     vi.stubGlobal("fetch", mockFetch);
     localStorage.setItem(TOKEN_KEY, "fake-token");
     localStorage.setItem("toadie.auth.userId", "9");
+    overlay = null;
   });
 
   afterEach(() => {
@@ -135,6 +141,35 @@ describe("EntityHierarchy page", () => {
 
     await screen.findByText("Checkout");
     expect(screen.getByText("2 findings")).toBeInTheDocument();
+  });
+
+  test("a due and an overdue entity wear the review marker beside the name (one overlay request), a current one none", async () => {
+    overlay = { generatedAt: 1, due: [2], overdue: [1] };
+    mockGraph(mockFetch);
+    renderPage();
+
+    await screen.findByText("Checkout");
+    expect(await screen.findByRole("img", { name: "Review overdue" })).toHaveAttribute("data-review-status", "OVERDUE");
+    expect(screen.getByRole("img", { name: "Review due" })).toHaveAttribute("data-review-status", "DUE");
+    expect(screen.getAllByRole("img", { name: /^Review / })).toHaveLength(2);
+    // The marker sits in the row's identity cell, next to the title and apart from the row-action names.
+    const platform = screen.getByText("Platform").closest("div")!;
+    expect(within(platform).getByRole("img", { name: "Review overdue" })).toBeInTheDocument();
+    const overlayCalls = mockFetch.mock.calls.filter(([url]) => url === "/api/v1/entities/review-status");
+    expect(overlayCalls).toHaveLength(1);
+    // The accessible names of the row's controls are untouched.
+    expect(screen.getByRole("button", { name: "Operations for Checkout" })).toBeInTheDocument();
+  });
+
+  test("a failed review overlay shows no marker and the tree still renders", async () => {
+    mockGraph(mockFetch);
+    renderPage();
+
+    expect(await screen.findByText("Checkout")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(mockFetch.mock.calls.some(([url]) => url === "/api/v1/entities/review-status")).toBe(true),
+    );
+    expect(screen.queryByRole("img", { name: /^Review / })).not.toBeInTheDocument();
   });
 
   test("an empty workspace shows the empty state", async () => {
@@ -170,6 +205,21 @@ describe("EntityHierarchy page", () => {
     expect(
       mockFetch.mock.calls.some(([url]) => typeof url === "string" && url.startsWith("/api/v1/entities/graph")),
     ).toBe(false);
+  });
+
+  test("a stored Review status goes out as the server's statuses, is counted and rides the Bulk change link", async () => {
+    localStorage.setItem("toadie.viewSettings.entityHierarchy.filter.review", JSON.stringify("due-or-overdue"));
+    mockGraph(mockFetch);
+    renderPage();
+
+    await screen.findByText("Platform");
+    const graphUrls = mockFetch.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith("/api/v1/entities/graph"));
+    expect(graphUrls.filter((url) => !url.includes("/layout")).every((url) => url.includes("reviewStatus=DUE&reviewStatus=OVERDUE"))).toBe(true);
+    expect(screen.getByRole("button", { name: /^Filters/ })).toHaveTextContent("1");
+    expect(screen.getByRole("link", { name: "Bulk change" })).toHaveAttribute(
+      "href",
+      "/entities/bulk-change?reviewStatus=due-or-overdue",
+    );
   });
 
   test("the Bulk change link carries the one visible blueprint, and none while several are shown", async () => {

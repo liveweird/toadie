@@ -33,6 +33,8 @@ type StubApiNode = {
 type StubNodeData = {
   apiNode: StubApiNode;
   frameRoot?: boolean;
+  /** The review status the Entity graph page stamps (2.74.0), exposed as an attribute. */
+  review?: string;
   fold?: {
     collapsed: boolean;
     descendants: number;
@@ -187,6 +189,7 @@ export function ReactFlow({
           data-node-type={n.type}
           data-node-draggable={String(n.draggable ?? "")}
           data-frame-root={String(n.data.frameRoot ?? false)}
+          data-review={n.data.review}
         >
           <button type="button" onClick={(e) => onNodeClick?.(e, n)}>
             {faceLabel(n.data.apiNode)}
