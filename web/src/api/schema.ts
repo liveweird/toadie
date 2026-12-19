@@ -2366,6 +2366,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/entity-sources/{key}/remote-state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A source location's key: the lowercase hex SHA-256 of its exact `sourceUrl` (UTF-8), 64 characters. The URL itself never travels in a path. */
+                key: components["parameters"]["EntitySourceKey"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The remote file of a source location, and whether it changed after the import
+         * @description Any authenticated user. Reads the last commit that touched the location's repository file — its id and its committer
+         *     date — from the PUBLIC API of github.com or gitlab.com (2.64.0), and says whether the file changed AFTER its entities
+         *     were imported or synced. Never the file's content, never a request to the address as written: the call is built by the
+         *     server from the parsed address and a fixed provider origin, through the same SSRF-guarded fetcher as every other
+         *     outbound call (no redirects, no proxy, one ten-second deadline, the bounded shared pool).
+         *
+         *     Order: `401`, then `404` (no active entity carries a location with this key — a key of any other shape included),
+         *     then `400` (`refresh`). An address that is not one file of a GitHub or GitLab repository, another host, and a file
+         *     pinned to a commit id are answered from the address alone, with no outbound call. A failure of the provider is NEVER
+         *     an HTTP error here: it is the `status` (`NOT_FOUND` also covers a private project, which a public API cannot tell
+         *     apart; `RATE_LIMITED` carries `retryAt`; `UNAVAILABLE` covers a timeout, a server error and a redirect), and a
+         *     previous good answer is still reported with `checkedAt` saying when it was read.
+         *
+         *     `change` is the verdict. The evidence, strongest first: a revision recorded by `PUT …/review` that differs from the
+         *     remote one is `CHANGED` with basis `REVISION`; otherwise the file's last commit date is compared with the review time or,
+         *     with no review, with the OLDEST entity sync stamp (basis `DATE`); an entity that was never synced, with no review to vouch
+         *     for it, makes the answer `UNKNOWN`. A single entity's own sync is NOT a review and never clears the verdict.
+         *
+         *     Answers are cached in memory (30 minutes for a good one, 10 for not found or forbidden, 1 for unavailable, until the
+         *     reset for a rate limit). `refresh=true` bypasses the cache at most once per 30 seconds per file; a refresh asked
+         *     sooner is simply answered from the cache. At most two provider calls run at once across the whole server.
+         */
+        get: operations["getEntitySourceRemoteState"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/entity-sources/{key}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A source location's key: the lowercase hex SHA-256 of its exact `sourceUrl` (UTF-8), 64 characters. The URL itself never travels in a path. */
+                key: components["parameters"]["EntitySourceKey"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Record a source location as reconciled with its file now
+         * @description Any authenticated user (2.64.0, V63). Records that the location's entities were just reconciled with the file — the
+         *     Source import page calls it after a clean import from the URL — optionally against the repository `revision` the
+         *     file was read at (the `source.revision` of `POST /api/v1/entities/fetch`). Latest wins: one small record per location,
+         *     replaced by every call. It is bookkeeping, not an entity write: no entity changes, no history event, and no entity
+         *     sync of any kind writes it (a single entity's sync must never mark the whole location as reviewed).
+         *
+         *     Order: `401`, then `404` (no ACTIVE entity carries a location with this key — nothing is written for a location
+         *     that does not exist), then `400` (the body). Audited as `entity_source.reviewed` with the host, provider and project,
+         *     never the address.
+         */
+        put: operations["reviewEntitySource"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/entities/graph": {
         parameters: {
             query?: never;
@@ -2900,9 +2974,16 @@ export interface paths {
          *     host resolves ONLY to public addresses — anything else (http, userinfo, loopback,
          *     private/link-local/unique-local ranges, unresolvable hosts) is a uniform `400` that
          *     never echoes what was probed. Redirects are not followed (`502` — use the final URL),
-         *     the response body is capped at 1 MB, and one 10-second deadline covers validation,
+         *     the response body is capped at 1 MB, and one 10-second deadline per download covers validation,
          *     DNS resolution, connection/headers, and the complete response body. Upstream
          *     failures (non-200, deadline expiry, body-read failure, oversize) answer `502`.
+         *
+         *     2.64.0: for a GitHub or GitLab repository FILE address the answer also carries `source` — the
+         *     location key and the last commit that touched the file, read through the provider's public API —
+         *     and the content is downloaded at exactly that commit, since a branch address may still serve an older
+         *     cached copy. The lookup is bounded (three seconds, a provider call at most five) and best-effort: when
+         *     the commit cannot be read the given address is fetched and `source` carries no `revision`; another
+         *     kind of address, or a pinned commit, omits `source`. It never fails the fetch itself.
          */
         post: operations["fetchEntityUrl"];
         delete?: never;
@@ -3934,6 +4015,24 @@ export interface components {
         FetchUrlResponse: {
             /** @description The raw text at the URL (at most 1 MB), ready for the import parser. */
             content: string;
+        };
+        EntityFetchUrlResponse: {
+            /** @description The raw text at the URL (at most 1 MB), ready for the import parser. */
+            content: string;
+            source?: components["schemas"]["EntityFetchSource"];
+        };
+        /** @description What the entity fetch route knows about the repository file it fetched (2.64.0): present for a GitHub or GitLab repository FILE that is not pinned to a commit. With `revision`, the content is the file at exactly that commit; without it (the provider failed or is rate-limited) only the location is named. */
+        EntityFetchSource: {
+            /** @description The location key of the fetched address (the SHA-256 of the URL as sent, trimmed) — what `PUT /api/v1/entity-sources/{key}/review` takes. */
+            key: string;
+            provider: components["schemas"]["SourceProvider"];
+            /** @description The id of the last commit that touched the file, the one the content was read at (lowercase hex). */
+            revision?: string;
+            /**
+             * Format: int64
+             * @description Epoch millis of that commit's committer date.
+             */
+            committedAt?: number;
         };
         ExportResponse: {
             /** @description The active documents, ordered by (namespace, name) case-insensitively. */
@@ -5100,6 +5199,53 @@ export interface components {
              */
             neverSyncedCount: number;
             reference: components["schemas"]["EntitySourceReference"];
+            /**
+             * Format: int64
+             * @description Epoch millis the location was last recorded as reconciled with its file (`PUT …/review`, V63), or null when it never was. Only that endpoint writes it — an entity's own sync does not.
+             */
+            reviewedAt?: number | null;
+        };
+        EntitySourceReviewRequest: {
+            /** @description The FULL repository commit id the file was read at (lowercase hex, 40 or 64 characters), when the client knows it; absent or null records the review without one. */
+            revision?: string | null;
+        };
+        EntitySourceRemoteState: {
+            /**
+             * @description `OK` — the last commit was read. `PINNED` — the address names a commit id: it cannot change, no call was made.
+             *     `NOT_A_FILE` — a GitHub or GitLab address that names no single file. `UNSUPPORTED_HOST` — any other host.
+             *     `NOT_FOUND` — no ref/path split holds the file, or the project is missing or private. `FORBIDDEN` — 401 or 403
+             *     without a rate-limit signal. `RATE_LIMITED` — the provider's allowance is spent (`retryAt`). `UNAVAILABLE` — a
+             *     timeout, a server error, a redirect or an unreadable answer.
+             * @enum {string}
+             */
+            status: "OK" | "PINNED" | "NOT_A_FILE" | "UNSUPPORTED_HOST" | "NOT_FOUND" | "FORBIDDEN" | "RATE_LIMITED" | "UNAVAILABLE";
+            /**
+             * Format: int64
+             * @description Epoch millis of the committer date of the last commit that touched the file; null when none was read. After a failed check it is the last GOOD one, `checkedAt` saying when.
+             */
+            committedAt: number | null;
+            /** @description The id of that commit (lowercase hex); null when none was read. */
+            revision: string | null;
+            /**
+             * Format: int64
+             * @description Epoch millis the `committedAt` and `revision` were read (the time of the answer when none was).
+             */
+            checkedAt: number;
+            /**
+             * Format: int64
+             * @description Epoch millis before which the provider is not asked again; only for `RATE_LIMITED`.
+             */
+            retryAt: number | null;
+            /**
+             * @description Whether the file changed in the repository after its entities were imported or synced.
+             * @enum {string}
+             */
+            change: "CHANGED" | "UNCHANGED" | "UNKNOWN";
+            /**
+             * @description What `change` rests on: `REVISION` — a recorded commit id against the remote one; `DATE` — the commit date against the review time or the oldest entity sync ("by commit date"). Null when `change` is `UNKNOWN`.
+             * @enum {string|null}
+             */
+            changeBasis: "REVISION" | "DATE" | null;
         };
         EntitySourcePage: {
             items: components["schemas"]["EntitySource"][];
@@ -9715,6 +9861,67 @@ export interface operations {
             500: components["responses"]["InternalServerError"];
         };
     };
+    getEntitySourceRemoteState: {
+        parameters: {
+            query?: {
+                /** @description Ask the provider again instead of believing a cached answer (at most once per 30 seconds per file). */
+                refresh?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description A source location's key: the lowercase hex SHA-256 of its exact `sourceUrl` (UTF-8), 64 characters. The URL itself never travels in a path. */
+                key: components["parameters"]["EntitySourceKey"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The remote state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntitySourceRemoteState"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    reviewEntitySource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A source location's key: the lowercase hex SHA-256 of its exact `sourceUrl` (UTF-8), 64 characters. The URL itself never travels in a path. */
+                key: components["parameters"]["EntitySourceKey"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EntitySourceReviewRequest"];
+            };
+        };
+        responses: {
+            /** @description The location, with its `reviewedAt` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntitySource"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
     getEntityGraph: {
         parameters: {
             query?: {
@@ -10042,13 +10249,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The raw text at the URL */
+            /** @description The raw text at the URL, plus the repository's last commit when it could be read */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FetchUrlResponse"];
+                    "application/json": components["schemas"]["EntityFetchUrlResponse"];
                 };
             };
             400: components["responses"]["BadRequest"];

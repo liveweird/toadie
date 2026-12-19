@@ -1,9 +1,9 @@
-# Source locations (2.63.0)
+# Source locations (2.63.0, remote state 2.64.0)
 
 - **Spec**: [tests/entity-sources.spec.ts](../tests/entity-sources.spec.ts)
 - **Actors**: the seed administrator (`admin@toadie.local`) — an ordinary user here (reading the
   locations needs no role)
-- **Owns** (exclusive server-side state): one throwaway blueprint named `e2e-esrc-…` and three
+- **Owns** (exclusive server-side state): one throwaway blueprint named `e2e-esrc-…` and four
   entities of it, created and deleted within the scenario. Every address carries the blueprint's
   unique marker, so the list is narrowed to this scenario's rows through the Address filter and
   the shared database never matters.
@@ -12,13 +12,20 @@
 
 1. The admin signs in and, via the API, creates the throwaway blueprint and three entities: two
    share `https://example.test/<marker>/catalog.json`, the third carries the GitHub repository page
-   `https://github.com/<marker>-org/catalog`. Nothing ever requests either address.
+   `https://github.com/<marker>-org/catalog`, the fourth a GitHub file pinned to a commit id
+   (`https://github.com/<marker>-pin/catalog/blob/<40 hex>/services.json`). Nothing ever requests
+   any address, and the server calls no provider (no network in this suite).
 2. They open **Source locations** from the Ontology navigation section and type the marker into the
    **Address** filter.
-   - *Expected*: two rows (`2 total`). The shared address shows **2** entities, **Never synced**,
+   - *Expected*: three rows (`3 total`). The shared address shows **2** entities, **Never synced**,
      **Not tracked (GitHub and GitLab only)** and an icon link out that opens in a new tab with
      `rel="noreferrer"`. The repository page shows the **GitHub** badge, **Not a file** and the
-     hint to use a blob or raw link. The page has no WCAG A/AA violations.
+     hint to use a blob or raw link. The **Last modified in repository** column reads an em dash on
+     both. The pinned file reads **Pinned to a commit**: the page asked the server for its remote
+     state, and the server answered without any provider call. The browser made exactly ONE
+     `remote-state` request — to a path ending in the 64-hex key, never the address — because the
+     other two addresses are not repository files. **Check now** is in the pinned file's
+     Operations menu and absent from the repository page's. The page has no WCAG A/AA violations.
 3. They open the shared address from its row.
    - *Expected*: the details page (`/ontology/sources/<64 hex>` — the key, never the address) is
      titled **Source location**, lists exactly the two linked entities, and has no WCAG A/AA
@@ -30,10 +37,18 @@
    - *Expected*: its details page lists the third entity.
 6. Through the API the third entity is deleted, and the details page is reloaded.
    - *Expected*: the page reads that the location **no longer exists** with a link back; the list,
-     filtered by the marker, shows `1 total` and no repository-page row.
+     filtered by the marker, shows `2 total` and no repository-page row.
 7. Cleanup deletes the remaining entities and the blueprint.
 
 ## Not covered here (and why)
+
+- **Anything that needs a provider answer** — the last-modified date, **Changed in repository**,
+  **Up to date**, **Cannot tell if it changed**, rate limiting, **Check now** with a real answer,
+  and the review recorded after a clean URL import. The suite has no external network and the
+  server calls only GitHub and GitLab; these are covered against a local TLS fixture by
+  `GitHostClientTest`, `SourceRemoteStatesTest`, `EntitySourceChangeTest` and
+  `EntitySourceRemoteTest` (server) and `EntitySources.test.tsx`, `EntitySource.test.tsx`,
+  `ImportOntology.test.tsx` (web).
 
 - **Last synced, oldest sync and never-synced counts with real stamps**, the **GitHub/GitLab file
   and non-file classification** and the **non-ASCII key parity** — server-tested

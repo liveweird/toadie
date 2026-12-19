@@ -6,7 +6,10 @@ import ch.nokillswit.authz.BadGatewayException
 import ch.nokillswit.infra.concurrency.ExecutorStats
 import ch.nokillswit.infra.concurrency.awaitBounded
 import ch.nokillswit.infra.concurrency.stats
+import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.TextContent
+import io.ktor.http.withCharset
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.request.receive
@@ -34,6 +37,7 @@ import javax.net.SocketFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import okhttp3.Authenticator
 import okhttp3.Call
 import okhttp3.ConnectionPool
@@ -80,10 +84,79 @@ data class FetchUrlRequest(val url: String)
 @Serializable
 data class FetchUrlResponse(val content: String)
 
+/**
+ * What the entity fetch route knows about the repository file it fetched (2.64.0, `POST /api/v1/entities/fetch`): the
+ * location's [key] (the SHA-256 of the exact URL — what `PUT /entity-sources/{key}/review` takes), the [provider], and the
+ * [revision] and [committedAt] of the last commit that touched the file, the one the content was read at. Both are absent when the
+ * content could not be tied to a commit; the route never fails because of the lookup.
+ */
+@Serializable
+data class FetchSourceResponse(
+    val key: String,
+    val provider: SourceProvider,
+    val revision: String? = null,
+    val committedAt: Long? = null,
+)
+
+/** [FetchUrlResponse] plus the optional [source] — the entity route's answer, a member absent when there is nothing to say. */
+@Serializable
+data class FetchUrlWithSourceResponse(val content: String, val source: FetchSourceResponse? = null)
+
+/** What a fetch-time lookup hands back: the [response] member, and the address of the file AT the commit it names, if it names one. */
+class FetchSource(val response: FetchSourceResponse, val contentUrl: String?)
+
+/**
+ * The content at a commit address, or null when it cannot be read for ANY reason — a refusal, a timeout, a blocked answer from
+ * DNS: the caller then fetches the address the user gave, whose own failure is the one reported. Cancellation propagates.
+ */
+// Generic-catch boundary: this read is an optimisation of the fetch that follows it and must never be the one that fails.
+@Suppress("TooGenericExceptionCaught")
+private suspend fun UrlFetcher.readAtCommit(contentUrl: String): FetchedContent? = try {
+    (exchange(contentUrl) as? FetchReply.Ok)?.content
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (_: RuntimeException) {
+    null
+}
+
+private val fetchSourceJson = Json { encodeDefaults = false }
+
 /** Safe audit fields only; the complete URL may contain query-string credentials. */
 class BlockedUrlException(val scheme: String?, val host: String?) : RuntimeException("Blocked URL")
 
-data class FetchedContent(val uri: URI, val content: String)
+/**
+ * [rateLimit] is what the response HEADERS said about the upstream's rate limit (2.64.0, `GitHostClient`): a fixed list of
+ * numeric headers, never the body. Empty for an upstream that sends none.
+ */
+data class FetchedContent(val uri: URI, val content: String, val rateLimit: RateLimitFacts = RateLimitFacts.NONE)
+
+/**
+ * The rate-limit facts one response carried (2.64.0): `Retry-After` in seconds, the remaining allowance and the epoch SECONDS
+ * the window resets at — GitHub's `x-ratelimit-*` and GitLab's `ratelimit-*` spellings read alike. Parsed from a FIXED header
+ * list (numbers only; an HTTP-date `Retry-After` is ignored), never from a body.
+ */
+data class RateLimitFacts(val retryAfterSeconds: Long?, val remaining: Long?, val resetEpochSeconds: Long?) {
+    companion object {
+        val NONE = RateLimitFacts(null, null, null)
+    }
+}
+
+private fun rateLimitFacts(response: Response): RateLimitFacts {
+    fun number(vararg names: String): Long? =
+        names.firstNotNullOfOrNull { name -> response.header(name)?.trim()?.toLongOrNull()?.takeIf { it >= 0 } }
+    return RateLimitFacts(
+        retryAfterSeconds = number("Retry-After"),
+        remaining = number("X-RateLimit-Remaining", "RateLimit-Remaining"),
+        resetEpochSeconds = number("X-RateLimit-Reset", "RateLimit-Reset"),
+    )
+}
+
+/** An exchange's outcome with the upstream's own status kept (2.64.0): `200`, or any refusal that is not a redirect. */
+internal sealed interface FetchReply {
+    data class Ok(val content: FetchedContent) : FetchReply
+
+    data class Refused(val failure: FetchHttpStatusException) : FetchReply
+}
 
 /**
  * The original URI is retained for auditing. [url] is OkHttp's canonical representation, so the
@@ -245,10 +318,23 @@ fun sanitizedSourceUrl(raw: String?): String? {
  * (`AuditEvent("catalog_file.fetched")`, …), never as an interpolated prefix, so
  * `AuditCatalogTest`'s doc/code sweep still sees every name where it is emitted.
  */
-suspend fun ApplicationCall.fetchForCaller(fetcher: UrlFetcher, blocked: AuditEvent, fetched: AuditEvent, byUserId: UInt) {
+suspend fun ApplicationCall.fetchForCaller(
+    fetcher: UrlFetcher,
+    blocked: AuditEvent,
+    fetched: AuditEvent,
+    byUserId: UInt,
+    lookupSource: (suspend (rawUrl: String) -> FetchSource?)? = null,
+) {
     val request = receive<FetchUrlRequest>()
+    // 2.64.0 (entities only): the hook names the file's last commit and the body is then read AT that commit, so `source` always
+    // describes the returned content — a branch address may still serve the previous version from the provider's cache. The hook
+    // is bounded and never throws; when the commit is unknown or its address cannot be read, the given URL is fetched as before
+    // and `source` names the location without a commit.
+    val lookup = lookupSource?.invoke(request.url)
+    val pinned = lookup?.contentUrl?.let { fetcher.readAtCommit(it) }
+    val source = if (pinned != null) lookup.response else lookup?.response?.copy(revision = null, committedAt = null)
     val result = try {
-        fetcher.fetch(request.url)
+        pinned ?: fetcher.fetch(request.url)
     } catch (refusal: BlockedUrlException) {
         // A blocked fetch attempt is a probe signal worth keeping; the response
         // itself stays uniform so nothing about the internal network leaks.
@@ -268,7 +354,17 @@ suspend fun ApplicationCall.fetchForCaller(fetcher: UrlFetcher, blocked: AuditEv
         "scheme" to result.uri.scheme,
         "host" to result.uri.host,
     )
-    respond(HttpStatusCode.OK, FetchUrlResponse(content = result.content))
+    if (lookupSource == null) {
+        respond(HttpStatusCode.OK, FetchUrlResponse(content = result.content))
+    } else {
+        respond(
+            TextContent(
+                fetchSourceJson.encodeToString(FetchUrlWithSourceResponse(result.content, source)),
+                ContentType.Application.Json.withCharset(Charsets.UTF_8),
+                HttpStatusCode.OK,
+            ),
+        )
+    }
 }
 
 val UrlFetcherKey = AttributeKey<UrlFetcher>("UrlFetcher")
@@ -288,9 +384,23 @@ class UrlFetcher internal constructor(
      */
     fun poolStats(): ExecutorStats = fetchExecutor.stats()
 
-    suspend fun fetch(rawUrl: String): FetchedContent {
+    suspend fun fetch(rawUrl: String): FetchedContent = when (val reply = exchange(rawUrl)) {
+        is FetchReply.Ok -> reply.content
+        is FetchReply.Refused -> throw BadGatewayException("The URL could not be fetched (HTTP ${reply.failure.status})").apply {
+            initCause(reply.failure)
+        }
+    }
+
+    /**
+     * [fetch] with the upstream's own refusal handed back as data instead of the 502 (2.64.0, the provider metadata calls of
+     * `GitHostClient`, which must tell a 404 from a rate limit): the SAME bounded exchange, deadline, address rule and failure
+     * mapping — only a non-200, non-redirect status becomes [FetchReply.Refused] (carrying its rate-limit header facts, never a
+     * body); every other failure is the same [BadGatewayException], a blocked address the same [BlockedUrlException],
+     * and caller cancellation still propagates unchanged.
+     */
+    internal suspend fun exchange(rawUrl: String): FetchReply {
         try {
-            return withTimeoutOrNull(timeout.toMillis()) { executeBounded(rawUrl) }
+            return withTimeoutOrNull(timeout.toMillis()) { FetchReply.Ok(executeBounded(rawUrl)) }
                 ?: throw BadGatewayException("The URL could not be fetched")
         } catch (cause: CancellationException) {
             throw cause
@@ -301,9 +411,7 @@ class UrlFetcher internal constructor(
         } catch (cause: FetchRedirectException) {
             throw BadGatewayException("The URL redirects — use the final URL").apply { initCause(cause) }
         } catch (cause: FetchHttpStatusException) {
-            throw BadGatewayException("The URL could not be fetched (HTTP ${cause.status})").apply {
-                initCause(cause)
-            }
+            return FetchReply.Refused(cause)
         } catch (_: IOException) {
             throw BadGatewayException("The URL could not be fetched")
         }
@@ -357,7 +465,7 @@ private class FetchOperation(
             }
             val response = newCall.execute()
             try {
-                return FetchedContent(target.uri, readResponse(response))
+                return FetchedContent(target.uri, readResponse(response), rateLimitFacts(response))
             } catch (cause: Throwable) {
                 // Closing an unread/partially-read body may try to drain it. Abort the socket first.
                 newCall.cancel()
@@ -411,10 +519,11 @@ private class FetchOperation(
 private fun rejectNonSuccess(response: Response, cancel: () -> Unit): Response {
     if (response.code == 200) return response
     val code = response.code
+    val facts = rateLimitFacts(response)
     cancel()
     response.close()
     if (code in 300..399) throw FetchRedirectException()
-    throw FetchHttpStatusException(code)
+    throw FetchHttpStatusException(code, facts)
 }
 
 private fun readResponse(response: Response): String =
@@ -423,7 +532,7 @@ private fun readResponse(response: Response): String =
 private class FetchUnavailableException : IOException()
 private class FetchTooLargeException : IOException()
 private class FetchRedirectException : IOException()
-private class FetchHttpStatusException(val status: Int) : IOException()
+internal class FetchHttpStatusException(val status: Int, val rateLimit: RateLimitFacts = RateLimitFacts.NONE) : IOException()
 
 internal object DirectSocketFactory : SocketFactory() {
     override fun createSocket(): Socket = Socket(Proxy.NO_PROXY)

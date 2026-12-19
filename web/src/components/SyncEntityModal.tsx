@@ -31,6 +31,7 @@ import {
   loadErrorMessage,
   saveErrorMessage,
 } from "../utils/saveError";
+import { ENTITY_SOURCE_REMOTE } from "../hooks/useEntitySources";
 import { showSuccessToast } from "../utils/toast";
 
 /**
@@ -243,6 +244,7 @@ function SyncModalBody({
       // Refresh AFTER closing — nothing blocks the toast, and the modal's own remote queries
       // sit outside this prefix, so no outbound re-fetch fires.
       void queryClient.invalidateQueries({ queryKey: ["entities"] });
+      void queryClient.invalidateQueries({ queryKey: ENTITY_SOURCE_REMOTE });
       onCompleted?.();
     } catch (err) {
       onSyncingChange(false);

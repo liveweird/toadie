@@ -11,6 +11,10 @@ import ch.nokillswit.entityquery.EntityQueryCheckResponse
 import ch.nokillswit.entityquery.MAX_QUERY_LENGTH
 import ch.nokillswit.infra.db.EVENT_LOG_DEFAULT_SORT
 import ch.nokillswit.infra.db.EVENT_LOG_SORT_FIELDS
+import ch.nokillswit.infra.fetch.FetchSource
+import ch.nokillswit.infra.fetch.FetchSourceResponse
+import ch.nokillswit.infra.fetch.SourceRemoteStatesKey
+import ch.nokillswit.infra.fetch.SourceRemoteStatus
 import ch.nokillswit.infra.fetch.fetchForCaller
 import ch.nokillswit.infra.fetch.UrlFetcher
 import ch.nokillswit.infra.fetch.UrlFetcherKey
@@ -123,6 +127,7 @@ fun Application.configureEntityRoutes() {
     // Stateless, no DB — constructed here rather than in the composition root, the
     // `catalog/CatalogFileRoutes.kt` idiom (same shared `UrlFetcherKey` test seam).
     val urlFetcher by lazy { attributes.getOrNull(UrlFetcherKey) ?: UrlFetcher() }
+    val remoteStates = attributes[SourceRemoteStatesKey]
 
     routing {
         authenticate {
@@ -183,6 +188,27 @@ fun Application.configureEntityRoutes() {
                     blocked = AuditEvent("entity.fetch_blocked"),
                     fetched = AuditEvent("entity.fetched"),
                     byUserId = caller.userId,
+                    // 2.64.0: the repository file's last commit, read first and bounded; the download then reads the file AT that
+                    // commit, so the import page can record the location as reconciled at that revision. Null (an address
+                    // that is no unpinned repository file) omits `source`; a failed lookup names the location without a commit.
+                    lookupSource = { rawUrl ->
+                        remoteStates.lookupForFetch(rawUrl, caller.userId.toLong())?.let { found ->
+                            val state = found.state
+                            if (found.calls > 0) {
+                                audit(
+                                    "entity_source.remote_checked",
+                                    "byUserId" to caller.userId.toLong(),
+                                    *sourceAuditFields(rawUrl, found.file),
+                                    "status" to (state?.status ?: SourceRemoteStatus.UNAVAILABLE).name,
+                                    "calls" to found.calls,
+                                )
+                            }
+                            FetchSource(
+                                FetchSourceResponse(found.key, found.file.provider, state?.revision, state?.committedAt),
+                                found.contentUrl,
+                            )
+                        }
+                    },
                 )
             }
             post<EntitiesRoute> {

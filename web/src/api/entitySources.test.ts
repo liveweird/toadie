@@ -2,7 +2,15 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { entityResponse, pageOf } from "../test/fixtures";
 import { jsonResponse } from "../test/http";
 import { ApiError } from "./http";
-import { getEntitySource, listAllEntitiesOfSource, listEntitySources, SourceExportChangedError, SourceExportTooLargeError } from "./entitySources";
+import {
+  getEntitySource,
+  getEntitySourceRemoteState,
+  listAllEntitiesOfSource,
+  listEntitySources,
+  reviewEntitySource,
+  SourceExportChangedError,
+  SourceExportTooLargeError,
+} from "./entitySources";
 
 const KEY = "ab".repeat(32);
 
@@ -40,6 +48,28 @@ describe("entity sources API wrappers", () => {
     mockFetch.mockResolvedValue(jsonResponse(404, { type: "about:blank", title: "Not Found", status: 404, detail: "Source location not found" }));
     await expect(getEntitySource(KEY)).rejects.toMatchObject({ status: 404 });
     await expect(getEntitySource(KEY)).rejects.toBeInstanceOf(ApiError);
+  });
+
+  test("the remote state is read by key, with refresh only when asked", async () => {
+    mockFetch.mockImplementation(() => Promise.resolve(jsonResponse(200, { status: "OK" })));
+    await getEntitySourceRemoteState(KEY);
+    expect(urls().at(-1)).toBe(`/api/v1/entity-sources/${KEY}/remote-state`);
+    await getEntitySourceRemoteState(KEY, true);
+    expect(urls().at(-1)).toBe(`/api/v1/entity-sources/${KEY}/remote-state?refresh=true`);
+  });
+
+  test("a review is a PUT by key whose body carries the revision only when known", async () => {
+    mockFetch.mockImplementation(() => Promise.resolve(jsonResponse(200, { key: KEY })));
+    await reviewEntitySource(KEY, "abcdef1");
+    expect(urls().at(-1)).toBe(`/api/v1/entity-sources/${KEY}/review`);
+    expect(mockFetch.mock.calls.at(-1)?.[1]).toMatchObject({ method: "PUT", body: JSON.stringify({ revision: "abcdef1" }) });
+    await reviewEntitySource(KEY);
+    expect(mockFetch.mock.calls.at(-1)?.[1]).toMatchObject({ method: "PUT", body: "{}" });
+  });
+
+  test("a review of a vanished location is the typed 404", async () => {
+    mockFetch.mockResolvedValue(jsonResponse(404, { type: "about:blank", title: "Not Found", status: 404, detail: "Source location not found" }));
+    await expect(reviewEntitySource(KEY)).rejects.toMatchObject({ status: 404 });
   });
 
   describe("listAllEntitiesOfSource", () => {

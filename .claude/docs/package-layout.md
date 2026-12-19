@@ -332,7 +332,10 @@ ch.nokillswit
 │                       authenticated: the Source locations read, one `GROUP BY source_url` over the
 │                       active entities, no table, no migration, keyed by the SHA-256 of the address;
 │                       `port-data-model.md` "Source locations"; its pure address parser is
-│                       `infra/fetch/SourceReference.kt`), EntityBulk.kt + EntityBulkPlan.kt +
+│                       `infra/fetch/SourceReference.kt`; since 2.64.0 also `…/{key}/remote-state`
+│                       and `PUT …/{key}/review` (V63 `entity_sources`, the review row), the pure
+│                       change verdict in EntitySourceRemote.kt, and the provider side in
+│                       `infra/fetch/GitHostClient.kt` + `SourceRemoteStates.kt`), EntityBulk.kt + EntityBulkPlan.kt +
 │                       EntityBulkService.kt (2.38.0 — `POST …/entities/bulk-change` + `/check`,
 │                       any authenticated: the wire types and request rules, the PURE per-row
 │                       planner shared by the dry-run and the real run, and the `EntityService`

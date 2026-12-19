@@ -40,6 +40,11 @@ import ch.nokillswit.entities.EntityService
 import ch.nokillswit.entities.EntityServiceKey
 import ch.nokillswit.entities.EntitySourceService
 import ch.nokillswit.entities.EntitySourceServiceKey
+import ch.nokillswit.infra.fetch.GitHostClient
+import ch.nokillswit.infra.fetch.SourceRemoteStates
+import ch.nokillswit.infra.fetch.SourceRemoteStatesKey
+import ch.nokillswit.infra.fetch.UrlFetcher
+import ch.nokillswit.infra.fetch.UrlFetcherKey
 import ch.nokillswit.entities.JqEvaluator
 import ch.nokillswit.entities.MAX_JQ_DEADLINE_MILLIS
 import ch.nokillswit.entityquery.MAX_ENTITY_QUERY_DEADLINE_MILLIS
@@ -378,6 +383,14 @@ suspend fun Application.configureDatabase() {
     attributes.put(EntityEventServiceKey, entityEventService)
     // The Source locations read (2.63.0): the active entities grouped by source_url — reads only, no write path, no ledger reservation.
     attributes.put(EntitySourceServiceKey, EntitySourceService(database))
+    // The remote state of a source address (2.64.0): ONE instance for the page's checks and the entity fetch route, so they share
+    // the cache, the per-provider block and the two-call limit. Provider calls go through the same guarded `UrlFetcher` the three
+    // fetch routes use — resolved per call, so a test that publishes `UrlFetcherKey` after this module loaded is honoured.
+    val sourceFetcher by lazy { UrlFetcher() }
+    attributes.put(
+        SourceRemoteStatesKey,
+        SourceRemoteStates(GitHostClient(fetcher = { attributes.getOrNull(UrlFetcherKey) ?: sourceFetcher })),
+    )
     // Always published (cheap, no I/O of its own); the routes and the reconciler that use it exist only when conformance.enabled.
     val conformanceMaxRules = conformanceConfig.maxRules
     attributes.put(

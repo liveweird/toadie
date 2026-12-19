@@ -1,12 +1,15 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { listEntities, type EntityPage } from "../api/entities";
 import {
   getEntitySource,
+  getEntitySourceRemoteState,
   listEntitySources,
   type EntitySource,
   type EntitySourcePage,
+  type EntitySourceRemoteState,
   type ListEntitySourcesQuery,
 } from "../api/entitySources";
+import { createLimiter } from "../utils/limitConcurrency";
 
 // Every key sits INSIDE the ["entities"] prefix on purpose (2.63.0): a location is derived from the entities'
 // own source references, so any entity mutation — a save, a sync, a delete, an import — refreshes these reads too.
@@ -42,4 +45,50 @@ export function useEntitySourceEntities(key: string, params: UseEntitySourceEnti
     enabled: LOCATION_KEY.test(key),
     placeholderData: keepPreviousData,
   });
+}
+
+/**
+ * The remote key sits OUTSIDE the ["entities"] prefix on purpose (2.64.0): a page of rows must not refetch every file's remote
+ * state on each entity save. The server answers repeats from its own cache, so a refetch is cheap, but it is still a request.
+ * The verdict also depends on the entities' sync stamps and the review, so an import, a sync and an entity save invalidate
+ * ENTITY_SOURCE_REMOTE explicitly (no such query is mounted there, so nothing is asked until the page is opened again).
+ */
+export const ENTITY_SOURCE_REMOTE = ["entitySourceRemote"] as const;
+const entitySourceRemoteKey = (key: string) => [...ENTITY_SOURCE_REMOTE, key] as const;
+
+/** A page of rows asks a few at a time, leaving the browser's other connections to the rest of the app. */
+const limitRemote = createLimiter(4);
+
+/** A remote answer is believed for this long in the browser before a remount asks the server again. */
+const REMOTE_STALE_MS = 30_000;
+
+/**
+ * The remote state of one location (2.64.0): the last commit that touched its repository file and whether it changed after the
+ * import, loaded lazily — only a row whose address IS a repository file asks, once, when it is shown — plus `checkNow`, which asks the
+ * provider again (`refresh=true`) and replaces the cached answer. A transport failure is `failed`, never a thrown error.
+ */
+export function useEntitySourceRemote(source: Pick<EntitySource, "key" | "reference">) {
+  const queryClient = useQueryClient();
+  const enabled = source.reference.file;
+  const query = useQuery<EntitySourceRemoteState>({
+    queryKey: entitySourceRemoteKey(source.key),
+    queryFn: ({ signal }) => limitRemote(() => getEntitySourceRemoteState(source.key, false, signal), signal),
+    enabled,
+    staleTime: REMOTE_STALE_MS,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const check = useMutation({
+    mutationFn: () => getEntitySourceRemoteState(source.key, true),
+    onSuccess: (state) => queryClient.setQueryData(entitySourceRemoteKey(source.key), state),
+  });
+  return {
+    enabled,
+    state: query.data,
+    loading: enabled && query.isPending,
+    failed: enabled && query.isError && query.data === undefined,
+    checking: check.isPending,
+    checkNow: () => check.mutate(),
+    checkFailed: check.isError && query.dataUpdatedAt <= check.submittedAt,
+  };
 }

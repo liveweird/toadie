@@ -6,8 +6,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import { IconDownload, IconFileImport, IconListCheck, IconUpload } from "@tabler/icons-react";
 import { isAdmin } from "../api/session";
 import { checkBlueprintImport, importBlueprints } from "../api/blueprints";
-import { checkEntityImport, fetchEntityUrl, importEntities } from "../api/entities";
+import { checkEntityImport, fetchEntityUrl, importEntities, type FetchEntityUrlResult } from "../api/entities";
+import { reviewEntitySource } from "../api/entitySources";
 import {
+  allStoredClean,
   anyStored,
   parseOntologySources,
   runImportBatch,
@@ -18,6 +20,7 @@ import {
 import { FETCH_URL_ERROR_KEYS, saveErrorMessage } from "../utils/saveError";
 import { normalizeSourceUrl } from "../utils/sourceUrl";
 import { useBlueprints } from "../hooks/useBlueprints";
+import { ENTITY_SOURCE_REMOTE } from "../hooks/useEntitySources";
 import BackstageCatalogImport from "../components/BackstageCatalogImport";
 import OntologyImportResults from "../components/OntologyImportResults";
 import PageHeader from "../components/PageHeader";
@@ -74,6 +77,9 @@ function PortJsonImport() {
   // moment the text changes by typing or a file add/remove. Import passes it as the batch's
   // source reference: every stored ENTITY row starts referenced-and-synced, blueprints never.
   const [fetchedFrom, setFetchedFrom] = useState<string | null>(null);
+  // What the server knew about the repository file at fetch time (2.64.0): the location key and the commit read BEFORE the
+  // download. Lives and dies with `fetchedFrom` — the moment the text stops being the fetched file there is nothing to record.
+  const [fetchedSource, setFetchedSource] = useState<FetchEntityUrlResult["source"] | null>(null);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [replaceExisting, setReplaceExisting] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -102,17 +108,31 @@ function PortJsonImport() {
     setResults(null);
   }
 
+  function forgetFetched() {
+    setFetchedFrom(null);
+    setFetchedSource(null);
+  }
+
+  // Best effort: a failed review leaves the location's earlier record in place (it may keep reading "changed"), never the import.
+  async function recordReview(source: NonNullable<FetchEntityUrlResult["source"]>) {
+    try {
+      await reviewEntitySource(source.key, source.revision);
+    } catch {
+      // The import itself succeeded; nothing to undo or report.
+    }
+  }
+
   async function handleFiles(pickedFiles: File[]) {
     if (pickedFiles.length === 0) return;
     const picked = await Promise.all(pickedFiles.map(async (file) => ({ label: file.name, text: await file.text() })));
     setFiles((prev) => [...prev, ...picked]);
-    setFetchedFrom(null);
+    forgetFetched();
     clearResults();
   }
 
   function removeFile(index: number) {
     setFiles((prev) => prev.filter((_, i) => i !== index));
-    setFetchedFrom(null);
+    forgetFetched();
     clearResults();
   }
 
@@ -128,6 +148,7 @@ function PortJsonImport() {
       setText(fetched.content);
       setFiles([]);
       setFetchedFrom(normalized);
+      setFetchedSource(fetched.source ?? null);
       clearResults();
     } catch (err) {
       setFetchError(saveErrorMessage(err, t, FETCH_URL_ERROR_KEYS));
@@ -163,6 +184,9 @@ function PortJsonImport() {
       });
       reported = rows;
       setResults({ mode, rows });
+      // A clean import of a fetched repository file leaves its entities reconciled with the file at the commit it was read at,
+      // when the server knew it: record it, so the Source locations page can say whether the file changed AFTER this moment.
+      if (mode === "import" && fetchedSource != null && allStoredClean(rows)) await recordReview(fetchedSource);
     } catch (err) {
       // Rows already reported via onRows stay visible — only the failure banner is new.
       setSubmitError(
@@ -177,6 +201,7 @@ function PortJsonImport() {
       if (mode === "import" && anyStored(reported)) {
         await queryClient.invalidateQueries({ queryKey: ["blueprints"] });
         await queryClient.invalidateQueries({ queryKey: ["entities"] });
+        await queryClient.invalidateQueries({ queryKey: ENTITY_SOURCE_REMOTE });
       }
     }
   }
@@ -222,7 +247,7 @@ function PortJsonImport() {
             value={text}
             onChange={(event) => {
               setText(event.currentTarget.value);
-              setFetchedFrom(null);
+              forgetFetched();
               clearResults();
             }}
             autosize

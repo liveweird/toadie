@@ -35,6 +35,10 @@ promotes it. A finished item is removed, not ticked.
   schedule and retention against those targets. The 10 GiB initial claim and isolated restore
   drill are already implemented; the procedure is in [k8s/BACKUP-RESTORE.md](k8s/BACKUP-RESTORE.md).
 
+- [new] **Add an operator switch for provider checks.** The Source locations page makes the server ask GitHub and GitLab
+  when a file last changed (2.64.0). Where outbound access is restricted, every row waits for a timeout and is retried each
+  minute; a setting should turn the checks off and the page should say so.
+
 ## Scaling constraint
 
 - [new] **Remove instance-local state before allowing multiple app replicas.** Every one of these
@@ -48,7 +52,11 @@ promotes it. A finished item is removed, not ticked.
   wake-up channel and cycle mutex (`conformance/ConformanceReconciler.kt`, 2.39.0: with two replicas every instance would run its own cycle and
   contend on the `conformance_rules` table lock, and a push would wake only the instance that served it); and, in
   `auth/sso/`, the SSO hand-off store (`SsoHandoffs`), seen-state set (`SsoSeenStates`) and the
-  discovery/JWKS `StaleServingCache` copies (`SsoDiscovery`, `IdTokenVerifier`). Move or
+  discovery/JWKS `StaleServingCache` copies (`SsoDiscovery`, `IdTokenVerifier`); the Source
+  locations remote-state cache, its per-location refresh spacing and the per-provider rate-limit
+  block plus the two-call semaphore (`infra/fetch/SourceRemoteStates.kt`, `GitHostClient.kt`,
+  2.64.0: with N replicas a provider sees N times the calls and each replica keeps its own block).
+  Move or
   redesign those stores (`MfaChallenges`, `SsoHandoffs` and `SsoSeenStates` are thin policies
   over `infra/concurrency/BoundedTtlStore`, so a shared backend implements that one class; the
   two throttles — `LoginThrottle`, `PasswordResetThrottle` — are per-principal recency maps and

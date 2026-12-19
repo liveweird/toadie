@@ -1,5 +1,5 @@
 import { Alert, Anchor, Badge, Button, Group, Paper, Stack, Table, Text } from "@mantine/core";
-import { IconDownload, IconListDetails } from "@tabler/icons-react";
+import { IconDownload, IconListDetails, IconRefresh } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink, useParams } from "react-router-dom";
 import { ApiError } from "../api/http";
@@ -7,14 +7,15 @@ import DataTable from "../components/DataTable";
 import EmptyState from "../components/EmptyState";
 import EntitySourceAddress from "../components/EntitySourceAddress";
 import EntitySourceExportAlert from "../components/EntitySourceExportAlert";
-import EntitySourceStatus from "../components/EntitySourceStatus";
+import EntitySourceModified from "../components/EntitySourceModified";
+import EntitySourceRemoteStatus from "../components/EntitySourceRemoteStatus";
 import LoadingBlock from "../components/LoadingBlock";
 import PageHeader from "../components/PageHeader";
 import PaginationBar from "../components/PaginationBar";
 import SortHeader from "../components/SortHeader";
 import SyncStateText, { syncStateSource } from "../components/SyncStateText";
 import TableLoadingRow from "../components/TableLoadingRow";
-import { useEntitySource, useEntitySourceEntities } from "../hooks/useEntitySources";
+import { useEntitySource, useEntitySourceEntities, useEntitySourceRemote } from "../hooks/useEntitySources";
 import { useEntitySourceExport } from "../hooks/useEntitySourceExport";
 import { usePagedSort } from "../hooks/usePagedSort";
 import { entityViewPath } from "../utils/entityLinks";
@@ -53,6 +54,7 @@ function EntitySourceView({ sourceKey }: { sourceKey: string }) {
     { key: "entitySource", sortFields: SORT_FIELDS },
   );
   const members = useEntitySourceEntities(sourceKey, { page, pageSize, sort: sortParam });
+  const remote = useEntitySourceRemote({ key: sourceKey, reference: source.data?.reference ?? { provider: "OTHER", file: false } });
   const sortProps = { activeField: sortField, activeDir: sortDir, onToggle: toggleSort };
   const back = { to: entitySourcesPath, label: t("entitySources.backToList") };
 
@@ -84,15 +86,27 @@ function EntitySourceView({ sourceKey }: { sourceKey: string }) {
         toolbar={<EntitySourceAddress source={location} />}
         backTo={back}
         actions={
-          <Button
-            variant="default"
-            leftSection={<IconDownload size={16} />}
-            loading={exporter.exportingKey === location.key}
-            disabled={!exporter.ready || (exporter.exportingKey !== null && exporter.exportingKey !== location.key)}
-            onClick={() => void exporter.exportSource(location)}
-          >
-            {t("ontology.export.button")}
-          </Button>
+          <Group gap="xs">
+            {remote.enabled && (
+              <Button
+                variant="default"
+                leftSection={<IconRefresh size={16} />}
+                loading={remote.checking}
+                onClick={remote.checkNow}
+              >
+                {t("entitySources.action.checkNow")}
+              </Button>
+            )}
+            <Button
+              variant="default"
+              leftSection={<IconDownload size={16} />}
+              loading={exporter.exportingKey === location.key}
+              disabled={!exporter.ready || (exporter.exportingKey !== null && exporter.exportingKey !== location.key)}
+              onClick={() => void exporter.exportSource(location)}
+            >
+              {t("ontology.export.button")}
+            </Button>
+          </Group>
         }
       />
 
@@ -116,8 +130,21 @@ function EntitySourceView({ sourceKey }: { sourceKey: string }) {
               {location.neverSyncedCount}
             </Text>
           </Fact>
+          <Fact label={t("entitySources.reviewed")}>
+            <Stamp value={location.reviewedAt ?? 0} language={i18n.language} never={t("entitySources.neverReviewed")} />
+          </Fact>
+          <Fact label={t("entitySources.column.modified")}>
+            <EntitySourceModified reference={location.reference} remote={remote} />
+          </Fact>
           <Fact label={t("entitySources.column.status")}>
-            <EntitySourceStatus reference={location.reference} />
+            <Stack gap={2}>
+              <EntitySourceRemoteStatus reference={location.reference} remote={remote} />
+              {remote.checkFailed && (
+                <Text size="xs" c="red" role="alert">
+                  {t("entitySources.remote.checkFailed")}
+                </Text>
+              )}
+            </Stack>
           </Fact>
         </Group>
       </Paper>

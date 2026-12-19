@@ -481,6 +481,15 @@ export async function runImportBatch(deps: RunImportBatchDeps): Promise<Ontology
   return sortedByIndex(rows);
 }
 
+/**
+ * Whether EVERY row of a finished import report was stored by this import — created or replaced, none skipped as existing, stale,
+ * refused or failed — and there was at least one. The condition (2.64.0) for recording a fetched location as reconciled with its
+ * file: a skipped or failed row means the entities are not all the file's.
+ */
+export function allStoredClean(rows: readonly OntologyResultRow[]): boolean {
+  return rows.length > 0 && rows.every((row) => row.status === "CREATED" || row.status === "UPDATED");
+}
+
 /** Whether any row of a (possibly partial) import report stored something — the condition for
  *  refreshing the cached blueprints/entities, also after a batch that failed part-way. */
 export function anyStored(rows: readonly OntologyResultRow[]): boolean {

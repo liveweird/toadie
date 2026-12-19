@@ -17,6 +17,16 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.64.0",
+    date: "2026-12-18",
+    en: `**See when a source file changes.** For public GitHub and GitLab files, **Source locations** now shows when the file was last modified in its repository and whether it **changed in the repository** after you imported it. Toadie asks GitHub or GitLab when you open the page and remembers the answer for a while; choose **Check now** to ask again. After an import from a URL, Toadie remembers which version of the file it read, so it also notices a change that was committed earlier but merged later.
+
+**Telemetry charts no longer cover the buttons below them.** A chart with many lines now makes room for its whole legend, so administrators can open the **Pressure** section again.`,
+    pl: `**Zobacz, kiedy zmienia się plik źródłowy.** Dla publicznych plików z GitHuba i GitLaba strona **Lokalizacje źródeł** pokazuje teraz, kiedy plik ostatnio zmieniono w repozytorium i czy jest **zmieniony w repozytorium** po Twoim imporcie. Toadie pyta GitHuba lub GitLaba, gdy otwierasz stronę, i przez pewien czas pamięta odpowiedź; wybierz **Sprawdź teraz**, aby zapytać ponownie. Po imporcie z adresu URL Toadie zapamiętuje wczytaną wersję pliku, więc zauważa też zmianę, którą zatwierdzono wcześniej, a scalono później.
+
+**Wykresy telemetrii nie zasłaniają już przycisków pod nimi.** Wykres z wieloma liniami robi teraz miejsce na całą legendę, więc administratorzy znów mogą otworzyć sekcję **Obciążenie**.`,
+  },
+  {
     version: "2.63.0",
     date: "2026-12-18",
     en: `**Source locations.** The new **Source locations** page in the Port world lists every address your entities are linked to, one row per address, with the number of entities and the date of the last sync. Open a location to see its entities, or choose **Export JSON** to download them as one file that the import accepts back. An address that points to a repository page instead of a file is marked **Not a file**.`,

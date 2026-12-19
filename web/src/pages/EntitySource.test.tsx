@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes } from "react-router-dom";
 import EntitySource from "./EntitySource";
-import { blueprintResponse, entityResponse, entitySourceResponse, pageOf } from "../test/fixtures";
+import { blueprintResponse, entityResponse, entitySourceRemoteStateResponse, entitySourceResponse, pageOf } from "../test/fixtures";
 import { jsonResponse, mockFetch } from "../test/http";
 import { renderWithProviders } from "../test/render";
 
@@ -24,8 +24,13 @@ const LOCATION = entitySourceResponse({
   reference: { provider: "GITLAB", file: true },
 });
 
-function renderPage(source: () => Response = () => Response.json(LOCATION), members = [entityResponse({ identifier: "checkout" }), entityResponse({ id: 6, identifier: "billing", title: "Billing" })]) {
+function renderPage(
+  source: () => Response = () => Response.json(LOCATION),
+  remote: (url: string) => Response = () => Response.json(entitySourceRemoteStateResponse()),
+  members = [entityResponse({ identifier: "checkout" }), entityResponse({ id: 6, identifier: "billing", title: "Billing" })],
+) {
   const stub = mockFetch([
+    { match: `/api/v1/entity-sources/${KEY}/remote-state`, respond: remote },
     { match: `/api/v1/entity-sources/${KEY}`, respond: source },
     { match: "/api/v1/entities", respond: () => Response.json(pageOf(members)) },
     { match: "/api/v1/blueprints", respond: () => Response.json(pageOf([blueprintResponse()])) },
@@ -57,7 +62,7 @@ describe("EntitySource details page", () => {
     expect(await screen.findByText(LOCATION.sourceUrl)).toBeInTheDocument();
     expect(screen.getByText("GitLab")).toBeInTheDocument();
     const facts = screen.getByRole("group", { name: "Location facts" });
-    expect(within(facts).getByText("Repository file")).toBeInTheDocument();
+    expect(await within(facts).findByText("Up to date")).toBeInTheDocument();
     expect(within(facts).getByText("2")).toBeInTheDocument();
     expect(await screen.findByRole("link", { name: "checkout" })).toHaveAttribute("href", "/entities/service/checkout");
     expect(screen.getByRole("link", { name: "billing" })).toBeInTheDocument();
@@ -88,5 +93,30 @@ describe("EntitySource details page", () => {
     renderPage(() => jsonResponse(500, { type: "about:blank", title: "Boom", status: 500, detail: "x" }));
     expect(await screen.findByRole("heading", { level: 2, name: "Source location" })).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByText(/no longer exists/)).toBeNull());
+  });
+
+  test("the facts show when the file changed in the repository and whether it did since the import, and Check now asks again", async () => {
+    const user = userEvent.setup();
+    const stub = renderPage(
+      () => Response.json({ ...LOCATION, reviewedAt: Date.now() - 3_600_000 }),
+      (url) => Response.json(entitySourceRemoteStateResponse(url.includes("refresh=true") ? { change: "CHANGED" } : {})),
+    );
+    const facts = await screen.findByRole("group", { name: "Location facts" });
+    expect(await within(facts).findByText("Up to date")).toBeInTheDocument();
+    expect(within(facts).getByText("Last modified in repository")).toBeInTheDocument();
+    expect(within(facts).getByText("Reconciled with the file")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Check now" }));
+    expect(await within(facts).findByText("Changed in repository")).toBeInTheDocument();
+    const calls = stub.mock.calls.map(([url]) => String(url)).filter((url) => url.includes("remote-state"));
+    expect(calls.at(-1)).toBe(`/api/v1/entity-sources/${KEY}/remote-state?refresh=true`);
+    expect(calls.every((url) => !url.includes("gitlab.example.test"))).toBe(true);
+  });
+
+  test("a never-reviewed location says Never, and an address that is not a file offers no Check now", async () => {
+    const stub = renderPage(() => Response.json({ ...LOCATION, reference: { provider: "GITLAB", file: false } }));
+    const facts = await screen.findByRole("group", { name: "Location facts" });
+    expect(within(facts).getByText("Never")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Check now" })).toBeNull();
+    expect(stub.mock.calls.some(([url]) => String(url).includes("remote-state"))).toBe(false);
   });
 });
