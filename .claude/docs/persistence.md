@@ -1312,6 +1312,23 @@ including V42, are pinned in `MigrationChecksumTest`.
   version (nothing a version holds changed); it bumps NO ontology revision and wakes NO conformance reconciler (`EntityService.wroteNothing`
   counts its result type). `expectedUpdatedAt` is compared with the row under the lock after the existence check: 404, then the typed `409`
   `urn:toadie:entity-changed` (`EntityChangedException`, a `ConflictException`, never `EntityStaleException`, which does not reach a route).
+- **Bulk mark as reviewed (2.73.0):** `POST /api/v1/entities/bulk-review` (`entities/EntityBulkReview.kt`, `bulkReview`) is NOT a sixth write
+  site: it calls the one `markReviewed` once per row, each in its OWN `writeTransaction` (so each row takes the documented lock order and
+  mints its own REVIEWED event with `origin=bulk` and the run's `bulkId`; a failed event rolls only that row back, `EntityAtomicHistoryTest`),
+  with the bulk change's catch ladder: cancellation propagates, a gone row or a row whose stamp moved is STALE, anything else ERROR, and a
+  failing audit callback after the commit never turns a marked row into an error. It reuses `EntityBulkTarget` and the batch rules
+  (`requireBulkIds`: 1..200 distinct ids; `requireBulkReviewShape` adds no negative stamp) but takes no blueprint (a run may span blueprints) and has no dry run. A target's
+  `updatedAt`, when sent, is compared under the lock (a changed entity is skipped, never silently confirmed); the SPA's bulk page sends none,
+  because its tree is the Entity graph, whose nodes carry no stamp and must not (the kept graph body is keyed by the ontology revision, which
+  a mark never bumps), so a bulk page mark is unguarded. A bulk MARK is a review; a bulk CHANGE is not.
+- **Status filter on the graph and Errors reads (2.73.0):** `reviewStatus` (repeatable, the list's values) narrows the SHOWN rows in SQL by
+  the same `ReviewScope.predicate` the list uses (`shownScope`), so the unshared and the shared-workspace reads answer alike: the shared
+  read asks the database for the matching ids the way it does for `q` (`sharedQMatches`, charged per id), and never reads status from the
+  generation, which holds no review data. The graph and Errors ROUTES attach the resolved scope to `EntityGraphFilter.review`
+  (`entityGraphFilter()` itself never parses it, because the conversion export's route reads that too, so the export is never narrowed and
+  never refuses an unknown value). A review-filtered graph is not the unfiltered one: it is neither served from nor written to the kept
+  graph body (`isUnfiltered` requires no review filter), so the unfiltered graph keeps its cached path and cost, and a mark is visible in
+  the very next filtered read of the same generation. Errors narrows entity rows only, like `q`/`team`.
 - **Status is never stored:** `CURRENT` / `DUE` / `OVERDUE` come from `last_reviewed_at` and the two global thresholds in ONE SQL predicate
   (`ReviewScope.predicate`, `entities/EntityReview.kt`), shared by the `reviewStatus` list filter and the overlay `GET
   /api/v1/entities/review-status`, with the cutoffs computed per request (`now - days * 86,400,000`; a day is 24 hours on the server clock):
@@ -1339,13 +1356,16 @@ including V42, are pinned in `MigrationChecksumTest`.
   are worth measuring before announcing.
 - **Rollback:** `EntityEventService.listForEntity` decodes the type with `EntityEventType.valueOf`, so a build older than 2.72.0 fails one
   entity's History read once a `REVIEWED` row exists; fix forward. The SPA already tolerates unknown types.
-- **Reference:** `entities/EntityReview.kt`, `EntityReviewMark.kt`, `EntityReviewPolicyService.kt`, `EntityReviewRoutes.kt`,
+- **Reference:** `entities/EntityReview.kt`, `EntityReviewMark.kt`, `EntityBulkReview.kt`, `EntityReviewPolicyService.kt`, `EntityReviewRoutes.kt`,
   `EntityService.kt` (`applyUpdate`, `insertRow`, `joined` — the reviewer is a LEFT JOIN of `users` through an alias), `EntitySync.kt`
   (`replaceRow`), `V65__entity_review.sql`.
-- **Enforcement:** `EntityReviewResetTest` (every row of the rule, including REST and MCP writes and bulk), `EntityReviewBackfillTest` (the
+- **Enforcement:** `EntityBulkReviewTest` (the mixed run, the batch rules, per-row events and audit lines, no stamp or revision movement),
+  `EntityReviewGraphFilterTest` (shared against unshared for every status set, a mark visible without a rebuild, the kept body untouched),
+  `EntityReviewResetTest` (every row of the rule, including REST and MCP writes and bulk), `EntityReviewBackfillTest` (the
   two backfill statements run verbatim from the classpath over planted events, rolled back), `EntityReviewTest` (the mark, the filter, the
   sort, the overlay), `EntityReviewPolicyTest` (the thresholds; the ONLY class that writes the policy), `EntityWriteSitesTest` (exactly five
-  write sites, the mark's single event and absent version and bump, and the review columns absent from every cached read),
+  write sites, the mark's single event and absent version and bump, the review columns absent from every cached read and the review filter
+  reaching the graph and Errors only through their routes' scope),
   `OntologyRevisionTest` (a mark never bumps), `EntityAtomicHistoryTest` (a failed REVIEWED event rolls the mark back),
   `MigrationChecksumTest`, `StorageCollectorsTest`.
 - **Exception:** the mark bumps no ontology revision (above); `TestEntities.seedBare`/`plant` write rows directly with a review date of 0.

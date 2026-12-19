@@ -25,7 +25,7 @@
      when the hierarchy is mapped).
 3. They tick the parent's group checkbox ("Select all 3 entities in the branch of …").
    - *Expected*: "Selected: 3".
-4. They press **Confirm**, choose the **Stage** field, keep the **Set** operation, pick `beta`
+4. They press **Change a field**, choose the **Stage** field, keep the **Set** operation, pick `beta`
    and press **Preview**.
    - *Expected*: the dry run answers `200`; the summary reads "Will be updated: 2, unchanged: 1,
      cannot be changed: 0."; the two alpha children read "Will update" (with "alpha → beta") and
@@ -70,7 +70,7 @@
      blueprint's own terms (they still store the key).
 2. They open `/entities/bulk-change?blueprint=<blueprint>` and tick all three entities.
    - *Expected*: "Entities shown: 3", "Selected: 3".
-3. They press **Confirm** and open the **Field to change** picker.
+3. They press **Change a field** and open the **Field to change** picker.
    - *Expected*: a "No longer declared" group lists "legacy (stored by 2 selected entities)";
      picking it selects the **Clear** operation and the **Set** operation cannot be chosen.
 4. They press **Preview**.

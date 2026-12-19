@@ -262,7 +262,7 @@ export default function Entities() {
         description={t("entities.intro")}
         actions={
           <Group gap="sm">
-            <BulkChangeButton blueprint={blueprint} q={q} team={team} />
+            <BulkChangeButton blueprint={blueprint} q={q} team={team} reviewFilter={reviewFilter} />
             <Button component={RouterLink} to={ontologyImportPath} variant="default" leftSection={<IconFileImport size={16} />}>
               {t("ontology.importLink")}
             </Button>

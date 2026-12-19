@@ -20,7 +20,7 @@
   "shown": "Wyświetlone encje: {{count}}",
   "selected": "Zaznaczono: {{count}}",
   "overCap": "Zaznacz co najwyżej {{max}} encji w jednej zmianie zbiorczej.",
-  "confirm": "Zatwierdź",
+  "confirm": "Zmień pole",
   "back": "Wstecz",
   "valuesOmitted": "Wartości nie są pokazywane (zbyt długie lub klucz nie jest już deklarowany)",
   "valueRequired": "Podaj wartość do ustawienia. Aby usunąć wartość, użyj opcji Wyczyść.",

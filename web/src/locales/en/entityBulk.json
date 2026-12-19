@@ -16,7 +16,7 @@
   "shown": "Entities shown: {{count}}",
   "selected": "Selected: {{count}}",
   "overCap": "Select at most {{max}} entities per bulk change.",
-  "confirm": "Confirm",
+  "confirm": "Change a field",
   "back": "Back",
   "valuesOmitted": "Values not shown (too long, or the key is no longer declared)",
   "valueRequired": "Enter a value to set. To remove the value, use Clear.",

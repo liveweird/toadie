@@ -16,11 +16,14 @@ export default function BulkChangeButton({
   blueprint,
   q,
   team,
+  reviewFilter,
   size,
 }: {
   blueprint?: string | null;
   q?: string | null;
   team?: string | null;
+  /** The Entities list's Review status choice (2.73.0), carried so "Overdue" then Bulk change lists the overdue ones. */
+  reviewFilter?: string | null;
   /** The canvases' title row uses `xs`, like its toggles; the Entities header keeps the default. */
   size?: ButtonProps["size"];
 }) {
@@ -28,7 +31,7 @@ export default function BulkChangeButton({
   return (
     <Button
       component={RouterLink}
-      to={entityBulkChangePath({ blueprint, q, team })}
+      to={entityBulkChangePath({ blueprint, q, team, reviewStatus: reviewFilter })}
       variant="default"
       size={size}
       leftSection={<IconEdit size={16} />}

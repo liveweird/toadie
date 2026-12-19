@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { ParseKeys } from "i18next";
 import { useTranslation } from "react-i18next";
 import {
   ActionIcon,
@@ -21,6 +22,7 @@ import {
   IconChevronRight,
   IconChevronsDown,
   IconChevronsUp,
+  IconClockCheck,
   IconCode,
   IconFilter,
   IconSitemap,
@@ -32,21 +34,26 @@ import {
   type EntityBulkResult,
   type EntityGraphNode,
 } from "../api/entities";
+import type { EntityBulkReviewResult, EntityReviewStatus } from "../api/entityReview";
 import type { Blueprint } from "../api/blueprints";
 import BlueprintPickPills from "../components/BlueprintPickPills";
 import CollapsibleHeader, { type HeaderSection } from "../components/CollapsibleHeader";
 import EmptyState from "../components/EmptyState";
 import EntityBulkChangeModal, { type BulkTarget } from "../components/EntityBulkChangeModal";
+import EntityBulkReviewModal from "../components/EntityBulkReviewModal";
 import EntityFindingsBadge from "../components/EntityFindingsBadge";
 import EntityGraphFilterControls from "../components/EntityGraphFilterControls";
 import EntityQueryBar from "../components/EntityQueryBar";
 import HierarchyPicker from "../components/HierarchyPicker";
 import LoadingBlock from "../components/LoadingBlock";
+import ReviewStatusIcon from "../components/ReviewStatusIcon";
+import ReviewStatusSelect from "../components/ReviewStatusSelect";
 import TierDot from "../components/TierDot";
 import VirtualTreeList from "../components/VirtualTreeList";
-import { useBlueprintParam, useQParam, useTeamParam } from "../hooks/useBlueprintParam";
+import { useBlueprintParam, useQParam, useReviewStatusParam, useTeamParam } from "../hooks/useBlueprintParam";
 import { useBlueprints } from "../hooks/useBlueprints";
 import { useEntityQuery } from "../hooks/useEntityQuery";
+import { useEntityReviewStatus } from "../hooks/useEntityReviewStatus";
 import { useHierarchies } from "../hooks/useHierarchies";
 import { useQueryDiagnostics } from "../hooks/useQueryDiagnostics";
 import { isBoolean, isString, useStoredState } from "../hooks/useStoredState";
@@ -61,10 +68,19 @@ import { buildEntityHierarchy, effectiveHierarchyId } from "../utils/entityGraph
 import { editEntityPath } from "../utils/entityLinks";
 import type { HierarchyNode } from "../utils/hierarchy";
 import { queryProblemDiagnostics } from "../utils/queryDiagnostics";
+import { reviewFilterStatuses, type ReviewFilter } from "../utils/reviewStatus";
 import { loadErrorMessage } from "../utils/saveError";
 import { blueprintTierLookup, type Tier } from "../utils/tiers";
 import { branchKeys, flattenTree, type TreeRow } from "../utils/treeRows";
 import classes from "../theme.module.css";
+
+// Literal keys (unusedKeys.test.ts): the carried review filter, named in its banner in the Filters drawer's own words.
+const REVIEW_FILTER_LABEL: Record<ReviewFilter, ParseKeys> = {
+  overdue: "entityReview.filter.overdue",
+  due: "entityReview.filter.due",
+  "due-or-overdue": "entityReview.filter.dueOrOverdue",
+  current: "entityReview.filter.current",
+};
 
 /** One tree row: a TARGET (an entity of the picked blueprint) selects itself; a CONTEXT row (an
  *  ancestor along the selected hierarchy, never changed) is a tri-state over every target
@@ -76,6 +92,7 @@ function BulkRow({
   onSelect,
   onToggle,
   tierOf,
+  statusOf,
 }: {
   row: TreeRow<EntityGraphNode>;
   blueprint: string;
@@ -83,6 +100,8 @@ function BulkRow({
   onSelect: (ids: readonly number[], on: boolean) => void;
   onToggle: (key: string) => void;
   tierOf: (identifier: string) => Tier | null;
+  /** The review overlay's verdict for an entity id (`undefined` = current or unknown): the marker is advisory. */
+  statusOf: (id: number) => Exclude<EntityReviewStatus, "CURRENT"> | undefined;
 }) {
   const { t } = useTranslation();
   const { node } = row.item;
@@ -144,6 +163,7 @@ function BulkRow({
             {node.identifier}
           </Text>
         )}
+        {isTarget && <ReviewStatusIcon status={statusOf(node.entityId)} />}
         {isTarget && <EntityFindingsBadge findings={node.findings} />}
       </Group>
     </Group>
@@ -168,6 +188,7 @@ function BulkSelection({
   emptyState,
   onToggle,
   tierOf,
+  statusOf,
 }: {
   blueprint: Blueprint;
   roots: HierarchyNode<EntityGraphNode>[];
@@ -179,10 +200,12 @@ function BulkSelection({
   emptyState: ReactNode;
   onToggle: (key: string) => void;
   tierOf: (identifier: string) => Tier | null;
+  statusOf: (id: number) => Exclude<EntityReviewStatus, "CURRENT"> | undefined;
 }) {
   const { t } = useTranslation();
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
   const [modalTargets, setModalTargets] = useState<BulkTarget[] | null>(null);
+  const [reviewTargets, setReviewTargets] = useState<BulkTarget[] | null>(null);
 
   const shown = useMemo(() => targetsUnder(roots, blueprint.identifier), [roots, blueprint.identifier]);
   const shownIds = useMemo(() => shown.map((node) => node.entityId), [shown]);
@@ -199,6 +222,15 @@ function BulkSelection({
     const done = results.filter((result) => result.status === "UPDATED" || result.status === "UNCHANGED");
     setSelected((current) => withSelection(current, done.map((result) => result.id), false));
   }
+
+  function reviewed(results: readonly EntityBulkReviewResult[]) {
+    // Marked rows leave the selection; the skipped and failed ones stay for a retry.
+    const done = results.filter((result) => result.status === "REVIEWED");
+    setSelected((current) => withSelection(current, done.map((result) => result.id), false));
+  }
+
+  const chosenTargets = () =>
+    chosen.map((node) => ({ id: node.entityId, identifier: node.identifier, title: node.title }));
 
   return (
     <>
@@ -232,6 +264,7 @@ function BulkSelection({
                     onSelect={select}
                     onToggle={onToggle}
                     tierOf={tierOf}
+                    statusOf={statusOf}
                   />
                 )}
               />
@@ -247,16 +280,19 @@ function BulkSelection({
                   </Text>
                 )}
               </Stack>
-              <Button
-                disabled={chosen.length === 0 || overCap}
-                onClick={() =>
-                  setModalTargets(
-                    chosen.map((node) => ({ id: node.entityId, identifier: node.identifier, title: node.title })),
-                  )
-                }
-              >
-                {t("entityBulk.confirm")}
-              </Button>
+              <Group gap="sm">
+                <Button
+                  variant="default"
+                  leftSection={<IconClockCheck size={16} />}
+                  disabled={chosen.length === 0 || overCap}
+                  onClick={() => setReviewTargets(chosenTargets())}
+                >
+                  {t("entityReview.bulk.title")}
+                </Button>
+                <Button disabled={chosen.length === 0 || overCap} onClick={() => setModalTargets(chosenTargets())}>
+                  {t("entityBulk.confirm")}
+                </Button>
+              </Group>
             </Group>
           </Stack>
         </Paper>
@@ -269,6 +305,9 @@ function BulkSelection({
           onApplied={applied}
         />
       )}
+      {reviewTargets !== null && (
+        <EntityBulkReviewModal targets={reviewTargets} onClose={() => setReviewTargets(null)} onApplied={reviewed} />
+      )}
     </>
   );
 }
@@ -277,7 +316,7 @@ function BulkSelection({
  * Bulk change (2.38.0, `/entities/bulk-change`, "Bulk change" in `web/CLAUDE.md`): pick ONE
  * blueprint (`?blueprint=`, the `BlueprintPickPills` row), tick entities in a tree of that
  * blueprint's entities with their ancestors along the selected hierarchy as non-editable
- * context rows (a context checkbox selects every target beneath it), then Confirm opens the
+ * context rows (a context checkbox selects every target beneath it), then "Change a field" opens the
  * modal that changes one field of the selection. Scope filters ride the URL like the Entities
  * list (`?q=`, `?team=`); the query bar is the canvases' shared one. Any authenticated user —
  * no admin gate, like every entity feature.
@@ -287,6 +326,8 @@ export default function EntityBulkChange() {
   const { blueprint, setBlueprint } = useBlueprintParam();
   const { team, setTeam } = useTeamParam();
   const { q, setQ } = useQParam();
+  const { reviewFilter, setReviewFilter } = useReviewStatusParam();
+  const { statusOf } = useEntityReviewStatus();
   const [debouncedQ] = useDebouncedValue(q, 300);
   const { blueprints, loading: blueprintsLoading } = useBlueprints();
   const tierOf = useMemo(() => blueprintTierLookup(blueprints), [blueprints]);
@@ -307,13 +348,14 @@ export default function EntityBulkChange() {
   );
 
   const { data, isLoading, isError, error } = useQuery({
-    queryKey: ["entities", "graph", "bulk", target, ancestors, debouncedQ, team, query.applied],
+    queryKey: ["entities", "graph", "bulk", target, ancestors, debouncedQ, team, query.applied, reviewFilter],
     queryFn: () =>
       getEntityGraph({
         blueprints: [target, ...ancestors],
         q: debouncedQ || undefined,
         team: team || undefined,
         query: query.applied || undefined,
+        reviewStatus: reviewFilter ? reviewFilterStatuses(reviewFilter) : undefined,
       }),
     enabled: target !== "",
     // Keep the previous tree while a filter settles — but never another blueprint's.
@@ -363,11 +405,12 @@ export default function EntityBulkChange() {
       label: t("common.filter.title"),
       open: filtersOpen,
       onOpenChange: setFiltersOpen,
-      count: (q.trim() ? 1 : 0) + (team ? 1 : 0),
+      count: (q.trim() ? 1 : 0) + (team ? 1 : 0) + (reviewFilter ? 1 : 0),
       frame: "paper",
       content: (
         <Group align="flex-end" gap="sm">
           <EntityGraphFilterControls controls={filterControls} showFocus={false} />
+          <ReviewStatusSelect value={reviewFilter} onChange={setReviewFilter} />
         </Group>
       ),
     },
@@ -414,6 +457,7 @@ export default function EntityBulkChange() {
         emptyState={isError ? null : <EmptyState icon={IconSitemap} label={t("entityBulk.empty")} />}
         onToggle={toggle}
         tierOf={tierOf}
+        statusOf={statusOf}
       />
     );
   }
@@ -445,6 +489,23 @@ export default function EntityBulkChange() {
         onChange={setBlueprint}
         tierOf={tierOf}
       />
+
+      {reviewFilter && (
+        <Alert
+          color="blue"
+          variant="light"
+          icon={<IconFilter size={16} />}
+          data-testid="entityBulk-reviewFilter"
+          title={t("entityReview.bulk.filtered", { status: t(REVIEW_FILTER_LABEL[reviewFilter]) })}
+        >
+          <Group justify="space-between" gap="sm" wrap="nowrap">
+            <Text size="sm">{t("entityReview.bulk.filteredHint")}</Text>
+            <Button size="xs" variant="default" onClick={() => setReviewFilter(null)}>
+              {t("entityReview.bulk.filterClear")}
+            </Button>
+          </Group>
+        </Alert>
+      )}
 
       {isError && refusedRun.length === 0 && (
         <Alert color="red" variant="light" title={t("entityBulk.loadFailed")}>

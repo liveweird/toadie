@@ -144,10 +144,19 @@ export type GetEntityGraphQuery = {
    *  the shown set to the entities its `RETURN` variables bind to, intersected with the other
    *  filters. Blank/absent = no query. A refused query is the `EntityQueryInvalid` `400`. */
   query?: string;
+  /** The entities whose review status (2.73.0) is ANY of these, decided by the server against the
+   *  thresholds in force — the bulk page's carried filter. Empty/absent = no filter. */
+  reviewStatus?: readonly EntityReviewStatus[];
 };
 
 export async function getEntityGraph(query: GetEntityGraphQuery = {}): Promise<EntityGraph> {
-  const params = buildQuery({ blueprint: query.blueprints, team: query.team, q: query.q, query: query.query });
+  const params = buildQuery({
+    blueprint: query.blueprints,
+    team: query.team,
+    q: query.q,
+    query: query.query,
+    reviewStatus: query.reviewStatus,
+  });
   return jsonRequest<EntityGraph>(`/api/v1/entities/graph${params ? `?${params}` : ""}`);
 }
 

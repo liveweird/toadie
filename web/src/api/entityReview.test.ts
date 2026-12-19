@@ -1,8 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { jsonResponse } from "../test/http";
 import { ApiError } from "./http";
-import { getEntityReviewPolicy, getEntityReviewStatus, markEntityReviewed, replaceEntityReviewPolicy } from "./entityReview";
-import { listEntities } from "./entities";
+import {
+  bulkReviewEntities,
+  getEntityReviewPolicy,
+  getEntityReviewStatus,
+  markEntityReviewed,
+  replaceEntityReviewPolicy,
+} from "./entityReview";
+import { getEntityGraph, listEntities } from "./entities";
 
 describe("entity review API wrappers", () => {
   let mockFetch: ReturnType<typeof vi.fn>;
@@ -56,5 +62,22 @@ describe("entity review API wrappers", () => {
     expect(call(0)[0]).toBe("/api/v1/entities?blueprint=service&reviewStatus=DUE&reviewStatus=OVERDUE&page=1&pageSize=20&sort=-lastReviewedAt");
     await listEntities({ blueprint: "service", reviewStatus: [], page: 1, pageSize: 20 });
     expect(call(1)[0]).not.toContain("reviewStatus");
+  });
+
+  test("the bulk review posts the ids and returns one result per entity", async () => {
+    const response = { bulkId: "b", results: [{ id: 1, status: "REVIEWED", updatedAt: 3 }, { id: 2, status: "STALE", message: "gone" }] };
+    mockFetch.mockResolvedValueOnce(jsonResponse(200, response));
+    expect(await bulkReviewEntities({ entities: [{ id: 1 }, { id: 2, updatedAt: 7 }] })).toEqual(response);
+    expect(call(0)[0]).toBe("/api/v1/entities/bulk-review");
+    expect(call(0)[1]?.method).toBe("POST");
+    expect(JSON.parse(String(call(0)[1]?.body))).toEqual({ entities: [{ id: 1 }, { id: 2, updatedAt: 7 }] });
+  });
+
+  test("the graph repeats reviewStatus once per status and omits it when empty", async () => {
+    mockFetch.mockImplementation(() => Promise.resolve(jsonResponse(200, { nodes: [], edges: [] })));
+    await getEntityGraph({ blueprints: ["service"], reviewStatus: ["DUE", "OVERDUE"] });
+    expect(call(0)[0]).toBe("/api/v1/entities/graph?blueprint=service&reviewStatus=DUE&reviewStatus=OVERDUE");
+    await getEntityGraph({ blueprints: ["service"], reviewStatus: [] });
+    expect(call(1)[0]).toBe("/api/v1/entities/graph?blueprint=service");
   });
 });

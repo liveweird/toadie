@@ -164,6 +164,15 @@ describe("Entities list — entity review", () => {
     expect(screen.getByRole("button", { name: /^Filters/ }).textContent).toBe("Filters");
   });
 
+  test("the Bulk change link carries the review filter, so Overdue then Bulk change lists the overdue ones", async () => {
+    stub();
+    renderList("/entities?blueprint=service&reviewStatus=overdue");
+    expect(await screen.findByRole("link", { name: "Bulk change" })).toHaveAttribute(
+      "href",
+      "/entities/bulk-change?blueprint=service&reviewStatus=overdue",
+    );
+  });
+
   test("Mark as reviewed confirms, posts the displayed updatedAt, toasts and refreshes the list", async () => {
     const fetchStub = stub({
       extra: [{ method: "POST", match: "/api/v1/entities/5/review", respond: new Response(null, { status: 204 }) }],

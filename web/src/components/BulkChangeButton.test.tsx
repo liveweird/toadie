@@ -15,4 +15,12 @@ describe("BulkChangeButton", () => {
     renderWithProviders(<BulkChangeButton />);
     expect(screen.getByRole("link", { name: "Bulk change" })).toHaveAttribute("href", "/entities/bulk-change");
   });
+
+  test("carries the Entities list's review-status choice", () => {
+    renderWithProviders(<BulkChangeButton blueprint="service" reviewFilter="overdue" />);
+    expect(screen.getByRole("link", { name: "Bulk change" })).toHaveAttribute(
+      "href",
+      "/entities/bulk-change?blueprint=service&reviewStatus=overdue",
+    );
+  });
 });

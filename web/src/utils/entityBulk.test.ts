@@ -5,6 +5,7 @@ import type { HierarchyNode } from "./hierarchy";
 import {
   ancestorBlueprints,
   bulkCounts,
+  bulkReviewCounts,
   bulkFields,
   bulkValueOf,
   checkState,
@@ -194,5 +195,16 @@ describe("requests and results", () => {
     expect(singleVisibleBlueprint(undefined, ["a"])).toBe("a");
     expect(singleVisibleBlueprint(undefined, ["a", "b"])).toBeUndefined();
     expect(singleVisibleBlueprint([], ["a", "b"])).toBeUndefined();
+  });
+});
+
+describe("bulkReviewCounts", () => {
+  test("tallies each status, zero for the absent ones", () => {
+    expect(bulkReviewCounts([{ status: "REVIEWED" }, { status: "REVIEWED" }, { status: "ERROR" }])).toEqual({
+      REVIEWED: 2,
+      STALE: 0,
+      ERROR: 1,
+    });
+    expect(bulkReviewCounts([])).toEqual({ REVIEWED: 0, STALE: 0, ERROR: 0 });
   });
 });

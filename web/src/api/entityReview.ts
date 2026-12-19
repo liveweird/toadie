@@ -11,6 +11,10 @@ import type { components, paths } from "./schema";
 export type EntityReviewStatus = components["schemas"]["EntityReviewStatus"];
 export type EntityReviewPolicy = components["schemas"]["EntityReviewPolicy"];
 export type EntityReviewPolicyRequest = components["schemas"]["EntityReviewPolicyRequest"];
+export type EntityBulkReviewRequest = components["schemas"]["EntityBulkReviewRequest"];
+export type EntityBulkReviewResponse = components["schemas"]["EntityBulkReviewResponse"];
+export type EntityBulkReviewResult = components["schemas"]["EntityBulkReviewResult"];
+export type EntityBulkReviewStatus = components["schemas"]["EntityBulkReviewStatus"];
 export type EntityReviewStatusResponse =
   paths["/api/v1/entities/review-status"]["get"]["responses"]["200"]["content"]["application/json"];
 
@@ -39,5 +43,18 @@ export async function markEntityReviewed(id: number, expectedUpdatedAt: number):
   await voidRequest(`/api/v1/entities/${id}/review`, {
     method: "POST",
     body: JSON.stringify({ expectedUpdatedAt }),
+  });
+}
+
+/**
+ * Mark up to 200 entities as reviewed in one request (2.73.0; `POST /api/v1/entities/bulk-review`):
+ * one result per entity, in request order — REVIEWED, STALE (gone, or changed since the stamp the
+ * caller sent) or ERROR; one failing row never fails its siblings. The bulk page sends no stamps
+ * (its tree comes from the Entity graph, whose nodes carry none), so its marks are unguarded.
+ */
+export async function bulkReviewEntities(body: EntityBulkReviewRequest): Promise<EntityBulkReviewResponse> {
+  return jsonRequest<EntityBulkReviewResponse>("/api/v1/entities/bulk-review", {
+    method: "POST",
+    body: JSON.stringify(body),
   });
 }

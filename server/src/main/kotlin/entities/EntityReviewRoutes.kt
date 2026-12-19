@@ -87,5 +87,7 @@ internal suspend fun ApplicationCall.reviewScope(policyService: EntityReviewPoli
         ReviewStatus.entries.firstOrNull { it.name == value }
             ?: throw BadRequestException("reviewStatus must be one of ${ReviewStatus.entries.joinToString()}")
     }.toSet()
+    // Every status is no filter: the graph then keeps its cached body instead of paying for a read that narrows nothing.
+    if (statuses.size == ReviewStatus.entries.size) return null
     return policyService.get().scope(statuses, System.currentTimeMillis())
 }

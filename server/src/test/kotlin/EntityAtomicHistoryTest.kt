@@ -7,6 +7,8 @@ import ch.nokillswit.blueprints.RelationDefinition
 import ch.nokillswit.blueprints.blueprintJson
 import ch.nokillswit.entities.EntityBulkChangeRequest
 import ch.nokillswit.entities.EntityBulkOperation
+import ch.nokillswit.entities.EntityBulkReviewRequest
+import ch.nokillswit.entities.EntityBulkReviewStatus
 import ch.nokillswit.entities.EntityBulkStatus
 import ch.nokillswit.entities.EntityBulkTarget
 import ch.nokillswit.entities.EntityEventType
@@ -17,6 +19,7 @@ import ch.nokillswit.entities.baselineJson
 import ch.nokillswit.entities.toDocument
 import ch.nokillswit.infra.fetch.SourceWrite
 import ch.nokillswit.entities.bulkChange
+import ch.nokillswit.entities.bulkReview
 import ch.nokillswit.entities.import
 import ch.nokillswit.entities.markReviewed
 import ch.nokillswit.entities.syncFromSource
@@ -367,6 +370,54 @@ class EntityAtomicHistoryTest {
             }
         } finally {
             TestEntities.remove(good1, failing, good2)
+            TestBlueprints.remove(bpId)
+        }
+    }
+
+    @Test
+    fun `a failed bulk REVIEWED event makes that row an ERROR while its neighbours keep their marks and events`() = testApplication {
+        usePostgresTestcontainer()
+        val creator = seedUser("eatomic-bulkrev-creator")
+        val actor = seedUser("eatomic-bulkrev")
+        val bpId = unique("bp-eatomic-bulkrev")
+        val ids = List(3) { unique("ent-eatomic-bulkrev$it") }
+        try {
+            simpleBlueprint(bpId, creator)
+            val created = ids.map { service.create(request(bpId, it), creator) }
+            val old = TestEntities.twentyYearsAgo()
+            created.forEach { TestEntities.backdateReview(it.id, old, by = creator) }
+            val failingRow = rowJson(created[1].id)
+            val eventsBefore = created.associate { it.id to eventCount(it.id) }
+            val committed = mutableListOf<UInt>()
+            val errorLog = LogCapture("ch.nokillswit.entities.EntityBulkReview")
+            val response = try {
+                withFailingEventInsert(forActorOn(actor, created[1].id)) {
+                    service.bulkReview(EntityBulkReviewRequest(created.map { EntityBulkTarget(it.id) }), actor) { committed += it.id }
+                }
+            } finally {
+                errorLog.detach()
+            }
+            assertEquals(listOf(created[0].id, created[2].id), committed, "onCommitted fired for the neighbours, never for the ERROR row")
+            val warnings = errorLog.events.filter { it.level == ch.qos.logback.classic.Level.WARN }
+            assertEquals(1, warnings.size, "one WARN for the ERROR row")
+            val line = warnings.single().formattedMessage
+            assertTrue(line.contains("entityId=${created[1].id}") && ids[1] !in line, "the entity id, never its content: $line")
+            assertEquals(
+                listOf(EntityBulkReviewStatus.REVIEWED, EntityBulkReviewStatus.ERROR, EntityBulkReviewStatus.REVIEWED),
+                response.results.map { it.status },
+            )
+            assertEquals(failingRow, rowJson(created[1].id), "the failed row rolled back with its event")
+            assertEquals(old, TestEntities.reviewOf(created[1].id).lastReviewedAt)
+            assertEquals(eventsBefore.getValue(created[1].id), eventCount(created[1].id))
+            for (neighbour in listOf(created[0], created[2])) {
+                assertTrue(TestEntities.reviewOf(neighbour.id).lastReviewedAt > old, "the neighbour's mark committed")
+                assertEquals(actor, TestEntities.reviewOf(neighbour.id).lastReviewedBy)
+                val event = TestEntityEvents.of(neighbour.id).last()
+                assertEquals(EntityEventType.REVIEWED, event.type)
+                assertEquals(mapOf("origin" to "bulk", "bulkId" to response.bulkId), event.params)
+            }
+        } finally {
+            TestEntities.remove(*ids.toTypedArray())
             TestBlueprints.remove(bpId)
         }
     }
