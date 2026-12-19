@@ -363,6 +363,36 @@ describe("deployment and verification safety defaults", () => {
     for (const line of froms) expect(line).toMatch(/^FROM\s+(--platform=\$BUILDPLATFORM\s+)?\S+@sha256:[0-9a-f]{64}(\s+AS\s+\S+)?$/);
   });
 
+  it("retries a failed download in the image build, with the checksums still enforced", () => {
+    const wrapper = readFileSync(resolve(repoRoot, "gradle/wrapper/gradle-wrapper.properties"), "utf8");
+    expect(wrapper).toMatch(/^retries=3$/m);
+    expect(wrapper).toMatch(/^networkTimeout=30000$/m);
+    expect(wrapper).toMatch(/^distributionSha256Sum=[0-9a-f]{64}$/m);
+    const steps = dockerfileSource
+      .replaceAll("\\\n", " ")
+      .split("\n")
+      .filter((line) => /^RUN\b.*\.\/gradlew\b/.test(line));
+    expect(steps).toHaveLength(2);
+    for (const step of steps) {
+      const script = step.replace(/^RUN /, "");
+      expect(script).not.toMatch(/--dependency-verification|-F\s/);
+      const run = (failures) => {
+        const dir = mkdtempSync(join(tmpdir(), "gradle-retry-"));
+        try {
+          writeFileSync(join(dir, "sleep"), "#!/bin/sh\n", { mode: 0o755 });
+          writeFileSync(join(dir, "gradlew"), `#!/bin/sh\necho x >> calls\n[ "$(wc -l < calls)" -gt ${failures} ]\n`, { mode: 0o755 });
+          const { status } = spawnSync("/bin/sh", ["-c", script], { cwd: dir, env: { PATH: `${dir}${delimiter}/usr/bin${delimiter}/bin` } });
+          return { status, calls: readFileSync(join(dir, "calls"), "utf8").trim().split("\n").length };
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
+        }
+      };
+      expect(run(0)).toEqual({ status: 0, calls: 1 });
+      expect(run(2)).toEqual({ status: 0, calls: 3 });
+      expect(run(3)).toEqual({ status: 1, calls: 3 });
+    }
+  });
+
   it("pins every remote GitHub Action by full commit SHA with its release tag as a comment", () => {
     // A tag can be moved; a commit cannot. Dependabot's github-actions ecosystem bumps the SHA and the comment together.
     for (const source of [ciSource, e2eSource, fixupWorkflowSource]) {
