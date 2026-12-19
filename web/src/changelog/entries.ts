@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.74.4",
+    date: "2026-12-19",
+    en: `**One bad row no longer stops an import.** If one entity or blueprint in an import had a line break in its title or identifier, the whole import was refused. Now only that row is marked as invalid, and the others are imported. The same goes for a sync from source. This version also updates the libraries Toadie is built on.`,
+    pl: `**Jeden błędny wiersz nie zatrzymuje już importu.** Gdy jedna encja lub jeden blueprint w imporcie miały znak nowego wiersza w tytule albo identyfikatorze, cały import był odrzucany. Teraz tylko ten wiersz jest oznaczany jako niepoprawny, a pozostałe są importowane. To samo dotyczy synchronizacji ze źródła. Ta wersja aktualizuje też biblioteki, na których zbudowano Toadie.`,
+  },
+  {
     version: "2.74.3",
     date: "2026-12-19",
     en: `**A more accurate sync report, and clearer buttons for screen readers.** If a sync from source stopped halfway, its report could name the wrong entity as saved when two blueprints had an entity with the same identifier. It now always names the right one. A change sent by an AI assistant no longer starts if its request was cancelled while the change was waiting its turn. The page arrows under an entity’s history, versions and field history now have names that screen readers can read, and so does the loading sign in the matrix details.`,
