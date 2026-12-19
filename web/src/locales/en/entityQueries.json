@@ -35,6 +35,7 @@
   "saveConflict": "You already have a saved query with this name",
   "saveForbidden": "Only the creator can change a public query",
   "saveGone": "This saved query no longer exists",
+  "saveLimit": "You have reached the limit of 100 saved queries. Delete one you no longer need and try again.",
   "deleteTitle": "Delete saved query?",
   "deleteFailed": "Could not delete the saved query",
   "deleteBody": "Saved query \"{{name}}\" will be gone for everyone who can see it.",

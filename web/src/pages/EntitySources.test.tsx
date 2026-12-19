@@ -274,6 +274,20 @@ describe("EntitySources page", () => {
       expect(answers).toBe(2);
     });
 
+    test("checks the administrator turned off are said in words, offer no Check now and are not asked again", async () => {
+      const user = userEvent.setup();
+      const stub = renderPage({
+        remote: () =>
+          Response.json(entitySourceRemoteStateResponse({ status: "DISABLED", committedAt: null, revision: null, change: "UNKNOWN", changeBasis: null })),
+      });
+      expect(await screen.findByText("Checks are turned off")).toBeInTheDocument();
+      expect(screen.getByText("The administrator turned off the checks against GitHub and GitLab.")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Operations for https://github.com/acme/catalog/blob/main/services.json" }));
+      await screen.findByRole("menuitem", { name: "Sync from source" });
+      expect(screen.queryByRole("menuitem", { name: "Check now" })).toBeNull();
+      expect(remoteCalls(stub)).toEqual([`/api/v1/entity-sources/${GITHUB_KEY}/remote-state`]);
+    });
+
     test("a failed Check now says so inline and keeps the earlier answer", async () => {
       const user = userEvent.setup();
       renderPage({

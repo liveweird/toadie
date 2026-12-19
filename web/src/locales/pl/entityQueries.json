@@ -35,6 +35,7 @@
   "saveConflict": "Masz już zapisane zapytanie o tej nazwie",
   "saveForbidden": "Tylko osoba, która utworzyła publiczne zapytanie, może je zmieniać",
   "saveGone": "To zapisane zapytanie już nie istnieje",
+  "saveLimit": "Osiągnięto limit 100 zapisanych zapytań. Usuń zapytanie, którego już nie potrzebujesz, i spróbuj ponownie.",
   "deleteTitle": "Usunąć zapisane zapytanie?",
   "deleteFailed": "Nie udało się usunąć zapisanego zapytania",
   "deleteBody": "Zapisane zapytanie „{{name}}” zniknie dla wszystkich osób, które je widzą.",

@@ -63,6 +63,12 @@ const limitRemote = createLimiter(4);
 const REMOTE_STALE_MS = 30_000;
 
 /**
+ * A `DISABLED` answer (the operator turned provider checks off, 2.67.0) is believed longer, so a focus or a remount does not ask again —
+ * but not for ever: an administrator may switch the checks back on, and a tab left open must notice within minutes.
+ */
+export const REMOTE_DISABLED_STALE_MS = 5 * 60_000;
+
+/**
  * The remote state of one location (2.64.0): the last commit that touched its repository file and whether it changed after the
  * import, loaded lazily — only a row whose address IS a repository file asks, once, when it is shown — plus `checkNow`, which asks the
  * provider again (`refresh=true`) and replaces the cached answer. A transport failure is `failed`, never a thrown error.
@@ -74,7 +80,7 @@ export function useEntitySourceRemote(source: Pick<EntitySource, "key" | "refere
     queryKey: entitySourceRemoteKey(source.key),
     queryFn: ({ signal }) => limitRemote(() => getEntitySourceRemoteState(source.key, false, signal), signal),
     enabled,
-    staleTime: REMOTE_STALE_MS,
+    staleTime: (current) => (current.state.data?.status === "DISABLED" ? REMOTE_DISABLED_STALE_MS : REMOTE_STALE_MS),
     retry: false,
     refetchOnWindowFocus: false,
   });
@@ -84,6 +90,9 @@ export function useEntitySourceRemote(source: Pick<EntitySource, "key" | "refere
   });
   return {
     enabled,
+    // The "Check now" action: only for a repository file the server can still look up — not when the operator turned the checks off
+    // (`DISABLED`), and not for a file pinned to a commit (`PINNED`: it cannot change, so the server never calls the provider for it).
+    canCheck: enabled && query.data?.status !== "DISABLED" && query.data?.status !== "PINNED",
     state: query.data,
     loading: enabled && query.isPending,
     failed: enabled && query.isError && query.data === undefined,

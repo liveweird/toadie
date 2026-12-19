@@ -217,7 +217,7 @@ function EntitySourceRow({
           >
             {t("ontology.export.button")}
           </Menu.Item>
-          {remote.enabled && (
+          {remote.canCheck && (
             <Menu.Item leftSection={<IconRefresh size={14} />} disabled={remote.checking} onClick={remote.checkNow}>
               {t("entitySources.action.checkNow")}
             </Menu.Item>

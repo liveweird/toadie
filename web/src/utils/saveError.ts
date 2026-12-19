@@ -60,6 +60,12 @@ export function isEntityQueryChanged(err: unknown): boolean {
     err.type === "urn:toadie:entity-query-changed";
 }
 
+/** A saved entity query refused because the caller already has 100 active ones (2.67.0): a `400` with its own problem type. */
+export function isSavedQueryLimit(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 400 &&
+    err.type === "urn:toadie:saved-query-limit";
+}
+
 /** A guarded Port sync fetched from a source reference that changed before the write lock. */
 export function isSourceReferenceConflict(err: unknown): boolean {
   return err instanceof ApiError && err.status === 409 &&

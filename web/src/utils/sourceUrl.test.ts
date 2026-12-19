@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { MAX_SOURCE_URL_LENGTH, normalizeSourceUrl, sourceUrlProblem } from "./sourceUrl";
+import { MAX_SOURCE_URL_LENGTH, normalizeSourceUrl, sourceUrlProblem, sourceUrlToStore } from "./sourceUrl";
 
 describe("sourceUrlProblem", () => {
   test("a blank value has no problem — the field is optional", () => {
@@ -57,5 +57,29 @@ describe("normalizeSourceUrl", () => {
     expect(normalizeSourceUrl("https://example.com/blob/of/text.yaml")).toBe(
       "https://example.com/blob/of/text.yaml",
     );
+  });
+});
+
+describe("sourceUrlToStore", () => {
+  const BLOB = "https://github.com/acme/service/blob/main/catalog-info.yaml";
+  const RAW = "https://raw.githubusercontent.com/acme/service/main/catalog-info.yaml";
+
+  test("a blank value is omitted", () => {
+    expect(sourceUrlToStore("  ", RAW)).toBeUndefined();
+    expect(sourceUrlToStore("")).toBeUndefined();
+  });
+
+  test("a newly entered or changed browser link is normalized and trimmed", () => {
+    expect(sourceUrlToStore(` ${BLOB} `)).toBe(RAW);
+    expect(sourceUrlToStore(BLOB, "https://example.com/old.yaml")).toBe(RAW);
+  });
+
+  test("an untouched reference keeps its stored spelling, whitespace aside", () => {
+    expect(sourceUrlToStore(BLOB, BLOB)).toBe(BLOB);
+    expect(sourceUrlToStore(`${BLOB} `, BLOB)).toBe(BLOB);
+  });
+
+  test("a reference that needs no rewrite passes through", () => {
+    expect(sourceUrlToStore("https://example.com/a.yaml")).toBe("https://example.com/a.yaml");
   });
 });

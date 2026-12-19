@@ -1674,6 +1674,13 @@ export interface paths {
          *     required at save time: blueprints change, and a stale query shows its diagnostics
          *     when it is applied. A name already held by one of the caller's own active saved
          *     queries (case-insensitively) is a `409`; different users may reuse a name.
+         *
+         *     2.67.0: a user may have at most 100 ACTIVE saved queries (the Errors report reads every query its caller can see on every
+         *     request); creating the 101st is a `400` with the problem `type` `urn:toadie:saved-query-limit` (no `diagnostics` member) and
+         *     a `detail` naming the limit; every other `400` keeps the default type. The count and the insert are one atomic step, so two
+         *     parallel creates at 99 give one `201` and one `400`. Order at the cap: a name the caller already holds (case-insensitively)
+         *     is still the `409`, never the limit `400`. A user already above 100 keeps every query and can still replace and delete them.
+         *     A soft-deleted query does not count.
          */
         post: operations["createEntityQuery"];
         delete?: never;
@@ -2409,6 +2416,10 @@ export interface paths {
          *     apart; `RATE_LIMITED` carries `retryAt`; `UNAVAILABLE` covers a timeout, a server error and a redirect), and a
          *     previous good answer is still reported with `checkedAt` saying when it was read.
          *
+         *     When the operator turned provider checks off (`SOURCE_CHECKS_ENABLED=false`, 2.67.0) an address that would have needed a
+         *     call answers `DISABLED` instead — no outbound call, no dates, no revision, `change` `UNKNOWN`, nothing cached and nothing
+         *     audited — whatever tokens are configured.
+         *
          *     `change` is the verdict. The evidence, strongest first: a revision recorded by `PUT …/review` that differs from the
          *     remote one is `CHANGED` with basis `REVISION`; otherwise the file's last commit date is compared with the review time or,
          *     with no review, with the OLDEST entity sync stamp (basis `DATE`); an entity that was never synced, with no review to vouch
@@ -3095,6 +3106,8 @@ export interface paths {
          *     cached copy. The lookup is bounded (three seconds, a provider call at most five) and best-effort: when
          *     the commit cannot be read the given address is fetched and `source` carries no `revision`; another
          *     kind of address, or a pinned commit, omits `source`. It never fails the fetch itself.
+         *     2.67.0: with provider checks turned off by the operator (`SOURCE_CHECKS_ENABLED=false`) the lookup is not made at all, whatever
+         *     tokens are set: `source` names the location and carries no `revision` (the content is still fetched).
          *
          *     2.66.0, opt-in: when the operator configured a read-only source-host token (`SOURCE_GITHUB_TOKEN`, `SOURCE_GITLAB_TOKENS`)
          *     and the address is a file of that provider, the content is read through the provider's API with that token — any file
@@ -5339,10 +5352,12 @@ export interface components {
              *     `NOT_A_FILE` — a GitHub or GitLab address that names no single file. `UNSUPPORTED_HOST` — any other host.
              *     `NOT_FOUND` — no ref/path split holds the file, or the project is missing or private. `FORBIDDEN` — 401 or 403
              *     without a rate-limit signal. `RATE_LIMITED` — the provider's allowance is spent (`retryAt`). `UNAVAILABLE` — a
-             *     timeout, a server error, a redirect or an unreadable answer.
+             *     timeout, a server error, a redirect or an unreadable answer. `DISABLED` (2.67.0) — the operator turned provider
+             *     checks off (`SOURCE_CHECKS_ENABLED=false`): no call was made, there is no commit, `change` is `UNKNOWN`, and the
+             *     answer is never cached.
              * @enum {string}
              */
-            status: "OK" | "PINNED" | "NOT_A_FILE" | "UNSUPPORTED_HOST" | "NOT_FOUND" | "FORBIDDEN" | "RATE_LIMITED" | "UNAVAILABLE";
+            status: "OK" | "PINNED" | "NOT_A_FILE" | "UNSUPPORTED_HOST" | "NOT_FOUND" | "FORBIDDEN" | "RATE_LIMITED" | "UNAVAILABLE" | "DISABLED";
             /**
              * Format: int64
              * @description Epoch millis of the committer date of the last commit that touched the file; null when none was read. After a failed check it is the last GOOD one, `checkedAt` saying when.

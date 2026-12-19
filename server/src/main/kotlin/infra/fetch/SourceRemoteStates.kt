@@ -13,7 +13,7 @@ import kotlinx.serialization.Serializable
 
 /** What a source address's repository file is, remotely (2.64.0). Derived by [SourceRemoteStates]; the OpenAPI enum of the same name. */
 @Serializable
-enum class SourceRemoteStatus { OK, PINNED, NOT_A_FILE, UNSUPPORTED_HOST, NOT_FOUND, FORBIDDEN, RATE_LIMITED, UNAVAILABLE }
+enum class SourceRemoteStatus { OK, PINNED, NOT_A_FILE, UNSUPPORTED_HOST, NOT_FOUND, FORBIDDEN, RATE_LIMITED, UNAVAILABLE, DISABLED }
 
 /**
  * One answer. [revision] and [committedAt] are the last commit that touched the file — of THIS check when [status] is
@@ -42,6 +42,10 @@ data class SourceRemoteState(
  *
  * - **No call:** an address that is not a repository file (a repository or tree page, another host) and a file pinned to a commit
  *   id — answered from the text alone, never cached.
+ * - **Switched off** ([checksEnabled] false, `SOURCE_CHECKS_ENABLED=false`, 2.67.0): the operator turned provider checks off, e.g. where
+ *   outbound access is restricted. An address that WOULD have needed a call (an unpinned repository file) answers [SourceRemoteStatus.DISABLED]
+ *   (no commit, never cached, `calls` 0 — so no audit and no per-user budget spent) and [lookupForFetch] reads no commit either, whatever
+ *   tokens are set. The no-call answers above keep their own statuses: they are true and cost nothing.
  * - **Cache:** keyed by provider + project + ref-and-path (two spellings of one file share an entry), capacity [CAPACITY], oldest
  *   evicted. Freshness: an `OK` answer [OK_TTL_MILLIS] (30 minutes keeps about thirty files inside the unauthenticated hourly
  *   limit) — or, for an answer the configured token itself gave (2.66.0), [OK_TTL_AUTHENTICATED_MILLIS] (5 minutes: the token's
@@ -69,6 +73,7 @@ data class SourceRemoteState(
 class SourceRemoteStates(
     private val client: GitHostClient,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val checksEnabled: Boolean = true,
 ) {
     private class Entry(val state: SourceRemoteState, val freshUntil: Long, val retainUntil: Long, val lastGood: SourceRemoteState?)
 
@@ -90,7 +95,9 @@ class SourceRemoteStates(
             is SourceReference.NotAFile -> return local(SourceRemoteStatus.NOT_A_FILE)
             is SourceReference.RepositoryFile -> reference
         }
-        if (file.pinnedCommit) return local(SourceRemoteStatus.PINNED)
+        if (file.pinnedCommit || !checksEnabled) {
+            return local(if (file.pinnedCommit) SourceRemoteStatus.PINNED else SourceRemoteStatus.DISABLED)
+        }
         val key = cacheKey(file)
         val now = clock()
         val cached = peek(key)
@@ -130,6 +137,8 @@ class SourceRemoteStates(
         val file = parseSourceReference(trimmed) as? SourceReference.RepositoryFile ?: return null
         if (file.pinnedCommit) return null
         val locationKey = sourceLocationKey(trimmed)
+        // Switched off: name the location with no commit and make no call (the shape of an exhausted budget).
+        if (!checksEnabled) return FetchLookup(locationKey, file, null, null, 0)
         val budgets = client.budgets
         // The lookup goes on while either credential still has budget: the token's (when one is in use) or the unauthenticated one.
         val tokenLeft = budgets.spent(userId, token = true) < SourceCallBudgets.TOKEN_CALLS_PER_USER

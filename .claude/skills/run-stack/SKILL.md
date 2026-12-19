@@ -67,6 +67,11 @@ read-only and limited to the catalog repositories. Rule and enforcement: `.claud
 - **Kubernetes.** Optional keys of `toadie-secrets` (never the ConfigMap): `kubectl -n toadie patch secret toadie-secrets --type merge -p
   "{\"stringData\":{\"SOURCE_GITHUB_TOKEN\":\"<token>\",\"SOURCE_GITLAB_TOKENS\":\"gitlab.com=<token>\"}}"`, then
   `kubectl -n toadie rollout restart deployment/app`.
+- **Turn the provider checks off (2.67.0).** Where outbound access to GitHub/GitLab is restricted, every check on the Source locations page would
+  wait for a timeout. `SOURCE_CHECKS_ENABLED=false` (default `true`; any other value refuses to start) makes the server skip EVERY last-commit lookup,
+  whatever tokens are set: the page reads "Checks are turned off" with no Check now action, and fetching a file's content still works. Compose: set it
+  in the shell or `.env` and run `docker compose up -d --no-deps app`; Kubernetes: an optional key of the `toadie-config` ConfigMap, then
+  `kubectl -n toadie rollout restart deployment/app`. The boot log carries one INFO line when it is off.
 - **Verify.** The boot log carries one WARN per configured token ("every signed-in user can read ..."). A provider answering 401 to a token logs ONE
   line per 10 minutes naming the host and the variable (never the token): public files stay readable, private ones read as forbidden on the Source
   locations page until the token is replaced. A malformed value refuses to start and names the key only.

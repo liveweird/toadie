@@ -244,6 +244,40 @@ describe("EditBlueprint page", () => {
     expect(body.sourceUrl).toBe(STORED_WITH_SOURCE.sourceUrl);
   });
 
+  test.each([
+    ["an untouched stored browser link is sent back verbatim", undefined, "https://github.com/acme/ontology/blob/main/service.json"],
+    [
+      "a newly typed browser link is stored in its raw spelling",
+      "https://github.com/acme/ontology/blob/main/other.json",
+      "https://raw.githubusercontent.com/acme/ontology/main/other.json",
+    ],
+  ])("%s", async (_name, typed, expected) => {
+    const stored = { ...STORED_WITH_SOURCE, sourceUrl: "https://github.com/acme/ontology/blob/main/service.json" };
+    mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (method === "GET" && url === "/api/v1/blueprints/7") return Promise.resolve(jsonResponse(200, stored));
+      if (method === "PUT" && url === "/api/v1/blueprints/7") return Promise.resolve(new Response(null, { status: 204 }));
+      if (method === "GET" && url === "/api/v1/blueprints") return Promise.resolve(jsonResponse(200, { items: [stored] }));
+      return Promise.resolve(jsonResponse(404, {}));
+    });
+    const user = userEvent.setup();
+    renderEdit();
+
+    const sourceInput = (await screen.findByLabelText("Source URL")) as HTMLInputElement;
+    await waitFor(() => expect(sourceInput.value).toBe(stored.sourceUrl));
+    if (typed !== undefined) {
+      await user.clear(sourceInput);
+      await user.paste(typed);
+    }
+    await user.click(screen.getByRole("button", { name: /^save$/i }));
+
+    await waitFor(() => expect(screen.getByTestId("probe")).toHaveTextContent("/blueprints"));
+    const putCall = mockFetch.mock.calls.find(
+      ([url, init]) => (init as RequestInit | undefined)?.method === "PUT" && url === "/api/v1/blueprints/7",
+    );
+    expect((JSON.parse((putCall![1] as RequestInit).body as string) as { sourceUrl?: string }).sourceUrl).toBe(expected);
+  });
+
   test("the header Sync button is disabled without a source and shows the sync state", async () => {
     mockFetch.mockImplementation((url: string, init?: RequestInit) => {
       const method = init?.method ?? "GET";

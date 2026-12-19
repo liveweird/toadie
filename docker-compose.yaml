@@ -63,6 +63,9 @@ services:
       # EVERY signed-in user can read, through Toadie, any file the token can read. Set them in the shell or the git-ignored `.env`, never here.
       SOURCE_GITHUB_TOKEN: "${SOURCE_GITHUB_TOKEN:-}"
       SOURCE_GITLAB_TOKENS: "${SOURCE_GITLAB_TOKENS:-}"
+      # Operator switch for provider checks (2.67.0): empty = on (default). `false` = the server makes NO last-commit lookup against GitHub or GitLab
+      # (the Source locations page says so; fetching a file's content still works) — for a network that blocks outbound access.
+      SOURCE_CHECKS_ENABLED: "${SOURCE_CHECKS_ENABLED:-}"
       # Bundled-demo signing key so tokens can't be forged with the placeholder "secret".
       # It is committed to the repo and therefore BURNED: production mode refuses to start
       # with it. Set your own (e.g. `openssl rand -hex 32`) for any real deployment.

@@ -36,15 +36,66 @@ class SourceRemoteStatesTest {
         body = """[{"sha":"$sha","commit":{"committer":{"date":"2026-12-01T10:15:30Z"}}}]""",
     )
 
-    private class Rig(fixture: SourceProviderFixture, val now: AtomicLong, budget: Long = GitHostClient.CALL_BUDGET_MILLIS) {
+    private class Rig(
+        fixture: SourceProviderFixture,
+        val now: AtomicLong,
+        budget: Long = GitHostClient.CALL_BUDGET_MILLIS,
+        checksEnabled: Boolean = true,
+    ) {
         val states = SourceRemoteStates(
             GitHostClient(fetcher = { fixture.fetcher(Duration.ofSeconds(5)) }, clock = now::get, callBudgetMillis = budget),
             clock = now::get,
+            checksEnabled = checksEnabled,
         )
     }
 
     private fun rig(budget: Long = GitHostClient.CALL_BUDGET_MILLIS, block: (SourceProviderFixture, Rig) -> Unit) =
         SourceProviderFixture().use { fixture -> block(fixture, Rig(fixture, AtomicLong(1_800_000_000_000L), budget)) }
+
+    private fun switchedOff(block: (SourceProviderFixture, Rig) -> Unit) =
+        SourceProviderFixture().use { fixture -> block(fixture, Rig(fixture, AtomicLong(1_800_000_000_000L), checksEnabled = false)) }
+
+    @Test
+    fun `with the checks switched off a repository file answers DISABLED at once, without a call or a commit, and nothing is cached`() =
+        switchedOff { fixture, rig ->
+            fixture.handler = { found }
+            val reference = parseSourceReference(fileUrl)
+            repeat(2) { attempt ->
+                val state = runBlocking { rig.states.check(reference, refresh = attempt == 1, userId = 7L) }
+                assertEquals(SourceRemoteStatus.DISABLED, state.status)
+                assertNull(state.revision)
+                assertNull(state.committedAt)
+                assertNull(state.retryAt)
+                assertEquals(0, state.calls, "no call, so nothing for the audit to record")
+                assertEquals(false, state.authenticated)
+            }
+            assertTrue(fixture.requests.isEmpty())
+        }
+
+    @Test
+    fun `with the checks switched off the answers that need no call keep their own statuses`() = switchedOff { fixture, rig ->
+        fun status(url: String) = runBlocking { rig.states.check(parseSourceReference(url), refresh = true, userId = 7L) }.status
+        assertEquals(SourceRemoteStatus.NOT_A_FILE, status("https://github.com/acme/catalog"))
+        assertEquals(SourceRemoteStatus.UNSUPPORTED_HOST, status("https://example.test/acme/file.json"))
+        assertEquals(SourceRemoteStatus.PINNED, status("https://github.com/acme/catalog/blob/${"c".repeat(40)}/file.json"))
+        assertTrue(fixture.requests.isEmpty())
+    }
+
+    @Test
+    fun `with the checks switched off the fetch-time lookup names the location and reads no commit`() = switchedOff { fixture, rig ->
+        fixture.handler = { found }
+        val lookup = assertNotNull(runBlocking { rig.states.lookupForFetch("  $fileUrl  ", userId = 1) })
+        assertEquals(key, lookup.key, "the location is still named, so an import of it is recorded")
+        assertNull(lookup.state)
+        assertNull(lookup.contentUrl)
+        assertNull(lookup.resolved)
+        assertEquals(0, lookup.calls)
+        assertEquals(false, lookup.authenticated)
+        // The other branches are unchanged: not a file, or pinned, is still no lookup result at all.
+        assertNull(runBlocking { rig.states.lookupForFetch("https://github.com/acme/catalog", userId = 1) })
+        assertNull(runBlocking { rig.states.lookupForFetch("https://github.com/acme/catalog/blob/${"c".repeat(40)}/f.json", userId = 1) })
+        assertTrue(fixture.requests.isEmpty())
+    }
 
     @Test
     fun `an address that is not a repository file, another host and a pinned commit are answered without any call`() = rig { fixture, rig ->

@@ -357,6 +357,20 @@ class SourceTokensTest {
     }
 
     @Test
+    fun `with the checks switched off no token is ever used for a last-commit lookup`() = rig { fixture, rig ->
+        fixture.handler = { SourceProviderFixture.Reply(body = gitHubItem()) }
+        val states = SourceRemoteStates(rig.client, clock = rig.now::get, checksEnabled = false)
+        assertTrue(rig.tokens.inUse(SourceProvider.GITHUB), "a token IS configured")
+        val state = runBlocking { states.check(parseSourceReference(github), refresh = true, userId = 7L) }
+        assertEquals(SourceRemoteStatus.DISABLED, state.status)
+        val lookup = assertNotNull(runBlocking { states.lookupForFetch(github, userId = 7) })
+        assertNull(lookup.state)
+        assertNull(lookup.contentUrl)
+        assertEquals(0, lookup.calls)
+        assertTrue(fixture.requests.isEmpty(), "not one request, authenticated or not")
+    }
+
+    @Test
     fun `a file only the token could read is FORBIDDEN while the token is rejected, believed only for the window`() =
         rig { fixture, rig ->
             fixture.handler = { seen ->

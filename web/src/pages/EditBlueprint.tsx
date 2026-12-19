@@ -37,16 +37,18 @@ export default function EditBlueprint() {
     validateInputOnBlur: true,
   });
 
-  const save = useBlueprintSave({
-    saveRequest: (body) => updateBlueprint(id, body),
-    toastKey: "blueprints.toast.saved",
-  });
-
   const { data, isLoading, isError, error: fetchError } = useQuery({
     queryKey: ["blueprints", "detail", id],
     queryFn: () => getBlueprint(id),
     enabled: idIsValid && isAdmin(),
     retry: false,
+  });
+
+  const save = useBlueprintSave({
+    saveRequest: (body) => updateBlueprint(id, body),
+    toastKey: "blueprints.toast.saved",
+    // An untouched reference keeps its stored spelling; a newly typed one is normalized.
+    storedSourceUrl: data?.sourceUrl,
   });
 
   // Derived, not effect-set: initialize applies once (the catalog editor's guarded-initialize idiom).

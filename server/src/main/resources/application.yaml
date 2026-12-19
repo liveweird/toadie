@@ -362,7 +362,11 @@ sso:
 # github.com and one for gitlab.com. Blank (the default) = Toadie behaves exactly as without them. With a token, EVERY signed-in user can read, through
 # Toadie, any file the token can read (up to 1 MiB, plus its last-commit id and date): create it read-only and limited to the catalog repositories.
 # A malformed value refuses to start (the message names the key only); the token is never logged, audited or returned.
+# `checksEnabled` (SOURCE_CHECKS_ENABLED, default true, 2.67.0) is the operator switch for provider checks: false = NO last-commit lookup is made
+# at all, whatever tokens are set (not for the Source locations page, not at fetch time) — for deployments whose outbound access is restricted, where
+# every check would wait for a timeout. A fetch of a file's CONTENT still works. true/false in any letter case; blank = true; anything else refuses to start.
 sourceHosts:
+  checksEnabled: "$SOURCE_CHECKS_ENABLED:true"
   github:
     # A GitHub token with read access to repository contents (a fine-grained token: Contents read-only on the catalog repositories).
     token: "$SOURCE_GITHUB_TOKEN:"

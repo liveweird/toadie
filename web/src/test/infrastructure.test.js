@@ -498,7 +498,7 @@ describe("deployment and verification safety defaults", () => {
     const names = ["SOURCE_GITHUB_TOKEN", "SOURCE_GITLAB_TOKENS"];
     const environment = parse(composeSource).services.app.environment;
     const env = parse(appDeploymentSource).spec.template.spec.containers[0].env;
-    const entries = env.filter((entry) => entry.name.startsWith("SOURCE_"));
+    const entries = env.filter((entry) => entry.name.startsWith("SOURCE_") && entry.name !== "SOURCE_CHECKS_ENABLED");
     expect(entries.map((entry) => entry.name).sort()).toEqual(names);
     // The YAML keys the server reads (SourceHostsConfig) sit under `sourceHosts`, one per variable.
     const block = applicationYamlSource.match(/^sourceHosts:\n((?: {2}.*\n?)+)/m)[1];
@@ -512,6 +512,16 @@ describe("deployment and verification safety defaults", () => {
       const ref = entries.find((entry) => entry.name === name).valueFrom.secretKeyRef;
       expect(ref).toEqual({ name: "toadie-secrets", key: name, optional: true });
     }
+  });
+
+  it("wires the provider-checks switch: empty compose pass-through, optional ConfigMap ref in k8s, true by default in application.yaml", () => {
+    expect(parse(composeSource).services.app.environment.SOURCE_CHECKS_ENABLED).toBe("${SOURCE_CHECKS_ENABLED:-}");
+    const env = parse(appDeploymentSource).spec.template.spec.containers[0].env;
+    const entry = env.filter((candidate) => candidate.name === "SOURCE_CHECKS_ENABLED");
+    expect(entry).toHaveLength(1);
+    // A setting, not a credential: the ConfigMap like its neighbours, optional so an absent key keeps the checks on.
+    expect(entry[0].valueFrom.configMapKeyRef).toEqual({ name: "toadie-config", key: "SOURCE_CHECKS_ENABLED", optional: true });
+    expect(applicationYamlSource).toMatch(/^sourceHosts:\n {2}checksEnabled: "\$SOURCE_CHECKS_ENABLED:true"$/m);
   });
 
   it("keeps ADR conformance opt-in: every k8s key is an optional ConfigMap ref, compose defaults it off, and the e2e stack turns it on", () => {

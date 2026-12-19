@@ -110,7 +110,7 @@ function EntitySourceView({ sourceKey }: { sourceKey: string }) {
         backTo={back}
         actions={
           <Group gap="xs">
-            {remote.enabled && (
+            {remote.canCheck && (
               <Button
                 variant="default"
                 leftSection={<IconRefresh size={16} />}

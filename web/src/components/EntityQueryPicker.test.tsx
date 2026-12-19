@@ -270,6 +270,34 @@ describe("EntityQueryPicker", () => {
     expect(await screen.findByText("You already have a saved query with this name")).toBeInTheDocument();
   });
 
+  test.each([
+    [
+      "the per-user cap (its own problem type) is worded exactly",
+      { type: "urn:toadie:saved-query-limit", title: "Bad Request", status: 400, detail: "You already have 100 saved queries" },
+      "You have reached the limit of 100 saved queries. Delete one you no longer need and try again.",
+    ],
+    [
+      "any other plain 400 keeps the generic failure",
+      { title: "Bad Request", status: 400, detail: "query must not be blank" },
+      "Action failed (400)",
+    ],
+  ])("a save-as refused with a 400 and no diagnostics: %s", async (_name, problem, expected) => {
+    mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (url.startsWith("/api/v1/entity-queries")) {
+        if (!init?.method || init.method === "GET") return Promise.resolve(jsonResponse(200, { items: SAVED_QUERIES }));
+        return Promise.resolve(jsonResponse(400, problem));
+      }
+      return Promise.resolve(jsonResponse(404, {}));
+    });
+    renderWithProviders(<Harness />);
+    fireEvent.click(screen.getByText("mutate-draft"));
+    fireEvent.click(screen.getByLabelText("Saved query actions"));
+    fireEvent.click(await screen.findByText("Save as new query…"));
+    fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "One too many" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText(expected)).toBeInTheDocument();
+  });
+
   test("a 400 carrying diagnostics shows the first message under the name field", async () => {
     mockFetch.mockImplementation((url: string, init?: RequestInit) => {
       if (url.startsWith("/api/v1/entity-queries")) {

@@ -17,11 +17,20 @@ function PathProbe() {
 
 type SaveRequest = (...args: unknown[]) => Promise<unknown>;
 
-function Harness({ saveRequest, sourceUrl = "" }: { saveRequest: SaveRequest; sourceUrl?: string }) {
+function Harness({
+  saveRequest,
+  sourceUrl = "",
+  stored,
+}: {
+  saveRequest: SaveRequest;
+  sourceUrl?: string;
+  stored?: string;
+}) {
   const save = useCatalogFileSave({
     saveRequest: saveRequest as never,
     toastKey: "catalog.toast.created",
     errorKeys: CATALOG_CREATE_ERROR_KEYS,
+    storedSourceUrl: stored,
   });
   const values = { ...emptyCatalogFileForm(), name: "orders", sourceUrl };
   return (
@@ -35,10 +44,10 @@ function Harness({ saveRequest, sourceUrl = "" }: { saveRequest: SaveRequest; so
   );
 }
 
-function renderHarness(saveRequest: SaveRequest, sourceUrl?: string) {
+function renderHarness(saveRequest: SaveRequest, sourceUrl?: string, stored?: string) {
   return renderWithProviders(
     <Routes>
-      <Route path="/files/new" element={<Harness saveRequest={saveRequest} sourceUrl={sourceUrl} />} />
+      <Route path="/files/new" element={<Harness saveRequest={saveRequest} sourceUrl={sourceUrl} stored={stored} />} />
       <Route path="/files" element={<PathProbe />} />
     </Routes>,
     { route: "/files/new" },
@@ -173,5 +182,39 @@ describe("useCatalogFileSave", () => {
       i18n.t("common.error.createFailedStatus", { status: 500 }),
     );
     expect(screen.getByTestId("findings")).toHaveTextContent("null");
+  });
+
+  const BLOB = "https://github.com/acme/repo/blob/main/catalog-info.yaml";
+  const RAW = "https://raw.githubusercontent.com/acme/repo/main/catalog-info.yaml";
+  test.each([
+    ["a newly entered browser link is stored in its raw spelling", ` ${BLOB} `, undefined, RAW],
+    ["a changed reference is stored in its raw spelling", BLOB, "https://example.com/old.yaml", RAW],
+    // Respelling an untouched reference would read as a new one and reset the sync state.
+    ["an untouched browser link is sent back verbatim", BLOB, BLOB, BLOB],
+    ["a cleared reference is omitted", "", RAW, undefined],
+  ])("%s", async (_name, typed, stored, expected) => {
+    const saveRequest = vi.fn().mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    renderHarness(saveRequest, typed, stored);
+
+    await user.click(screen.getByRole("button", { name: "submit" }));
+
+    await waitFor(() => expect(saveRequest).toHaveBeenCalledOnce());
+    expect(saveRequest.mock.calls[0][0].sourceUrl).toBe(expected);
+  });
+
+  test("the Save-anyway retry sends the same normalized reference as the strict attempt", async () => {
+    const saveRequest = vi.fn().mockRejectedValueOnce(softRejection()).mockResolvedValueOnce(undefined);
+    const user = userEvent.setup();
+    renderHarness(saveRequest, BLOB);
+
+    await user.click(screen.getByRole("button", { name: "submit" }));
+    await waitFor(() => expect(screen.getByTestId("findings")).toHaveTextContent(JSON.stringify(FINDINGS)));
+    await user.click(screen.getByRole("button", { name: "anyway" }));
+
+    await waitFor(() => expect(saveRequest).toHaveBeenCalledTimes(2));
+    expect(saveRequest.mock.calls[0][0].sourceUrl).toBe(RAW);
+    expect(saveRequest.mock.calls[1][0].sourceUrl).toBe(RAW);
+    expect(saveRequest.mock.calls[1][1]).toEqual({ allowInvalid: true });
   });
 });

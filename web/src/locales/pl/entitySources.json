@@ -71,6 +71,8 @@
     "rateLimited": "Osiągnięto limit zapytań",
     "nextCheck": "Następne sprawdzenie {{when}}",
     "unavailable": "Nie udało się sprawdzić repozytorium",
+    "disabled": "Sprawdzanie jest wyłączone",
+    "disabledHint": "Administrator/ka wyłączył/a sprawdzanie w GitHubie i GitLabie.",
     "checkFailed": "Sprawdzenie nie powiodło się. Spróbuj ponownie.",
     "readAt": "Odczytano {{when}}"
   },

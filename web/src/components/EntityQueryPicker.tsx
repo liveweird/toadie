@@ -18,7 +18,7 @@ import { getUserId, isAdmin } from "../api/session";
 import { useDeleteConfirm } from "../hooks/useDeleteConfirm";
 import { useSavedEntityQueries } from "../hooks/useSavedEntityQueries";
 import { queryProblemDiagnostics } from "../utils/queryDiagnostics";
-import { isEntityQueryChanged, saveErrorMessage } from "../utils/saveError";
+import { isEntityQueryChanged, isSavedQueryLimit, saveErrorMessage } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
 import ConfirmDeleteModal from "./ConfirmDeleteModal";
 
@@ -52,8 +52,13 @@ function checkErrorMessage(err: unknown, t: TFunction): string {
   });
 }
 
-/** The saved-query save's fixed error vocabulary (409 = the caller already owns the name). */
+/**
+ * The saved-query save's fixed error vocabulary (409 = the caller already owns the name). The per-user cap (100 active queries,
+ * 2.67.0) is a `400` of its own problem type and is worded exactly; any other `400` without diagnostics (an over-long or blank
+ * query, a control character) keeps the generic failure.
+ */
 function entityQuerySaveErrorMessage(err: unknown, t: TFunction): string {
+  if (isSavedQueryLimit(err)) return t("entityQueries.saveLimit");
   return saveErrorMessage(err, t, {
     forbidden: "entityQueries.saveForbidden",
     conflict: "entityQueries.saveConflict",

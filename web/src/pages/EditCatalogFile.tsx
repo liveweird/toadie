@@ -45,6 +45,15 @@ export default function EditCatalogFile() {
   // may update `data` without changing the user's draft, so it must not advance this value.
   const formRevision = useRef<number | null>(null);
 
+  const idIsValid = Number.isFinite(id) && id > 0;
+
+  const { data, isLoading, isError, error: fetchError } = useQuery({
+    queryKey: ["catalogFiles", "detail", id],
+    queryFn: () => getCatalogFile(id),
+    enabled: idIsValid,
+    retry: false,
+  });
+
   // The strict-save → Save-anyway flow shared with the create page.
   const save = useCatalogFileSave({
     saveRequest: (body, options) => {
@@ -53,6 +62,8 @@ export default function EditCatalogFile() {
     },
     toastKey: "catalog.toast.saved",
     errorKeys: CATALOG_SAVE_ERROR_KEYS,
+    // An untouched reference keeps its stored spelling; a newly typed one is normalized.
+    storedSourceUrl: data?.sourceUrl,
   });
 
   // The whole-file operations act on the STORED file, so they live beside the form rather
@@ -95,15 +106,6 @@ export default function EditCatalogFile() {
       // Handled by the query's error state above — nothing to add here.
     }
   }
-
-  const idIsValid = Number.isFinite(id) && id > 0;
-
-  const { data, isLoading, isError, error: fetchError } = useQuery({
-    queryKey: ["catalogFiles", "detail", id],
-    queryFn: () => getCatalogFile(id),
-    enabled: idIsValid,
-    retry: false,
-  });
 
   useEffect(() => {
     if (data && formRevision.current == null) formRevision.current = data.revision;

@@ -457,6 +457,9 @@ return and tab allowed, every other control character a `400`) and must PARSE
 (`parseEntityQuery` — a `QueryException` becomes the `EntityQueryInvalid` 400 with its
 diagnostics), while SCHEMA validity is deliberately not checked at save time: blueprints change,
 and a saved query that names a since-renamed relation simply shows its diagnostics when applied.
+Since 2.67.0 one user may have at most `MAX_SAVED_ENTITY_QUERIES_PER_USER` (100) ACTIVE saved queries
+(`SavedEntityQueryService.create`: a `400` of problem type `urn:toadie:saved-query-limit` naming the limit, atomic with the insert, a duplicate name of the caller still a `409` — `persistence.md` "V60"; the Errors report
+reads every query its caller can see on every request, 2.46.0 audit L10); a user above it keeps, edits and deletes theirs.
 The SPA's `components/EntityQueryPicker.tsx` (the `LensPicker` clone) sits in the query
 section's header row on both canvases (inside the collapsible section, 2.4.1): picking sets the draft AND runs it (`useEntityQuery.runText`), a
 "Modified" badge marks a draft that drifted from the picked text, and Save as / Save changes /

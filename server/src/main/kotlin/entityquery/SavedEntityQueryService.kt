@@ -16,6 +16,7 @@ import org.jetbrains.exposed.v1.core.dao.id.UIntIdTable
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.lowerCase
 import org.jetbrains.exposed.v1.core.or
+import org.jetbrains.exposed.v1.core.stringParam
 import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabase
 import org.jetbrains.exposed.v1.r2dbc.insert
 import org.jetbrains.exposed.v1.r2dbc.selectAll
@@ -133,10 +134,28 @@ class SavedEntityQueryService(private val database: R2dbcDatabase) {
             .toList()
     }
 
-    suspend fun create(request: SavedEntityQueryRequest, callerId: UInt): SavedEntityQuery =
-        suspendTransaction(database) {
-            // Re-checked service-side so direct callers stay guarded.
-            validateSavedEntityQueryRequest(request)
+    /**
+     * Creates a saved query, refusing with a `400` when the caller already has [MAX_SAVED_ENTITY_QUERIES_PER_USER] ACTIVE ones.
+     * The count and the insert are ONE atomic step: `SHARE ROW EXCLUSIVE` on the table (self-conflicting, so two concurrent creates —
+     * of any users — queue; the `LabelService.create` / [setCheck] cap idiom) is taken before the count, and READ COMMITTED lets the
+     * second one see the first one's committed row. The lock is the FIRST statement and no row lock is held before it, so it follows the
+     * lock order documented on [setCheck]: the creator's PUT/DELETE (`ROW EXCLUSIVE` first) and the check flag (`SHARE ROW EXCLUSIVE`)
+     * conflict with it before any of them holds a row — no cycle. Validation runs first (a malformed request is a `400` of its own and
+     * takes no lock); a user above the cap is only refused here, never in [update] or [delete]. The refusal is the typed
+     * [SavedEntityQueryLimitException] (`400`, `urn:toadie:saved-query-limit`); a duplicate active name of the caller wins over it
+     * as a `409`.
+     */
+    suspend fun create(request: SavedEntityQueryRequest, callerId: UInt): SavedEntityQuery {
+        // Re-checked service-side so direct callers stay guarded.
+        validateSavedEntityQueryRequest(request)
+        return lockingTransaction(database, LOCK_ENTITY_QUERIES_SHARE_ROW_EXCLUSIVE) {
+            val owned = EntityQueries.selectAll().where { active() and (EntityQueries.createdBy eq callerId) }.count()
+            // Order at the cap: a name the caller already holds (case-folded, the unique index's own comparison) is still the `409` —
+            // the insert below hits the index and the ordinary mapping answers — so a client that relies on it (the sample loader) is
+            // told "exists", never "full".
+            if (owned >= MAX_SAVED_ENTITY_QUERIES_PER_USER && !callerHoldsName(callerId, request.name)) {
+                throw SavedEntityQueryLimitException()
+            }
             val now = System.currentTimeMillis()
             val id = EntityQueries.insert {
                 it[name] = request.name
@@ -149,6 +168,7 @@ class SavedEntityQueryService(private val database: R2dbcDatabase) {
             joined().selectAll().where { EntityQueries.id eq id }.map { it.toResponse() }.singleOrNull()
                 ?: error("saved entity query $id vanished between insert and read-back")
         }
+    }
 
     /**
      * Whole-row replace (name, visibility, AND query text — overwrite, rename, and the
@@ -257,6 +277,13 @@ class SavedEntityQueryService(private val database: R2dbcDatabase) {
             }
             SavedEntityQueryCheckOutcome(result, stored?.updatedAt ?: 0)
         }
+
+    /** Whether [callerId] has an ACTIVE query named [name], compared case-folded in SQL like `uq_entity_queries_owner_name_active`. */
+    private suspend fun callerHoldsName(callerId: UInt, name: String): Boolean = EntityQueries.selectAll()
+        .where {
+            active() and (EntityQueries.createdBy eq callerId) and (EntityQueries.name.lowerCase() eq stringParam(name).lowerCase())
+        }
+        .count() > 0
 
     /** The columns a mutation verdict and the check-flag rules read, from one row-locking SELECT. */
     private data class StoredRow(
