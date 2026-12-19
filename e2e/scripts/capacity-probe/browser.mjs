@@ -179,7 +179,7 @@ try {
 export async function launchChromium({ headed = false } = {}) {
   const { chromium } = await import('@playwright/test')
   // channel "chromium" is the new headless mode with a real GPU path (ANGLE); the default headless shell
-  // rasterises in software and misreports zoom (web/CLAUDE.md "bench with a GPU-capable Chromium").
+  // rasterises in software and misreports zoom (.claude/docs/web/graph.md "Virtualized canvas").
   return chromium.launch({ channel: 'chromium', headless: !headed })
 }
 

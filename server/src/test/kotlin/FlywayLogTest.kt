@@ -12,7 +12,7 @@ import kotlin.test.assertTrue
 /**
  * infra/db/Flyway.kt logs the operator-supplied JDBC URL at startup. A
  * `jdbc:postgresql://host/db?user=...&password=...` form must never land a credential in the
- * log (.claude/docs/observability.md, "never log secrets"); only `host:port/db` is logged.
+ * log (.claude/docs/observability.md, "Never log secrets"); only `host:port/db` is logged.
  */
 class FlywayLogTest {
 

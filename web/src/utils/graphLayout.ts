@@ -174,7 +174,7 @@ export const GRAPH_MIN_ZOOM = 0.05;
  * nodes and edges in view (`onlyRenderVisibleElements`). The same 300-node limit the gate uses, so
  * only a graph that needed "Show everything" ever is, and every smaller canvas keeps mounting all
  * of its nodes. Deliberately NOT paired with declared node sizes or `fitView` options — see the
- * "Virtualized canvas" rule in `web/CLAUDE.md`.
+ * "Virtualized canvas" rule in `.claude/docs/web/graph.md`.
  */
 export function isVirtualized(drawnNodes: number): boolean {
   return drawnNodes > LARGE_GRAPH_NODES;

@@ -108,7 +108,7 @@ class BlueprintService(
     /**
      * Serializes the cross-row target-existence/rename-cascade/delete-409 invariants across
      * every application instance sharing this database — the tag-category table-lock idiom
-     * (`.claude/docs/persistence.md`, "cooperating writer protocol"), via the shared
+     * (`.claude/docs/persistence.md`, "Blueprint targets under concurrency (V27)"), via the shared
      * [lockingTransaction] helper (`infra/db/Locking.kt`). Widened to `internal` (from
      * `private`) so `blueprints/BlueprintSync.kt` (the `entities/EntitySync.kt` extension-file
      * idiom, kept out of this class purely to stay under detekt's `LargeClass` threshold) can

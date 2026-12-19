@@ -3,7 +3,7 @@
 // document out of a fetched/pasted source that matches a given blueprint, reusing the
 // ontology-import sanitizing machinery so a source document round-trips the same way an
 // ontology import batch does. See `.claude/docs/persistence.md` "Blueprint source references
-// (V38)" and `web/CLAUDE.md` "Blueprint source & sync".
+// (V38)" and `.claude/docs/web/blueprints.md` "Blueprint source & sync".
 
 import type { Blueprint } from "../api/blueprints";
 import { canonicalDocumentJson } from "./canonicalJson";

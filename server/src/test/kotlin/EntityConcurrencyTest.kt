@@ -37,7 +37,7 @@ import kotlin.test.assertTrue
 
 /**
  * Concurrency coverage for `EntityService.writeTransaction`'s two-table lock protocol
- * (`.claude/docs/persistence.md`, "one global order: blueprints before entities") — the
+ * (`.claude/docs/persistence.md`, "Entity targets under concurrency (V28)") — the
  * `BlueprintConcurrencyTest` harness retargeted at (a) a relation create racing its target
  * entity's delete, and (b) a blueprint delete racing an entity create under it, so no live
  * instance can validate against a definition mid-change nor attach to a vanishing blueprint.

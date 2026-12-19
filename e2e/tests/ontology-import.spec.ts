@@ -13,7 +13,7 @@ import { expect, login, rowOperation, test, uniqueText } from "./helpers";
 // One documented deviation from a literal "nothing exists yet" prediction: `POST
 // /entities/import(/check)` resolves `blueprint` against the ACTUAL stored registry only (never
 // against a sibling `/blueprints/import` call's own pending batch — the two are separate
-// requests, `.claude/docs/persistence.md` "Reads are plain, uncoordinated snapshots"), so at the
+// requests, each reading the registry as it is stored), so at the
 // CHECK step — before the blueprint half has stored anything — the two entities targeting the
 // brand-new blueprints A/B report Invalid "Unknown blueprint" exactly like the deliberately
 // unresolvable `bad` document; they only become Created once the real Import has stored A/B

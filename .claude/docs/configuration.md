@@ -1,0 +1,61 @@
+# Configuration by environment variable
+
+What an operator can set beyond the defaults, by area. `server/src/main/resources/application.yaml` maps every variable
+to its key and default; a new variable gets its line here, and its rule in the document each entry names.
+
+## Database connections
+
+- Database connections go through one bounded R2DBC pool (`postgres.pool.*` in `application.yaml`:
+  `POSTGRES_POOL_MAX_SIZE` 20, `POSTGRES_POOL_INITIAL_SIZE`, `POSTGRES_POOL_MAX_ACQUIRE_SECONDS`,
+  `POSTGRES_POOL_MAX_IDLE_SECONDS`, `POSTGRES_POOL_MAX_LIFE_SECONDS` 1800,
+  `POSTGRES_POOL_IDLE_IN_TRANSACTION_TIMEOUT_SECONDS` 300; the hung-database bounds
+  `POSTGRES_POOL_MAX_VALIDATION_SECONDS` 5 and `POSTGRES_POOL_MAX_CREATE_SECONDS` 10; and, one level up under
+  `postgres.*` (not `postgres.pool.*`), `POSTGRES_CONNECT_TIMEOUT_SECONDS` 10 (`postgres.connectTimeoutSeconds`) and
+  `POSTGRES_STATEMENT_TIMEOUT_SECONDS` 30 (`postgres.statementTimeoutSeconds`) and `POSTGRES_RESPONSE_TIMEOUT_SECONDS`
+  45 (`postgres.responseTimeoutSeconds`, 0 = off; boot-checked against the statement timeout); and
+  `POSTGRES_PREPARED_STATEMENT_CACHE_QUERIES` 1024 (`postgres.preparedStatementCacheQueries`, 0..10000, 0 = no cache;
+  the driver's per-connection LRU of named prepared statements, unbounded by default in the driver); Flyway's boot
+  connect retries `POSTGRES_CONNECT_RETRIES` 10 times (`postgres.connectRetries`, 0..15) so a fresh Kubernetes deploy
+  waits for PostgreSQL instead of crash-looping — a wrong database password also waits ~63 s before failing; every
+  connection tagged `application_name = toadie`) — see `.claude/docs/persistence.md` "Connection pool", "Prepared
+  statements", "Response deadline: every exchange below the pool" and "Cold start: Flyway waits for PostgreSQL".
+
+## Entity versions
+
+- Entity versions (2.70.0, V64): every entity write that changes a stored field also stores the whole entity as a new
+  version, in the same transaction; `ENTITY_VERSIONS_KEPT` (`entityVersions.kept`, default 50, 2..100, anything else
+  refuses to start) is how many of an entity's newest versions stay — `.claude/docs/persistence.md` "Entity versions".
+
+## Telemetry
+
+- Telemetry environment: `TELEMETRY_ENABLED`, `TELEMETRY_SAMPLE_INTERVAL_SECONDS`, `TELEMETRY_STORAGE_INTERVAL_SECONDS`,
+  `METRICS_REPORT_INTERVAL_SECONDS` (defaults, bounds and the build args: `.claude/docs/observability.md`
+  "Observability" and "Telemetry").
+
+## Source host tokens and provider checks
+
+- Source host tokens are OFF by default: `SOURCE_GITHUB_TOKEN` and `SOURCE_GITLAB_TOKENS` (`gitlab.com=<token>`) — an
+  optional read-only token each for github.com and gitlab.com, so Toadie can read files and last-commit facts in the
+  private repositories the token can read and the provider's larger request allowance applies; every signed-in user can
+  then read any file the token can read, so create it read-only and limited to the catalog repositories. A malformed
+  value refuses to start (the key is named, never the value). Rule, minimal scopes and enforcement:
+  `.claude/docs/security.md` "Source host tokens". `SOURCE_CHECKS_ENABLED=false` (2.67.0, default `true`, anything but
+  true/false refuses to start) is the operator switch that stops every provider last-commit lookup (the Source locations
+  checks and the fetch-time lookup), whatever tokens are set; content fetches still work.
+
+## SSO sign-in
+
+- SSO (OIDC) sign-in is OFF by default: `SSO_ENABLED=true` plus `SSO_ISSUER`, `SSO_CLIENT_ID`, `SSO_CLIENT_SECRET` (and
+  `SSO_REDIRECT_URI`, or `MAIL_APP_URL`; optional `SSO_LABEL`, `SSO_SCOPES`, `SSO_ALLOWED_EMAIL_DOMAINS`,
+  `SSO_POST_LOGOUT_REDIRECT_URI`); the app refuses to start on an incomplete or (in production) non-https configuration
+  — see `.claude/docs/security.md` "SSO login (OIDC)".
+
+## ADR conformance
+
+- ADR conformance is OFF by default: `CONFORMANCE_ENABLED=true` (plus `INTEGRATION_ENABLED=true`; compose passes the
+  flag through), tuned by `CONFORMANCE_RECONCILE_INTERVAL_SECONDS` (900), `CONFORMANCE_MAX_SCOPE` (5000),
+  `CONFORMANCE_MAX_RULES` (1000), `CONFORMANCE_ATTESTATIONS_PER_MINUTE` (30, per user; the re-check request shares it),
+  `CONFORMANCE_REPOSITORY_PROPERTY` (`repository`; the entity property a runner's repository address is matched
+  against), `CONFORMANCE_RESULT_ROWS_PER_MINUTE` (1200, 200..24000, per `report` key) and
+  `CONFORMANCE_RESULT_ROWS_PER_DAY` (20000, 1000..1000000, never below the minute value) — bounds and behaviour:
+  `.claude/docs/conformance.md` "Enabling it". The e2e workflow sets it on its stack.

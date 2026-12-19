@@ -35,7 +35,8 @@ a pair is `{blueprint, kind, select?, rules[], lossy?}`; a blueprint appears in 
 
 - `select: {"spec": "type", "in": [..]}` — the pair applies to a Backstage file whose single-word spec
   field (`type` or `lifecycle` — never a free-text field such as `definition`: import projects the
-  selector field of every stored file it resolves a reference to, without decoding content) is one of the values. Among the pairs of ONE kind, selector pairs are tried in order and the
+  selector field of every stored file it resolves a reference to, without decoding content) is one of the values. Among
+  the pairs of ONE kind, selector pairs are tried in order and the
   single selector-less pair is the fallback. `AMBIGUOUS_SELECTOR` also covers: two selector pairs whose
   `in` sets intersect; a selector-less pair that can export a value another pair selects; and a
   selector pair exporting a value outside its own `in` (import would route it elsewhere).

@@ -389,8 +389,10 @@ CodeMirror 6 (`@codemirror/*`, MIT, bundled same-origin — the CSP's `script-sr
 its injected styles ride the existing `style-src 'unsafe-inline'`): `utils/queryLanguage.ts` is
 a `StreamLanguage` tokenizer for highlighting (no Lezer grammar build step), `utils/
 queryCompletion.ts` the schema-aware completion source (blueprints by title after `(v:`, relation
-keys ∪ hierarchy ids ∪ `$team` in an edge body, properties + the nine metas after `v.` (after a single-hop edge variable only `$tier`, after a variable-length one nothing — `EDGE_METAS`), `enum` values after
-`v.prop =`/`IN [`, clause keywords at clause starts, backticks via `quoteIfNeeded`; `EXISTS` is highlighted as a keyword and, like every expression keyword, not offered as a completion), `utils/
+keys ∪ hierarchy ids ∪ `$team` in an edge body, properties + the nine metas after `v.` (after a single-hop edge variable
+only `$tier`, after a variable-length one nothing — `EDGE_METAS`), `enum` values after
+`v.prop =`/`IN [`, clause keywords at clause starts, backticks via `quoteIfNeeded`; `EXISTS` is highlighted as a keyword
+and, like every expression keyword, not offered as a completion), `utils/
 queryDiagnostics.ts` the server-diagnostic → lint-marker mapping; `components/QueryEditor.tsx`
 wraps the `EditorView`, `components/EntityQueryBar.tsx` adds Run (Mod+Enter), Clear and the
 diagnostics list; `hooks/useEntityQuery.ts` holds the ONE shared draft/applied pair plus the
@@ -418,7 +420,8 @@ closing the query section, switching pages, or reloading can discard that form s
 while an accepted text draft retains the existing shared query-state behavior.
 
 The first version supports one starting blueprint, up to eight AND-combined conditions on stored
-primitive properties or supported scalar metadata (`$identifier`, `$title`, and since 2.18.0 the number metas `$tier` and `$fillTier`), one optional connection step,
+primitive properties or supported scalar metadata (`$identifier`, `$title`, and since 2.18.0 the number metas `$tier`
+and `$fillTier`), one optional connection step,
 result selection, and an optional entity limit. Available operators follow the selected
 property's primitive type; enum choices preserve their actual primitive values, and
 boolean values are emitted as booleans rather than quoted strings. Computed properties
@@ -458,7 +461,8 @@ return and tab allowed, every other control character a `400`) and must PARSE
 diagnostics), while SCHEMA validity is deliberately not checked at save time: blueprints change,
 and a saved query that names a since-renamed relation simply shows its diagnostics when applied.
 Since 2.67.0 one user may have at most `MAX_SAVED_ENTITY_QUERIES_PER_USER` (100) ACTIVE saved queries
-(`SavedEntityQueryService.create`: a `400` of problem type `urn:toadie:saved-query-limit` naming the limit, atomic with the insert, a duplicate name of the caller still a `409` — `persistence.md` "V60"; the Errors report
+(`SavedEntityQueryService.create`: a `400` of problem type `urn:toadie:saved-query-limit` naming the limit, atomic with
+the insert, a duplicate name of the caller still a `409` — `persistence.md` "V60"; the Errors report
 reads every query its caller can see on every request, 2.46.0 audit L10); a user above it keeps, edits and deletes theirs.
 The SPA's `components/EntityQueryPicker.tsx` (the `LensPicker` clone) sits in the query
 section's header row on both canvases (inside the collapsible section, 2.4.1): picking sets the draft AND runs it (`useEntityQuery.runText`), a
@@ -470,7 +474,8 @@ never render or automatically evaluate another user's query; see `web/CLAUDE.md`
 synchronous storage-partition boundary.
 
 **Check queries (2.46.0, V60).** An ADMIN may mark a PUBLIC saved query as a **check**: the Port Errors
-report (`.claude/docs/port-data-model.md` "Check queries on the Errors report") then evaluates it and lists every entity it returns. This section is the canonical home of the
+report (`.claude/docs/port-data-model.md` "Check queries on the Errors report") then evaluates it and lists every entity
+it returns. This section is the canonical home of the
 FLAG rules; the evaluation rules live in `port-data-model.md`.
 
 - **Applies when:** a saved entity query is marked, edited, made PRIVATE, or deleted.
@@ -526,7 +531,19 @@ no new syntax or diagnostic code exists for it. A scope query is validated under
 
 ## Canvas actions (v2.2.0)
 
-Four client-side template generators produce queries from a clicked node or row. The Entity graph's `onNodeContextMenu` and the Entity hierarchy's `RowActionsMenu` both surface them under "Query": **Expand 1/2/3** (`expandQuery(node, hops)` where hops ∈ 1..3 — `MATCH (n:L {$identifier: 'x'}) OPTIONAL MATCH (n)-[*1..H]-(m) RETURN n, m`), **Ancestors** (`ancestorsQuery(node, hierarchyId)` — `MATCH (n:L {$identifier: 'x'}) OPTIONAL MATCH (n)-[:HIER*1..10]->(a) RETURN n, a` using the canvas's SELECTED hierarchy id) and **Descendants** (`descendantsQuery(node, hierarchyId)` — `MATCH (n:L {$identifier: 'x'}) OPTIONAL MATCH (n)<-[:HIER*1..10]-(d) RETURN n, d`), and **Owned by this team** (`ownedByQuery(teamIdentifier)` on `_team` nodes only — `MATCH (t:_team {$identifier: 'x'}) OPTIONAL MATCH (e)-[:$team]->(t) RETURN t, e`). Every template preserves the anchor in the returned set — `OPTIONAL MATCH` keeps it shown even when nothing extends — and uses the hop ceiling (the Expand's explicit range, Ancestors/Descendants' 10 hardcoded). Calling `useEntityQuery().runText(text)` lands the generated text in the shared bar (both draft AND applied) and runs it at once; saving stores nothing, and the editor sees it as a draft drifted from a picked saved query if one is active. Pure client-side: `web/src/utils/queryTemplates.ts`.
+Four client-side template generators produce queries from a clicked node or row. The Entity graph's `onNodeContextMenu`
+and the Entity hierarchy's `RowActionsMenu` both surface them under "Query": **Expand 1/2/3** (`expandQuery(node, hops)`
+where hops ∈ 1..3 — `MATCH (n:L {$identifier: 'x'}) OPTIONAL MATCH (n)-[*1..H]-(m) RETURN n, m`), **Ancestors**
+(`ancestorsQuery(node, hierarchyId)` —
+`MATCH (n:L {$identifier: 'x'}) OPTIONAL MATCH (n)-[:HIER*1..10]->(a) RETURN n, a` using the canvas's SELECTED hierarchy
+id) and **Descendants** (`descendantsQuery(node, hierarchyId)` —
+`MATCH (n:L {$identifier: 'x'}) OPTIONAL MATCH (n)<-[:HIER*1..10]-(d) RETURN n, d`), and **Owned by this team**
+(`ownedByQuery(teamIdentifier)` on `_team` nodes only —
+`MATCH (t:_team {$identifier: 'x'}) OPTIONAL MATCH (e)-[:$team]->(t) RETURN t, e`). Every template preserves the anchor
+in the returned set — `OPTIONAL MATCH` keeps it shown even when nothing extends — and uses the hop ceiling (the Expand's
+explicit range, Ancestors/Descendants' 10 hardcoded). Calling `useEntityQuery().runText(text)` lands the generated text
+in the shared bar (both draft AND applied) and runs it at once; saving stores nothing, and the editor sees it as a draft
+drifted from a picked saved query if one is active. Pure client-side: `web/src/utils/queryTemplates.ts`.
 
 ## Performance and the snapshot-cache trigger
 
@@ -594,16 +611,28 @@ throwing-properties row proving laziness, two relation keys to one target bindin
 hierarchy virtual edge across blueprints, `$team` → UNKNOWN, every direction and anchor side,
 unmatched OPTIONAL), the tier cases in `QueryValidatorTest` and `EntityQueryRouteTest`, and
 `AggregationQueryTest` pinning `$tier`/`$fillTier` (and, since 2.42.0, `$rules`/`$violations`) as ABSENT in an aggregation rule,
-`QueryConformanceTest` (2.42.0 — the validator on a node, an inline map and inside `EXISTS`, the `UNSUPPORTED` refusal under `QueryUse.SCOPE` with its position, the edge-variable refusal,
-`conformanceReads` over every operand position, the evaluator: `IN` both ways, `= []`, never NULL, ascending order, no facts means `[]`, an unbound optional slot), `QueryEvaluatorTest`
+`QueryConformanceTest` (2.42.0 — the validator on a node, an inline map and inside `EXISTS`, the `UNSUPPORTED` refusal
+under `QueryUse.SCOPE` with its position, the edge-variable refusal,
+`conformanceReads` over every operand position, the evaluator: `IN` both ways, `= []`, never NULL, ascending order, no
+facts means `[]`, an unbound optional slot), `QueryEvaluatorTest`
 (direction, undirected, bare arrow incl. `$team`, `*` bounds incl. `*0..` and the shortest-level
 case, hierarchy virtual edges across two blueprints with DIFFERENT keys, ownership incl. an
 Inherited effective team, inline props, WHERE operators, joins, OPTIONAL null-keeping incl. a
 chain through a null slot, dedupe, LIMIT after dedupe, the binding cap, the deadline via an
 injected clock, caller cancellation propagating), `QueryEvaluatorScaleTest` (10k rows),
-`QueryTckCasesTest` (30 hand-transcribed openCypher TCK scenarios, 4 of them existential), `QueryExistsScaleTest` (2.36.0 — 9 795 rows; the sample shapes under a deterministic ticking clock, an adversarial `*1..10` block refused by the deadline, an uncorrelated block refused before evaluation; the parser/validator/evaluator `EXISTS` cases live in the files above: every UNSUPPORTED message, the order rule, scoping, null anchor, short-circuit, `BINDING_LIMIT`/`DEADLINE_EXCEEDED`/cancellation from inside a block). Database-backed, `ConformanceQueryFactsTest` (2.42.0: `$violations` equals the records pages' NON_COMPLIANT and STALE rows for the same clock incl. an
-override judged in its own mode, EXEMPT in `$rules` and never in `$violations`, only ACTIVE rules, nothing read for a query that reads neither meta, the conversion export, the cap's `400`,
-the 128/512-byte ledger charge released after, the cap's refusal giving the reservation back and refused when one byte short, conformance off answers `[]`) `ConformanceQueryFactsSqlPlanTest` (the two workspace-wide head statements' EXPLAIN pins under the DEFAULT planner over skewed, ANALYZEd data: results only through their partial indexes, no sequential scan or `checked_at` sort, the runner probe on the record's own check id, the outer records access an index over the OPEN records) and `ConformanceScopeMetasTest` (the three refusal layers and the source pin). Route-level, in
+`QueryTckCasesTest` (30 hand-transcribed openCypher TCK scenarios, 4 of them existential), `QueryExistsScaleTest`
+(2.36.0 — 9 795 rows; the sample shapes under a deterministic ticking clock, an adversarial `*1..10` block refused by
+the deadline, an uncorrelated block refused before evaluation; the parser/validator/evaluator `EXISTS` cases live in the
+files above: every UNSUPPORTED message, the order rule, scoping, null anchor, short-circuit,
+`BINDING_LIMIT`/`DEADLINE_EXCEEDED`/cancellation from inside a block). Database-backed, `ConformanceQueryFactsTest`
+(2.42.0: `$violations` equals the records pages' NON_COMPLIANT and STALE rows for the same clock incl. an
+override judged in its own mode, EXEMPT in `$rules` and never in `$violations`, only ACTIVE rules, nothing read for a
+query that reads neither meta, the conversion export, the cap's `400`,
+the 128/512-byte ledger charge released after, the cap's refusal giving the reservation back and refused when one byte
+short, conformance off answers `[]`) `ConformanceQueryFactsSqlPlanTest` (the two workspace-wide head statements' EXPLAIN
+pins under the DEFAULT planner over skewed, ANALYZEd data: results only through their partial indexes, no sequential
+scan or `checked_at` sort, the runner probe on the record's own check id, the outer records access an index over the
+OPEN records) and `ConformanceScopeMetasTest` (the three refusal layers and the source pin). Route-level, in
 `EntityQueryRouteTest`:
 the query narrowing the graph under the both-ends rule, traversal THROUGH a hidden entity, `$team`
 with an Inherited team, a hierarchy virtual edge across two blueprints, `UNKNOWN_LABEL` with

@@ -34,7 +34,8 @@ Backstage catalog data and saved queries are excluded, and so is the entity quer
 (`.claude/docs/conformance.md` "Keys"). Since 2.49.0 the scope preview evaluates over the shared workspace generation of the current
 ontology revision (`ENTITY_SHARED_WORKSPACE`), while every GraphQL and MCP entity read — `entities`/`entity`/`errors`,
 `list_entities`/`get_entity`/`ontology_errors` — stays on the per-request (unshared) path with its own `OntologyReadBudget`
-(`.claude/docs/security.md` "A shared read holds only its own working set, beside the generation it leased"). One provenance exception: `Blueprint` and `Entity` expose their creator's `createdBy` id,
+(`.claude/docs/security.md` "A shared read holds only its own working set, beside the generation it leased"). One
+provenance exception: `Blueprint` and `Entity` expose their creator's `createdBy` id,
 `creatorName` and `creatorDeleted` flag (the REST list's display fields), never an email or role. A second, named provenance
 exception (2.46.0, "history actors"): the MCP `get_entity_history` tool shows each event's actor in the same shape — the display
 name `userName` plus the `userDeleted` and `userServiceAccount` flags — and NEVER the login account's `userId`, which the REST event
@@ -161,7 +162,9 @@ lose access; the retained creator reference is provenance, not delegated user au
   can DISCOUNT a `report` key's results (V59, `PUT …/results-discount`): its rows stay stored and are still answered `ACCEPTED`, but
   statuses, due work and the records views ignore them (`.claude/docs/conformance.md` "Discounted results"). A per-key allowance
   refusal (120 requests a minute per key) is `429` with `Retry-After` (whole seconds until the
-  window reopens); so is a `results` batch over the key's row budget (`conformance.resultRowsPerMinute` or the 24-hour `conformance.resultRowsPerDay`, two more `ClientBudget` windows of the same limiter, both spent or neither), whole batch or nothing.
+  window reopens); so is a `results` batch over the key's row budget (`conformance.resultRowsPerMinute` or the 24-hour
+  `conformance.resultRowsPerDay`, two more `ClientBudget` windows of the same limiter, both spent or neither), whole
+  batch or nothing.
 - **Reference:** `integration/IntegrationClient.kt` (`IntegrationScope`),
   `integration/IntegrationClientService.kt` (`create`, `revoke`, `authenticate`,
   `IntegrationClientPrincipal.writerId()`), `integration/Integration.kt`
@@ -212,7 +215,9 @@ lookups, so it does not need DataLoaders; add request-scoped batching before int
 The authenticated body reader caps input at 256 KiB before JSON decoding, including variables;
 the structural scan additionally limits JSON depth and node count. Authentication has a
 five-second deadline and the body read, inside admission, its own five-second deadline (both HTTP
-408, 2.16.0), followed by a separate five-second cooperative execution deadline (a GraphQL error). The conformance routes' service call additionally has one 30-second deadline inside admission (`CONFORMANCE_REQUEST_TIMEOUT_MILLIS`, MCP's own budget; a miss is the same `408`). Four requests may be admitted at once; authenticated clients may
+408, 2.16.0), followed by a separate five-second cooperative execution deadline (a GraphQL error). The conformance
+routes' service call additionally has one 30-second deadline inside admission (`CONFORMANCE_REQUEST_TIMEOUT_MILLIS`,
+MCP's own budget; a miss is the same `408`). Four requests may be admitted at once; authenticated clients may
 make 120 requests per minute. Shared retained GraphQL values are capped at 32 MiB, in addition
 to per-request encoded-value and response caps of 4 MiB.
 
@@ -236,7 +241,8 @@ key over its own bucket answers the per-client `429` + `integration.rate_limited
 set it in a deployment).
 
 **Per-IP bucket.** A Ktor `RateLimit` provider (`INTEGRATION_RATE_LIMIT`, registered in
-`configureAuthRoutes` because the plugin installs once) fronts every integration route (eleven since 2.42.0: three GraphQL and MCP, eight conformance), keyed by client
+`configureAuthRoutes` because the plugin installs once) fronts every integration route (eleven since 2.42.0: three
+GraphQL and MCP, eight conformance), keyed by client
 address (`HTTP_BEHIND_PROXY` makes that the real client IP). `security.rateLimit.integrationPerMinute`
 (`$INTEGRATION_RATE_LIMIT_PER_MINUTE`): blank follows the mode — 300/min in production, 3000/min in
 development — and a number pins it. The bodiless 429 gets its problem body from the `status(TooManyRequests)`
@@ -272,7 +278,8 @@ read tools beside them while `CONFORMANCE_ENABLED`: fifteen; with the flag off t
 registered at all, like the machine conformance routes), so `tools/list` always shows the same
 catalogue for every key — the scope gate lives inside `guarded` (`McpTools.kt`): a `read` key calling a write
 tool (`write = true`) is refused with the tool result `FORBIDDEN`, audited
-`integration.scope_denied`, never even reaching the tool's block. `IntegrationMcpTest` calls every listed tool with a read key and fails when a tool not marked `readOnlyHint` lets it through. `guarded` also serializes every
+`integration.scope_denied`, never even reaching the tool's block. `IntegrationMcpTest` calls every listed tool with a
+read key and fails when a tool not marked `readOnlyHint` lets it through. `guarded` also serializes every
 call made within one POST to one at a time (a request-local `Mutex`) and charges the SAME 120/min
 per-client bucket for every call AFTER THE FIRST in the request — the first is already covered by
 the request-level admission check above — answering `RATE_LIMITED` once the bucket is exhausted;
@@ -282,7 +289,8 @@ at most `MCP_MAX_BATCH_SIZE` = 64 top-level messages, at most `MCP_MAX_JSON_VALU
 values (every scalar, object and array; keys excluded — ~7 MiB of tree at ~70 B/value per request,
 bounded again by the four admission permits, and far above a legitimate 200-document `import_entities`
 call), and at most `MCP_MAX_JSON_DEPTH` = 512 nesting levels (kotlinx parses deeper documents on the
-heap, but the recursive encoders downstream of a tool call would overflow the stack). `respondIntegrationMcp` makes the pre-read the FIRST thing after authentication: it reads the raw
+heap, but the recursive encoders downstream of a tool call would overflow the stack). `respondIntegrationMcp` makes the
+pre-read the FIRST thing after authentication: it reads the raw
 engine channel once, bounded at 4 MiB + 1 byte, and runs the pure streaming scan `scanMcpBody`
 (`integration/McpBodyScan.kt`, the scanner `infra/validation/JsonShapeScan.kt`) over the bytes — a tiny tokenizer tracking nesting and string state that
 allocates nothing, builds NO JSON tree and stops the moment a cap is exceeded — before the SDK
@@ -290,12 +298,20 @@ allocates nothing, builds NO JSON tree and stops the moment a cap is exceeded �
 values or 512 levels a `400`, and an upload the client aborts mid-body is a `400` rather than a logged
 `500`; every refusal is `application/problem+json`, nothing is dispatched, no tool runs,
 and nothing further is read from the request. A body the scan cannot make sense of passes (the SDK's
-own parse answers its `400`). The results batch of the conformance surface (`POST …/conformance/v1/results`, 2.41.0, 2 MiB) runs the SAME scanner with its own caps
-(`scanJsonShape`, `infra/validation/JsonShapeScan.kt`) over the raw text BEFORE `Json.decodeFromString` builds its `JsonElement` tree: at most 8 nesting levels and 10,000 values
-(the documented shape is four levels and ~11 values a row, ~2,200 for 200 rows); a breach is a `400` with a fixed message, so a 2 MiB body of `0,` literals (~77 MiB of tree)
-and a deeply nested `[[[…` (a `StackOverflowError` that would escape the serialization catch as a `500`) never reach the decoder. Since 2.42.2 the scanner lives in `infra/validation/JsonShapeScan.kt` (`integration/McpBodyScan.kt` keeps only the MCP caps and `scanMcpBody`) and the same scan fronts every JSON `call.receive` body (`plugins/JsonShapeLimit.kt`, depth 128 and 200,000 values; `.claude/docs/security.md` "Request body ceiling"); the integration routes themselves refuse any non-identity `Content-Encoding` after authentication. A `report` key is also limited to ONE admitted
+own parse answers its `400`). The results batch of the conformance surface (`POST …/conformance/v1/results`, 2.41.0, 2
+MiB) runs the SAME scanner with its own caps
+(`scanJsonShape`, `infra/validation/JsonShapeScan.kt`) over the raw text BEFORE `Json.decodeFromString` builds its
+`JsonElement` tree: at most 8 nesting levels and 10,000 values
+(the documented shape is four levels and ~11 values a row, ~2,200 for 200 rows); a breach is a `400` with a fixed
+message, so a 2 MiB body of `0,` literals (~77 MiB of tree)
+and a deeply nested `[[[…` (a `StackOverflowError` that would escape the serialization catch as a `500`) never reach the
+decoder. Since 2.42.2 the scanner lives in `infra/validation/JsonShapeScan.kt` (`integration/McpBodyScan.kt` keeps only
+the MCP caps and `scanMcpBody`) and the same scan fronts every JSON `call.receive` body (`plugins/JsonShapeLimit.kt`,
+depth 128 and 200,000 values; `.claude/docs/security.md` "Request body ceiling"); the integration routes themselves
+refuse any non-identity `Content-Encoding` after authentication. A `report` key is also limited to ONE admitted
 runner request in flight (`IntegrationLimits.tryEnterRunner`, taken after the scope gate and before admission): a second answers `429` with `Retry-After: 5` and
-`integration.rate_limited` with `budget=runner_concurrency`, so one key stalling bodies cannot hold the four shared admission permits. The pre-read bytes are stored on the call and replayed to the transport
+`integration.rate_limited` with `budget=runner_concurrency`, so one key stalling bodies cannot hold the four shared
+admission permits. The pre-read bytes are stored on the call and replayed to the transport
 by a route-scoped receive interceptor (`replayMcpPreReadBody`, the receive-side twin of
 `encodeMcpResponsesWithMcpJson`) — deliberately NOT Ktor's `DoubleReceive`, whose cache keeps copying an
 oversized body into memory after the refusal. The SDK answers `initialize`, `tools/list` and `ping`
@@ -322,7 +338,8 @@ the reverse proxy's concern (`HTTP_BEHIND_PROXY`), as for GraphQL.
 
 Tools (`integration/McpReadTools.kt`, `McpWriteTools.kt`, `McpConformanceTools.kt`; schemas in `McpSchemas.kt`). Paging is
 one-based, `pageSize` 1..100 (default 20); inputs name Port identifiers, outputs carry the ids Toadie owns
-as decimal strings (the GraphQL rule), while a value passed through from Hammurabi (`waiverId`, the rule `revision`) stays a JSON number; every read takes a fresh `OntologyReadBudget()` and every
+as decimal strings (the GraphQL rule), while a value passed through from Hammurabi (`waiverId`, the rule `revision`)
+stays a JSON number; every read takes a fresh `OntologyReadBudget()` and every
 result is charged to the request's shared `IntegrationRetainedLedger` reservation, exactly like a
 GraphQL root field.
 
@@ -347,7 +364,14 @@ a `read` key calling a `write`-scoped tool gets `FORBIDDEN` from `guarded`, neve
 | `bulk_change_entities` (2.46.0) | write | destructive, NOT idempotent | `blueprint, field, operation (SET\|CLEAR\|ADD\|REMOVE), value?, entities (1..200 of {id, updatedAt?}), dryRun` (REQUIRED) | `{bulkId?, results, summary}` — the REST bulk change (`POST …/bulk-change`, `port-data-model.md` "Bulk change") over the SAME planner and per-row strict, stamp-guarded `EntityService.update`; `dryRun: true` is `bulkChangeCheck` (nothing stored, no `bulkId`), `false` is `bulkChange` (rows report-and-skip, never an error as a whole). Request-level refusals are `BAD_REQUEST` (200-row cap, a repeated id, an undeclared/computed field, a number that is not finite, an ADD/REMOVE `value` over 1000 items, a `value` nested deeper than the REST routes accept (127 levels), a `dryRun` that is not a JSON boolean — the string `"false"` is refused …). A `CLEAR` of a key the blueprint no longer declares never shows the stored value (`valuesOmitted`). A real run whose full `results` exceed the response budget still SUCCEEDS with `{bulkId, summary, truncated: true}` (no rows). Refused with `FORBIDDEN` for a `read` key in BOTH modes |
 | `delete_entity` | write | destructive | `blueprint, identifier` | `{id, blueprint, identifier, deleted: true}`, `NOT_FOUND`, or `CONFLICT` naming `referrers` (the V28 referrer rule, never bypassed); mints a DELETED history event attributed to the service account |
 
-The three conformance tools answer the REST read paths' own rows (`ConformanceService.listRules` / `entityRecords` / `summary`, never a second status derivation), encoded with `blueprintJson` so an absent member is omitted, never an explicit `null`; they run inside `guarded` with `write = false` under `readBounded`, audited `integration.mcp_call`. A `rules` or `report` key keeps its `403` on the whole route, so Hammurabi keeps using the machine surface's 6.6. **This is the one home of the rule**: the three tools are read tools for `read` and `write` keys only, registered only while `CONFORMANCE_ENABLED`, and `rule_summary` reads the counts and the rule head in ONE snapshot. In `rule_summary`'s `byTeam`, an absent `team` means the records have no team. `MCP_SERVER_VERSION` is `"2"` and is reported even while the flag is off (it versions the catalogue's shape, not the flag).
+The three conformance tools answer the REST read paths' own rows (`ConformanceService.listRules` / `entityRecords` /
+`summary`, never a second status derivation), encoded with `blueprintJson` so an absent member is omitted, never an
+explicit `null`; they run inside `guarded` with `write = false` under `readBounded`, audited `integration.mcp_call`. A
+`rules` or `report` key keeps its `403` on the whole route, so Hammurabi keeps using the machine surface's 6.6. **This
+is the one home of the rule**: the three tools are read tools for `read` and `write` keys only, registered only while
+`CONFORMANCE_ENABLED`, and `rule_summary` reads the counts and the rule head in ONE snapshot. In `rule_summary`'s
+`byTeam`, an absent `team` means the records have no team. `MCP_SERVER_VERSION` is `"2"` and is reported even while the
+flag is off (it versions the catalogue's shape, not the flag).
 
 Every write is attributed to the client's service account (`created_by = serviceUserId`, audit
 `byUserId` likewise, plus `clientId`) and runs through the ordinary `EntityService` entry points —
@@ -355,10 +379,17 @@ the V28 lock protocol, `entityFindings`, and the V39 revision bump are the REST 
 every MCP write also mints an entity history event (V51, `persistence.md` "Entity mutations and
 product history") in the same transaction, attributed to the service account (the event's actor is
 flagged as an integration client) and, for `upsert_entity`/`import_entities`, marked `origin=import`; for `bulk_change_entities`,
-`origin=bulk` with the run's `bulkId`, and one `entity.updated` audit line per written row (`bulk: true`, `bulkId`, `field`, never the value) carrying `clientId`.
-Since 2.72.0 an MCP write also counts as an entity REVIEW (V65, `persistence.md` "V65: entity review"): `upsert_entity`/`import_entities` reset the review of a row they create or change (not of one that matched), and the reviewer recorded is the service account, shown with the `userServiceAccount` provenance like a History actor; `bulk_change_entities` never counts as a review. Only `get_entity` carries the REST `lastReviewedAt` and the reviewer facts; the MCP entity list and GraphQL do not. The GraphQL schema and `CONTRACT.md` are unchanged: the review is not an integration-contract field.
+`origin=bulk` with the run's `bulkId`, and one `entity.updated` audit line per written row (`bulk: true`, `bulkId`,
+`field`, never the value) carrying `clientId`.
+Since 2.72.0 an MCP write also counts as an entity REVIEW (V65, `persistence.md` "V65: entity review"):
+`upsert_entity`/`import_entities` reset the review of a row they create or change (not of one that matched), and the
+reviewer recorded is the service account, shown with the `userServiceAccount` provenance like a History actor;
+`bulk_change_entities` never counts as a review. Only `get_entity` carries the REST `lastReviewedAt` and the reviewer
+facts; the MCP entity list and GraphQL do not. The GraphQL schema and `CONTRACT.md` are unchanged: the review is not an
+integration-contract field.
 The bulk tool's response is charged to the request's retained ledger AFTER its rows are written (like `import_entities`): a real run whose rows
-do not fit the response size cap or the retained-memory budget therefore answers the minimal success `{bulkId, summary, truncated: true}` (`McpCallNotes.fallback`,
+do not fit the response size cap or the retained-memory budget therefore answers the minimal success
+`{bulkId, summary, truncated: true}` (`McpCallNotes.fallback`,
 `integration/McpTools.kt`; uncharged, a few hundred bytes) instead of `BUDGET_EXCEEDED` — a committed write never reads as a refusal; read the entities or
 `get_entity_history` for the rows. A DRY run has written nothing and keeps `BUDGET_EXCEEDED`. The `integration.mcp_call` line of this tool carries `dryRun`.
 Failures inside a tool are TOOL RESULTS (`isError: true`, `structuredContent = {code, message,
@@ -421,7 +452,8 @@ and the Claude Code `.mcp.json` shape live in `sample-data/mcp/`.
 - **Requirement:** preserve key/JWT separation, ADMIN-before-validation, revocation races,
   private-query exclusion, Port/REST parity, exact JSON numerics, bounded work and cancellation,
   and one-time reveal. No table access from GraphQL resolvers or MCP tools. The MCP endpoint's
-  scope gate (all twelve tools — fifteen while conformance is enabled — are registered for every key; a `read` key calling a write tool gets a `FORBIDDEN` tool result), service-account attribution of every write,
+  scope gate (all twelve tools — fifteen while conformance is enabled — are registered for every key; a `read` key
+  calling a write tool gets a `FORBIDDEN` tool result), service-account attribution of every write,
   tool-result error codes, and the shared budgets are pinned by `IntegrationMcpTest`.
 - **Reference:** `IntegrationClientTest`, `IntegrationClientSecurityTest`,
   `IntegrationGraphQlTest`, `IntegrationMcpTest`, `IntegrationSchemaContractTest`, `IntegrationLimitsTest`,

@@ -134,7 +134,8 @@ Run the scan locally with the CI image: copy the lockfiles into a temp tree (`gr
 
 Hand-maintained pins: Dependabot bumps the Dockerfile's base images, the workflows' `uses:` actions (commit SHA
 plus tag comment), the k8s PostgreSQL (`docker` ecosystem over `/` and `/k8s`) and the compose and SSO-overlay
-images (`docker-compose` ecosystem over `/` and `/e2e`, 2.32.4), all tag@digest, but NOT images named inside `run:` steps or `.github/scripts/image-check.sh`. Bump these three by hand, tag and digest together (the multi-arch
+images (`docker-compose` ecosystem over `/` and `/e2e`, 2.32.4), all tag@digest, but NOT images named inside `run:`
+steps or `.github/scripts/image-check.sh`. Bump these three by hand, tag and digest together (the multi-arch
 index digest from `docker buildx imagetools inspect <image>:<tag>`): `ghcr.io/aquasecurity/trivy`
 (the same pin is in `ci.yml`'s Gradle advisory scan; the infrastructure test demands they match),
 `moby/buildkit` (the buildx builder) and `tonistiigi/binfmt` (the QEMU installer).
@@ -202,3 +203,11 @@ step only; Lettuce dropped Gradle from Dependabot altogether). The Netty and Rea
 excluded from the grouped PR (they must move together; `checkDependencyAlignment` fails
 otherwise). npm is different: the committed `package-lock.json` plus `npm ci` governs, and
 Dependabot maintains it.
+
+## One Temurin build, three spellings
+
+CI uses the same Temurin BUILD as `mise.toml` in Adoptium's semver: `mise.toml` names the 21.0.13.1+2 respin
+`temurin-21.0.13.1+2.0.LTS`, `setup-java` needs `21.0.13+100000002.0.LTS` (Adoptium folds the respin into the build
+number, and changed that encoding after 21.0.12.1's `+101`), the Docker Hub tag is `21.0.13.1_2`; keep the build/LTS
+suffix — `setup-java` cannot resolve a truncated selector. The infrastructure regression suite decodes all three
+spellings and pins CI/local/image parity.

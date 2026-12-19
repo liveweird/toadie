@@ -30,7 +30,7 @@
      as a dry run). The two entities targeting the not-yet-created A/B report **Invalid**
      "Unknown blueprint" — entity import resolves `blueprint` only against the ACTUAL stored
      registry, never a sibling `/blueprints/import` call's own pending batch (two separate
-     requests; see `.claude/docs/persistence.md` "Reads are plain, uncoordinated snapshots") —
+     requests, each reading the registry as it is stored) —
      exactly like the deliberately unknown-blueprint document, which is Invalid throughout.
      Nothing is in the registry yet (confirmed via `GET /api/v1/blueprints`).
 4. They click **Import**.

@@ -13,10 +13,39 @@
 
 ### Persistence
 
-PostgreSQL is the only database. Connection settings come from the `postgres:` block in `application.yaml` (env-overridable via `POSTGRES_JDBC_URL`, `POSTGRES_R2DBC_URL`, `POSTGRES_USER`, `POSTGRES_PASSWORD`); defaults match the `docker compose up postgres` service (host port **5433** — Lettuce may occupy 5432 on the same machine; in-network consumers use `postgres:5432`). There is one persistence stack:
+PostgreSQL is the only database. Connection settings come from the `postgres:` block in `application.yaml`
+(env-overridable via `POSTGRES_JDBC_URL`, `POSTGRES_R2DBC_URL`, `POSTGRES_USER`, `POSTGRES_PASSWORD`); defaults match
+the `docker compose up postgres` service (host port **5433** — Lettuce may occupy 5432 on the same machine; in-network
+consumers use `postgres:5432`). There is one persistence stack:
 
-- **Flyway** (`infra/db/Flyway.kt`) — runs schema migrations from `server/src/main/resources/db/migration/` at startup via the Java API, opening a short-lived JDBC connection that retries a refused connect while PostgreSQL starts ("Cold start: Flyway waits for PostgreSQL" below). Migrations are the single source of truth for schema; do not call `SchemaUtils.create` anywhere. **An applied migration's bytes are immutable — comments included**: Flyway validates stored checksums at startup, so any edit to an existing `V*.sql` makes every long-lived database refuse to boot (a failure no fresh-container CI run can see). `MigrationChecksumTest` pins every file's checksum; a new migration adds one manifest line, and a red pin means REVERT the edit (clarifications go into this doc), never update the pinned value.
-- **Exposed + R2DBC** (`infra/db/Database.kt` + the feature services) — runtime DB access. `Database.kt` connects the `R2dbcDatabase` and is the composition root: it constructs the services and publishes them into `Application.attributes` (`UserServiceKey`, `GraphLayoutServiceKey`, `EntityGraphLayoutServiceKey`, `TokenBlocklistServiceKey`, `CatalogFileServiceKey`, `CatalogFileEventServiceKey`, `DictionaryServiceKey`, `LabelServiceKey`, `AnnotationKeyServiceKey`, `TagCategoryServiceKey`, `EntityTypesServiceKey`, `LensServiceKey`, `BlueprintServiceKey`, `ConversionMappingServiceKey`, `ConversionExportServiceKey`, `EntityServiceKey`, `SavedEntityQueryServiceKey`, `IntegrationClientServiceKey`, `AuthSessionServiceKey`, `PasswordResetServiceKey`) plus `DatabaseKey` (the `R2dbcDatabase` itself); each service itself lives next to the feature it serves (`users/UserService.kt`, `users/GraphLayoutService.kt` — the second `EntityGraphLayoutServiceKey` instance is the SAME class over a second table, see V30 below —, `auth/TokenBlocklistService.kt`, `catalog/CatalogFileService.kt`, `catalog/CatalogFileEventService.kt`, `dictionaries/DictionaryService.kt`, `labels/LabelService.kt`, `annotations/AnnotationKeyService.kt`, `tags/TagCategoryService.kt`, `types/EntityTypesService.kt`, `lenses/LensService.kt`, `blueprints/BlueprintService.kt`, `conversion/ConversionMappingService.kt`, `conversion/ConversionExportService.kt`, `entities/EntityService.kt`, `entityquery/SavedEntityQueryService.kt`, `integration/IntegrationClientService.kt`, `auth/AuthSessionService.kt`, `auth/PasswordResetService.kt`). The Exposed table `object`s (e.g. `UserService.Users`, nested inside their service) are used for queries only, not DDL. Ids are `UIntIdTable` — unsigned end-to-end (the spec declares `minimum: 0`, and `ErrorHandling.kt` 400s negative path segments before kotlinx's `UInt` decoding can silently wrap them); one wrinkle: V1 created `users.id` as `BIGSERIAL` (64-bit in SQL, 32-bit everywhere above it) while V5 uses `SERIAL` — harmless at this scale, documented so nobody "fixes" one to match the other without a migration.
+- **Flyway** (`infra/db/Flyway.kt`) — runs schema migrations from `server/src/main/resources/db/migration/` at startup
+  via the Java API, opening a short-lived JDBC connection that retries a refused connect while PostgreSQL starts ("Cold
+  start: Flyway waits for PostgreSQL" below). Migrations are the single source of truth for schema; do not call
+  `SchemaUtils.create` anywhere. **An applied migration's bytes are immutable — comments included**: Flyway validates
+  stored checksums at startup, so any edit to an existing `V*.sql` makes every long-lived database refuse to boot (a
+  failure no fresh-container CI run can see). `MigrationChecksumTest` pins every file's checksum; a new migration adds
+  one manifest line, and a red pin means REVERT the edit (clarifications go into this doc), never update the pinned
+  value.
+- **Exposed + R2DBC** (`infra/db/Database.kt` + the feature services) — runtime DB access. `Database.kt` connects the
+  `R2dbcDatabase` and is the composition root: it constructs the services and publishes them into
+  `Application.attributes` (`UserServiceKey`, `GraphLayoutServiceKey`, `EntityGraphLayoutServiceKey`,
+  `TokenBlocklistServiceKey`, `CatalogFileServiceKey`, `CatalogFileEventServiceKey`, `DictionaryServiceKey`,
+  `LabelServiceKey`, `AnnotationKeyServiceKey`, `TagCategoryServiceKey`, `EntityTypesServiceKey`, `LensServiceKey`,
+  `BlueprintServiceKey`, `ConversionMappingServiceKey`, `ConversionExportServiceKey`, `EntityServiceKey`,
+  `SavedEntityQueryServiceKey`, `IntegrationClientServiceKey`, `AuthSessionServiceKey`, `PasswordResetServiceKey`) plus
+  `DatabaseKey` (the `R2dbcDatabase` itself); each service itself lives next to the feature it serves
+  (`users/UserService.kt`, `users/GraphLayoutService.kt` — the second `EntityGraphLayoutServiceKey` instance is the SAME
+  class over a second table, see V30 below —, `auth/TokenBlocklistService.kt`, `catalog/CatalogFileService.kt`,
+  `catalog/CatalogFileEventService.kt`, `dictionaries/DictionaryService.kt`, `labels/LabelService.kt`,
+  `annotations/AnnotationKeyService.kt`, `tags/TagCategoryService.kt`, `types/EntityTypesService.kt`,
+  `lenses/LensService.kt`, `blueprints/BlueprintService.kt`, `conversion/ConversionMappingService.kt`,
+  `conversion/ConversionExportService.kt`, `entities/EntityService.kt`, `entityquery/SavedEntityQueryService.kt`,
+  `integration/IntegrationClientService.kt`, `auth/AuthSessionService.kt`, `auth/PasswordResetService.kt`). The Exposed
+  table `object`s (e.g. `UserService.Users`, nested inside their service) are used for queries only, not DDL. Ids are
+  `UIntIdTable` — unsigned end-to-end (the spec declares `minimum: 0`, and `ErrorHandling.kt` 400s negative path
+  segments before kotlinx's `UInt` decoding can silently wrap them); one wrinkle: V1 created `users.id` as `BIGSERIAL`
+  (64-bit in SQL, 32-bit everywhere above it) while V5 uses `SERIAL` — harmless at this scale, documented so nobody
+  "fixes" one to match the other without a migration.
 
 The `org.postgresql:postgresql` JDBC driver is on the classpath solely for Flyway; runtime queries go through R2DBC.
 
@@ -84,7 +113,9 @@ The `org.postgresql:postgresql` JDBC driver is on the classpath solely for Flywa
   `0..10000`; `0` = no cache; the driver's `-1` is not offered; the configured value wins over a `?preparedStatementCacheQueries=` in
   the R2DBC URL). It is per POOLED CONNECTION, so the server holds at most `maxSize x bound` statements. Two rules keep the bound from
   mattering: (1) a statement's text must not depend on the request's SIZE except through a quantized shape: multi-row inserts use
-  power-of-two chunks (`chunkSizes`, `MultiRowInsert.kt`), the identity fold is one JSON parameter (`foldIdentities`), the narrow read's identity probe is one JSON parameter too (`ENTITY_IDENTITY_PROBE_SQL`, 2.60.0; `NarrowEntityIndexTest` pins that its text never depends on the number of identities), and an `IN` list is
+  power-of-two chunks (`chunkSizes`, `MultiRowInsert.kt`), the identity fold is one JSON parameter (`foldIdentities`),
+  the narrow read's identity probe is one JSON parameter too (`ENTITY_IDENTITY_PROBE_SQL`, 2.60.0;
+  `NarrowEntityIndexTest` pins that its text never depends on the number of identities), and an `IN` list is
   padded to a power-of-two size by repeating its LAST element (`quantizedForInList`, `infra/db/InListQuantization.kt`; a full
   `IN_CHUNK` of 1000 keeps its size as the top bucket), so a list of any size from 1 to 1000 is at most eleven texts (1, 2, 4, ... 512, 1000).
   The conformance package does this at every `IN` it builds (the head reads `latestHeadsOf`/`latestRunnerHeadsOf`/`markedRunnerHeadsOf`,
@@ -102,7 +133,8 @@ The `org.postgresql:postgresql` JDBC driver is on the classpath solely for Flywa
   `QUERY` logger collected): 697 distinct parametrised SQL texts (576 once IN-list and multi-row sizes are folded together; the rest vary by
   the entity list/graph filter combination and by the number of bound filters), and the padded `IN` families show only power-of-two sizes
   (`conformance_repositories ... IN` appears at 1, 2, 4, 8 parameters). That is the UNION over all connections of a whole suite; one pooled
-  connection in production sees a subset, so 1024 (about 1.5x the union) is expected not to evict in normal traffic. The census is a test suite's, not a production workload's, and
+  connection in production sees a subset, so 1024 (about 1.5x the union) is expected not to evict in normal traffic. The
+  census is a test suite's, not a production workload's, and
   it cannot show the lists sized by WORKSPACE data rather than by the request, which are NOT padded and so can mint many texts in a large
   workspace: `entities/EntityFilter.kt` (`inheritedIds`, the team filter's Inherited half), `entities/EntityService.kt` (~857 and ~897, the
   blueprint-id lists), `entities/EntityMergeRead.kt` (~64), `entities/EntityErrors.kt` (~340) and `catalog/CatalogFileService.kt` (~582-585, the
@@ -243,8 +275,8 @@ The `org.postgresql:postgresql` JDBC driver is on the classpath solely for Flywa
   statement stuck `active` is `statement_timeout`'s job. Ported from Flow (without its
   `LeakedSocketGuard`; its `StatementTimeoutCache` is ported too, see below).
 - **Reference:** `infra/db/Database.kt` (`readPoolBounds`, `connectPooled`), `application.yaml`
-  `postgres`; Lettuce `infra/db/Database.kt` and its `persistence-details.md` "A hung database is
-  bounded (v4.7.1)".
+  `postgres`; Lettuce `infra/db/Database.kt` and its `persistence-details.md`
+  (a hung database is bounded, v4.7.1).
 - **Enforcement:** `ConnectionPoolTest` — a hung database (`FreezableRelay`, a TCP relay that goes
   silent) fails an authenticated request with the 500 problem body and `/readyz` with 503 within
   the bounds and heals when it answers again, a server-killed connection is replaced at acquire,
@@ -265,7 +297,8 @@ The `org.postgresql:postgresql` JDBC driver is on the classpath solely for Flywa
   (`ConnectionPoolKey`; the test's thaw watchdog is cancelled before it can fake that), the old backend ends after
   the thaw; on a live server a `statement_timeout` cancel (57014) still wins and the same backend answers
   afterwards; the boot invariant (`responseTimeoutSeconds` is `0` or greater than a NON-ZERO
-  `statementTimeoutSeconds`, naming both keys), the range and `0` = off are boot-checked. `ResponseDeadlineConnectionTest` pins the decorator against a fake connection
+  `statementTimeoutSeconds`, naming both keys), the range and `0` = off are boot-checked.
+  `ResponseDeadlineConnectionTest` pins the decorator against a fake connection
   (no database).
 - **Exception:** (i) a discarded connection is only discarded locally: its socket lingers until the thaw,
   and its backend, with its locks, until the server reads the `Terminate` the destroy queued (which also
@@ -405,9 +438,48 @@ The `org.postgresql:postgresql` JDBC driver is on the classpath solely for Flywa
   worth its false positives: `SET` and `RESET` are ordinary words in this codebase).
 - **Exception:** none.
 
-**Cross-feature table reads (the service-layer rule, inherited from Lettuce).** A feature service MAY query another feature's Exposed table objects directly when the read must run **inside its own transaction** (SQL joins, atomic snapshots) — calling the other feature's *service* would open a second transaction and break atomicity. Route handlers never touch tables (services only). The reads in place: `BlueprintService`'s read of the active `HIERARCHY` rows in `DictionaryService.Entries` (every `hierarchyRelations` key must be one, inside the V27 locked write) and `DictionaryService.replace`'s read of `BlueprintService.Blueprints` (the hierarchy referrer check, under the same lock — V34), `CatalogFileService.joined()`, `LensService.joined()`, and `EntityService.joined()` (catalog list/read, the lens list, and the entity list/read join `UserService.Users` for the creator's display fields), `EntityService.errors`'s read of `SavedEntityQueryService.EntityQueries` via the extracted `savedQueriesVisibleTo(callerId)` predicate (2.5.0 — inside the errors report's own read transaction, the `joined()` idiom above), `EntityService`'s `narrowTargets`/`loadReadSet` (`entities/EntityWorkspaceRead.kt`, 2.4.0) — the per-call read of active rows from `BlueprintService.Blueprints`, the `_team`/`_user` system blueprints (if they exist), and the set of blueprints named by any Inherited `ownership.path` (rows raw inside the transaction, decoded outside it under the read ledger), used to validate relation targets and compute inherited teams (since 2.10.0, `EntityService.loadActiveBlueprints` — the shared `ActiveBlueprint` read behind `list`/`graph`/`errors` alike — also carries each blueprint's `source_url`, so the errors report can decide the blueprint-row `SOURCE_MISSING` finding without a second query). The definition each entity's `entityFindings` is checked against, and every map (`(blueprintId, identifier)` pairs for relations, `(blueprintId, teamId)` for ownership, and the blueprint-graph for path-following) are read inside the calling write/list/read transaction so an entity is never validated against definitions mid-change — see the V28 lock protocol below, `CatalogRegistryReader.resolveNamespace()` (every catalog write resolves its namespace against the active `NAMESPACE` dictionary entries inside the write's own transaction: blank → the ADMIN-flagged default entry, none flagged → 400; a concrete value must be an active entry — STRICT, no grandfathering: a stored file whose namespace was since removed cannot be saved until it is re-added or changed. The stored row AND content JSON always carry the resolved concrete value), and `CatalogRegistryReader.loadSnapshot()` (one snapshot of the five soft-check registries — active labels with kinds+closed value lists, annotation keys with kinds, tag categories, per-kind `entity_types` dictionaries, and the GLOBAL `LIFECYCLE` dictionary entries — plus the active `NAMESPACE` dictionary values (feeding ONLY the Errors report's report-only namespace check, never the soft checks) — read inside the calling write/report transaction; the soft rules themselves are the PURE `registryFindings` in `catalog/Errors.kt`: label key registered + kind allowed + value in the closed list, annotation KEY registered + kind allowed with values staying free, tag registered in a category whose kinds allow the file's kind, non-blank `spec.type` in the kind's active dictionary — no dictionary allows no types — and non-blank `spec.lifecycle` an active entry, byte-exact against the lowercase-folded stored values; empty registries allow nothing). These are the write path's SOFT checks (`CatalogFileService.softFindings` adds reference resolution): strict by default with the same no-grandfathering rule — a stored file whose registry row was since removed cannot be strict-saved until fixed — but waivable per write via `allowInvalid=true` (see `.claude/docs/authorization.md`), and the same snapshot feeds the Errors report (`GET …/errors` — which adds the report-only `STRUCTURE_INVALID`/`NAMESPACE_NOT_ALLOWED` checks over stored content, rules that stay HARD on writes) and `POST …/check`.
+#### Cross-feature table reads (the service-layer rule, inherited from Lettuce)
 
-**Tag-category ownership under concurrency.** `TagCategoryService` takes a transaction-scoped
+A feature service MAY query another feature's Exposed table objects directly when the read must run **inside its own
+transaction** (SQL joins, atomic snapshots) — calling the other feature's *service* would open a second transaction and
+break atomicity. Route handlers never touch tables (services only). The reads in place: `BlueprintService`'s read of the
+active `HIERARCHY` rows in `DictionaryService.Entries` (every `hierarchyRelations` key must be one, inside the V27
+locked write) and `DictionaryService.replace`'s read of `BlueprintService.Blueprints` (the hierarchy referrer check,
+under the same lock — V34), `CatalogFileService.joined()`, `LensService.joined()`, and `EntityService.joined()` (catalog
+list/read, the lens list, and the entity list/read join `UserService.Users` for the creator's display fields),
+`EntityService.errors`'s read of `SavedEntityQueryService.EntityQueries` via the extracted
+`savedQueriesVisibleTo(callerId)` predicate (2.5.0 — inside the errors report's own read transaction, the `joined()`
+idiom above), `EntityService`'s `narrowTargets`/`loadReadSet` (`entities/EntityWorkspaceRead.kt`, 2.4.0) — the per-call
+read of active rows from `BlueprintService.Blueprints`, the `_team`/`_user` system blueprints (if they exist), and the
+set of blueprints named by any Inherited `ownership.path` (rows raw inside the transaction, decoded outside it under the
+read ledger), used to validate relation targets and compute inherited teams (since 2.10.0,
+`EntityService.loadActiveBlueprints` — the shared `ActiveBlueprint` read behind `list`/`graph`/`errors` alike — also
+carries each blueprint's `source_url`, so the errors report can decide the blueprint-row `SOURCE_MISSING` finding
+without a second query). The definition each entity's `entityFindings` is checked against, and every map
+(`(blueprintId, identifier)` pairs for relations, `(blueprintId, teamId)` for ownership, and the blueprint-graph for
+path-following) are read inside the calling write/list/read transaction so an entity is never validated against
+definitions mid-change — see the V28 lock protocol below, `CatalogRegistryReader.resolveNamespace()` (every catalog
+write resolves its namespace against the active `NAMESPACE` dictionary entries inside the write's own transaction: blank
+→ the ADMIN-flagged default entry, none flagged → 400; a concrete value must be an active entry — STRICT, no
+grandfathering: a stored file whose namespace was since removed cannot be saved until it is re-added or changed. The
+stored row AND content JSON always carry the resolved concrete value), and `CatalogRegistryReader.loadSnapshot()` (one
+snapshot of the five soft-check registries — active labels with kinds+closed value lists, annotation keys with kinds,
+tag categories, per-kind `entity_types` dictionaries, and the GLOBAL `LIFECYCLE` dictionary entries — plus the active
+`NAMESPACE` dictionary values (feeding ONLY the Errors report's report-only namespace check, never the soft checks) —
+read inside the calling write/report transaction; the soft rules themselves are the PURE `registryFindings` in
+`catalog/Errors.kt`: label key registered + kind allowed + value in the closed list, annotation KEY registered + kind
+allowed with values staying free, tag registered in a category whose kinds allow the file's kind, non-blank `spec.type`
+in the kind's active dictionary — no dictionary allows no types — and non-blank `spec.lifecycle` an active entry,
+byte-exact against the lowercase-folded stored values; empty registries allow nothing). These are the write path's SOFT
+checks (`CatalogFileService.softFindings` adds reference resolution): strict by default with the same no-grandfathering
+rule — a stored file whose registry row was since removed cannot be strict-saved until fixed — but waivable per write
+via `allowInvalid=true` (see `.claude/docs/authorization.md`), and the same snapshot feeds the Errors report
+(`GET …/errors` — which adds the report-only `STRUCTURE_INVALID`/`NAMESPACE_NOT_ALLOWED` checks over stored content,
+rules that stay HARD on writes) and `POST …/check`.
+
+#### Tag-category ownership under concurrency
+
+`TagCategoryService` takes a transaction-scoped
 PostgreSQL `SHARE ROW EXCLUSIVE` lock on `tag_categories` before the first registry read in
 create/replace/delete. The lock serializes these small, infrequent admin writes across service
 instances, even when the registry is empty, while ordinary catalog/registry reads continue.
@@ -429,7 +501,9 @@ The current R2DBC path may finish cancellation only after a blocking database lo
 released. A cancelled write then rolls back; this protocol does not add a lock-wait deadline
 or promise immediate database-query cancellation.
 
-**Entity read memory budget and the consolidated read set (2.4.0).** `entities/
+#### Entity read memory budget and the consolidated read set (2.4.0)
+
+`entities/
 EntityWorkspaceRead.kt` replaces the pre-2.4.0 trio (`loadSnapshot`, `loadWorkspaceSnapshot`, and
 `graph`'s own raw row `SELECT`) with ONE function, `loadReadSet(shownPredicate,
 targetIdentifiers, blueprintsByIdentifier, reservation)`, called by `list`/`read`/`create`/
@@ -444,8 +518,12 @@ filter as `shownPredicate`, since a plain graph read genuinely IS this budget's 
 unpaged); (2) when `reservation` is non-null, RESERVES (all-or-nothing, 2.19.0) the whole
 admission estimate — per row of the COMBINED (shown ∪ targets) set, in PostgreSQL,
 `octet_length(document) + octet_length(team)` weighted by the reader's `ReadAdmission` (2.47.0: a shown row
-at `shownRatio` — a REQUIRED parameter: `ENTITY_SKELETON_ROW_RATIO` = 3 for the graph/Errors scans, `ENTITY_FULL_ROW_RATIO` = 8 for the conversion export — plus the
-largest peeked row (`ReadAdmission.peeks`: the shown rows of the graph and Errors, every row of the scope read) at 8 for the one row a scan decodes in passing; every row also carries its raw string at JVM heap (`2 x char_length` for a non-Latin-1 document) and a per-row object overhead, `security.md` "Entity read memory budget"; a row of a `fullRowBlueprints` blueprint, the blueprints a graph
+at `shownRatio` — a REQUIRED parameter: `ENTITY_SKELETON_ROW_RATIO` = 3 for the graph/Errors scans,
+`ENTITY_FULL_ROW_RATIO` = 8 for the conversion export — plus the
+largest peeked row (`ReadAdmission.peeks`: the shown rows of the graph and Errors, every row of the scope read) at 8 for
+the one row a scan decodes in passing; every row also carries its raw string at JVM heap (`2 x char_length` for a
+non-Latin-1 document) and a per-row object overhead, `security.md` "Entity read memory budget"; a row of a
+`fullRowBlueprints` blueprint, the blueprints a graph
 `query` reads properties of, at 8; a target-only row at `targetRatio`, `ENTITY_TARGET_ADMISSION_RATIO` = 1 by default and 3 for
 the scope read and a graph `query`) — before a single document crosses the wire; (3) selects
 the combined row set into `WorkspaceRow`s — raw, undecoded, tagged `shown = id ∈ shownIds`. `EntitySnapshot` (also in
@@ -467,7 +545,9 @@ otherwise identical for reads and writes. Since 2.69.0 a write calls `loadReadSe
 `ENTITY_NARROW_READS=false`, and the public create still calls it (through `loadResponseIndex`, before the insert) for a blueprint with an
 inbound aggregation, whose source rows its response needs whole ("A write reads what it judges" below).
 
-**Catalog whole-workspace reads (2.19.0).** `CatalogFileService.errors`/`graph`/`export` (the
+#### Catalog whole-workspace reads (2.19.0)
+
+`CatalogFileService.errors`/`graph`/`export` (the
 three reads that decode every active `content` row — `activeSources()` and the export loop) run
 through the private `readWorkspace(predicate) { … }`: it opens a `ReadLedger` reservation, and
 INSIDE the read transaction, before the content `SELECT`, reserves `SUM(octet_length(content))`
@@ -479,9 +559,34 @@ stay unbudgeted. The semantics, the ledger's capacity and the rule live in
 `.claude/docs/security.md` "Entity read memory budget"; one `ReadLedger` is built in `infra/db/
 Database.kt` and passed to both `CatalogFileService` and `EntityService`.
 
-**Narrow list and read (2.60.0).** `EntityService.list`/`read` no longer hand `loadReadSet` the whole `narrowTargets` set: `entities/EntityNarrowRead.kt`'s `loadResponseIndex` (`ENTITY_NARROW_READS` / `entityRead.narrowReads`, default `true`; `false` = the 2.59.0 read exactly) loads only the blueprints an aggregation's INBOUND question needs whole (`inboundAggregationBlueprints`, through the same `loadReadSet` + `TARGETS_ONLY_ADMISSION`) and discovers the rest inside the read transaction. The page's own pure functions run against a recording `NarrowEntityIndex` (`computedSubjectOf` for the effective team, `entityFindings` on the first pass only, `probeComputedLookups`: the mirror hop walk and `$team` terminals, and every aggregation's `relatedEntities` plus each candidate's effective team) until a pass asks nothing new; each round then resolves the keys it asked about with ONE constant-text identity probe (`ENTITY_IDENTITY_PROBE_SQL`: one JSON parameter, `jsonb_array_elements ... WITH ORDINALITY` joined LATERAL to `entities` through `uq_entities_blueprint_identifier_active`, `lower()` on both sides in PostgreSQL, no content column; the stored lengths only for the keys whose content is wanted), compares the returned identifier EXACTLY in Kotlin, reserves the content rows' `TARGETS_ONLY_ADMISSION` estimate in one all-or-nothing `reserve` BEFORE fetching them by id (`loadRowsById`: the columns `toWorkspaceRow` reads, `id IN (...)` padded by `quantizedForInList`, at most 200 per statement so no result reaches a 256-message r2dbc batch), and sorts nothing again: inbound answers come from the whole-loaded rows in id order, exactly the order the whole snapshot's index built. `loadReadSet`, `narrowTargets`, `EntitySnapshot` and every other reader (graph, Errors, scope, export, merge, the shared workspace) are untouched; the writers' own narrowing is the next paragraph. A cap or an unanticipated lookup abandons the attempt (an internal `NarrowReadAbandoned`, which propagates through `withWaitingReservation` and so closes the reservation) and the read re-runs once on the whole path under the same `ReadWait` with a fresh `OntologyReadBudget` attempt: `NarrowReads.abandons` is the counter. `read` moved from a plain `suspendTransaction` to `ontologyReadTransaction`, so the row, the definitions and the consulted rows are ONE REPEATABLE READ snapshot, as `list` has been since V39. The rules live in `.claude/docs/security.md` "A page or single read fetches only the rows its answer consults".
+#### Narrow list and read (2.60.0)
 
-**Entity graph reads.** `EntityService.graph(EntityGraphFilter)` (Phase 3, v1.25.0) is a plain
+`EntityService.list`/`read` no longer hand `loadReadSet` the whole `narrowTargets` set: `entities/EntityNarrowRead.kt`'s
+`loadResponseIndex` (`ENTITY_NARROW_READS` / `entityRead.narrowReads`, default `true`; `false` = the 2.59.0 read
+exactly) loads only the blueprints an aggregation's INBOUND question needs whole (`inboundAggregationBlueprints`,
+through the same `loadReadSet` + `TARGETS_ONLY_ADMISSION`) and discovers the rest inside the read transaction. The
+page's own pure functions run against a recording `NarrowEntityIndex` (`computedSubjectOf` for the effective team,
+`entityFindings` on the first pass only, `probeComputedLookups`: the mirror hop walk and `$team` terminals, and every
+aggregation's `relatedEntities` plus each candidate's effective team) until a pass asks nothing new; each round then
+resolves the keys it asked about with ONE constant-text identity probe (`ENTITY_IDENTITY_PROBE_SQL`: one JSON parameter,
+`jsonb_array_elements ... WITH ORDINALITY` joined LATERAL to `entities` through
+`uq_entities_blueprint_identifier_active`, `lower()` on both sides in PostgreSQL, no content column; the stored lengths
+only for the keys whose content is wanted), compares the returned identifier EXACTLY in Kotlin, reserves the content
+rows' `TARGETS_ONLY_ADMISSION` estimate in one all-or-nothing `reserve` BEFORE fetching them by id (`loadRowsById`: the
+columns `toWorkspaceRow` reads, `id IN (...)` padded by `quantizedForInList`, at most 200 per statement so no result
+reaches a 256-message r2dbc batch), and sorts nothing again: inbound answers come from the whole-loaded rows in id
+order, exactly the order the whole snapshot's index built. `loadReadSet`, `narrowTargets`, `EntitySnapshot` and every
+other reader (graph, Errors, scope, export, merge, the shared workspace) are untouched; the writers' own narrowing is
+the next paragraph. A cap or an unanticipated lookup abandons the attempt (an internal `NarrowReadAbandoned`, which
+propagates through `withWaitingReservation` and so closes the reservation) and the read re-runs once on the whole path
+under the same `ReadWait` with a fresh `OntologyReadBudget` attempt: `NarrowReads.abandons` is the counter. `read` moved
+from a plain `suspendTransaction` to `ontologyReadTransaction`, so the row, the definitions and the consulted rows are
+ONE REPEATABLE READ snapshot, as `list` has been since V39. The rules live in `.claude/docs/security.md` "A page or
+single read fetches only the rows its answer consults".
+
+#### Entity graph reads
+
+`EntityService.graph(EntityGraphFilter)` (Phase 3, v1.25.0) is a plain
 read transaction, not a write path: `materializeGraph` calls `loadReadSet` with the `blueprint`/
 `q`/`team` filter as `shownPredicate` (the catalog graph's rule, one level down — an edge needs
 BOTH ends shown, so a row the filter hid contributes neither a node nor an edge, never a virtual/
@@ -493,7 +598,9 @@ to a count — `EntityGraphSource` itself carries only `relations`, never `prope
 Admission is therefore at the skeleton ratio (3), not the full one (8). No lock is taken — a plain committed read, like the
 entity list.
 
-**Entity query reads (phase 7, v2.0.0).** With a `query` (`.claude/docs/entity-query-language.md`)
+#### Entity query reads (phase 7, v2.0.0)
+
+With a `query` (`.claude/docs/entity-query-language.md`)
 `EntityService.graph` runs TWO short read transactions with the CPU work between and after them:
 the first (`loadQuerySchema`) reads the active blueprints plus the active `HIERARCHY` dictionary
 values from `DictionaryService.Entries` — a sanctioned cross-feature table read, the
@@ -505,7 +612,9 @@ identifier — rather than the shown blueprints' targets only, since a traversal
 entities the `blueprint`/`q`/`team` filters hide — admission-charged like the plain graph
 above (skeleton ratio), over the full workspace — except that every row, shown or target, of the blueprints the query reads
 `properties` of (`Query.propertyReads()`, `entityquery/QueryReads.kt`: a non-meta property operand or inline key, `$fillTier`; a
-variable's blueprints are its introducing clause's labels only — first mentioned unlabelled means all blueprints) is admitted at the full ratio, because the evaluation retains those rows' decoded properties. After that transaction closes, `evaluateEntityQuery` (still on
+variable's blueprints are its introducing clause's labels only — first mentioned unlabelled means all blueprints) is
+admitted at the full ratio, because the evaluation retains those rows' decoded properties. After that transaction
+closes, `evaluateEntityQuery` (still on
 the request-handling coroutine, then moved to the dedicated `entity-query` pool) walks every
 `WorkspaceRow` calling `budget.checkpoint()` then `row.skeleton()` — decoding/charging relations +
 team for the WHOLE workspace under the cooperative deadline BEFORE `InMemoryQueryGraph` is built,
@@ -525,7 +634,9 @@ workspace per ontology revision can be shared between reads (`entities/SharedWor
 revision (V39)" below, behind `EntityReadSettings.sharedWorkspace`). `checkQuery` is the first
 transaction alone, validation after it, no entity rows at all.
 
-**Entity errors reads (2.5.0).** `EntityService.errors` (`.claude/docs/port-data-model.md`
+#### Entity errors reads (2.5.0)
+
+`EntityService.errors` (`.claude/docs/port-data-model.md`
 "Computed-property health") runs ONE read transaction: active blueprints plus the active
 `HIERARCHY` dictionary values (the sanctioned `DictionaryService.Entries` read, the query-reads
 precedent above), `shownScope` (the `blueprint`/`q`/`team` filter prologue extracted out of
@@ -538,7 +649,9 @@ compile on the caller (never the `entity-jq` executor), every visible saved quer
 validated, and nothing is evaluated — so no pool, no permit, and no CPU work pins the connection
 or lock the read transaction held. A plain committed read, no lock; readers never wait.
 
-**Blueprint targets under concurrency (V27).** `BlueprintService` takes the same
+#### Blueprint targets under concurrency (V27)
+
+`BlueprintService` takes the same
 transaction-scoped `SHARE ROW EXCLUSIVE` lock on `blueprints` before the first read in
 create/update/delete: every relation/aggregation `target` inside a definition is a byte-exact
 blueprint identifier held in JSON, not a foreign key, so the "target exists", "rename cascades
@@ -555,13 +668,54 @@ one `LOCK TABLE …` per statement, in the order given, inside a READ COMMITTED 
 same caveats apply verbatim: direct SQL writers bypass it, readers never wait, cancellation may
 land only after the lock releases.
 
-**A write reads what it judges (2.69.0).** Every entity write that judges a document — `create`, `update`, a source sync, a bulk-change row, a source-sync row and both import passes, all of which share `EntityService.createRow` (`entities/EntityCreate.kt`) and `applyUpdate` — used to call `loadReadSet` over `narrowTargets`, loading every active row, content included, of every blueprint the document might name, only so the pure `entityFindings` could ask whether a few named targets exist: the cost of an import document grew with the size of the workspace (9.3 ms per document at about 500 entities, 57 ms at about 8,700). The write now runs its OWN pure judge — `entityFindings`, or `strictFindings` over the new and the stored side — against the recording `NarrowEntityIndex` (`entities/EntityWriteRead.kt` `judgeByIdentity`, the read's index with nothing whole), probes exactly the (blueprint, identifier) pairs it asked about with the constant-text `ENTITY_IDENTITY_PROBE_SQL` (exact, case-sensitive identifier; `storable`; chunks of 200; no content column), and runs the judge again on the answers. A pass that asks nothing new is the result, so every lookup was answered by the database INSIDE the same V28-locked transaction (the lock order, the one transaction per document, the history event and the single ontology-revision bump are unchanged). A document that names nothing storable (an `UNLINK`, a kept-local review, a write with no references) executes no probe. A bound (`NarrowReadLimits`: 4,096 identities, 262,144 identifier characters, 24 rounds, 200,000 lookups) or a lookup nobody asked before abandons the attempt, is counted in `NarrowReads.abandons` and logged like a read's, and the write runs 2.68.0's whole `loadReadSet` instead: a bound only ever chooses the path. The findings, in the same order, are the whole snapshot's for the rename self-match (checked before the index, so it is never probed), `strictFindings`' stored side for `BULK_CLEAR_UNDECLARED`, `team` and `format: team|user` values, `_team`/`_user`, unknown and soft-deleted targets.
+#### A write reads what it judges (2.69.0)
 
-The import's create (`EntityService.createStored`) writes the row, its event and the revision bump and returns the id and the `updatedAt` stamp — the two things `writeEntityRow` keeps — without reading the row back or computing a response; with `ENTITY_NARROW_READS=false` it IS 2.68.0's import create (the public create, response and all, of which the import keeps the stamp). The public create (`EntityService.create`, the REST route) still returns what it always returned: inside the write transaction, BEFORE the insert (as 2.68.0's snapshot was), it loads the index its response consults (no reservation — writers are exempt). For most blueprints that is the read's narrowed discovery (`loadResponseIndex` over the row about to be stored); for a blueprint with an INBOUND aggregation (`inboundAggregationBlueprints` non-empty) it is the 2.68.0 whole load of the response's rows, with no rehearsal, so the inbound lookups are never evaluated under the lock — the write then validates by identity but loads the source rows whole, as before. If the response ever asks for a key its discovery did not (never expected; `EntityProbeCompletenessTest` guards it), the committed row is answered by the ordinary `read`, waiting for room like any user's read.
+Every entity write that judges a document — `create`, `update`, a source sync, a bulk-change row, a source-sync row and
+both import passes, all of which share `EntityService.createRow` (`entities/EntityCreate.kt`) and `applyUpdate` — used
+to call `loadReadSet` over `narrowTargets`, loading every active row, content included, of every blueprint the document
+might name, only so the pure `entityFindings` could ask whether a few named targets exist: the cost of an import
+document grew with the size of the workspace (9.3 ms per document at about 500 entities, 57 ms at about 8,700). The
+write now runs its OWN pure judge — `entityFindings`, or `strictFindings` over the new and the stored side — against the
+recording `NarrowEntityIndex` (`entities/EntityWriteRead.kt` `judgeByIdentity`, the read's index with nothing whole),
+probes exactly the (blueprint, identifier) pairs it asked about with the constant-text `ENTITY_IDENTITY_PROBE_SQL`
+(exact, case-sensitive identifier; `storable`; chunks of 200; no content column), and runs the judge again on the
+answers. A pass that asks nothing new is the result, so every lookup was answered by the database INSIDE the same
+V28-locked transaction (the lock order, the one transaction per document, the history event and the single
+ontology-revision bump are unchanged). A document that names nothing storable (an `UNLINK`, a kept-local review, a write
+with no references) executes no probe. A bound (`NarrowReadLimits`: 4,096 identities, 262,144 identifier characters, 24
+rounds, 200,000 lookups) or a lookup nobody asked before abandons the attempt, is counted in `NarrowReads.abandons` and
+logged like a read's, and the write runs 2.68.0's whole `loadReadSet` instead: a bound only ever chooses the path. The
+findings, in the same order, are the whole snapshot's for the rename self-match (checked before the index, so it is
+never probed), `strictFindings`' stored side for `BULK_CLEAR_UNDECLARED`, `team` and `format: team|user` values,
+`_team`/`_user`, unknown and soft-deleted targets.
 
-The create caps are ONE aggregate (`readWorkspaceTotals`: `COUNT(id)`, `SUM(CASE WHEN blueprint_id = ? THEN 1 ELSE 0 END)`, `SUM(octet_length(document))`, `SUM(octet_length(team))` over the active rows) refused in 2.68.0's order with its messages: the workspace count, the blueprint's, then the byte budget. An update still checks the byte budget with its own `SUM` statement (it has no count cap). `ENTITY_NARROW_READS=false` is 2.68.0's write exactly — the three caps statements, `loadReadSet` for the findings and the whole `narrowTargets` snapshot (computed paths included) for the response — so the two can be compared on one database (`EntityWriteParityTest`). Not narrowed: the blueprint definitions are still read and decoded per write (`loadActiveBlueprints`; a cache would have to live across transactions and be keyed by the ontology revision, and it saves only a decode), a rename's cascade still scans the referrer blueprints' rows, and the caps still scan the active rows once (an aggregate over the table is the only way without a counter column).
+The import's create (`EntityService.createStored`) writes the row, its event and the revision bump and returns the id
+and the `updatedAt` stamp — the two things `writeEntityRow` keeps — without reading the row back or computing a
+response; with `ENTITY_NARROW_READS=false` it IS 2.68.0's import create (the public create, response and all, of which
+the import keeps the stamp). The public create (`EntityService.create`, the REST route) still returns what it always
+returned: inside the write transaction, BEFORE the insert (as 2.68.0's snapshot was), it loads the index its response
+consults (no reservation — writers are exempt). For most blueprints that is the read's narrowed discovery
+(`loadResponseIndex` over the row about to be stored); for a blueprint with an INBOUND aggregation
+(`inboundAggregationBlueprints` non-empty) it is the 2.68.0 whole load of the response's rows, with no rehearsal, so the
+inbound lookups are never evaluated under the lock — the write then validates by identity but loads the source rows
+whole, as before. If the response ever asks for a key its discovery did not (never expected;
+`EntityProbeCompletenessTest` guards it), the committed row is answered by the ordinary `read`, waiting for room like
+any user's read.
 
-**Entity targets under concurrency (V28).** Entity create/update/delete run under a TWO-table
+The create caps are ONE aggregate (`readWorkspaceTotals`: `COUNT(id)`,
+`SUM(CASE WHEN blueprint_id = ? THEN 1 ELSE 0 END)`, `SUM(octet_length(document))`, `SUM(octet_length(team))` over the
+active rows) refused in 2.68.0's order with its messages: the workspace count, the blueprint's, then the byte budget. An
+update still checks the byte budget with its own `SUM` statement (it has no count cap). `ENTITY_NARROW_READS=false` is
+2.68.0's write exactly — the three caps statements, `loadReadSet` for the findings and the whole `narrowTargets`
+snapshot (computed paths included) for the response — so the two can be compared on one database
+(`EntityWriteParityTest`). Not narrowed: the blueprint definitions are still read and decoded per write
+(`loadActiveBlueprints`; a cache would have to live across transactions and be keyed by the ontology revision, and it
+saves only a decode), a rename's cascade still scans the referrer blueprints' rows, and the caps still scan the active
+rows once (an aggregate over the table is the only way without a counter column).
+
+#### Entity targets under concurrency (V28)
+
+Entity create/update/delete run under a TWO-table
 lock protocol, in one fixed global order (deadlock-free): `LOCK TABLE blueprints IN SHARE MODE`
 first, then `LOCK TABLE entities IN SHARE ROW EXCLUSIVE MODE`, both inside the write's ordinary
 READ COMMITTED transaction. `SHARE` is self-compatible, so entity writers only serialize against
@@ -592,7 +746,7 @@ may land only after a held lock releases.
 The lock-mode compatibility and transaction lifetime follow the
 [PostgreSQL explicit-locking rules](https://www.postgresql.org/docs/18/explicit-locking.html).
 
-**Advisory lock (V46 telemetry).**
+#### Advisory lock (V46 telemetry)
 
 - **Applies when:** a piece of work must run on exactly one process per interval and there is no row to lock until it has been done.
 - **Requirement:** take `pg_try_advisory_xact_lock(<bigint>)` (the TRY form: a loser skips, never waits; transaction-scoped, so
@@ -608,7 +762,9 @@ The lock-mode compatibility and transaction lifetime follow the
 - **Exception:** none. With the single replica of `k8s/app-deployment.yaml` the lock is uncontended; it is what keeps telemetry
   off the BACKLOG "Scaling constraint" list.
 
-**Ownership storage rule (v1.26.0, phase 4).** An entity's `entities.team` column is NULL when
+#### Ownership storage rule (v1.26.0, phase 4)
+
+An entity's `entities.team` column is NULL when
 the blueprint has `ownership: { type: Inherited }` (the computed `team` is never stored) and
 MUST carry a value when Direct/absent (the stored `team` field). The rule is enforced during
 entity write validation. This storage rule is unchanged by the v1.30.0 read-side `team` filter:
@@ -653,11 +809,29 @@ function: each calculation is submitted to the bounded `entity-jq` worker pool
 (`.claude/docs/security.md`) and awaited on the request-handling coroutine, still entirely
 after the transaction above has closed — the transaction boundary itself is unchanged.
 
-**The one exception (2.60.0, and since 2.69.0 the writes too): narrowed discovery runs inside the transaction.** `list`/`read` — and the writers, whose findings are judged by identity inside the V28-locked transaction and whose public create discovers its response index there — run the response's own PURE lookup functions (`computedSubjectOf`, `entityFindings`, `probeComputedLookups`) against a recording `NarrowEntityIndex` inside `ontologyReadTransaction`, so a pass holds a pooled connection while it walks relation values — including an aggregation's `relatedEntities` and each candidate's effective team, and, for a read, the lazy inbound index over the whole-loaded source blueprints (a create with an inbound aggregation is not rehearsed: it loads those rows and evaluates after the commit). That work is bounded and jq-free and decodes no `properties`: every answer the index gives, a whole blueprint's and each inbound candidate included, counts against `NarrowReadLimits.maxLookups` (200,000), and a page row whose pass noted no demand is not rehearsed again; over the cap the read falls back to the 2.59.0 path, whose evaluation runs outside the transaction as described above. jq calculations and the `toResponse` build still run after the transaction closes. See `.claude/docs/security.md` "A page or single read fetches only the rows its answer consults".
+#### The one exception (2.60.0, and since 2.69.0 the writes too): narrowed discovery runs inside the transaction
 
-Since 2.60.0 `list`/`read` evaluate over a `NarrowEntityIndex` (an `EntityLookupIndex`, the interface `EntitySnapshot` also implements) instead of the whole-target `EntitySnapshot`: `EntityIndex.inboundFrom(blueprint, identifier, sourceBlueprint, relationId)` is the one inbound question an aggregation asks (a default over `inbound` for every other index), and `landMirrorPath` is the mirror walk shared by `mirrorValue` and the narrow read's `probeComputedLookups`. See "Narrow list and read (2.60.0)" above.
+`list`/`read` — and the writers, whose findings are judged by identity inside the V28-locked transaction and whose
+public create discovers its response index there — run the response's own PURE lookup functions (`computedSubjectOf`,
+`entityFindings`, `probeComputedLookups`) against a recording `NarrowEntityIndex` inside `ontologyReadTransaction`, so a
+pass holds a pooled connection while it walks relation values — including an aggregation's `relatedEntities` and each
+candidate's effective team, and, for a read, the lazy inbound index over the whole-loaded source blueprints (a create
+with an inbound aggregation is not rehearsed: it loads those rows and evaluates after the commit). That work is bounded
+and jq-free and decodes no `properties`: every answer the index gives, a whole blueprint's and each inbound candidate
+included, counts against `NarrowReadLimits.maxLookups` (200,000), and a page row whose pass noted no demand is not
+rehearsed again; over the cap the read falls back to the 2.59.0 path, whose evaluation runs outside the transaction as
+described above. jq calculations and the `toResponse` build still run after the transaction closes. See
+`.claude/docs/security.md` "A page or single read fetches only the rows its answer consults".
 
-**Ontology import (phase 6, v1.28.0).** `blueprints/BlueprintImport.kt`'s and
+Since 2.60.0 `list`/`read` evaluate over a `NarrowEntityIndex` (an `EntityLookupIndex`, the interface `EntitySnapshot`
+also implements) instead of the whole-target `EntitySnapshot`:
+`EntityIndex.inboundFrom(blueprint, identifier, sourceBlueprint, relationId)` is the one inbound question an aggregation
+asks (a default over `inbound` for every other index), and `landMirrorPath` is the mirror walk shared by `mirrorValue`
+and the narrow read's `probeComputedLookups`. See "Narrow list and read (2.60.0)" above.
+
+#### Ontology import (phase 6, v1.28.0)
+
+`blueprints/BlueprintImport.kt`'s and
 `entities/EntityImport.kt`'s effectful `import`/`importCheck` extensions add NO new locking
 protocol: each row's pass-1 and pass-2 write is an ordinary call into
 `BlueprintService.create`/`update` or `EntityService.create`/`update`, so it runs under that
@@ -681,47 +855,164 @@ that row's create/update audit before another row or pass two begins. Final ERRO
 later cancellation cannot erase this event; pass two emits no duplicate. Audit logs remain
 post-commit external output, not an atomic database outbox or a process-crash delivery guarantee.
 
-Current migrations are `V1`–`V51` (V39–V42 are described in their own sections below the catalog; V43, a data-only seed re-curation, sits beside V32; V47, a data-only annotation-key seed, follows V43's paragraph; V50, a data-only System-type re-curation, follows V47's; V48, the SSO identity columns, follows V50's; V49, the session's ID token column, follows V48's; V51, the entity history table, follows V49's; V44, an additive column, follows V51's; V45, a new registry table, follows V44's; V46, the telemetry tables, has its own section at the end of this file, "Telemetry (V46)") — small enough that this section is the catalog (Lettuce splits it into `.claude/docs/features/migrations.md`; introduce that file when the count warrants it):
+Current migrations are `V1`–`V51` (V39–V42 are described in their own sections below the catalog; V43, a data-only seed
+re-curation, sits beside V32; V47, a data-only annotation-key seed, follows V43's paragraph; V50, a data-only
+System-type re-curation, follows V47's; V48, the SSO identity columns, follows V50's; V49, the session's ID token
+column, follows V48's; V51, the entity history table, follows V49's; V44, an additive column, follows V51's; V45, a new
+registry table, follows V44's; V46, the telemetry tables, has its own section at the end of this file, "Telemetry
+(V46)") — small enough that this section is the catalog (Lettuce splits it into `.claude/docs/features/migrations.md`;
+introduce that file when the count warrants it):
 
-- `V1__init` — the `users` table: `name` (≤50), `email` (≤254), `password_hash`, `role` with `CHECK ("role" IN ('ADMIN', 'USER'))` (single-column role storage; the wire shape stays a `roles` set, see `.claude/docs/authorization.md`), `password_changed_at` (epoch millis, 0 = never — retained as a timestamp; V25's monotonic `auth_version` supersedes timestamp-based token invalidation), `marked_as_deleted`; plus the partial unique index `uq_users_email_active` over active rows.
-- `V2__create_revoked_tokens` — the JWT blocklist for `/logout`: `jti` PK + `expires_at`, with an index on `expires_at` (the revoke path prunes expired rows opportunistically, so the table stays tiny).
-- `V3__seed_admin` — the bootstrap administrator `admin@toadie.local` / `changeme`, idempotent via `ON CONFLICT DO NOTHING`; production neutralizes it at startup (see "Default admin" in `.claude/docs/security.md`).
+- `V1__init` — the `users` table: `name` (≤50), `email` (≤254), `password_hash`, `role` with
+  `CHECK ("role" IN ('ADMIN', 'USER'))` (single-column role storage; the wire shape stays a `roles` set, see
+  `.claude/docs/authorization.md`), `password_changed_at` (epoch millis, 0 = never — retained as a timestamp; V25's
+  monotonic `auth_version` supersedes timestamp-based token invalidation), `marked_as_deleted`; plus the partial unique
+  index `uq_users_email_active` over active rows.
+- `V2__create_revoked_tokens` — the JWT blocklist for `/logout`: `jti` PK + `expires_at`, with an index on `expires_at`
+  (the revoke path prunes expired rows opportunistically, so the table stays tiny).
+- `V3__seed_admin` — the bootstrap administrator `admin@toadie.local` / `changeme`, idempotent via
+  `ON CONFLICT DO NOTHING`; production neutralizes it at startup (see "Default admin" in `.claude/docs/security.md`).
 - `V4__enable_unaccent_extension` — Lettuce's unaccent migration, backing every `containsNormalized` substring filter (see `infra/db/Sql.kt`).
-- `V5__create_catalog_files` — stored catalog-info.yaml documents (one row = one entity; structured JSON in `content`, identity columns `kind`/`name`/`namespace` denormalized), `created_by` FK to `users`, epoch-millis `created_at`/`updated_at`, and the partial unique index `uq_catalog_files_entity_active` over `(kind, namespace, LOWER(name))` — Backstage's case-insensitive identity, active rows only.
-- `V6__widen_catalog_kinds` — the kind CHECK grows from Component-only to the seven landscape kinds (API, System, Domain, Resource, Group, User join; Location/Template deliberately out).
-- `V7__create_dictionary_entries` — Lettuce's shared dictionaries table (single-valued): enum-name discriminator `dictionary` (the Kotlin `Dictionary` enum is the whitelist — no CHECK), `position` (rewritten from payload order on every save; soft-deleted rows keep stale positions — reads filter active and order by `position, id`), `value` ≤63 (stored lowercase-folded), soft-delete, plus the partial unique index `uq_dictionary_entries_value_active` over `(dictionary, value)` active rows.
-- `V8__seed_namespaces` — seeds the `NAMESPACE` dictionary with Backstage's `default` namespace (idempotent, `ON CONFLICT … DO NOTHING` against V7's partial index). An ordinary entry — admins may reorder or remove it like any other.
-- `V9__default_namespace_flag` — `is_default` on `dictionary_entries` (flagging the active seeded `default`), plus the at-most-one backstop `uq_dictionary_entries_default_active` over `(dictionary)` active flagged rows; the EXACTLY-one rule for non-empty documents lives in `validateDictionaryUpdate`, and `DictionaryService.replace` clears every active flag before its upserts so moving the flag in one save never trips the index. Blank/omitted catalog-file namespaces resolve to the flagged entry at write time.
-- `V10__create_labels` — the ADMIN-curated label registry: one row = one allowed `metadata.labels` key with its closed value list and applicable kinds (both JSON arrays in TEXT — the `catalog_files.content` precedent, no child tables), soft-delete, plus the partial unique index `uq_labels_key_active` over `LOWER(key)` active rows (no case-twin keys; a soft-deleted label frees its key). No seed — an empty registry means no file may carry labels until an admin defines some (`V22` later seeds the reference set).
-- `V11__create_tag_categories` — the ADMIN-curated tag categories (an INTERNAL Toadie concept): one row = one category with its display `name` (≤63, not Backstage grammar), tag list, and applicable kinds (JSON arrays in TEXT), soft-delete, plus the partial unique index `uq_tag_categories_name_active` over `LOWER(name)` active rows. **The one-category-per-tag invariant is enforced service-side in the serialized write transaction** (tags remain JSON arrays; the locking protocol is described above). No seed — an empty registry means no file may carry tags (`V22` later seeds the reference set).
+- `V5__create_catalog_files` — stored catalog-info.yaml documents (one row = one entity; structured JSON in `content`,
+  identity columns `kind`/`name`/`namespace` denormalized), `created_by` FK to `users`, epoch-millis
+  `created_at`/`updated_at`, and the partial unique index `uq_catalog_files_entity_active` over
+  `(kind, namespace, LOWER(name))` — Backstage's case-insensitive identity, active rows only.
+- `V6__widen_catalog_kinds` — the kind CHECK grows from Component-only to the seven landscape kinds (API, System,
+  Domain, Resource, Group, User join; Location/Template deliberately out).
+- `V7__create_dictionary_entries` — Lettuce's shared dictionaries table (single-valued): enum-name discriminator
+  `dictionary` (the Kotlin `Dictionary` enum is the whitelist — no CHECK), `position` (rewritten from payload order on
+  every save; soft-deleted rows keep stale positions — reads filter active and order by `position, id`), `value` ≤63
+  (stored lowercase-folded), soft-delete, plus the partial unique index `uq_dictionary_entries_value_active` over
+  `(dictionary, value)` active rows.
+- `V8__seed_namespaces` — seeds the `NAMESPACE` dictionary with Backstage's `default` namespace (idempotent,
+  `ON CONFLICT … DO NOTHING` against V7's partial index). An ordinary entry — admins may reorder or remove it like any
+  other.
+- `V9__default_namespace_flag` — `is_default` on `dictionary_entries` (flagging the active seeded `default`), plus the
+  at-most-one backstop `uq_dictionary_entries_default_active` over `(dictionary)` active flagged rows; the EXACTLY-one
+  rule for non-empty documents lives in `validateDictionaryUpdate`, and `DictionaryService.replace` clears every active
+  flag before its upserts so moving the flag in one save never trips the index. Blank/omitted catalog-file namespaces
+  resolve to the flagged entry at write time.
+- `V10__create_labels` — the ADMIN-curated label registry: one row = one allowed `metadata.labels` key with its closed
+  value list and applicable kinds (both JSON arrays in TEXT — the `catalog_files.content` precedent, no child tables),
+  soft-delete, plus the partial unique index `uq_labels_key_active` over `LOWER(key)` active rows (no case-twin keys; a
+  soft-deleted label frees its key). No seed — an empty registry means no file may carry labels until an admin defines
+  some (`V22` later seeds the reference set).
+- `V11__create_tag_categories` — the ADMIN-curated tag categories (an INTERNAL Toadie concept): one row = one category
+  with its display `name` (≤63, not Backstage grammar), tag list, and applicable kinds (JSON arrays in TEXT),
+  soft-delete, plus the partial unique index `uq_tag_categories_name_active` over `LOWER(name)` active rows. **The
+  one-category-per-tag invariant is enforced service-side in the serialized write transaction** (tags remain JSON
+  arrays; the locking protocol is described above). No seed — an empty registry means no file may carry tags (`V22`
+  later seeds the reference set).
 
-- `V12__user_disabled_features` — Lettuce's per-user feature flags (the DISABLED set — no row = enabled, so the empty table needs no backfill): `(user_id, feature)` PK, `ON DELETE CASCADE`, no CHECK on feature (the Kotlin `Feature` enum is the whitelist), plus the feature index behind the users-list `feature`/`featureEnabled` filter pair.
+- `V12__user_disabled_features` — Lettuce's per-user feature flags (the DISABLED set — no row = enabled, so the empty
+  table needs no backfill): `(user_id, feature)` PK, `ON DELETE CASCADE`, no CHECK on feature (the Kotlin `Feature` enum
+  is the whitelist), plus the feature index behind the users-list `feature`/`featureEnabled` filter pair.
 
-- `V13__seed_mfa_disabled_flags` — MFA joins the flags with an INVERTED default (opt-in): every pre-existing user gets the `MFA` disabled row (`ON CONFLICT DO NOTHING`); `UserService.create` inserts the same row for every later user.
+- `V13__seed_mfa_disabled_flags` — MFA joins the flags with an INVERTED default (opt-in): every pre-existing user gets
+  the `MFA` disabled row (`ON CONFLICT DO NOTHING`); `UserService.create` inserts the same row for every later user.
 
-- `V14__create_entity_types` — the ADMIN-curated per-kind type dictionaries (an INTERNAL Toadie constraint on the open `spec.type` field): one row = one type-bearing kind (canonical casing, no CHECK — the Kotlin `TYPE_BEARING_KINDS` list is the whitelist; User excluded, its spec has no type) with its allowed types (JSON array in TEXT), soft-delete, plus the partial unique index `uq_entity_types_kind_active` over `(kind)` active rows (no LOWER — kinds are stored canonical). The dictionaries are INDEPENDENT: no cross-row uniqueness (unlike tags' one-category-per-tag rule).
+- `V14__create_entity_types` — the ADMIN-curated per-kind type dictionaries (an INTERNAL Toadie constraint on the open
+  `spec.type` field): one row = one type-bearing kind (canonical casing, no CHECK — the Kotlin `TYPE_BEARING_KINDS` list
+  is the whitelist; User excluded, its spec has no type) with its allowed types (JSON array in TEXT), soft-delete, plus
+  the partial unique index `uq_entity_types_kind_active` over `(kind)` active rows (no LOWER — kinds are stored
+  canonical). The dictionaries are INDEPENDENT: no cross-row uniqueness (unlike tags' one-category-per-tag rule).
 
-- `V15__seed_entity_types` — seeds all six dictionaries with the descriptor reference's well-known values (Component service/website/library, API openapi/asyncapi/graphql/grpc, System product/service/feature-set, Domain product-area/product-group/bundle, Resource database/s3-bucket/kubernetes-cluster, Group team/business-unit/product-area/root), idempotent against V14's partial index (the V8 idiom). Ordinary rows — admins may edit or delete them; a kind left without a dictionary allows NO types (required-type kinds then cannot save).
+- `V15__seed_entity_types` — seeds all six dictionaries with the descriptor reference's well-known values (Component
+  service/website/library, API openapi/asyncapi/graphql/grpc, System product/service/feature-set, Domain
+  product-area/product-group/bundle, Resource database/s3-bucket/kubernetes-cluster, Group
+  team/business-unit/product-area/root), idempotent against V14's partial index (the V8 idiom). Ordinary rows — admins
+  may edit or delete them; a kind left without a dictionary allows NO types (required-type kinds then cannot save).
 
-- `V16__seed_lifecycles` — seeds the `LIFECYCLE` dictionary (V7's table, second `Dictionary` enum value) with the well-known values experimental/production/deprecated (positions 0–2, the V8 conflict idiom). NO default flag — `Dictionary.usesDefault` is false for LIFECYCLE, and `validateDictionaryUpdate` rejects flagged items on it (the per-dictionary branch). The GLOBAL allowlist every catalog write's non-blank `spec.lifecycle` must be in.
+- `V16__seed_lifecycles` — seeds the `LIFECYCLE` dictionary (V7's table, second `Dictionary` enum value) with the
+  well-known values experimental/production/deprecated (positions 0–2, the V8 conflict idiom). NO default flag —
+  `Dictionary.usesDefault` is false for LIFECYCLE, and `validateDictionaryUpdate` rejects flagged items on it (the
+  per-dictionary branch). The GLOBAL allowlist every catalog write's non-blank `spec.lifecycle` must be in.
 
-- `V17__create_annotation_keys` — the ADMIN-curated annotation-key registry (the V10 labels shape minus `allowed_values` — annotation VALUES stay free): one row = one allowed `metadata.annotations` KEY with its applicable kinds (JSON array in TEXT), soft-delete, plus the partial unique index `uq_annotation_keys_key_active` over `LOWER(key)` active rows. No seed — an empty registry means no file may carry annotations until an admin registers keys (the labels posture; `V22` later seeds the reference set). The server-written `backstage.io/*` keys cannot be registered.
+- `V17__create_annotation_keys` — the ADMIN-curated annotation-key registry (the V10 labels shape minus `allowed_values`
+  — annotation VALUES stay free): one row = one allowed `metadata.annotations` KEY with its applicable kinds (JSON array
+  in TEXT), soft-delete, plus the partial unique index `uq_annotation_keys_key_active` over `LOWER(key)` active rows. No
+  seed — an empty registry means no file may carry annotations until an admin registers keys (the labels posture; `V22`
+  later seeds the reference set). The server-written `backstage.io/*` keys cannot be registered.
 
-- `V18__add_users_language` — the per-user language (Lettuce's V61): `users.language VARCHAR(10) NOT NULL DEFAULT 'en'` — no index, no CHECK (`SUPPORTED_LANGUAGES` in `dictionaries/Languages.kt` is the whitelist, the V12 idiom). Drives the UI at sign-in and every server-composed email's language; set at create, changed only via `PUT /users/{id}/language` (see `.claude/docs/authorization.md`).
+- `V18__add_users_language` — the per-user language (Lettuce's V61): `users.language VARCHAR(10) NOT NULL DEFAULT 'en'`
+  — no index, no CHECK (`SUPPORTED_LANGUAGES` in `dictionaries/Languages.kt` is the whitelist, the V12 idiom). Drives
+  the UI at sign-in and every server-composed email's language; set at create, changed only via
+  `PUT /users/{id}/language` (see `.claude/docs/authorization.md`).
 
-- `V19__create_graph_layouts` — the per-user Graph-page layout (`graph_layouts`, one row per user, `user_id` PK/FK `ON DELETE CASCADE`): `mode VARCHAR(10)` (`auto`/`manual` — no CHECK, `GRAPH_LAYOUT_MODES` in `users/GraphLayout.kt` is the whitelist) + the manually dragged node positions as ONE JSON object in TEXT keyed by node id `kind:namespace/name` (the `catalog_files.content` precedent) + `updated_at` (+ the collapsed node ids since `V24`, below). A **hard-delete table** (the `user_disabled_features` exception class): a pure per-user settings row whose PUT is a wholesale replace — no history worth keeping. Read/replaced only via GET/PUT `/users/{id}/graph-layout` (`users/GraphLayoutService.kt`, upsert — a drag stop and a mode switch may race from one client). `V30` gives the Entity graph page an independent twin table, `entity_graph_layouts`, behind its own `/users/{id}/entity-graph-layout` pair (below).
+- `V19__create_graph_layouts` — the per-user Graph-page layout (`graph_layouts`, one row per user, `user_id` PK/FK
+  `ON DELETE CASCADE`): `mode VARCHAR(10)` (`auto`/`manual` — no CHECK, `GRAPH_LAYOUT_MODES` in `users/GraphLayout.kt`
+  is the whitelist) + the manually dragged node positions as ONE JSON object in TEXT keyed by node id
+  `kind:namespace/name` (the `catalog_files.content` precedent) + `updated_at` (+ the collapsed node ids since `V24`,
+  below). A **hard-delete table** (the `user_disabled_features` exception class): a pure per-user settings row whose PUT
+  is a wholesale replace — no history worth keeping. Read/replaced only via GET/PUT `/users/{id}/graph-layout`
+  (`users/GraphLayoutService.kt`, upsert — a drag stop and a mode switch may race from one client). `V30` gives the
+  Entity graph page an independent twin table, `entity_graph_layouts`, behind its own `/users/{id}/entity-graph-layout`
+  pair (below).
 
-- `V20__create_lenses` — saved filter sets (`lenses`, the labels CRUD shape + V5's creator column): `name` (≤100), `visibility VARCHAR(10)` (`PRIVATE`/`PUBLIC` — no CHECK, the Kotlin `LensVisibility` enum is the whitelist, the V12/V18 idiom), the nine shared filter slots as ONE JSON object in TEXT (`filters` — the `catalog_files.content` precedent), `created_by` FK (`ON DELETE RESTRICT`, the V5 shape), epoch-millis timestamps, soft-delete, plus the partial unique index `uq_lenses_owner_name_active` over `(created_by, LOWER(name))` active rows — names are unique PER OWNER only (public lenses from different creators may share one; the picker disambiguates by creator name). PRIVATE rows are visible only to their creator; PUBLIC rows to everyone, both creator-only mutable (see `.claude/docs/authorization.md`).
+- `V20__create_lenses` — saved filter sets (`lenses`, the labels CRUD shape + V5's creator column): `name` (≤100),
+  `visibility VARCHAR(10)` (`PRIVATE`/`PUBLIC` — no CHECK, the Kotlin `LensVisibility` enum is the whitelist, the
+  V12/V18 idiom), the nine shared filter slots as ONE JSON object in TEXT (`filters` — the `catalog_files.content`
+  precedent), `created_by` FK (`ON DELETE RESTRICT`, the V5 shape), epoch-millis timestamps, soft-delete, plus the
+  partial unique index `uq_lenses_owner_name_active` over `(created_by, LOWER(name))` active rows — names are unique PER
+  OWNER only (public lenses from different creators may share one; the picker disambiguates by creator name). PRIVATE
+  rows are visible only to their creator; PUBLIC rows to everyone, both creator-only mutable (see
+  `.claude/docs/authorization.md`).
 
-- `V21__catalog_file_source` — source references & repo sync: three envelope columns on `catalog_files` — `source_url VARCHAR(2048) NULL` (the https URL of the file's canonical repo copy; NULL = none, the report-only `SOURCE_MISSING` Errors finding), `last_synced_at BIGINT NOT NULL DEFAULT 0` (epoch millis of the last repo→DB sync; 0 = never — the `password_changed_at` idiom, and the sortable `lastSyncedAt` field: 0 sorts most-stale-first), and `synced_content TEXT NULL` (the document JSON snapshot at sync time — the baseline attributing later changes to a side). The stored `content` stays a PURE Backstage document — the reference never enters it, the export, or the import parser. Invariants live in `CatalogFileService`: a sync (and a fetch-from-URL import row) stamps `updated_at = last_synced_at` and `synced_content` = the stored JSON, so — while `last_synced_at > 0` — `updated_at > last_synced_at` means "modified in the DB since the sync" (a changed/cleared reference resets `last_synced_at` to 0, where the bare predicate carries no drift meaning); an update bumps `updated_at` ONLY on a content change, and a changed/cleared `source_url` resets the sync state.
+- `V21__catalog_file_source` — source references & repo sync: three envelope columns on `catalog_files` —
+  `source_url VARCHAR(2048) NULL` (the https URL of the file's canonical repo copy; NULL = none, the report-only
+  `SOURCE_MISSING` Errors finding), `last_synced_at BIGINT NOT NULL DEFAULT 0` (epoch millis of the last repo→DB sync; 0
+  = never — the `password_changed_at` idiom, and the sortable `lastSyncedAt` field: 0 sorts most-stale-first), and
+  `synced_content TEXT NULL` (the document JSON snapshot at sync time — the baseline attributing later changes to a
+  side). The stored `content` stays a PURE Backstage document — the reference never enters it, the export, or the import
+  parser. Invariants live in `CatalogFileService`: a sync (and a fetch-from-URL import row) stamps
+  `updated_at = last_synced_at` and `synced_content` = the stored JSON, so — while `last_synced_at > 0` —
+  `updated_at > last_synced_at` means "modified in the DB since the sync" (a changed/cleared reference resets
+  `last_synced_at` to 0, where the bare predicate carries no drift meaning); an update bumps `updated_at` ONLY on a
+  content change, and a changed/cleared `source_url` resets the sync state.
 
-- `V22__seed_registries` — seeds all six ADMIN-curated registries with the reference workspace's curation, so a freshly built environment starts with the vocabulary an admin would otherwise re-enter by hand: the `external` namespace joins V8's `default` (unflagged — the default stays where V9 put it), `sunsetting` joins V16's lifecycles with the positions rewritten to the real progression experimental → production → sunsetting → deprecated, every type-bearing kind's `entity_types` list is replaced with the curated one (V15's well-known values were never this workspace's), and `labels` (8 rows), `tag_categories` (4) and `annotation_keys` (4) get their FIRST seed — V10/V11/V17 deliberately shipped none, so those registries were empty and no file could carry a label, tag or annotation at all. Every statement is an idempotent upsert whose conflict target names the table's partial unique index with that index's own predicate spelling (plus the `LOWER(...)` expression for the three case-insensitive ones); the three registries V8/V15/V16 already seeded take `DO UPDATE` — a seed declares the intended STATE and those rows exist, so the `VALUES` list IS the curation — while the three that had no seed at all take `DO NOTHING`, keeping an admin's pre-upgrade curation. Surviving an upgrade: an admin's own extra ROWS everywhere, and every edit to labels/tag categories/annotation keys. Not surviving: a re-ordering of the seeded namespaces/lifecycles, and — the one with teeth — extra TYPES added inside a seeded kind's row, since that list is replaced wholesale (files carrying such a type go strict-invalid on their next save, exactly as if an admin had removed the value by hand). One more caveat with teeth: **an admin's soft-DELETION of a seeded row does not survive either** — every conflict target is the partial active-rows index, so a soft-deleted twin does not conflict and the INSERT half creates a fresh ACTIVE row (V9's never-resurrect rule holds for dictionary saves, not for this seed); a deliberately removed seeded value comes back selectable after the upgrade, with no audit event. Accepted for a one-time seed — but the next seed migration should decide this consciously (a `NOT EXISTS` over ALL rows keeps deletions). Ordinary rows throughout — no special-case protection, the V15/V16 posture. Constraints the SQL respects because no index backs them: the seeded tag lists are DISJOINT (one-category-per-tag is service-side only) and no server-written `backstage.io/*` key is registered. V43 later widens `gdpr`/`pci-dss` to Component/API and adds three keys (see below).
+- `V22__seed_registries` — seeds all six ADMIN-curated registries with the reference workspace's curation, so a freshly
+  built environment starts with the vocabulary an admin would otherwise re-enter by hand: the `external` namespace joins
+  V8's `default` (unflagged — the default stays where V9 put it), `sunsetting` joins V16's lifecycles with the positions
+  rewritten to the real progression experimental → production → sunsetting → deprecated, every type-bearing kind's
+  `entity_types` list is replaced with the curated one (V15's well-known values were never this workspace's), and
+  `labels` (8 rows), `tag_categories` (4) and `annotation_keys` (4) get their FIRST seed — V10/V11/V17 deliberately
+  shipped none, so those registries were empty and no file could carry a label, tag or annotation at all. Every
+  statement is an idempotent upsert whose conflict target names the table's partial unique index with that index's own
+  predicate spelling (plus the `LOWER(...)` expression for the three case-insensitive ones); the three registries
+  V8/V15/V16 already seeded take `DO UPDATE` — a seed declares the intended STATE and those rows exist, so the `VALUES`
+  list IS the curation — while the three that had no seed at all take `DO NOTHING`, keeping an admin's pre-upgrade
+  curation. Surviving an upgrade: an admin's own extra ROWS everywhere, and every edit to labels/tag
+  categories/annotation keys. Not surviving: a re-ordering of the seeded namespaces/lifecycles, and — the one with teeth
+  — extra TYPES added inside a seeded kind's row, since that list is replaced wholesale (files carrying such a type go
+  strict-invalid on their next save, exactly as if an admin had removed the value by hand). One more caveat with teeth: **an
+  admin's soft-DELETION of a seeded row does not survive either** — every conflict target is the partial active-rows
+  index, so a soft-deleted twin does not conflict and the INSERT half creates a fresh ACTIVE row (V9's never-resurrect
+  rule holds for dictionary saves, not for this seed); a deliberately removed seeded value comes back selectable after
+  the upgrade, with no audit event. Accepted for a one-time seed — but the next seed migration should decide this
+  consciously (a `NOT EXISTS` over ALL rows keeps deletions). Ordinary rows throughout — no special-case protection, the
+  V15/V16 posture. Constraints the SQL respects because no index backs them: the seeded tag lists are DISJOINT
+  (one-category-per-tag is service-side only) and no server-written `backstage.io/*` key is registered. V43 later widens
+  `gdpr`/`pci-dss` to Component/API and adds three keys (see below).
 
-- `V23__create_catalog_file_events` — the FIRST `EventLogTable` clone (Lettuce's `V15` shape in Toadie's dialect: `SERIAL`/`INTEGER` like V20, not `BIGSERIAL`): `catalog_file_events`, the immutable per-file change trail behind the editor's History section — `catalog_file_id` (CASCADE), `user_id` (RESTRICT, so an actor is never hard-removed out from under the history), epoch-millis `created_at`, `event_type VARCHAR(40)` (no CHECK — the Kotlin `CatalogFileEventType` enum is the whitelist, the V12/V18/V20 idiom), and `params TEXT` holding the structured JSON map the SPA localizes (an UPDATED/SYNCED event's field-level diff: `changed` plus the per-field `<path>.from`/`.to`/`.added`/`.removed` companions — never free text), plus the owner-FK index. A **hard-delete table** whose CASCADE is vestigial: `catalog_files` soft-deletes, so a file's events outlive it and the DELETED event lands in a history the API can no longer reach (deliberate — kept for the record). Its entity twin is V51 (below).
+- `V23__create_catalog_file_events` — the FIRST `EventLogTable` clone (Lettuce's `V15` shape in Toadie's dialect:
+  `SERIAL`/`INTEGER` like V20, not `BIGSERIAL`): `catalog_file_events`, the immutable per-file change trail behind the
+  editor's History section — `catalog_file_id` (CASCADE), `user_id` (RESTRICT, so an actor is never hard-removed out
+  from under the history), epoch-millis `created_at`, `event_type VARCHAR(40)` (no CHECK — the Kotlin
+  `CatalogFileEventType` enum is the whitelist, the V12/V18/V20 idiom), and `params TEXT` holding the structured JSON
+  map the SPA localizes (an UPDATED/SYNCED event's field-level diff: `changed` plus the per-field
+  `<path>.from`/`.to`/`.added`/`.removed` companions — never free text), plus the owner-FK index. A **hard-delete
+  table** whose CASCADE is vestigial: `catalog_files` soft-deletes, so a file's events outlive it and the DELETED event
+  lands in a history the API can no longer reach (deliberate — kept for the record). Its entity twin is V51 (below).
 
-- `V24__graph_layout_collapsed` — the Graph's collapsed nodes join V19's per-user layout document: `graph_layouts.collapsed TEXT NOT NULL DEFAULT '[]'`, the node ids the user folded as ONE JSON array in TEXT (the `positions` column's own idiom, the same `kind:namespace/name` keys). Existing rows fold nothing. Like positions it is replaced wholesale on every save and never pruned server-side — an id of a node outside the user's current filter simply waits — and held to the same ceiling and key grammar (`validateGraphLayout`, one `requireNodeKey` for both).
+- `V24__graph_layout_collapsed` — the Graph's collapsed nodes join V19's per-user layout document:
+  `graph_layouts.collapsed TEXT NOT NULL DEFAULT '[]'`, the node ids the user folded as ONE JSON array in TEXT (the
+  `positions` column's own idiom, the same `kind:namespace/name` keys). Existing rows fold nothing. Like positions it is
+  replaced wholesale on every save and never pruned server-side — an id of a node outside the user's current filter
+  simply waits — and held to the same ceiling and key grammar (`validateGraphLayout`, one `requireNodeKey` for both).
 
-**V26 — password reset grants.** `password_reset_tokens` stores a SHA-256 digest primary key,
+#### V26 — password reset grants
+
+`password_reset_tokens` stores a SHA-256 digest primary key,
 `user_id`, captured `auth_version`, and epoch-millisecond `expires_at`, with user/expiry indexes.
 Raw 256-bit tokens exist only in delivery/confirmation memory. These are ephemeral credentials,
 not business/history records: consumed grants and siblings hard-delete, expired grants prune
@@ -732,7 +1023,9 @@ compose two independent service transactions. Concurrent same/sibling confirmati
 winner; epoch checks also invalidate links after email/role/password changes or deletion.
 Migration checksums, including V26, are pinned in `MigrationChecksumTest`.
 
-**V27 — blueprints.** `blueprints` (Port.io-style user-definable entity kinds, v1.23.0):
+#### V27 — blueprints
+
+`blueprints` (Port.io-style user-definable entity kinds, v1.23.0):
 identity columns denormalized for listing and uniqueness — `identifier` (≤100, the Port charset)
 , `title` (≤100), nullable `description` (≤2000) and `icon` (a Port icon NAME) — plus ONE
 `definition` TEXT holding the rest of the Port document (`schema`, `relations`,
@@ -749,7 +1042,9 @@ below) adds the `source_url`/`last_synced_at`/`synced_content` envelope to this 
 written under this same lock.
 Migration checksums, including V27, are pinned in `MigrationChecksumTest`.
 
-**V28 — entities.** `entities` (instances of a blueprint, Phase 2 of the Port data-model move,
+#### V28 — entities
+
+`entities` (instances of a blueprint, Phase 2 of the Port data-model move,
 v1.24.0 — see `.claude/docs/port-data-model.md` "Entities"): `blueprint_id INTEGER NOT NULL
 REFERENCES blueprints(id) ON DELETE RESTRICT` — a FOREIGN KEY to the blueprint's `id`, not its
 identifier, so a blueprint RENAME never touches entities (relation targets stay byte-exact
@@ -769,7 +1064,9 @@ identifier rename by the service under the two-table lock (above). No seed — t
 EMPTY, like blueprints. Migration checksums, including V28, are pinned in
 `MigrationChecksumTest`.
 
-**V29 — hierarchy relation.** `ALTER TABLE blueprints ADD COLUMN hierarchy_relation
+#### V29 — hierarchy relation
+
+`ALTER TABLE blueprints ADD COLUMN hierarchy_relation
 VARCHAR(100) NULL` (Phase 3 of the Port data-model move, v1.25.0 — see
 `.claude/docs/port-data-model.md` "Toadie extensions"): an identity column beside
 `definition`, so the stored Port document (`toDefinition()`'s output) stays byte-identical —
@@ -783,7 +1080,9 @@ saved). **Replaced by V34 (v1.32.0, phase 3 enhancement)**: this single-string c
 migrated to a JSON map supporting multiple hierarchies; see V34 below. Migration checksums,
 including V29, are pinned in `MigrationChecksumTest`.
 
-**V30 — the Entity graph's own layout.** `CREATE TABLE entity_graph_layouts`, a byte-copy of
+#### V30 — the Entity graph's own layout
+
+`CREATE TABLE entity_graph_layouts`, a byte-copy of
 V19+V24's `graph_layouts` shape (`user_id PK/FK ON DELETE CASCADE`, `mode`, `positions TEXT`,
 `collapsed TEXT`, `updated_at`) behind the Entity graph page's own
 GET/PUT `/api/v1/users/{id}/entity-graph-layout`. It is a SEPARATE table, not a shared row
@@ -799,7 +1098,9 @@ exception class as V19 (`graph_layouts`) and `user_disabled_features`: a pure pe
 settings row whose PUT is a wholesale replace, no history worth keeping. Migration checksums,
 including V30, are pinned in `MigrationChecksumTest`.
 
-**V31 — system blueprints.** `ALTER TABLE blueprints ADD COLUMN is_system BOOLEAN NOT NULL
+#### V31 — system blueprints
+
+`ALTER TABLE blueprints ADD COLUMN is_system BOOLEAN NOT NULL
 DEFAULT FALSE` (Phase 4 of the Port data-model move, v1.26.0 — see `.claude/docs/port-data-model.md`
 "System blueprints"): a flag marking Port's seeded SCHEMA blueprints `_team` and `_user`. The two
 rows are inserted idempotent via `ON CONFLICT (LOWER(identifier)) WHERE NOT marked_as_deleted DO
@@ -820,7 +1121,9 @@ no hierarchyRelations}`. Protections live in `BlueprintService` under the V27 lo
 (`400`); ADMIN may extend (add properties/relations, set `hierarchyRelations`, add `ownership`).
 Migration checksums, including V31, are pinned in `MigrationChecksumTest`.
 
-**V32 — Languages gains kotlin.** A pure DATA adjustment to V22's seeded "Languages" tag
+#### V32 — Languages gains kotlin
+
+A pure DATA adjustment to V22's seeded "Languages" tag
 category (`tag_categories.tags`, one JSON array in TEXT — see V11 above): appends `"kotlin"`
 via `tags::jsonb || '["kotlin"]'::jsonb`, never a wholesale replace, so an admin's own
 additions/removals to that list otherwise survive. This is the conscious decision V22's own
@@ -835,7 +1138,9 @@ through `Json.decodeFromString` (`TagCategoryService.kt`) and never string-compa
 PostgreSQL's `jsonb` round-trip re-serializing the array with spaces is immaterial. Migration
 checksums, including V32, are pinned in `MigrationChecksumTest`.
 
-**V43 — regulatory-flag labels (2.17.0).** A pure DATA re-curation of V22's seeded `labels`
+#### V43 — regulatory-flag labels (2.17.0)
+
+A pure DATA re-curation of V22's seeded `labels`
 rows (V22's bytes stay immutable): it WIDENS `gdpr` and `pci-dss` from Resource-only to
 Component + API + Resource, and INSERTS `banking-outsourcing` (Component/API/Resource),
 `cash-flow-impact` (Component) and `dora-cif` (Component), each with the closed values
@@ -851,7 +1156,9 @@ read back exclusively through `Json.decodeFromString` (`LabelService.kt`,
 re-serializing the array with spaces is immaterial. Migration checksums, including V43, are
 pinned in `MigrationChecksumTest`; `LabelTest` pins the widened kinds and the eleven keys.
 
-**V47 — `backstage.io/definition-at-location` annotation key (2.31.0).** A pure DATA seed of
+#### V47 — `backstage.io/definition-at-location` annotation key (2.31.0)
+
+A pure DATA seed of
 V17's `annotation_keys` (V22's bytes stay immutable): it registers the well-known
 `backstage.io/definition-at-location` key for the API kind only, so the default conversion
 mapping's `definition_url` rule (`copy` codec, `url:` prefix) can write it on an exported API
@@ -864,7 +1171,9 @@ index, so a soft-deleted twin did not conflict there). Idempotent: a second run 
 the server-written `backstage.io/*` keys the registry refuses. The checksum is pinned in
 `MigrationChecksumTest`; `AnnotationKeyTest` checks that the five seeded keys are present.
 
-**V50 — System type taxonomy (2.35.0).** A pure DATA re-curation of V22's seeded `entity_types`
+#### V50 — System type taxonomy (2.35.0)
+
+A pure DATA re-curation of V22's seeded `entity_types`
 row for `System` (V22's bytes stay immutable): the list moves from `product`/`capability` to the
 six-value taxonomy `value-creation`, `shared-service`, `integration`, `data-and-reporting`,
 `infrastructure-and-platform`, `external`, the same list the sample ontology's `system.type` and the
@@ -876,7 +1185,9 @@ whole-document replace too), and the INSERT half covers a kind whose row an admi
 shows a soft `TYPE_NOT_ALLOWED` finding on the Errors report until it is edited (registry rules are
 soft on read, strict on the next strict save). The checksum is pinned in `MigrationChecksumTest`.
 
-**V48 — SSO identity and passwordless accounts.** Three changes on `users`, no data rewrite and no
+#### V48 — SSO identity and passwordless accounts
+
+Three changes on `users`, no data rewrite and no
 backfill (every existing row keeps its hash and reads as "no SSO link"). `password_hash` DROP NOT
 NULL: a NULL hash is a PASSWORDLESS account, reachable only through its SSO link until an admin sets
 a password (`security.md` "Passwordless accounts (V48)"). `sso_issuer VARCHAR(512)` and
@@ -894,7 +1205,9 @@ with derived `sso`/`hasPassword` flags, surfaced on `UserResponse` and (`hasPass
 NULL never equals, so the bootstrap seed checks are unchanged. The checksum is pinned in
 `MigrationChecksumTest`; `PasswordlessAccountTest` pins the constraints and the index.
 
-**V49 — the SSO ID token with the session (provider sign-out).** One additive column,
+#### V49 — the SSO ID token with the session (provider sign-out)
+
+One additive column,
 `auth_sessions.id_token TEXT NULL`: the raw OIDC ID token the provider issued at the SSO sign-in,
 kept so `POST /logout` can present it as `id_token_hint` to the provider's end-session endpoint
 (`security.md` "SSO login (OIDC)", Sign-out). NULL for a password session, for a token over
@@ -907,7 +1220,9 @@ delete the row: the row, and its token, stay until its expiry and the next login
 UPDATE of `expires_at` only and keeps it. Only `AuthSessionService.revoke` ever selects the column.
 The checksum is pinned in `MigrationChecksumTest`; `AuthSessionServiceTest` pins the single hand-out.
 
-**V51 — entity change history (2.37.0).** One new table, `entity_events`, the column-for-column twin of V23's `catalog_file_events` one
+#### V51 — entity change history (2.37.0)
+
+One new table, `entity_events`, the column-for-column twin of V23's `catalog_file_events` one
 level up the ontology: `id SERIAL`, `entity_id INTEGER NOT NULL REFERENCES entities(id) ON DELETE CASCADE`, `user_id INTEGER NOT NULL
 REFERENCES users(id) ON DELETE RESTRICT`, epoch-millis `created_at BIGINT`, `event_type VARCHAR(40)` (no CHECK — the Kotlin
 `EntityEventType` enum `CREATED`/`UPDATED`/`SYNCED`/`DELETED` is the whitelist), `params TEXT` (the structured JSON map) and
@@ -927,9 +1242,12 @@ format) or an inline `spec` — are reported by NAME only, and so is a property 
 once have been document text); the value companions of one event share a 4,000-character budget in document order. The check uses the
 current definition only, so a property that was document text under an EARLIER definition may have its old value recorded once, on the
 first edit after its format was changed away from yaml/markdown/proto. A stored value that changed by more than ordering yet has no
-added/removed/from/to (a duplicate dropped from a list, a stale one-to-one `"a"` becoming `["a"]`) is named too. See "Entity mutations and product history" below.
+added/removed/from/to (a duplicate dropped from a list, a stale one-to-one `"a"` becoming `["a"]`) is named too. See
+"Entity mutations and product history" below.
 
-**V52 — ADR conformance (2.39.0).** Two new tables and one widened CHECK (`.claude/docs/conformance.md`). `integration_clients`'
+#### V52 — ADR conformance (2.39.0)
+
+Two new tables and one widened CHECK (`.claude/docs/conformance.md`). `integration_clients`'
 scope CHECK (PostgreSQL's auto-generated `integration_clients_scope_check`, verified against a real server — it is NOT named in V42) is
 dropped and re-added as `IN ('read', 'write', 'rules', 'report')`; V42's `ck_integration_clients_write_needs_service_user` already demands
 a service user for every non-read scope, so it covers both new values unchanged and no row is rewritten. `conformance_rules` is the
@@ -940,19 +1258,42 @@ scope/enforcement/overrides as `document TEXT` (no JSONB in the Exposed setup), 
 `BIGSERIAL`) and the epoch-millis `created_at`/`updated_at`. `conformance_records` is the membership history: `rule_id INTEGER
 REFERENCES conformance_rules(id)` and `entity_id INTEGER REFERENCES entities(id)` (both `ON DELETE RESTRICT`, matching the `SERIAL`
 ids), `entered_at`, `left_at` (null = open), `team TEXT` (the effective team list as JSON), the partial unique
-`uq_conformance_records_open (rule_id, entity_id) WHERE left_at IS NULL` (one open record per pair; since 2.42.1 a re-entry REOPENS the newest closed record of the pair that holds no `conformance_results` row — V52's comment "a re-entry is a NEW row" describes 2.39–2.42.0 and the migration is byte-immutable — and inserts a NEW row only when every closed record holds a result) and
+`uq_conformance_records_open (rule_id, entity_id) WHERE left_at IS NULL` (one open record per pair; since 2.42.1 a
+re-entry REOPENS the newest closed record of the pair that holds no `conformance_results` row — V52's comment "a
+re-entry is a NEW row" describes 2.39–2.42.0 and the migration is byte-immutable — and inserts a NEW row only when every
+closed record holds a result) and
 `idx_conformance_records_entity_open (entity_id) WHERE left_at IS NULL`. **Both are on the hard-delete exceptions list:** the rules
 table is a MIRROR whose soft delete is Hammurabi's own `deleted` flag (a `WITHDRAWN` push), kept and never removed; the records table
-is append-only membership HISTORY closed by `left_at` and never deleted, so a re-entering entity's earlier record survives when it holds evidence (an evidence-free closed record is reused by the reopening, which is what bounds the table at rules x entities plus the evidence-bearing rows; the reopen is ONE constant-text statement in the rule's locked write and rewrites no row of `conformance_results`, the only table that references a record) — neither
+is append-only membership HISTORY closed by `left_at` and never deleted, so a re-entering entity's earlier record
+survives when it holds evidence (an evidence-free closed record is reused by the reopening, which is what bounds the
+table at rules x entities plus the evidence-bearing rows; the reopen is ONE constant-text statement in the rule's locked
+write and rewrites no row of `conformance_results`, the only table that references a record) — neither
 has a `marked_as_deleted`. **The conformance writer lock:** every write to `conformance_rules` (a push, and each rule's membership
-write in the reconciler) AND, since 2.41.0, the reconciler's refresh of the repository index (`refreshRepositoryIndex`, which writes `conformance_repositories` only) AND, since 2.40.0, each attestation write (`ConformanceService.attest`, which inserts one `conformance_results` row and writes
+write in the reconciler) AND, since 2.41.0, the reconciler's refresh of the repository index (`refreshRepositoryIndex`,
+which writes `conformance_repositories` only) AND, since 2.40.0, each attestation write (`ConformanceService.attest`,
+which inserts one `conformance_results` row and writes
 `conformance_rules` not at all, but resolves entity, rule and open record INSIDE the lock so its three `409` verdicts are exact against a concurrent
-push, withdrawal or reconciler close — the first lock a conformance writer takes, so no cycle exists) AND, since 2.41.0, each runner result batch (`ConformanceService.reportResults`, ONE locked transaction per batch with a constant number of set-based statements whatever the batch size — six reads (the identity fold is one of them), the multi-row `insertRows` (at most seven chunks) and up to three flag statements (the reporting key's discount flag, then the re-check read and clear), never one per row — opened only when a row passed its own bounds) AND each re-check request (`requestRecheck`, which sets `conformance_records.recheck_requested_at`; the batch's accepted PASS/FAIL clears it inside the same locked transaction, and, since 2.42.0, a push or a reconciler write that changes a record's mode in force drops that record's pending request in `syncRecordEnforcement`, in the writer's own transaction) AND, since 2.42.0, the override mirror (a push replaces the rule's `conformance_overrides` rows and syncs its open records' enforcement in the same locked transaction; the reconciler syncs them in its membership write) AND the waiver push (`ConformanceService.replaceWaivers`: the head and the identity keys are read outside the lock and a stale push is answered there, otherwise it re-reads the head, checks the 64 MiB cap, replaces the rule's `conformance_waivers` rows and stamps the rule's `waivers_*` columns in ONE locked transaction) runs under `lockingTransaction(database, "LOCK TABLE conformance_rules IN SHARE ROW EXCLUSIVE MODE")`. It does
+push, withdrawal or reconciler close — the first lock a conformance writer takes, so no cycle exists) AND, since 2.41.0,
+each runner result batch (`ConformanceService.reportResults`, ONE locked transaction per batch with a constant number of
+set-based statements whatever the batch size — six reads (the identity fold is one of them), the multi-row `insertRows`
+(at most seven chunks) and up to three flag statements (the reporting key's discount flag, then the re-check read and
+clear), never one per row — opened only when a row passed its own bounds) AND each re-check request (`requestRecheck`,
+which sets `conformance_records.recheck_requested_at`; the batch's accepted PASS/FAIL clears it inside the same locked
+transaction, and, since 2.42.0, a push or a reconciler write that changes a record's mode in force drops that record's
+pending request in `syncRecordEnforcement`, in the writer's own transaction) AND, since 2.42.0, the override mirror (a
+push replaces the rule's `conformance_overrides` rows and syncs its open records' enforcement in the same locked
+transaction; the reconciler syncs them in its membership write) AND the waiver push
+(`ConformanceService.replaceWaivers`: the head and the identity keys are read outside the lock and a stale push is
+answered there, otherwise it re-reads the head, checks the 64 MiB cap, replaces the rule's `conformance_waivers` rows
+and stamps the rule's `waivers_*` columns in ONE locked transaction) runs under
+`lockingTransaction(database, "LOCK TABLE conformance_rules IN SHARE ROW EXCLUSIVE MODE")`. It does
 NOT join the blueprints-before-entities protocol: conformance never writes `blueprints` or `entities`, and a scope is evaluated over a
 committed snapshot OUTSIDE any transaction. The query check that precedes a push runs before the lock, never inside it. The checksum
 is pinned in `MigrationChecksumTest`.
 
-**V53 — conformance results (2.40.0).** `conformance_results` is the append-only evidence of who judged what and when: `id SERIAL`, `record_id
+#### V53 — conformance results (2.40.0)
+
+`conformance_results` is the append-only evidence of who judged what and when: `id SERIAL`, `record_id
 INTEGER REFERENCES conformance_records(id) ON DELETE RESTRICT`, `source VARCHAR(12)` (`ATTESTATION`; `RUNNER` in a later phase) and `verdict
 VARCHAR(10)` (`PASS`/`FAIL`) — neither with a CHECK, the Kotlin constants are the whitelist so a later phase adds a value without a constraint
 swap — `checked_at BIGINT`, `evidence_url`/`note VARCHAR(2000) NULL`, `reporter_id BIGINT REFERENCES users(id) ON DELETE RESTRICT`,
@@ -966,44 +1307,255 @@ same-revision resync never rewrites a row, so a database holding phase-1 rules n
 `ck_conformance_rules_manual_cadence CHECK (mode <> 'MANUAL' OR cadence_days IS NOT NULL)` (named so a later phase can drop it by name, V42's
 lesson). No `conformance_records` row is rewritten. The checksum is pinned in `MigrationChecksumTest`.
 
-**V54 — conformance runner (2.41.0).** The runner's side of the results (`.claude/docs/conformance.md`). `conformance_results` gains `check_id VARCHAR(64) NULL` and
-`run_id VARCHAR(128) NULL` (a runner result sets both, every attestation and every earlier row neither: `ck_conformance_results_runner_members CHECK ((check_id IS NULL) =
-(run_id IS NULL))`), the partial unique `uq_conformance_results_run (reporter_id, run_id, record_id) WHERE run_id IS NOT NULL` (the retry key: one row per reporter, run and
-record) and two partial head indexes `idx_conformance_results_runner_decisive` / `idx_conformance_results_runner_error` over `(record_id, check_id, checked_at DESC, id DESC)`
-`WHERE source = 'RUNNER'` and `verdict IN ('PASS', 'FAIL')` / `verdict = 'ERROR'` (the read's literal predicate is the same text, so the probe stays exact whatever a writer admits), so that the newest PASS/FAIL and the newest ERROR of a record for one check are each an index-ordered
-top-1 (the SQL carries `'RUNNER'`, `'ERROR'`, `'PASS'`, `'FAIL'` as LITERALS: a bound parameter cannot prove a partial index's predicate; `ConformanceLatestHeadSqlPlanTest` pins the
-plans). `conformance_rules` gains `check_id VARCHAR(64) NULL` and `freshness_days INTEGER NULL`, backfilled from `document` for AUTOMATED rows only (the V53 `cadence_days`
-precedent and its jsonb-cast safety argument), with the named `ck_conformance_rules_automated_check CHECK (mode <> 'AUTOMATED' OR (check_id IS NOT NULL AND freshness_days IS
-NOT NULL))` and `idx_conformance_rules_check (check_id) WHERE check_id IS NOT NULL`; every push writes both columns from the rule's `automated` block and clears them on a
-MANUAL push. `conformance_records` gains `recheck_requested_at BIGINT NULL`. And a new table `conformance_repositories (entity_id INTEGER PRIMARY KEY REFERENCES entities(id)
-ON DELETE CASCADE, repository VARCHAR(500) NOT NULL)` with `idx_conformance_repositories_repository`: **it is on the hard-delete exceptions list as a DERIVED index, not a
-business entity** — the reconciler replaces its rows in every admitted cycle that has an ACTIVE rule to equal the entities' configured string property as of that cycle (so a changed value is deleted and
-inserted, a soft-deleted entity's row is deleted, and a row dies with its entity), it is never edited by a request, and it carries no history worth keeping. Its refresh is a
-conformance writer: it reads the projection first, in its own read transaction, then writes under `lockingTransaction(database, "LOCK TABLE conformance_rules IN SHARE ROW
-EXCLUSIVE MODE")`, the same lock order as every other conformance writer (the first lock it takes, so no cycle exists). No existing row is rewritten but the rule backfill. The
+#### V54 — conformance runner (2.41.0)
+
+The runner's side of the results (`.claude/docs/conformance.md`). `conformance_results` gains `check_id VARCHAR(64) NULL` and
+`run_id VARCHAR(128) NULL` (a runner result sets both, every attestation and every earlier row neither:
+`ck_conformance_results_runner_members CHECK ((check_id IS NULL) =
+(run_id IS NULL))`), the partial unique `uq_conformance_results_run (reporter_id, run_id, record_id) WHERE run_id IS NOT
+NULL` (the retry key: one row per reporter, run and
+record) and two partial head indexes `idx_conformance_results_runner_decisive` / `idx_conformance_results_runner_error`
+over `(record_id, check_id, checked_at DESC, id DESC)`
+`WHERE source = 'RUNNER'` and `verdict IN ('PASS', 'FAIL')` / `verdict = 'ERROR'` (the read's literal predicate is the
+same text, so the probe stays exact whatever a writer admits), so that the newest PASS/FAIL and the newest ERROR of a
+record for one check are each an index-ordered
+top-1 (the SQL carries `'RUNNER'`, `'ERROR'`, `'PASS'`, `'FAIL'` as LITERALS: a bound parameter cannot prove a partial
+index's predicate; `ConformanceLatestHeadSqlPlanTest` pins the
+plans). `conformance_rules` gains `check_id VARCHAR(64) NULL` and `freshness_days INTEGER NULL`, backfilled from
+`document` for AUTOMATED rows only (the V53 `cadence_days`
+precedent and its jsonb-cast safety argument), with the named `ck_conformance_rules_automated_check CHECK (mode <>
+'AUTOMATED' OR (check_id IS NOT NULL AND freshness_days IS
+NOT NULL))` and `idx_conformance_rules_check (check_id) WHERE check_id IS NOT NULL`; every push writes both columns from
+the rule's `automated` block and clears them on a
+MANUAL push. `conformance_records` gains `recheck_requested_at BIGINT NULL`. And a new table `conformance_repositories
+(entity_id INTEGER PRIMARY KEY REFERENCES entities(id)
+ON DELETE CASCADE, repository VARCHAR(500) NOT NULL)` with `idx_conformance_repositories_repository`: **it is on the
+hard-delete exceptions list as a DERIVED index, not a
+business entity** — the reconciler replaces its rows in every admitted cycle that has an ACTIVE rule to equal the
+entities' configured string property as of that cycle (so a changed value is deleted and
+inserted, a soft-deleted entity's row is deleted, and a row dies with its entity), it is never edited by a request, and
+it carries no history worth keeping. Its refresh is a
+conformance writer: it reads the projection first, in its own read transaction, then writes under
+`lockingTransaction(database, "LOCK TABLE conformance_rules IN SHARE ROW
+EXCLUSIVE MODE")`, the same lock order as every other conformance writer (the first lock it takes, so no cycle exists).
+No existing row is rewritten but the rule backfill. The
 checksum is pinned in `MigrationChecksumTest`.
 
-**V55 — conformance waivers and overrides (2.42.0).** One file holds the WHOLE of phase 4 and is final after the slice that ships it (the waiver tables exist from the first slice, the waiver push of the second writes them). `conformance_overrides (rule_id INTEGER REFERENCES conformance_rules(id) ON DELETE RESTRICT, blueprint_key VARCHAR(100), identifier_key VARCHAR(400), mode VARCHAR(10), check_id VARCHAR(64) NULL, freshness_days INTEGER NULL, cadence_days INTEGER NULL)`, the primary key `pk_conformance_overrides (rule_id, blueprint_key, identifier_key)` and the named `ck_conformance_overrides_mode` (a MANUAL row has its cadence, an AUTOMATED one its check id and window), is a DERIVED mirror of `conformance_rules.document` -> `overrides` (`document` stays the source of truth): the identity is stored FOLDED by PostgreSQL `lower()` (400 because lower-casing may lengthen a character) and compared with `lower(blueprints.identifier)` / `lower(entities.identifier)`, `findByIdentity`'s comparison (both sides folded by the database since 2.42.1); the push folds with `lower(?)` in SQL (never Kotlin's `lowercase()`, which differs for non-ASCII) and drops a second spelling that folds to the same key (`ON CONFLICT DO NOTHING`), the migration's backfill folds with `lower` too, and the backfill reads the stored documents through the same `CAST(document AS jsonb)` V53 and V54 argue is safe. `conformance_records` gains `mode`, `check_id`, `freshness_days`, `cadence_days` (all NULL) and `overridden BOOLEAN NOT NULL DEFAULT FALSE` — the enforcement IN FORCE for the record, kept by `syncRecordEnforcement` (a rule push and the reconciler's membership write) — with the named `ck_conformance_records_open_mode CHECK (left_at IS NOT NULL OR mode IS NOT NULL)` (an open record always has its mode; a record that closed before V55 keeps NULLs), `ck_conformance_records_mode` (each mode has its own block) and `idx_conformance_records_due (check_id) WHERE left_at IS NULL AND mode = 'AUTOMATED'`, the due-work read's driver (both terms are literals in its SQL). **Upgrade edge (2.42.1):** a pre-2.42 stored document whose two overrides PostgreSQL `lower()` folds into ONE key (spellings Kotlin's `lowercase()` kept apart: a word-final capital `Σ` against an ordinary small `σ`, `xΣ` against `xσ`) kept only the FIRST as a row at the backfill (`ON CONFLICT DO NOTHING`) while its `document` still lists both; the mirror therefore holds one of them, and a re-push of that document is now a `400` "overrides must not name an entity twice" until the duplicate is removed. The migration rewrites every open record (its backfill is the one statement `syncRecordEnforcement` runs, written out, including the dropped re-check request of a record an override turns MANUAL): `conformance_records` stays append-only HISTORY, and rewriting the enforcement columns of an OPEN record is not a change of that history (`conformance_results` is untouched). `conformance_rules` gains `waivers_revision BIGINT NULL` (NULL = no set was ever pushed, so a first push of any revision applies), `waivers_updated_at BIGINT NULL` and `waivers_bytes BIGINT NOT NULL DEFAULT 0` with the named `ck_conformance_rules_waivers_bytes CHECK (waivers_bytes >= 0)` (the running total of the rule's stored waiver text, maintained by the push that replaces its set, so the 64 MiB total cap is a SUM over at most `maxRules` rule rows under the lock and never a scan of every waiver), and `conformance_waivers (id BIGINT GENERATED ALWAYS AS IDENTITY, rule_id, waiver_id, blueprint, identifier, blueprint_key, identifier_key, until VARCHAR(10), reason VARCHAR(2000), approved_by VARCHAR(50), url VARCHAR(2000))` holds the latest set with the named `ck_conformance_waivers_until` (the canonical `YYYY-MM-DD` shape), the unique `uq_conformance_waivers_entity (rule_id, blueprint_key, identifier_key)` (at most one waiver per entity in a rule; its `409` wording is in `plugins/ErrorHandling.kt`) and `idx_conformance_waivers_identity (blueprint_key, identifier_key)`. **The waiver byte measure (`waiverBytes`, defined once in `ConformanceWaivers.kt`):** the UTF-8 octet length (PostgreSQL's `octet_length`) of the six text members a push stores for a waiver — `blueprint`, `identifier`, `until`, `reason`, `approved_by`, `url`; the numeric `waiver_id` and the two derived `*_key` columns are not counted. `conformance_rules.waivers_bytes` is the sum over the rule's set, written by the push that replaces it in the same transaction, and the D3 cap (64 MiB of waiver text across all rules, the typed `urn:toadie:conformance-registry-full` `400`) is checked under `LOCK_CONFORMANCE_RULES` as `SUM(waivers_bytes)` of the OTHER rules' rows (at most `maxRules` rows) plus the new set's, so this rule's old value is replaced, not added to. The waiver identity keys are folded by PostgreSQL `lower(?)` exactly like the overrides' (`foldIdentities`), and two spellings that fold together are a `400` duplicate (the contract's "at most one waiver per entity"), judged before the unique index could ever answer a `409`. **The waiver `id` is a BIGINT identity, not SERIAL:** every applied push deletes and re-inserts the rule's whole set (up to 1000 rows), so an int4 sequence would be exhausted within days at the per-key rate limit and every later non-empty push would answer 500 (V55 was edited for this before it was ever applied to a persistent database; its pin was re-taken). **Both new tables are on the hard-delete exceptions list:** `conformance_overrides` is a derived mirror that can always be rebuilt from `document`, and `conformance_waivers` is the LATEST pushed set whose PUT is a wholesale replace (the request, the decision and the expiry are Hammurabi's history), so neither carries `marked_as_deleted` nor history worth keeping. Both are in the `ontology` storage group (`StorageCollectorsTest`). The checksum is pinned in `MigrationChecksumTest`; `ConformanceEnforcementBackfillTest` runs both backfill statements verbatim from the classpath over wrong sentinels.
+#### V55 — conformance waivers and overrides (2.42.0)
 
-**V56 — the closed-records index (2.42.1).** No table or data change. `idx_conformance_records_closed (rule_id, entity_id, id) WHERE left_at IS NOT NULL` serves the reconciler's reopen probe (`ConformanceReconciler.REOPEN_RECORDS_SQL`: for ONE rule, the newest closed record without a result of each joining entity — "Conformance" above): every other index of `conformance_records` covers OPEN rows only, and closed history is the bulk of the table, so without it every rule write that has joiners (up to `maxRules` of them in the first cycle, each under the writer lock) would scan the whole table. The same migration drops V54's `idx_conformance_rules_check (check_id) WHERE check_id IS NOT NULL`: nothing has read it since V55 moved the due-work read onto the record's own `check_id` (`idx_conformance_records_due`), so every push only paid to maintain it (V54 itself is byte-immutable and keeps creating it). `ConformanceReopenSqlPlanTest` pins the plan under the default planner settings over skewed data (300 rules x 6 entities x 40 closed rows): the probe reaches the closed rows through the index and never sequentially scans the table. The checksum is pinned in `MigrationChecksumTest`.
+One file holds the WHOLE of phase 4 and is final after the slice that ships it (the waiver tables exist from the first
+slice, the waiver push of the second writes them).
+`conformance_overrides (rule_id INTEGER REFERENCES conformance_rules(id) ON DELETE RESTRICT, blueprint_key VARCHAR(100), identifier_key VARCHAR(400), mode VARCHAR(10), check_id VARCHAR(64) NULL, freshness_days INTEGER NULL, cadence_days INTEGER NULL)`,
+the primary key `pk_conformance_overrides (rule_id, blueprint_key, identifier_key)` and the named
+`ck_conformance_overrides_mode` (a MANUAL row has its cadence, an AUTOMATED one its check id and window), is a DERIVED
+mirror of `conformance_rules.document` -> `overrides` (`document` stays the source of truth): the identity is stored
+FOLDED by PostgreSQL `lower()` (400 because lower-casing may lengthen a character) and compared with
+`lower(blueprints.identifier)` / `lower(entities.identifier)`, `findByIdentity`'s comparison (both sides folded by the
+database since 2.42.1); the push folds with `lower(?)` in SQL (never Kotlin's `lowercase()`, which differs for
+non-ASCII) and drops a second spelling that folds to the same key (`ON CONFLICT DO NOTHING`), the migration's backfill
+folds with `lower` too, and the backfill reads the stored documents through the same `CAST(document AS jsonb)` V53 and
+V54 argue is safe. `conformance_records` gains `mode`, `check_id`, `freshness_days`, `cadence_days` (all NULL) and
+`overridden BOOLEAN NOT NULL DEFAULT FALSE` — the enforcement IN FORCE for the record, kept by `syncRecordEnforcement`
+(a rule push and the reconciler's membership write) — with the named
+`ck_conformance_records_open_mode CHECK (left_at IS NOT NULL OR mode IS NOT NULL)` (an open record always has its mode;
+a record that closed before V55 keeps NULLs), `ck_conformance_records_mode` (each mode has its own block) and
+`idx_conformance_records_due (check_id) WHERE left_at IS NULL AND mode = 'AUTOMATED'`, the due-work read's driver (both
+terms are literals in its SQL). **Upgrade edge (2.42.1):** a pre-2.42 stored document whose two overrides PostgreSQL
+`lower()` folds into ONE key (spellings Kotlin's `lowercase()` kept apart: a word-final capital `Σ` against an ordinary
+small `σ`, `xΣ` against `xσ`) kept only the FIRST as a row at the backfill (`ON CONFLICT DO NOTHING`) while its
+`document` still lists both; the mirror therefore holds one of them, and a re-push of that document is now a `400`
+"overrides must not name an entity twice" until the duplicate is removed. The migration rewrites every open record (its
+backfill is the one statement `syncRecordEnforcement` runs, written out, including the dropped re-check request of a
+record an override turns MANUAL): `conformance_records` stays append-only HISTORY, and rewriting the enforcement columns
+of an OPEN record is not a change of that history (`conformance_results` is untouched). `conformance_rules` gains
+`waivers_revision BIGINT NULL` (NULL = no set was ever pushed, so a first push of any revision applies),
+`waivers_updated_at BIGINT NULL` and `waivers_bytes BIGINT NOT NULL DEFAULT 0` with the named
+`ck_conformance_rules_waivers_bytes CHECK (waivers_bytes >= 0)` (the running total of the rule's stored waiver text,
+maintained by the push that replaces its set, so the 64 MiB total cap is a SUM over at most `maxRules` rule rows under
+the lock and never a scan of every waiver), and
+`conformance_waivers (id BIGINT GENERATED ALWAYS AS IDENTITY, rule_id, waiver_id, blueprint, identifier, blueprint_key, identifier_key, until VARCHAR(10), reason VARCHAR(2000), approved_by VARCHAR(50), url VARCHAR(2000))`
+holds the latest set with the named `ck_conformance_waivers_until` (the canonical `YYYY-MM-DD` shape), the unique
+`uq_conformance_waivers_entity (rule_id, blueprint_key, identifier_key)` (at most one waiver per entity in a rule; its
+`409` wording is in `plugins/ErrorHandling.kt`) and `idx_conformance_waivers_identity (blueprint_key, identifier_key)`. **The
+waiver byte measure (`waiverBytes`, defined once in `ConformanceWaivers.kt`):** the UTF-8 octet length (PostgreSQL's
+`octet_length`) of the six text members a push stores for a waiver — `blueprint`, `identifier`, `until`, `reason`,
+`approved_by`, `url`; the numeric `waiver_id` and the two derived `*_key` columns are not counted.
+`conformance_rules.waivers_bytes` is the sum over the rule's set, written by the push that replaces it in the same
+transaction, and the D3 cap (64 MiB of waiver text across all rules, the typed `urn:toadie:conformance-registry-full`
+`400`) is checked under `LOCK_CONFORMANCE_RULES` as `SUM(waivers_bytes)` of the OTHER rules' rows (at most `maxRules`
+rows) plus the new set's, so this rule's old value is replaced, not added to. The waiver identity keys are folded by
+PostgreSQL `lower(?)` exactly like the overrides' (`foldIdentities`), and two spellings that fold together are a `400`
+duplicate (the contract's "at most one waiver per entity"), judged before the unique index could ever answer a `409`. **The
+waiver `id` is a BIGINT identity, not SERIAL:** every applied push deletes and re-inserts the rule's whole set (up to
+1000 rows), so an int4 sequence would be exhausted within days at the per-key rate limit and every later non-empty push
+would answer 500 (V55 was edited for this before it was ever applied to a persistent database; its pin was re-taken). **Both
+new tables are on the hard-delete exceptions list:** `conformance_overrides` is a derived mirror that can always be
+rebuilt from `document`, and `conformance_waivers` is the LATEST pushed set whose PUT is a wholesale replace (the
+request, the decision and the expiry are Hammurabi's history), so neither carries `marked_as_deleted` nor history worth
+keeping. Both are in the `ontology` storage group (`StorageCollectorsTest`). The checksum is pinned in
+`MigrationChecksumTest`; `ConformanceEnforcementBackfillTest` runs both backfill statements verbatim from the classpath
+over wrong sentinels.
 
-**V57 — the conformance revision reset (2.45.0).** One nullable column, no data change: `conformance_rules.revision_reset_at BIGINT NULL`. NULL = the rule's revision floor is in force (every row that exists before it and every row after an applied push); non-NULL = an ADMIN reset at that instant waits for its next push, which applies whatever its revision and writes NULL back (`ConformanceService.pushRule`, "Revision reset" in `.claude/docs/conformance.md`). The waiver set's floor is reset through `waivers_revision = NULL`, which V55 already reads as "no set was ever pushed, so a first push of any revision applies" — **`waivers_revision` NULL therefore means "none pushed OR reset"**. The stored rule content is never touched by the reset. The checksum is pinned in `MigrationChecksumTest`.
+#### V56 — the closed-records index (2.42.1)
 
-**V58 — a report key's check ids (2.45.0).** One additive column, `integration_clients.check_ids TEXT NULL`: the SORTED, distinct JSON array of 1-50 check ids a `report` key may name (the push grammar `^[a-z0-9][a-z0-9._-]{0,63}$`), validated by the application (`validatedClientCheckIds`) and stored as text like the table's other small documents. `NULL` on a `report` row means UNRESTRICTED — every row that exists when the migration runs stays that way, and an admin binds it later; the application refuses to CREATE a report key without ids. The named `ck_integration_clients_check_ids_report_only CHECK (check_ids IS NULL OR scope = 'report')` keeps any other scope from carrying a list. No index: it is read once per authenticated request with the client row. The checksum is pinned in `MigrationChecksumTest`.
+No table or data change. `idx_conformance_records_closed (rule_id, entity_id, id) WHERE left_at IS NOT NULL` serves the
+reconciler's reopen probe (`ConformanceReconciler.REOPEN_RECORDS_SQL`: for ONE rule, the newest closed record without a
+result of each joining entity — "Conformance" above): every other index of `conformance_records` covers OPEN rows only,
+and closed history is the bulk of the table, so without it every rule write that has joiners (up to `maxRules` of them
+in the first cycle, each under the writer lock) would scan the whole table. The same migration drops V54's
+`idx_conformance_rules_check (check_id) WHERE check_id IS NOT NULL`: nothing has read it since V55 moved the due-work
+read onto the record's own `check_id` (`idx_conformance_records_due`), so every push only paid to maintain it (V54
+itself is byte-immutable and keeps creating it). `ConformanceReopenSqlPlanTest` pins the plan under the default planner
+settings over skewed data (300 rules x 6 entities x 40 closed rows): the probe reaches the closed rows through the index
+and never sequentially scans the table. The checksum is pinned in `MigrationChecksumTest`.
 
-**V59 — discounting a report key's results (2.45.0).** One additive column, `integration_clients.results_discounted_at BIGINT NULL` (epoch millis; `NULL` = the key's results count) with the named `ck_integration_clients_results_discount_report_only CHECK (results_discounted_at IS NULL OR scope = 'report')`. The discount works at READ time and writes nothing to `conformance_results`: the four runner-head probes (the two of `newestRunnerHeadSql` and the two of the due-work SQL) filter `y.reporter_id NOT IN (SELECT service_user_id FROM integration_clients WHERE results_discounted_at IS NOT NULL)`, an UNCORRELATED subquery PostgreSQL plans as a hashed SubPlan beside the existing index conditions — `ConformanceLatestHeadSqlPlanTest` and `ConformanceDueSqlPlanTest` EXPLAIN both shapes and assert the `Limit -> Index Scan` under a flood of discounted rows survives (no Seq Scan, no Sort inside the probe). The discount may be set and cleared on a REVOKED key (a leaked key's rows are exactly what it is for). Setting it runs in `lockingTransaction(database, LOCK_CONFORMANCE_RULES)` (the first lock, then the client row's `FOR UPDATE`; a result batch takes the rules lock only, so no cycle exists) and re-stamps `conformance_records.recheck_requested_at` on the open AUTOMATED records whose newest PASS/FAIL runner result is the key's (`restampRechecksClearedBy`); a result batch reads the flag under the same lock. The checksum is pinned in `MigrationChecksumTest`.
+#### V57 — the conformance revision reset (2.45.0)
 
-**V60 — the saved-query check flag (2.46.0).** One column and one index, no data change: `entity_queries.is_check BOOLEAN NOT NULL DEFAULT FALSE`, the named `ck_entity_queries_check_public CHECK (NOT is_check OR visibility = 'PUBLIC')` (a PRIVATE row can never carry the flag — `visibility` has no CHECK of its own since V35, so this one ties the two columns together behind the service) and the partial `idx_entity_queries_active_checks (id) WHERE is_check AND NOT marked_as_deleted`, which the Errors report's `ORDER BY id LIMIT 10` reads. The flag has ONE writer, `SavedEntityQueryService.setCheck` (ADMIN, PUBLIC rows only), plus the clear-with-the-write rules of `update`/`delete` ("Check queries" in `.claude/docs/entity-query-language.md`). **The flag write holds a table lock, and the creator's PUT/DELETE take the conflicting one FIRST:** `setCheck` runs in `lockingTransaction(database, "LOCK TABLE entity_queries IN SHARE ROW EXCLUSIVE MODE")` (the `ConversionMappingService` cap idiom) so two concurrent marks cannot both pass the count against `MAX_ERROR_CHECKS` (10), and it reads the row `FOR UPDATE`. The creator's `update`/`delete` read the same row `FOR UPDATE` too, but inside `lockingTransaction(database, "LOCK TABLE entity_queries IN ROW EXCLUSIVE MODE")` — `ROW EXCLUSIVE` conflicts with `SHARE ROW EXCLUSIVE`, so the two sides queue BEFORE either holds a row. (Reading the row first and then updating deadlocked: the creator held the row lock and waited on its UPDATE's `ROW EXCLUSIVE` behind the mark's table lock while the mark waited for the row — `40P01`, a `500`, fixed in 2.46.0 and pinned by the two `pg_locks`-barrier races in `EntityQueryCheckFlagTest`.) The row lock still orders a flag write against a visibility flip to PRIVATE, so the table CHECK can never fire. **The per-user cap rides the same lock (2.67.0):** `SavedEntityQueryService.create` runs in `lockingTransaction(database, "LOCK TABLE entity_queries IN SHARE ROW EXCLUSIVE MODE")` — the first statement, before any row lock, so it follows the order above (it conflicts with a creator's `ROW EXCLUSIVE` and with the flag write before either holds a row) — then counts the caller's ACTIVE rows (`created_by = caller AND NOT marked_as_deleted`) against `MAX_SAVED_ENTITY_QUERIES_PER_USER` (100) and inserts; two parallel creates at 99 therefore give one `201` and one `400` (`EntityQueryCapTest`). The refusal is the typed `400` `urn:toadie:saved-query-limit`; **at the cap a duplicate active name of the caller (case-folded, the unique index's own comparison) is still the `409`** — the insert is attempted and the index answers — because the sample loader relies on it. Only the create is refused: `update` and `delete` never count, so a user above the cap (rows from before it) keeps, edits and deletes theirs, and a soft delete frees a place. No migration: the count reads the existing `created_by` index. The Errors report's own reads and the list take no table lock. The checksum is pinned in `MigrationChecksumTest`.
+One nullable column, no data change: `conformance_rules.revision_reset_at BIGINT NULL`. NULL = the rule's revision floor
+is in force (every row that exists before it and every row after an applied push); non-NULL = an ADMIN reset at that
+instant waits for its next push, which applies whatever its revision and writes NULL back
+(`ConformanceService.pushRule`, "Revision reset" in `.claude/docs/conformance.md`). The waiver set's floor is reset
+through `waivers_revision = NULL`, which V55 already reads as "no set was ever pushed, so a first push of any revision
+applies" — **`waivers_revision` NULL therefore means "none pushed OR reset"**. The stored rule content is never touched
+by the reset. The checksum is pinned in `MigrationChecksumTest`.
 
-**V61 — the deleted-identity index (2.46.0).** One index, no data change: `idx_entities_deleted_identity ON entities(blueprint_id, LOWER(identifier)) WHERE marked_as_deleted`. The conformance history reads follow an entity's IDENTITY (`.claude/docs/conformance.md` "The history follows the identity"): besides the live entity's own records they read the records of SOFT-DELETED entities with the same blueprint row and `lower(identifier)`, the comparison V28's `uq_entities_blueprint_identifier_active` enforces for active rows. That index covers active rows only and a soft-deleted entity keeps its row for ever, so without this partial one the twin lookup would read the blueprint's whole history of deleted entities per read. `ConformanceHistorySqlPlanTest` EXPLAINs the shipped count and rows statements (`HISTORY_COUNT_SQL`, `historyRowsSql`, which carry `HISTORY_TWIN_ENTITIES_SQL` as a subquery) over 30,000 deleted rows and pins the index in both. The predicate is the bare column, so the statement's `e.marked_as_deleted` proves it. Nothing here widens a write: the history reads are pure reads, and soft delete, the cooperating-writer protocol and the exceptions list are unchanged. The checksum is pinned in `MigrationChecksumTest`.
+#### V58 — a report key's check ids (2.45.0)
 
-**V62 — `NOT_APPLICABLE` (2.52.0, contract change request A-CR-1).** No data is rewritten. `conformance_results.verdict` (V53: `VARCHAR(10)`, no CHECK, no view or function over it, and no other table stores a verdict) is widened to `VARCHAR(16)` because `'NOT_APPLICABLE'` is 14 characters, and the partial index `idx_conformance_results_runner_decisive` (V54), whose predicate named PASS and FAIL, is dropped and created again UNDER THE SAME NAME over `source = 'RUNNER' AND verdict IN ('PASS', 'FAIL', 'NOT_APPLICABLE')` (a partial index's predicate cannot be altered in place, so the index is dropped and created again; the plan tests and `conformance.md` name the index; the VARCHAR widening itself is binary-coercible and rewrites neither the table nor `idx_conformance_results_runner_error`, which tests `verdict = 'ERROR'` and stays as it is). `idx_conformance_results_runner_error` is unchanged: ERROR stays the one non-decisive verdict. V62 rebuilds the decisive index inside one migration transaction whose `DROP INDEX` and `ALTER TABLE` hold an exclusive lock on the append-only `conformance_results`, so writes block for the build time at deploy, which is acceptable under the Recreate rollout. The reads carry the literal verdict list from the one constant `decisiveVerdictSqlList()` (a bound parameter cannot prove a partial index's predicate), and `ConformanceLatestHeadTest` pins the list against V62's predicate. The checksum is pinned in `MigrationChecksumTest`.
+One additive column, `integration_clients.check_ids TEXT NULL`: the SORTED, distinct JSON array of 1-50 check ids a
+`report` key may name (the push grammar `^[a-z0-9][a-z0-9._-]{0,63}$`), validated by the application
+(`validatedClientCheckIds`) and stored as text like the table's other small documents. `NULL` on a `report` row means
+UNRESTRICTED — every row that exists when the migration runs stays that way, and an admin binds it later; the
+application refuses to CREATE a report key without ids. The named
+`ck_integration_clients_check_ids_report_only CHECK (check_ids IS NULL OR scope = 'report')` keeps any other scope from
+carrying a list. No index: it is read once per authenticated request with the client row. The checksum is pinned in
+`MigrationChecksumTest`.
 
-**V63 — source reviews (2.64.0).** One additive table, `entity_sources (source_key CHAR(64) PRIMARY KEY, source_url VARCHAR(2048) NOT NULL, reviewed_at BIGINT NOT NULL, reviewed_revision VARCHAR(64) NULL)`: one row per Source location (`port-data-model.md` "Source locations"), keyed by the lowercase hex SHA-256 of the exact address, recording the last moment a location was reconciled with its file and — when the client knew it — the repository commit id the file was read at. It is NOT a copy of the location: the list stays derived, a location exists only while an active entity carries its address, and the row is read only by the keys of the page being served (`inList`). `source_url` is stored beside the key so a row can be matched back to its address without the entities (never exposed, never logged); `reviewed_revision` is `NULL` when only a time is known. Written by exactly one statement — `EntitySourceService.review`'s `upsert` inside one transaction that first locates an ACTIVE entity of the key — so a review of nothing is refused. No entity write path touches it (a per-entity sync never reviews; `EntityWriteSitesTest` passes unedited), it takes no lock of the cooperating-writer protocol (a single-row upsert on its own primary key), and it is **on the hard-delete exceptions list**: a pure state row whose PUT is a wholesale replace (the `graph_layouts` class), nothing in it is a business record or history worth keeping, and an orphan row — its last entity deleted — is harmless (no read joins it to anything it does not match by key). Since 2.65.0 the source sync's apply prunes it: after a run, `EntitySourceService.pruneReview` deletes the row of the location the run touched (the address itself, and the address a re-linked entity moved away from) in ONE statement guarded by `NOT EXISTS` over the active entities carrying the address — so a review is never removed while an entity still needs it, an entity linked in the very same instant at worst loses an advisory record (the badge then falls back to the entities' own stamps), and a failing prune is logged and never fails the run. A later re-link of the same address therefore never reads "changed" against a review nobody could see. Unlinking or deleting through the single-entity routes still leaves an orphan, harmless as before. In the `ontology` storage group (`StorageCollectorsTest`). The checksum is pinned in `MigrationChecksumTest`.
+#### V59 — discounting a report key's results (2.45.0)
 
-**V64 — entity versions (2.70.0).** One new table, `entity_versions (entity_id INTEGER NOT NULL → entities ON DELETE CASCADE, version INTEGER NOT NULL, event_id INTEGER NULL → entity_events ON DELETE SET NULL, created_by INTEGER NULL → users ON DELETE RESTRICT, created_at BIGINT NOT NULL, origin VARCHAR(20) NOT NULL, changed_fields INTEGER NULL, identifier VARCHAR(200), title VARCHAR(200), icon VARCHAR(100) NULL, team TEXT NULL, document TEXT NOT NULL, PRIMARY KEY (entity_id, version))` with three CHECKs (`version >= 1`; `changed_fields IS NULL OR >= 1`; `(origin = 'BASELINE') = (created_by IS NULL)`) and NO other index — the primary key serves the timeline, one version, `MAX(version)`, the prune range and the delete. The content columns are a byte copy of the entity's own (`sourceUrl` and every computed value are deliberately NOT stored); TEXT rather than `jsonb`, which refuses `\u0000` and lone-surrogate escapes that `entities.document` accepts. `origin` has no CHECK (the Kotlin `EntityVersionOrigin` enum is the whitelist, the V51 idiom). **The baseline:** the migration's one `INSERT ... SELECT` gives every ACTIVE entity version 1 — origin `BASELINE`, no actor, no History entry, `created_at` = the migration instant — and rewrites no existing row (soft-deleted entities get none); it runs at boot before the app serves, under the single-replica Recreate rollout, so nothing waits on it. Its running time is read from `flyway_schema_history.execution_time` (`WHERE version = '64'`); it is a single insert bounded by the 16 MiB active-workspace cap (at most 10,000 rows). `EntityVersionBaselineTest` replays the seed statement verbatim from the classpath inside a rolled-back transaction. In the `ontology` storage group; `ws.rows` counts every row (`StorageCollectorsTest`). The checksum is pinned in `MigrationChecksumTest`. The rule, the retention window and the operator knobs are "Entity versions" below. Measured 2026-12-19 on a disposable stack with 9,941 entities (`probe:ontology`, one run each): V64 took 66 ms (`flyway_schema_history.execution_time`) and wrote 6.4 MB; importing 9,990 documents took 48.3 s against 46.3 s on 2.69.0; renaming a `_team` with 245 referrers took 369 to 500 ms against 317 to 376 ms.
+One additive column, `integration_clients.results_discounted_at BIGINT NULL` (epoch millis; `NULL` = the key's results
+count) with the named
+`ck_integration_clients_results_discount_report_only CHECK (results_discounted_at IS NULL OR scope = 'report')`. The
+discount works at READ time and writes nothing to `conformance_results`: the four runner-head probes (the two of
+`newestRunnerHeadSql` and the two of the due-work SQL) filter
+`y.reporter_id NOT IN (SELECT service_user_id FROM integration_clients WHERE results_discounted_at IS NOT NULL)`, an
+UNCORRELATED subquery PostgreSQL plans as a hashed SubPlan beside the existing index conditions —
+`ConformanceLatestHeadSqlPlanTest` and `ConformanceDueSqlPlanTest` EXPLAIN both shapes and assert the
+`Limit -> Index Scan` under a flood of discounted rows survives (no Seq Scan, no Sort inside the probe). The discount
+may be set and cleared on a REVOKED key (a leaked key's rows are exactly what it is for). Setting it runs in
+`lockingTransaction(database, LOCK_CONFORMANCE_RULES)` (the first lock, then the client row's `FOR UPDATE`; a result
+batch takes the rules lock only, so no cycle exists) and re-stamps `conformance_records.recheck_requested_at` on the
+open AUTOMATED records whose newest PASS/FAIL runner result is the key's (`restampRechecksClearedBy`); a result batch
+reads the flag under the same lock. The checksum is pinned in `MigrationChecksumTest`.
 
-**V44 — blueprint tiers (2.18.0).** One additive column, `blueprints.tiers TEXT NOT NULL DEFAULT
+#### V60 — the saved-query check flag (2.46.0)
+
+One column and one index, no data change: `entity_queries.is_check BOOLEAN NOT NULL DEFAULT FALSE`, the named
+`ck_entity_queries_check_public CHECK (NOT is_check OR visibility = 'PUBLIC')` (a PRIVATE row can never carry the flag —
+`visibility` has no CHECK of its own since V35, so this one ties the two columns together behind the service) and the
+partial `idx_entity_queries_active_checks (id) WHERE is_check AND NOT marked_as_deleted`, which the Errors report's
+`ORDER BY id LIMIT 10` reads. The flag has ONE writer, `SavedEntityQueryService.setCheck` (ADMIN, PUBLIC rows only),
+plus the clear-with-the-write rules of `update`/`delete` ("Check queries" in `.claude/docs/entity-query-language.md`). **The
+flag write holds a table lock, and the creator's PUT/DELETE take the conflicting one FIRST:** `setCheck` runs in
+`lockingTransaction(database, "LOCK TABLE entity_queries IN SHARE ROW EXCLUSIVE MODE")` (the `ConversionMappingService`
+cap idiom) so two concurrent marks cannot both pass the count against `MAX_ERROR_CHECKS` (10), and it reads the row
+`FOR UPDATE`. The creator's `update`/`delete` read the same row `FOR UPDATE` too, but inside
+`lockingTransaction(database, "LOCK TABLE entity_queries IN ROW EXCLUSIVE MODE")` — `ROW EXCLUSIVE` conflicts with
+`SHARE ROW EXCLUSIVE`, so the two sides queue BEFORE either holds a row. (Reading the row first and then updating
+deadlocked: the creator held the row lock and waited on its UPDATE's `ROW EXCLUSIVE` behind the mark's table lock while
+the mark waited for the row — `40P01`, a `500`, fixed in 2.46.0 and pinned by the two `pg_locks`-barrier races in
+`EntityQueryCheckFlagTest`.) The row lock still orders a flag write against a visibility flip to PRIVATE, so the table
+CHECK can never fire. **The per-user cap rides the same lock (2.67.0):** `SavedEntityQueryService.create` runs in
+`lockingTransaction(database, "LOCK TABLE entity_queries IN SHARE ROW EXCLUSIVE MODE")` — the first statement, before
+any row lock, so it follows the order above (it conflicts with a creator's `ROW EXCLUSIVE` and with the flag write
+before either holds a row) — then counts the caller's ACTIVE rows (`created_by = caller AND NOT marked_as_deleted`)
+against `MAX_SAVED_ENTITY_QUERIES_PER_USER` (100) and inserts; two parallel creates at 99 therefore give one `201` and
+one `400` (`EntityQueryCapTest`). The refusal is the typed `400` `urn:toadie:saved-query-limit`; **at the cap a
+duplicate active name of the caller (case-folded, the unique index's own comparison) is still the `409`** — the insert
+is attempted and the index answers — because the sample loader relies on it. Only the create is refused: `update` and
+`delete` never count, so a user above the cap (rows from before it) keeps, edits and deletes theirs, and a soft delete
+frees a place. No migration: the count reads the existing `created_by` index. The Errors report's own reads and the list
+take no table lock. The checksum is pinned in `MigrationChecksumTest`.
+
+#### V61 — the deleted-identity index (2.46.0)
+
+One index, no data change:
+`idx_entities_deleted_identity ON entities(blueprint_id, LOWER(identifier)) WHERE marked_as_deleted`. The conformance
+history reads follow an entity's IDENTITY (`.claude/docs/conformance.md` "The history follows the identity"): besides
+the live entity's own records they read the records of SOFT-DELETED entities with the same blueprint row and
+`lower(identifier)`, the comparison V28's `uq_entities_blueprint_identifier_active` enforces for active rows. That index
+covers active rows only and a soft-deleted entity keeps its row for ever, so without this partial one the twin lookup
+would read the blueprint's whole history of deleted entities per read. `ConformanceHistorySqlPlanTest` EXPLAINs the
+shipped count and rows statements (`HISTORY_COUNT_SQL`, `historyRowsSql`, which carry `HISTORY_TWIN_ENTITIES_SQL` as a
+subquery) over 30,000 deleted rows and pins the index in both. The predicate is the bare column, so the statement's
+`e.marked_as_deleted` proves it. Nothing here widens a write: the history reads are pure reads, and soft delete, the
+cooperating-writer protocol and the exceptions list are unchanged. The checksum is pinned in `MigrationChecksumTest`.
+
+#### V62 — `NOT_APPLICABLE` (2.52.0, contract change request A-CR-1)
+
+No data is rewritten. `conformance_results.verdict` (V53: `VARCHAR(10)`, no CHECK, no view or function over it, and no
+other table stores a verdict) is widened to `VARCHAR(16)` because `'NOT_APPLICABLE'` is 14 characters, and the partial
+index `idx_conformance_results_runner_decisive` (V54), whose predicate named PASS and FAIL, is dropped and created again
+UNDER THE SAME NAME over `source = 'RUNNER' AND verdict IN ('PASS', 'FAIL', 'NOT_APPLICABLE')` (a partial index's
+predicate cannot be altered in place, so the index is dropped and created again; the plan tests and `conformance.md`
+name the index; the VARCHAR widening itself is binary-coercible and rewrites neither the table nor
+`idx_conformance_results_runner_error`, which tests `verdict = 'ERROR'` and stays as it is).
+`idx_conformance_results_runner_error` is unchanged: ERROR stays the one non-decisive verdict. V62 rebuilds the decisive
+index inside one migration transaction whose `DROP INDEX` and `ALTER TABLE` hold an exclusive lock on the append-only
+`conformance_results`, so writes block for the build time at deploy, which is acceptable under the Recreate rollout. The
+reads carry the literal verdict list from the one constant `decisiveVerdictSqlList()` (a bound parameter cannot prove a
+partial index's predicate), and `ConformanceLatestHeadTest` pins the list against V62's predicate. The checksum is
+pinned in `MigrationChecksumTest`.
+
+#### V63 — source reviews (2.64.0)
+
+One additive table,
+`entity_sources (source_key CHAR(64) PRIMARY KEY, source_url VARCHAR(2048) NOT NULL, reviewed_at BIGINT NOT NULL, reviewed_revision VARCHAR(64) NULL)`:
+one row per Source location (`port-data-model.md` "Source locations"), keyed by the lowercase hex SHA-256 of the exact
+address, recording the last moment a location was reconciled with its file and — when the client knew it — the
+repository commit id the file was read at. It is NOT a copy of the location: the list stays derived, a location exists
+only while an active entity carries its address, and the row is read only by the keys of the page being served
+(`inList`). `source_url` is stored beside the key so a row can be matched back to its address without the entities
+(never exposed, never logged); `reviewed_revision` is `NULL` when only a time is known. Written by exactly one statement
+— `EntitySourceService.review`'s `upsert` inside one transaction that first locates an ACTIVE entity of the key — so a
+review of nothing is refused. No entity write path touches it (a per-entity sync never reviews; `EntityWriteSitesTest`
+passes unedited), it takes no lock of the cooperating-writer protocol (a single-row upsert on its own primary key), and
+it is **on the hard-delete exceptions list**: a pure state row whose PUT is a wholesale replace (the `graph_layouts`
+class), nothing in it is a business record or history worth keeping, and an orphan row — its last entity deleted — is
+harmless (no read joins it to anything it does not match by key). Since 2.65.0 the source sync's apply prunes it: after
+a run, `EntitySourceService.pruneReview` deletes the row of the location the run touched (the address itself, and the
+address a re-linked entity moved away from) in ONE statement guarded by `NOT EXISTS` over the active entities carrying
+the address — so a review is never removed while an entity still needs it, an entity linked in the very same instant at
+worst loses an advisory record (the badge then falls back to the entities' own stamps), and a failing prune is logged
+and never fails the run. A later re-link of the same address therefore never reads "changed" against a review nobody
+could see. Unlinking or deleting through the single-entity routes still leaves an orphan, harmless as before. In the
+`ontology` storage group (`StorageCollectorsTest`). The checksum is pinned in `MigrationChecksumTest`.
+
+#### V64 — entity versions (2.70.0)
+
+One new table, `entity_versions (entity_id INTEGER NOT NULL → entities ON DELETE CASCADE, version INTEGER NOT NULL,
+event_id INTEGER NULL → entity_events ON DELETE SET NULL, created_by INTEGER NULL → users ON DELETE RESTRICT, created_at
+BIGINT NOT NULL, origin VARCHAR(20) NOT NULL, changed_fields INTEGER NULL, identifier VARCHAR(200), title VARCHAR(200),
+icon VARCHAR(100) NULL, team TEXT NULL, document TEXT NOT NULL, PRIMARY KEY (entity_id, version))` with three CHECKs
+(`version >= 1`; `changed_fields IS NULL OR >= 1`; `(origin = 'BASELINE') = (created_by IS NULL)`) and NO other index —
+the primary key serves the timeline, one version, `MAX(version)`, the prune range and the delete. The content columns
+are a byte copy of the entity's own (`sourceUrl` and every computed value are deliberately NOT stored); TEXT rather than
+`jsonb`, which refuses `\u0000` and lone-surrogate escapes that `entities.document` accepts. `origin` has no CHECK (the
+Kotlin `EntityVersionOrigin` enum is the whitelist, the V51 idiom). **The baseline:** the migration's one `INSERT ...
+SELECT` gives every ACTIVE entity version 1 — origin `BASELINE`, no actor, no History entry, `created_at` = the
+migration instant — and rewrites no existing row (soft-deleted entities get none); it runs at boot before the app
+serves, under the single-replica Recreate rollout, so nothing waits on it. Its running time is read from
+`flyway_schema_history.execution_time` (`WHERE version = '64'`); it is a single insert bounded by the 16 MiB
+active-workspace cap (at most 10,000 rows). `EntityVersionBaselineTest` replays the seed statement verbatim from the
+classpath inside a rolled-back transaction. In the `ontology` storage group; `ws.rows` counts every row
+(`StorageCollectorsTest`). The checksum is pinned in `MigrationChecksumTest`. The rule, the retention window and the
+operator knobs are "Entity versions" below. Measured 2026-12-19 on a disposable stack with 9,941 entities
+(`probe:ontology`, one run each): V64 took 66 ms (`flyway_schema_history.execution_time`) and wrote 6.4 MB; importing
+9,990 documents took 48.3 s against 46.3 s on 2.69.0; renaming a `_team` with 245 referrers took 369 to 500 ms against
+317 to 376 ms.
+
+#### V44 — blueprint tiers (2.18.0)
+
+One additive column, `blueprints.tiers TEXT NOT NULL DEFAULT
 '{}'` — the `hierarchy_relations` (V34) idiom: a Toadie-only JSON object stored BESIDE the Port
 `definition`, never inside it (`{"blueprint":n,"properties":{..},"relations":{..}}`, see
 `port-data-model.md` "Tiers"). No existing row changes (every row reads as "no tiers"), no
@@ -1016,7 +1568,9 @@ ontology-revision inputs beyond the bump every blueprint write already does. Dec
 exclusively through `blueprintJson.decodeFromString`, never string-compared. The checksum is
 pinned in `MigrationChecksumTest`.
 
-**V45 — conversion mappings.** One new registry table, `conversion_mappings`: `id`,
+#### V45 — conversion mappings
+
+One new registry table, `conversion_mappings`: `id`,
 `name VARCHAR(100)`, `document TEXT` (the mapping document RE-SERIALISED as compact JSON, `schemaVersion` 1 —
 `conversion/MappingDocument.kt`; not the bytes the admin sent: whitespace is dropped, escapes are
 normalised, and a duplicated key collapses to its LAST value because the JSON reader cannot report
@@ -1029,7 +1583,8 @@ the partial unique index `uq_conversion_mappings_name_active` over `LOWER(name)`
 migration. No CHECK constraints — the caps (20 active rows, 256 KiB per document, 100 characters per
 name) are service rules. Stored-JSON rules: the column holds only what the strict parser accepted
 (no `null` member anywhere, no unknown member), and from the first save on it round-trips
-byte-identically (`GET`, then `PUT` of the same document, stores the same text); `schemaVersion` is part of the document, not a column — a stored document whose version the
+byte-identically (`GET`, then `PUT` of the same document, stores the same text); `schemaVersion` is part of the
+document, not a column — a stored document whose version the
 running server does not support (a future downgrade) still reads, with a `SCHEMA` finding at
 `/schemaVersion`, and is never rewritten. The service writes under a `SHARE ROW EXCLUSIVE` lock on
 `conversion_mappings` only for `create`'s cap check (the `labels` precedent); its validation reads
@@ -1040,7 +1595,10 @@ as a failed write. The registry is capped at 20 rows, so its reads (and the snap
 needs) sit outside the whole-workspace read ledger. The Port Errors report reads the table directly
 inside its own read transaction (`conversion/MappingErrors.kt` `loadStoredMappings`, the
 `loadVisibleSavedQueries` idiom); since 2.39.0 it reads `conformance_rules`' scalar columns (never `document`; at most `conformance.maxRules` rows)
-the same way, only while conformance is enabled (`conformance/ConformanceErrors.kt` `loadStoredRuleHealth`); since 2.68.0 it also reads `conformance_repositories` joined to active entities and blueprints (scalar columns only, `conformance/ConformanceSharedRepositories.kt` `loadSharedRepositories`) for the addresses more than one entity holds, under the same gate. The checksum is pinned in `MigrationChecksumTest`.
+the same way, only while conformance is enabled (`conformance/ConformanceErrors.kt` `loadStoredRuleHealth`); since
+2.68.0 it also reads `conformance_repositories` joined to active entities and blueprints (scalar columns only,
+`conformance/ConformanceSharedRepositories.kt` `loadSharedRepositories`) for the addresses more than one entity holds,
+under the same gate. The checksum is pinned in `MigrationChecksumTest`.
 
 - `V33__seed_hierarchies` — seeds the new `HIERARCHY` dictionary (V7's table, a third `Dictionary`
   enum value) with the single value `composition` (position 0, the V8/V16 conflict idiom). NO
@@ -1052,7 +1610,9 @@ the same way, only while conformance is enabled (`conformance/ConformanceErrors.
   referrers) to remove or rename a value an active blueprint still names — see "Blueprint targets
   under concurrency (V27)" for the lock it takes to make that check hold.
 
-**V34 — hierarchy relations map.** `ALTER TABLE blueprints ADD COLUMN hierarchy_relations TEXT NOT
+#### V34 — hierarchy relations map
+
+`ALTER TABLE blueprints ADD COLUMN hierarchy_relations TEXT NOT
 NULL DEFAULT '{}'` (v1.32.0 — parallel entity hierarchies, see `.claude/docs/port-data-model.md`
 "Toadie extensions"): ONE JSON object in TEXT (the `catalog_files.content`/`lenses.filters`
 precedent, replaced whole on every save) mapping a hierarchy identifier — an ACTIVE value of the V33
@@ -1069,7 +1629,9 @@ rules live in `BlueprintValidation.kt` (value = a `many: false` relation KEY of 
 a sanctioned cross-feature table read of `DictionaryService.Entries`). One relation may serve
 several hierarchies. Migration checksums, including V34, are pinned in `MigrationChecksumTest`.
 
-**V35 — saved entity queries.** `entity_queries` (phase 7, v2.1.0 — `.claude/docs/entity-query-language.md`
+#### V35 — saved entity queries
+
+`entity_queries` (phase 7, v2.1.0 — `.claude/docs/entity-query-language.md`
 "Saved queries"): V20's `lenses` shape VERBATIM with the nine filter slots replaced by ONE
 `query TEXT NOT NULL` — the entity-query text as typed (trimmed, multi-line allowed, ≤ 2000
 characters enforced by the service, syntax-valid at save time via `parseEntityQuery`, schema
@@ -1086,7 +1648,9 @@ mutation's transaction before validation (`entityquery/SavedEntityQueryService.k
 
 ### Soft delete (convention)
 
-**V25 — authentication sessions.** `users.auth_version BIGINT NOT NULL DEFAULT 0` is the
+#### V25 — authentication sessions
+
+`users.auth_version BIGINT NOT NULL DEFAULT 0` is the
 monotonic credential/identity epoch, incremented atomically by password writes (including
 bootstrap rotation) and email/role changes. Cosmetic and no-op profile writes preserve it. `auth_sessions` has a UUID-string
 primary key, `user_id`, the captured epoch, and `expires_at`; the user/expiry indexes support
@@ -1097,21 +1661,114 @@ before touching the session and reject a stale epoch. Cleanup uses its own trans
 avoid reversing that lock order. Renewal updates only an existing live family and never
 shortens its expiry. No runtime DDL; prior migration checksums remain untouched.
 
-`users`, `catalog_files`, `dictionary_entries`, `labels`, `annotation_keys`, `tag_categories`, `entity_types`, `lenses`, `blueprints`, `entities`, `entity_queries`, and `conversion_mappings` (V45) are **soft-deleted** — rows are flagged, never physically removed; every future business entity follows the same convention (except V31's two system blueprints, schema not content). Only join/audit/detail tables (today: `password_reset_tokens` (V26, expiring single-use credentials), `auth_sessions` (V25, expiring login families deleted at logout and pruned on login; since V49 an SSO family also carries its raw ID token, which dies with the row), `revoked_tokens`, a pure token registry, `user_disabled_features`, a pure flag join whose PUT is a wholesale replace, `graph_layouts` (V19) and its V30 twin `entity_graph_layouts`, both pure per-user settings rows whose PUT is a wholesale replace, `entity_sources` (V63), one latest-wins review record per source location, `entity_review_policy` (V65, the one-row settings table of the entity review thresholds, UPDATEd in place by an ADMIN like `ontology_revision`: not a business entity, nothing to soft-delete), `catalog_file_events` (V23) and its entity twin `entity_events` (V51), the immutable audit trails themselves, `entity_versions` (V64, bulky copies kept only to compare the recent states of an ACTIVE entity: they leave in exactly three places, all by design — the retention window inside each version-making write, an ADMIN's permanent deletion of one old version, and the entity's own deletion; a soft-deleted copy would defeat the second, and the immutable record of a change stays `entity_events`, which is never pruned), `conformance_rules` (V52, the mirror of Hammurabi's rules — its soft delete is the pushed `deleted` flag, the row is kept) and `conformance_records` (V52, membership history closed by `left_at`: a closed row holding results is never rewritten, but one holding NO evidence is REOPENED by a returning entity since 2.42.1, which rewrites its `left_at`/`entered_at`/`team` and enforcement columns, so only evidence-bearing history is immutable — see "V56"), `conformance_results` (V53, append-only results of a record, the `entity_events` class), `conformance_repositories` (V54, a DERIVED index the reconciler keeps equal to the entities' configured repository property, its rows dying with their entity — see "V54"), `conformance_overrides` (V55, a DERIVED mirror of the rule documents' `overrides`, replaced wholesale by every applied push) and `conformance_waivers` (V55, the LATEST waiver set Hammurabi pushed per rule, replaced wholesale by a push; its history is Hammurabi's — see "V55"), `telemetry_processes`/`telemetry_samples` (V46 — regenerated, high-volume observations with no reader once old: raw samples after 7 days, hourly rollups after 90, processes unseen for 90 with their samples cascading; pruned inside the telemetry cluster transaction, a row exactly at its cutoff stays — "Telemetry (V46)" below), `ontology_revision` (V39, a single row forever UPDATEd in place — a pure counter, not a business entity, with nothing to soft-delete), and `integration_clients` (V36 — NOT a hard delete at all, but the one table outside the `marked_as_deleted` convention: a terminal `revoked_at` marks the row, which is kept for administrator inspection and can never be re-enabled — justified in "Integration identities (V36)" below) — none carry history worth keeping, or ARE the history) hard-delete — a new hard-delete table needs a documented justification, exactly like Lettuce's exceptions list. To add soft-delete to a new entity, follow the established pattern (reference implementations: `users/UserService.kt`, `catalog/CatalogFileService.kt` — the latter shows the full CRUD shape incl. the delete route):
+`users`, `catalog_files`, `dictionary_entries`, `labels`, `annotation_keys`, `tag_categories`, `entity_types`, `lenses`,
+`blueprints`, `entities`, `entity_queries`, and `conversion_mappings` (V45) are **soft-deleted** — rows are flagged,
+never physically removed; every future business entity follows the same convention (except V31's two system blueprints,
+schema not content). Only join/audit/detail tables (today: `password_reset_tokens` (V26, expiring single-use
+credentials), `auth_sessions` (V25, expiring login families deleted at logout and pruned on login; since V49 an SSO
+family also carries its raw ID token, which dies with the row), `revoked_tokens`, a pure token registry,
+`user_disabled_features`, a pure flag join whose PUT is a wholesale replace, `graph_layouts` (V19) and its V30 twin
+`entity_graph_layouts`, both pure per-user settings rows whose PUT is a wholesale replace, `entity_sources` (V63), one
+latest-wins review record per source location, `entity_review_policy` (V65, the one-row settings table of the entity
+review thresholds, UPDATEd in place by an ADMIN like `ontology_revision`: not a business entity, nothing to
+soft-delete), `catalog_file_events` (V23) and its entity twin `entity_events` (V51), the immutable audit trails
+themselves, `entity_versions` (V64, bulky copies kept only to compare the recent states of an ACTIVE entity: they leave
+in exactly three places, all by design — the retention window inside each version-making write, an ADMIN's permanent
+deletion of one old version, and the entity's own deletion; a soft-deleted copy would defeat the second, and the
+immutable record of a change stays `entity_events`, which is never pruned), `conformance_rules` (V52, the mirror of
+Hammurabi's rules — its soft delete is the pushed `deleted` flag, the row is kept) and `conformance_records` (V52,
+membership history closed by `left_at`: a closed row holding results is never rewritten, but one holding NO evidence is
+REOPENED by a returning entity since 2.42.1, which rewrites its `left_at`/`entered_at`/`team` and enforcement columns,
+so only evidence-bearing history is immutable — see "V56"), `conformance_results` (V53, append-only results of a record,
+the `entity_events` class), `conformance_repositories` (V54, a DERIVED index the reconciler keeps equal to the entities'
+configured repository property, its rows dying with their entity — see "V54"), `conformance_overrides` (V55, a DERIVED
+mirror of the rule documents' `overrides`, replaced wholesale by every applied push) and `conformance_waivers` (V55, the
+LATEST waiver set Hammurabi pushed per rule, replaced wholesale by a push; its history is Hammurabi's — see "V55"),
+`telemetry_processes`/`telemetry_samples` (V46 — regenerated, high-volume observations with no reader once old: raw
+samples after 7 days, hourly rollups after 90, processes unseen for 90 with their samples cascading; pruned inside the
+telemetry cluster transaction, a row exactly at its cutoff stays — "Telemetry (V46)" below), `ontology_revision` (V39, a
+single row forever UPDATEd in place — a pure counter, not a business entity, with nothing to soft-delete), and
+`integration_clients` (V36 — NOT a hard delete at all, but the one table outside the `marked_as_deleted` convention: a
+terminal `revoked_at` marks the row, which is kept for administrator inspection and can never be re-enabled — justified
+in "Integration identities (V36)" below) — none carry history worth keeping, or ARE the history) hard-delete — a new
+hard-delete table needs a documented justification, exactly like Lettuce's exceptions list. To add soft-delete to a new
+entity, follow the established pattern (reference implementations: `users/UserService.kt`,
+`catalog/CatalogFileService.kt` — the latter shows the full CRUD shape incl. the delete route):
 
-1. **Migration** — `marked_as_deleted BOOLEAN NOT NULL DEFAULT FALSE` in the CREATE (a retrofit adds the column plus `CREATE INDEX idx_<t>_marked_as_deleted ON <t>(marked_as_deleted);`).
-2. **Exposed table** — add `val markedAsDeleted = bool("marked_as_deleted").default(false)` and a private helper `fun active(): Op<Boolean> = <T>.markedAsDeleted eq false`.
-3. **Filter every read** — `read`, `list`, `count`, and any lookup (e.g. `findWithIdByEmail`) get `… and active()`. Apply it in the shared list predicate so the `count()` (total) and the row select stay consistent.
-4. **`delete` flips the flag** — `update({ (id eq id) and (markedAsDeleted eq false) }) { it[markedAsDeleted] = true }`, returning the affected-row `Int`; guard `update` mutations the same way. The route maps `0 → 404` (the `orNotFound` helper), so a missing-or-already-deleted row is `404` (not `204`) and delete stays idempotent in effect — `CatalogFileService.delete` + its route show the full shape; `UserService.deleteGuarded` adds the last-admin check inside the same transaction.
+1. **Migration** — `marked_as_deleted BOOLEAN NOT NULL DEFAULT FALSE` in the CREATE (a retrofit adds the column plus
+   `CREATE INDEX idx_<t>_marked_as_deleted ON <t>(marked_as_deleted);`).
+2. **Exposed table** — add `val markedAsDeleted = bool("marked_as_deleted").default(false)` and a private helper
+   `fun active(): Op<Boolean> = <T>.markedAsDeleted eq false`.
+3. **Filter every read** — `read`, `list`, `count`, and any lookup (e.g. `findWithIdByEmail`) get `… and active()`.
+   Apply it in the shared list predicate so the `count()` (total) and the row select stay consistent.
+4. **`delete` flips the flag** — `update({ (id eq id) and (markedAsDeleted eq false) }) { it[markedAsDeleted] = true }`,
+   returning the affected-row `Int`; guard `update` mutations the same way. The route maps `0 → 404` (the `orNotFound`
+   helper), so a missing-or-already-deleted row is `404` (not `204`) and delete stays idempotent in effect —
+   `CatalogFileService.delete` + its route show the full shape; `UserService.deleteGuarded` adds the last-admin check
+   inside the same transaction.
 5. **Routes need no special-casing** — they key `404`/`204`/`NoContent` off the row-count and the `active()`-filtered `read`.
 
-**Freeing a unique business field on delete.** To let a value be reused once its holder is soft-deleted, use a **partial unique index** over active rows instead of a global `UNIQUE`: `CREATE UNIQUE INDEX uq_<t>_<col>_active ON <t>(<col>) WHERE NOT marked_as_deleted;`. Skip the Exposed `.uniqueIndex()` on that column (Exposed defs are query-only — the DB enforces it). A clash with an **active** row still raises `23505 → 409` (mapped centrally in `plugins/ErrorHandling.kt`, which names WHAT clashed per constraint — extend `UNIQUE_CONSTRAINT_DETAILS` when adding a partial unique index). In place today: `users.email` (`uq_users_email_active`, `V1`), the catalog-file identity (`uq_catalog_files_entity_active`, `V5` — an expression index over `LOWER(name)`, so identity is case-insensitive like Backstage's), the dictionary value (`uq_dictionary_entries_value_active`, `V7` — the whole-document replace soft-deletes omitted entries FIRST, so remove+re-add works in one save; the documented limitation is that swapping two values in one save trips the index → 409), the label key (`uq_labels_key_active`, `V10` — an expression index over `LOWER(key)`, so no case-twin keys), the tag-category name (`uq_tag_categories_name_active`, `V11` — same `LOWER(name)` shape; a category's TAGS are freed by soft-delete too, but through the service-side check, not an index), and the type-dictionary kind (`uq_entity_types_kind_active`, `V14` — plain `kind`, stored canonical; a soft-deleted dictionary frees its kind for a new one), and the annotation key (`uq_annotation_keys_key_active`, `V17` — the `LOWER(key)` labels shape), and the per-owner lens name (`uq_lenses_owner_name_active`, `V20` — `(created_by, LOWER(name))`, so uniqueness is scoped to the creator), its saved-entity-query twin (`uq_entity_queries_owner_name_active`, `V35` — the same shape), and the per-blueprint entity identifier (`uq_entities_blueprint_identifier_active`, `V28` — `(blueprint_id, LOWER(identifier))`, so uniqueness is scoped to the owning blueprint and a soft-deleted entity frees its identifier within it; its `UNIQUE_CONSTRAINT_DETAILS` entry names the clash). **The one deliberate FULL unique index over a soft-deletable table is `uq_users_sso_identity` (`V48`)**: a deleted user keeps its `(sso_issuer, sso_subject)` link on purpose, so deletion revokes SSO access and the identity cannot recreate the account (see "V48" above); a clash has its own `UNIQUE_CONSTRAINT_DETAILS` entry, as do the two integration-client unique indexes (`uq_integration_clients_key_hash` V36, `uq_integration_clients_service_user` V42), and `UniqueConstraintDetailsTest` pins them without a database. (V9's `uq_dictionary_entries_default_active` is a partial unique index too — the at-most-one default backstop, not a freed business field — and has its own `UNIQUE_CONSTRAINT_DETAILS` entry.)
+#### Freeing a unique business field on delete
 
-**`infra/db/Sql.kt`** (ported from Lettuce with the first list endpoint): `containsNormalized` — the case- AND accent-insensitive substring filter over `public.unaccent` (V4); every per-column substring filter MUST use it. Also `jsonArrayContains` (parameter-bound `jsonb_exists` over a JSON TEXT column — the catalog list's tag filter), `jsonStringOrArrayContainsFolded` (v1.26.0 — case-insensitive match of a scalar value against a JSON string OR array column, e.g. entity `team` filter matching the stored value exactly; used only when the column value matches the exact search term, not for substring), and `orVanished` (post-commit read-back guard → 500, used by the catalog create), and `octetLength` (2.4.0 — a `bigint`-decoded `CustomFunction` over PostgreSQL's `octet_length(col)`, which reads a TEXT value's stored byte length from its varlena header without detoasting it; a NULL column extracts to SQL NULL, read back via `ResultRow.getOrNull` and folded to `0` — backs `EntityService`'s workspace document+team byte budget and its import-planner snapshot, summed via Exposed's `Sum`). Lettuce's `requireValidReferences` (client-supplied-FK failures → 400) was dropped as unused — re-port it with the first route that takes a client-supplied foreign key.
+To let a value be reused once its holder is soft-deleted, use a **partial unique index** over active rows instead of a
+global `UNIQUE`: `CREATE UNIQUE INDEX uq_<t>_<col>_active ON <t>(<col>) WHERE NOT marked_as_deleted;`. Skip the Exposed
+`.uniqueIndex()` on that column (Exposed defs are query-only — the DB enforces it). A clash with an **active** row still
+raises `23505 → 409` (mapped centrally in `plugins/ErrorHandling.kt`, which names WHAT clashed per constraint — extend
+`UNIQUE_CONSTRAINT_DETAILS` when adding a partial unique index). In place today: `users.email` (`uq_users_email_active`,
+`V1`), the catalog-file identity (`uq_catalog_files_entity_active`, `V5` — an expression index over `LOWER(name)`, so
+identity is case-insensitive like Backstage's), the dictionary value (`uq_dictionary_entries_value_active`, `V7` — the
+whole-document replace soft-deletes omitted entries FIRST, so remove+re-add works in one save; the documented limitation
+is that swapping two values in one save trips the index → 409), the label key (`uq_labels_key_active`, `V10` — an
+expression index over `LOWER(key)`, so no case-twin keys), the tag-category name (`uq_tag_categories_name_active`, `V11`
+— same `LOWER(name)` shape; a category's TAGS are freed by soft-delete too, but through the service-side check, not an
+index), and the type-dictionary kind (`uq_entity_types_kind_active`, `V14` — plain `kind`, stored canonical; a
+soft-deleted dictionary frees its kind for a new one), and the annotation key (`uq_annotation_keys_key_active`, `V17` —
+the `LOWER(key)` labels shape), and the per-owner lens name (`uq_lenses_owner_name_active`, `V20` —
+`(created_by, LOWER(name))`, so uniqueness is scoped to the creator), its saved-entity-query twin
+(`uq_entity_queries_owner_name_active`, `V35` — the same shape), and the per-blueprint entity identifier
+(`uq_entities_blueprint_identifier_active`, `V28` — `(blueprint_id, LOWER(identifier))`, so uniqueness is scoped to the
+owning blueprint and a soft-deleted entity frees its identifier within it; its `UNIQUE_CONSTRAINT_DETAILS` entry names
+the clash). **The one deliberate FULL unique index over a soft-deletable table is `uq_users_sso_identity` (`V48`)**: a
+deleted user keeps its `(sso_issuer, sso_subject)` link on purpose, so deletion revokes SSO access and the identity
+cannot recreate the account (see "V48" above); a clash has its own `UNIQUE_CONSTRAINT_DETAILS` entry, as do the two
+integration-client unique indexes (`uq_integration_clients_key_hash` V36, `uq_integration_clients_service_user` V42),
+and `UniqueConstraintDetailsTest` pins them without a database. (V9's `uq_dictionary_entries_default_active` is a
+partial unique index too — the at-most-one default backstop, not a freed business field — and has its own
+`UNIQUE_CONSTRAINT_DETAILS` entry.)
 
-**`infra/db/EventLog.kt` + `JsonParams.kt`** (ported from Lettuce with the first history trail, v1.15.0): the shared per-record audit-event machinery. A feature declares `object XEvents : EventLogTable("x_events", "x_id", XTable)` — an FK to the owning record, the acting `user_id`, a server-set `created_at`, `event_type VARCHAR(40)` (no CHECK — the Kotlin enum is the whitelist) and a `params TEXT` JSON `Map<String,String>` — and keeps only its typed `create`/`listFor` wrapper (`catalog/CatalogFileEventService.kt` is the first and so far only one). The field-diff vocabulary those events carry (`FieldChange`, the `changed`/`<path>.from`/`.to`/`.added`/`.removed` params encoding, the value bounds) lives in `infra/db/EventChanges.kt`, shared so entity history can reuse it. **Events are stored STRUCTURALLY so the SPA localizes them: no rendered string is ever stored.** Two deliberate departures from Lettuce's copy: its opt-in `commentColumn` hook (an encrypted free-text column on `goal_events`) was left behind — Toadie's events store no free text at all, recording only the FACT that a free-text field changed — and `listFor` is PAGED (`EventLogPage`), because a catalog file's event count is unbounded while Lettuce's per-record counts are intrinsically tiny (see `.claude/docs/list-endpoints.md`). Rows are IMMUTABLE: minted as a side-effect of the mutations, with no create/update/delete API.
+#### `infra/db/Sql.kt`
 
-**Atomic catalog mutations and product history.** Every catalog create, replacement, repo
+**`infra/db/Sql.kt`** (ported from Lettuce with the first list endpoint): `containsNormalized` — the case- AND
+accent-insensitive substring filter over `public.unaccent` (V4); every per-column substring filter MUST use it. Also
+`jsonArrayContains` (parameter-bound `jsonb_exists` over a JSON TEXT column — the catalog list's tag filter),
+`jsonStringOrArrayContainsFolded` (v1.26.0 — case-insensitive match of a scalar value against a JSON string OR array
+column, e.g. entity `team` filter matching the stored value exactly; used only when the column value matches the exact
+search term, not for substring), and `orVanished` (post-commit read-back guard → 500, used by the catalog create), and
+`octetLength` (2.4.0 — a `bigint`-decoded `CustomFunction` over PostgreSQL's `octet_length(col)`, which reads a TEXT
+value's stored byte length from its varlena header without detoasting it; a NULL column extracts to SQL NULL, read back
+via `ResultRow.getOrNull` and folded to `0` — backs `EntityService`'s workspace document+team byte budget and its
+import-planner snapshot, summed via Exposed's `Sum`). Lettuce's `requireValidReferences` (client-supplied-FK failures → 400)
+was dropped as unused — re-port it with the first route that takes a client-supplied foreign key.
+
+#### `infra/db/EventLog.kt` + `JsonParams.kt`
+
+**`infra/db/EventLog.kt` + `JsonParams.kt`** (ported from Lettuce with the first history trail, v1.15.0): the shared
+per-record audit-event machinery. A feature declares `object XEvents : EventLogTable("x_events", "x_id", XTable)` — an
+FK to the owning record, the acting `user_id`, a server-set `created_at`, `event_type VARCHAR(40)` (no CHECK — the
+Kotlin enum is the whitelist) and a `params TEXT` JSON `Map<String,String>` — and keeps only its typed
+`create`/`listFor` wrapper (`catalog/CatalogFileEventService.kt` is the first and so far only one). The field-diff
+vocabulary those events carry (`FieldChange`, the `changed`/`<path>.from`/`.to`/`.added`/`.removed` params encoding, the
+value bounds) lives in `infra/db/EventChanges.kt`, shared so entity history can reuse it. **Events are stored
+STRUCTURALLY so the SPA localizes them: no rendered string is ever stored.** Two deliberate departures from Lettuce's
+copy: its opt-in `commentColumn` hook (an encrypted free-text column on `goal_events`) was left behind — Toadie's events
+store no free text at all, recording only the FACT that a free-text field changed — and `listFor` is PAGED
+(`EventLogPage`), because a catalog file's event count is unbounded while Lettuce's per-record counts are intrinsically
+tiny (see `.claude/docs/list-endpoints.md`). Rows are IMMUTABLE: minted as a side-effect of the mutations, with no
+create/update/delete API.
+
+#### Atomic catalog mutations and product history
+
+Every catalog create, replacement, repo
 sync, and soft delete appends its required structural history event inside the mutation's
 own database transaction. The shared event insertion helper must use the caller's transaction;
 never open another transaction or defer the event to the route. The actor is required for every
@@ -1124,14 +1781,38 @@ Replacement and sync lock the current file row before deriving the before/after 
 concurrent writes describe the state they actually replace. Keep these transactions short;
 URL fetching stays outside them.
 
-**Identity folding (2.45.0).**
-- **Applies when:** comparing, deduplicating or looking up an ENTITY identifier case-insensitively — a SQL filter, the team filter's Inherited half, the import planner's duplicate and existing-row checks, any new lookup by identity.
-- **Requirement:** the fold is PostgreSQL's `lower()` (the V28 unique index's own expression), never Kotlin's `lowercase()`, which differs for non-ASCII (a Greek capital sigma folds to the final sigma in Kotlin and to the ordinary one in PostgreSQL; a dotted capital I is folded differently again, per database locale). In SQL, wrap BOTH sides in `lower()` (`identifierPredicate`, `teamSelfMatch`, `jsonStringOrArrayContainsFolded` all bind the RAW value). In Kotlin, fold in the database: `infra/db/Sql.kt`'s `lowerByDatabase(values)` is ONE constant statement over a JSON array parameter (`WITH ORDINALITY`; no statement per size, no statement for an empty list), run in the caller's transaction on strings without U+0000. The entity import pre-folds the batch's identifiers there (`EntityService.importSnapshot(requestIdentifiers)`, with the stored side selected as `lower(identifier)` in the same read) and `EntityImportSnapshot` resolves an identifier in this order: byte-exact against a stored one; the pre-folded key; for an ASCII-only string an ASCII fold (identical in every locale). A non-ASCII string nobody pre-folded matches only byte-exactly; no `lowercase()` remains in that class. The team filter's Inherited half folds the filter and every distinct effective value with one `lowerByDatabase` call in the same read transaction. Conformance identity keys keep their own earlier twin (`foldIdentities`, `ConformanceEnforcement.kt`).
-- **Reference:** `entities/EntityFilter.kt`, `entities/EntityImport.kt` (`EntityImportSnapshot`), `entities/EntityService.kt` (`importSnapshot`), `infra/db/Sql.kt`, `conformance/ConformanceRecords.kt` (`teamsFolding`, the rule records' `team` filter); `.claude/docs/list-endpoints.md` (the `team` and `identifier` filters).
-- **Enforcement:** `EntityTest` (the `team` filter over a Direct member, the `_team` self-match and an Inherited row, a capital final sigma and a dotted capital I, every expectation derived from `TestConformance.dbLower`), `EntityImportTest` (one batch, a stored and an imported spelling, the dry-run answering the same rows), `EntityImportPlanTest` (the resolution order), `QueryEvaluatorTest` (entity identifiers are byte-exact in the evaluator), `SqlHelpersTest`; manual review for any new lookup.
-- **Exception:** keys that are ASCII BY GRAMMAR — blueprint identifiers, relation ids, hierarchy ids, the conversion import's identifiers (the descriptor grammar) — still fold with Kotlin `lowercase()`, which agrees with `lower()` on ASCII; `entityquery/QueryGraph.kt` keys entity identifiers byte-exact and folds only blueprint identifiers.
+#### Identity folding (2.45.0)
 
-**Catalog optimistic concurrency (V40).**
+- **Applies when:** comparing, deduplicating or looking up an ENTITY identifier case-insensitively — a SQL filter, the
+  team filter's Inherited half, the import planner's duplicate and existing-row checks, any new lookup by identity.
+- **Requirement:** the fold is PostgreSQL's `lower()` (the V28 unique index's own expression), never Kotlin's
+  `lowercase()`, which differs for non-ASCII (a Greek capital sigma folds to the final sigma in Kotlin and to the
+  ordinary one in PostgreSQL; a dotted capital I is folded differently again, per database locale). In SQL, wrap BOTH
+  sides in `lower()` (`identifierPredicate`, `teamSelfMatch`, `jsonStringOrArrayContainsFolded` all bind the RAW value).
+  In Kotlin, fold in the database: `infra/db/Sql.kt`'s `lowerByDatabase(values)` is ONE constant statement over a JSON
+  array parameter (`WITH ORDINALITY`; no statement per size, no statement for an empty list), run in the caller's
+  transaction on strings without U+0000. The entity import pre-folds the batch's identifiers there
+  (`EntityService.importSnapshot(requestIdentifiers)`, with the stored side selected as `lower(identifier)` in the same
+  read) and `EntityImportSnapshot` resolves an identifier in this order: byte-exact against a stored one; the pre-folded
+  key; for an ASCII-only string an ASCII fold (identical in every locale). A non-ASCII string nobody pre-folded matches
+  only byte-exactly; no `lowercase()` remains in that class. The team filter's Inherited half folds the filter and every
+  distinct effective value with one `lowerByDatabase` call in the same read transaction. Conformance identity keys keep
+  their own earlier twin (`foldIdentities`, `ConformanceEnforcement.kt`).
+- **Reference:** `entities/EntityFilter.kt`, `entities/EntityImport.kt` (`EntityImportSnapshot`),
+  `entities/EntityService.kt` (`importSnapshot`), `infra/db/Sql.kt`, `conformance/ConformanceRecords.kt`
+  (`teamsFolding`, the rule records' `team` filter); `.claude/docs/list-endpoints.md` (the `team` and `identifier`
+  filters).
+- **Enforcement:** `EntityTest` (the `team` filter over a Direct member, the `_team` self-match and an Inherited row, a
+  capital final sigma and a dotted capital I, every expectation derived from `TestConformance.dbLower`),
+  `EntityImportTest` (one batch, a stored and an imported spelling, the dry-run answering the same rows),
+  `EntityImportPlanTest` (the resolution order), `QueryEvaluatorTest` (entity identifiers are byte-exact in the
+  evaluator), `SqlHelpersTest`; manual review for any new lookup.
+- **Exception:** keys that are ASCII BY GRAMMAR — blueprint identifiers, relation ids, hierarchy ids, the conversion
+  import's identifiers (the descriptor grammar) — still fold with Kotlin `lowercase()`, which agrees with `lower()` on
+  ASCII; `entityquery/QueryGraph.kt` keys entity identifiers byte-exact and folds only blueprint identifiers.
+
+#### Catalog optimistic concurrency (V40)
+
 - **Applies when:** A caller replaces, repo-syncs, or soft-deletes a catalog file.
 - **Requirement:** `catalog_files.revision BIGINT NOT NULL DEFAULT 1` is returned by detail,
   list, sync-state, and graph stored-node reads. A supplied `X-Expected-Revision` is compared
@@ -1154,11 +1835,41 @@ rows remain committed. Cancellation stops further work without undoing completed
 batch itself is not an all-or-nothing transaction, and sibling identities may still refer to a
 row that later fails to store (the existing Errors-report residual).
 
-**Catalog import: `replaceExisting`.**
-- **Applies when:** `POST /files/import` or `/files/import/check` carries `replaceExisting: true` (default `false` — the request is then byte-identical to before), or when changing `CatalogFileImport.kt` / `CatalogFileService.update`'s `sourceWrite` handling.
-- **Requirement:** an identity (kind + namespace + case-insensitive name, the namespace resolved exactly as for a create) held by an ACTIVE file is replaced IN PLACE through the ordinary `CatalogFileService.update` — its own per-document transaction with the history event inside it; never a delete-and-create — instead of `CONFLICT`. Soft findings are waived as always (hard structural rules stay hard). Rows: `UPDATED` (replaced), `UPDATED_WITH_FINDINGS` (`message` lists the waived findings), `UNCHANGED` (the replace records no field change; `message` still lists the findings the file carries; `fileId` is the file) — decided identically in both runs by the structural `documentChanges` check (plus the reference's pseudo-field). The ontology imports have no such status (their `replaceExisting` reports a no-op PUT as `UPDATED`); the catalog can say so because it suppresses no-op history events. **Source reference (the D3 rule of "Entity source references (V37)")**: a batch WITHOUT `sourceUrl` is `SourceWrite.Keep` — the reference and sync state are untouched, and an `UNCHANGED` row writes NOTHING (no event, no revision bump, no stamp change). A batch WITH one is `SourceWrite.Synced` — an import from a URL IS a repo sync, so the write follows `syncFromRepo` exactly: `updated_at`, `last_synced_at` and the `synced_content` baseline are stamped together, the revision always bumps, and a history event is always recorded (the field-diff `UPDATED` event when the document or the reference changed — the row then reads `UPDATED` — else the empty `SYNCED` event a matching sync records, the row still reading `UNCHANGED`: the document did not change, the sync is still recorded). A soft-deleted file with the same identity is invisible to the lookup (the partial unique index covers active rows only), so that document is `CREATED`. A repeat of an identity the batch already stored or replaced is `CONFLICT`, tracked per batch in the real run (a replace, unlike a create, has no 23505 to catch it) and by the dry-run's seen-set, checked before any replace prediction. Should the matched file vanish between the lookup and the locked update, an unguarded document is created. Import-replace is guarded WHEN REQUESTED (2.29.0): it never sends the `X-Expected-Revision` header (a batch has no single revision to carry), but the request's optional per-file `expected` list makes `update` compare the revision under the row lock — see "Import expectations (entities and catalog files)"; an entry-less file is unguarded, last-write-wins as before, and a concurrent editor still gets its `409` on its own guarded save. The dry-run predicts the same rows through the same `replacedRow` classification, reading only the matched file's `content`/`source_url` (one single-row read per replaced identity, never a workspace content read); its `fileId` stays null. The route audits every replaced row as `catalog_file.updated` (`import: true`, `waivedFindings` count, `withFindings` on `UPDATED_WITH_FINDINGS`) — also `UNCHANGED`, as a no-op PUT is audited.
+#### Catalog import: `replaceExisting`
+
+- **Applies when:** `POST /files/import` or `/files/import/check` carries `replaceExisting: true` (default `false` — the
+  request is then byte-identical to before), or when changing `CatalogFileImport.kt` / `CatalogFileService.update`'s
+  `sourceWrite` handling.
+- **Requirement:** an identity (kind + namespace + case-insensitive name, the namespace resolved exactly as for a
+  create) held by an ACTIVE file is replaced IN PLACE through the ordinary `CatalogFileService.update` — its own
+  per-document transaction with the history event inside it; never a delete-and-create — instead of `CONFLICT`. Soft
+  findings are waived as always (hard structural rules stay hard). Rows: `UPDATED` (replaced), `UPDATED_WITH_FINDINGS`
+  (`message` lists the waived findings), `UNCHANGED` (the replace records no field change; `message` still lists the
+  findings the file carries; `fileId` is the file) — decided identically in both runs by the structural
+  `documentChanges` check (plus the reference's pseudo-field). The ontology imports have no such status (their
+  `replaceExisting` reports a no-op PUT as `UPDATED`); the catalog can say so because it suppresses no-op history
+  events. **Source reference (the D3 rule of "Entity source references (V37)")**: a batch WITHOUT `sourceUrl` is
+  `SourceWrite.Keep` — the reference and sync state are untouched, and an `UNCHANGED` row writes NOTHING (no event, no
+  revision bump, no stamp change). A batch WITH one is `SourceWrite.Synced` — an import from a URL IS a repo sync, so
+  the write follows `syncFromRepo` exactly: `updated_at`, `last_synced_at` and the `synced_content` baseline are stamped
+  together, the revision always bumps, and a history event is always recorded (the field-diff `UPDATED` event when the
+  document or the reference changed — the row then reads `UPDATED` — else the empty `SYNCED` event a matching sync
+  records, the row still reading `UNCHANGED`: the document did not change, the sync is still recorded). A soft-deleted
+  file with the same identity is invisible to the lookup (the partial unique index covers active rows only), so that
+  document is `CREATED`. A repeat of an identity the batch already stored or replaced is `CONFLICT`, tracked per batch
+  in the real run (a replace, unlike a create, has no 23505 to catch it) and by the dry-run's seen-set, checked before
+  any replace prediction. Should the matched file vanish between the lookup and the locked update, an unguarded document
+  is created. Import-replace is guarded WHEN REQUESTED (2.29.0): it never sends the `X-Expected-Revision` header (a
+  batch has no single revision to carry), but the request's optional per-file `expected` list makes `update` compare the
+  revision under the row lock — see "Import expectations (entities and catalog files)"; an entry-less file is unguarded,
+  last-write-wins as before, and a concurrent editor still gets its `409` on its own guarded save. The dry-run predicts
+  the same rows through the same `replacedRow` classification, reading only the matched file's `content`/`source_url`
+  (one single-row read per replaced identity, never a workspace content read); its `fileId` stays null. The route audits
+  every replaced row as `catalog_file.updated` (`import: true`, `waivedFindings` count, `withFindings` on
+  `UPDATED_WITH_FINDINGS`) — also `UNCHANGED`, as a no-op PUT is audited.
 - **Reference:** `CatalogFileImport.kt`, `CatalogFileService.update`/`activeRowOf`/`predictReplace`, `syncFromRepo` (the semantics mirrored).
-- **Enforcement:** `CatalogImportReplaceTest`; the replace case of `CatalogFileAtomicHistoryTest` (a failed history insert rolls back that replace and leaves adjacent rows intact).
+- **Enforcement:** `CatalogImportReplaceTest`; the replace case of `CatalogFileAtomicHistoryTest` (a failed history
+  insert rolls back that replace and leaves adjacent rows intact).
 - **Exception:** none.
 
 Security `audit(...)` logs stay route-side after successful service returns; they are separate
@@ -1169,7 +1880,8 @@ This whole-feature convention deliberately supersedes Lettuce's split mutation/e
 
 ### Not yet ported from Lettuce
 
-- **Notifications**: port Lettuce's feature when it arrives, while retaining the atomic catalog mutation/history boundary above. External notification delivery needs its own explicit consistency decision.
+- **Notifications**: port Lettuce's feature when it arrives, while retaining the atomic catalog mutation/history
+  boundary above. External notification delivery needs its own explicit consistency decision.
 
 ### Integration identities (V36)
 
@@ -1178,7 +1890,9 @@ Terminal `revoked_at` is the documented removal exception to `marked_as_deleted`
 for administrator inspection and cannot be re-enabled. No ontology columns or data change.
 See [integration-api.md](integration-api.md) for transaction/authentication invariants.
 
-**Service accounts (V41).** `ALTER TABLE users ADD COLUMN service_account BOOLEAN NOT NULL
+#### Service accounts (V41)
+
+`ALTER TABLE users ADD COLUMN service_account BOOLEAN NOT NULL
 DEFAULT FALSE` plus the CHECK `ck_users_service_account_never_admin` (`NOT (service_account AND
 "role" = 'ADMIN')`) and `idx_users_service_account` (2.15.0). A service account is a `users` row
 that can never authenticate — no login, reset link, session, role change, or admin password set
@@ -1193,7 +1907,9 @@ transaction (V42, below) and soft-deleted when that client is revoked — never 
 `entities.created_by` keeps joining and the entity's `creatorDeleted` becomes the honest signal.
 Migration checksums, including V41, are pinned in `MigrationChecksumTest`.
 
-**V42 — key scope and the paired service account (2.15.0).** `ALTER TABLE integration_clients ADD
+#### V42 — key scope and the paired service account (2.15.0)
+
+`ALTER TABLE integration_clients ADD
 COLUMN scope VARCHAR(10) NOT NULL DEFAULT 'read' CHECK (scope IN ('read','write')), ADD COLUMN
 service_user_id BIGINT NULL REFERENCES users(id) ON DELETE RESTRICT, ADD CONSTRAINT
 ck_integration_clients_write_needs_service_user CHECK (scope = 'read' OR service_user_id IS NOT
@@ -1219,14 +1935,22 @@ including V42, are pinned in `MigrationChecksumTest`.
   chooses the `origin` (`import`, `import-deferred`, `cascade`, and — 2.38.0 — `bulk`: one row of the bulk change of a single field across
   one blueprint's entities, `entities/EntityBulk*.kt`, which writes ONLY through `EntityService.update` with `SourceWrite.Keep`, the
   stamp it read as `expectedUpdatedAt` and the run's server-minted `bulkId`, which rides that event as a param and nowhere else — there
-  is no bulk-log table; a bulk row the history would record nothing for is never written at all, a PUT moving `updated_at` regardless; the CLEAR of a key the blueprint no longer declares, 2.46.0, writes under its own kind `BULK_CLEAR_UNDECLARED` — same `bulk` origin, its strict findings gate judging only the findings the stored document did not already have, `port-data-model.md` "Bulk change" — and, 2.65.0, the two document-untouched kinds of the source sync, `SYNC_KEPT_LOCAL` (origin `sync-kept-local`, always a SYNCED event) and `UNLINK` (an UPDATED event through the ordinary `sourceUrl` change, no origin), which "Smart source sync (write path)" in "Entity source references (V37)" describes). The lock order, the V28 protocol and the one-transaction-per-write rule are unchanged; a failed event insert
+  is no bulk-log table; a bulk row the history would record nothing for is never written at all, a PUT moving
+  `updated_at` regardless; the CLEAR of a key the blueprint no longer declares, 2.46.0, writes under its own kind
+  `BULK_CLEAR_UNDECLARED` — same `bulk` origin, its strict findings gate judging only the findings the stored document
+  did not already have, `port-data-model.md` "Bulk change" — and, 2.65.0, the two document-untouched kinds of the source
+  sync, `SYNC_KEPT_LOCAL` (origin `sync-kept-local`, always a SYNCED event) and `UNLINK` (an UPDATED event through the
+  ordinary `sourceUrl` change, no origin), which "Smart source sync (write path)" in "Entity source references (V37)"
+  describes). The lock order, the V28 protocol and the one-transaction-per-write rule are unchanged; a failed event
+  insert
   rolls the whole write back (and, in an import, makes that row an ERROR while its neighbours keep their rows and events).
 - **Reference:** `entities/EntityService.kt` (`create`, `applyUpdate`, `cascadeRename`, `delete`), `entities/EntitySync.kt`
   (`replaceRow`), `entities/EntityEvents.kt`, `catalog/CatalogFileService.kt` (the same rule for catalog files).
 - **Enforcement:** `EntityWriteSitesTest` (a source grep pinning the five write sites — a sixth writer fails it; the fifth, 2.72.0's "mark as reviewed",
   stores two review columns and mints a REVIEWED event, "V65: entity review") and
   `EntityAtomicHistoryTest` (forced event-insert failures roll back create, update, sync, delete, a cascade and an import row);
-  `EntityHistoryTest` and `EntityEventsTest` pin what each write kind records (the bulk origin and `bulkId` included; an undeclared key that disappears is always a named change), and
+  `EntityHistoryTest` and `EntityEventsTest` pin what each write kind records (the bulk origin and `bulkId` included; an
+  undeclared key that disappears is always a named change), and
   `EntityAtomicHistoryTest` pins that a failed bulk-row event makes that row an ERROR while its neighbours keep their rows and events.
 - **Exception:** none; `TestEntities.remove` deletes through `EntityService.delete`, acting as the row's creator.
 
@@ -1241,7 +1965,8 @@ including V42, are pinned in `MigrationChecksumTest`.
   kept-local review and an unlink store none. The version is recorded in the write's OWN transaction by
   `EntityVersionService.recordInTransaction` at exactly the three sites that mint a history event (`storeCreated`, `applyUpdate`, the
   `cascadeRename` rewrite of each referrer — origin `CASCADE`, attributed to the renaming actor), right after the event so it carries the event's
-  id (`event_id` is NULL for a change History does not list: a pure reorder of a scalar list, or an empty list replacing an absent value on a declared property, or the reverse), and the soft delete PURGES the entity's
+  id (`event_id` is NULL for a change History does not list: a pure reorder of a scalar list, or an empty list replacing
+  an absent value on a declared property, or the reverse), and the soft delete PURGES the entity's
   versions in its transaction instead (`purgeInTransaction`; they are unreachable once the entity is, the History 404 rule). A failure to store
   a version rolls the whole write back (an import or bulk row becomes an `ERROR`, its neighbours keep their rows, events and versions). One
   constant-text statement per version (`RECORD_ENTITY_VERSION_SQL`): `INSERT ... SELECT` from the row just written (no document crosses the
@@ -1298,9 +2023,11 @@ including V42, are pinned in `MigrationChecksumTest`.
   idiom) and BY WHOM (`last_reviewed_by`, nullable so a row inserted without one reads as "never reviewed"). A write is a review of the
   entity it writes by the rule `EntityWriteKind.resetsReview(changed)` in `entities/EntityReview.kt` — one exhaustive `when`, so a new
   write kind does not compile until it is classified — fed whether HISTORY records a change of the entity itself (`entityChanges` with
-  `sourceUrl` left out), NOT the version rule's count, so every review has a History entry naming the reviewer: a create always; a PUT, an entity sync, an import row (pass one and pass two alike) and a
+  `sourceUrl` left out), NOT the version rule's count, so every review has a History entry naming the reviewer: a create
+  always; a PUT, an entity sync, an import row (pass one and pass two alike) and a
   source-sync take only when it changed the entity; a kept-local sync (`SYNC_KEPT_LOCAL`) always. NOT reviews: a bulk change of any kind
-  (`BULK`, `BULK_CLEAR_UNDECLARED`), an unlink, the rename cascade's rewrite of a referrer, a no-op PUT, a reorder (of object keys or of a list of scalars, which stores a version and no entry), a `sourceUrl`-only
+  (`BULK`, `BULK_CLEAR_UNDECLARED`), an unlink, the rename cascade's rewrite of a referrer, a no-op PUT, a reorder (of
+  object keys or of a list of scalars, which stores a version and no entry), a `sourceUrl`-only
   change and a sync whose copy matched. The reviewer is the acting user of the write — for an MCP write the client's service account.
   `applyUpdate` computes the diff before `replaceRow` and passes `reviewedBy` into the ONE existing UPDATE (`EntitySync.kt`);
   `insertRow` always stamps the creator; no write gains a statement, and a qualifying write mints no extra event (its own History entry
@@ -1317,7 +2044,8 @@ including V42, are pinned in `MigrationChecksumTest`.
   mints its own REVIEWED event with `origin=bulk` and the run's `bulkId`; a failed event rolls only that row back, `EntityAtomicHistoryTest`),
   with the bulk change's catch ladder: cancellation propagates, a gone row or a row whose stamp moved is STALE, anything else ERROR, and a
   failing audit callback after the commit never turns a marked row into an error. It reuses `EntityBulkTarget` and the batch rules
-  (`requireBulkIds`: 1..200 distinct ids; `requireBulkReviewShape` adds no negative stamp) but takes no blueprint (a run may span blueprints) and has no dry run. A target's
+  (`requireBulkIds`: 1..200 distinct ids; `requireBulkReviewShape` adds no negative stamp) but takes no blueprint (a run
+  may span blueprints) and has no dry run. A target's
   `updatedAt`, when sent, is compared under the lock (a changed entity is skipped, never silently confirmed); the SPA's bulk page sends none,
   because its tree is the Entity graph, whose nodes carry no stamp and must not (the kept graph body is keyed by the ontology revision, which
   a mark never bumps), so a bulk page mark is unguarded. A bulk MARK is a review; a bulk CHANGE is not.
@@ -1407,15 +2135,34 @@ shared, pure `infra/fetch/SourceWrite.kt` `resolveSourceColumns` (2.13.1 — ext
 verified byte-identical to the blueprint dispatch below). Migration checksums, including V37,
 are pinned in `MigrationChecksumTest`.
 
-**Which writes keep the reference.** An editor save with the reference untouched, a bulk change, an
+#### Which writes keep the reference
+
+An editor save with the reference untouched, a bulk change, an
 import without a batch `sourceUrl` and the rename cascade from another entity all keep `source_url`,
 `last_synced_at` and `synced_content` together. Only changing or clearing the reference itself resets
 the sync state, and only a REST `PUT` that omits or blanks `sourceUrl` clears it (full replace,
 API-RES-004). Pinned by `EntitySyncTest`.
 
-**Smart source sync (write path, 2.65.0).** Two further writes go through `EntityService.update` (so through `replaceRow`, the single entity-update call site `EntityWriteSitesTest` pins) and write NO document. `SourceWrite.Reviewed(sourceUrl, baseline)` with `EntityWriteKind.SYNC_KEPT_LOCAL` is "keep the Toadie version": the document and the reference stay as stored (a reference that is no longer `sourceUrl` is `SourceReferenceConflictException`, a `409`), `last_synced_at` does NOT move, `updated_at` does (the list keeps its "local changes" badge) and `synced_content` becomes the declined remote document, so the same conflict is not asked again while a LATER remote change is. `EntityWriteKind.UNLINK` is the ordinary `FromRequest` reset (`sourceUrl` null, stamp 0, baseline dropped). For exactly those two kinds the request must, under the write lock, be the stored row (`requireUnchangedDocument`: identifier, title, icon, team, properties and relations, an absent member and an explicit `null` equal at any depth, key order irrelevant), and the strict findings gate and the workspace byte budget are skipped — a stale entity can be kept or unlinked without being repaired, and neither kind can change a document whatever its caller sends. `update`'s optional `expectedUpdatedAt` guards both; `delete` takes one too (compared before the referrer scan). "Local changed" is always decided by content against the baseline (`entities/EntitySourceSyncPlan.kt`), never by `updated_at`. Pinned by `EntitySourceWriteTest`, `EntitySourceSyncPlanTest`, `EntityAtomicHistoryTest`.
+#### Smart source sync (write path, 2.65.0)
 
-**Source-bound sync (entities and blueprints).** Applies when a client fetches a remote Port
+Two further writes go through `EntityService.update` (so through `replaceRow`, the single entity-update call site
+`EntityWriteSitesTest` pins) and write NO document. `SourceWrite.Reviewed(sourceUrl, baseline)` with
+`EntityWriteKind.SYNC_KEPT_LOCAL` is "keep the Toadie version": the document and the reference stay as stored (a
+reference that is no longer `sourceUrl` is `SourceReferenceConflictException`, a `409`), `last_synced_at` does NOT move,
+`updated_at` does (the list keeps its "local changes" badge) and `synced_content` becomes the declined remote document,
+so the same conflict is not asked again while a LATER remote change is. `EntityWriteKind.UNLINK` is the ordinary
+`FromRequest` reset (`sourceUrl` null, stamp 0, baseline dropped). For exactly those two kinds the request must, under
+the write lock, be the stored row (`requireUnchangedDocument`: identifier, title, icon, team, properties and relations,
+an absent member and an explicit `null` equal at any depth, key order irrelevant), and the strict findings gate and the
+workspace byte budget are skipped — a stale entity can be kept or unlinked without being repaired, and neither kind can
+change a document whatever its caller sends. `update`'s optional `expectedUpdatedAt` guards both; `delete` takes one too
+(compared before the referrer scan). "Local changed" is always decided by content against the baseline
+(`entities/EntitySourceSyncPlan.kt`), never by `updated_at`. Pinned by `EntitySourceWriteTest`,
+`EntitySourceSyncPlanTest`, `EntityAtomicHistoryTest`.
+
+#### Source-bound sync (entities and blueprints)
+
+Applies when a client fetches a remote Port
 document, then submits it through either `POST …/{id}/sync`. Requirement: send the stored
 `sourceUrl` observed before the fetch as optional `expectedSourceUrl` alongside `document`.
 The sync service compares it with the current source reference inside the existing write
@@ -1427,7 +2174,9 @@ and the sync request schemas in OpenAPI.
 Enforcement: `EntitySyncTest` and `BlueprintSyncTest`; frontend modal regressions. Exception:
 batch imports stamp their own source reference and do not use this sync guard.
 
-**Smart source sync of a location (entities, 2.65.0).** `POST /api/v1/entity-sources/{key}/sync/check`
+#### Smart source sync of a location (entities, 2.65.0)
+
+`POST /api/v1/entity-sources/{key}/sync/check`
 reads and classifies, `POST …/sync` applies the user's decisions (`entities/EntitySourceSync*.kt`; the pure
 classification is `EntitySourceSyncPlan.kt`). Both read the STORED documents (never the computed view) with
 `source_url` and `synced_content` of every entity linked to the location plus every entity a document resolves
@@ -1446,10 +2195,11 @@ even when a millisecond stamp coincides; `TAKE_REMOTE` re-links by design. Every
 entity requires `expectedUpdatedAt`; a `CREATE` of an identity that appeared meanwhile is `STALE`, never an
 overwrite; one row's failure never touches its neighbours (the per-row catch ladder of the bulk change) and an
 unexpected failure of one phase never hides what an earlier phase committed (a failing import reports the
-rows its commit callback saw as written, each matched by blueprint AND identifier — an identifier is unique per blueprint only). Audit: `observability.md`. Enforcement: `EntitySourceSyncTest`,
+rows its commit callback saw as written, each matched by blueprint AND identifier — an identifier is unique per
+blueprint only). Audit: `observability.md`. Enforcement: `EntitySourceSyncTest`,
 `EntitySourceSyncPlanTest`, `EntitySourceWriteTest`, `EntityAtomicHistoryTest`.
 
-**Import expectations (entities and catalog files).**
+#### Import expectations (entities and catalog files)
 
 - **Applies when:** a client imports documents it converted earlier (Backstage -> Port through
   `POST …/entity-documents` then `POST /entities/import`; Port -> Backstage through
@@ -1510,7 +2260,9 @@ rows its commit callback saw as written, each matched by blueprint AND identifie
   can then pass, only for a write landing within the same millisecond as the conversion's read; a case-only identifier rename inside a deferral-bearing batch
   bumps referrers through the rename cascade, which pass two then reports as `ERROR`.
 
-**Import dry-run preflight (files, blueprints, entities).** Applies when a `POST …/import` and its
+#### Import dry-run preflight (files, blueprints, entities)
+
+Applies when a `POST …/import` and its
 `POST …/import/check` dry-run accept a batch-level `sourceUrl`. Requirement: both run ONE route-side
 preflight, after the route's own guard and `receive` (so 401/403 win over any 400) and before any
 service call: the batch-size cap, the optional `expected` list ("Import expectations", entities and
@@ -1562,7 +2314,9 @@ on their own next save, the same as after any other blueprint PUT
 (`.claude/docs/port-data-model.md` "Lifecycle rules"). `BlueprintSync.kt`'s `replaceRow` resolves
 these three columns via the SAME shared `resolveSourceColumns` (2.13.1) as `EntitySync.kt`
 above — `catalog/CatalogFileService.kt`'s own repo sync predates that extraction, always waives,
-and stays the older, inline copy rather than a third consumer; the import's `replaceExisting` replace (`CatalogFileService.update`) selects `Keep`/`Synced` directly and, for `Synced`, mirrors that sync's writes ("Catalog import: `replaceExisting`" above).
+and stays the older, inline copy rather than a third consumer; the import's `replaceExisting` replace
+(`CatalogFileService.update`) selects `Keep`/`Synced` directly and, for `Synced`, mirrors that sync's writes ("Catalog
+import: `replaceExisting`" above).
 Migration checksums, including V38, are pinned in `MigrationChecksumTest`.
 
 ### Ontology revision (V39)
@@ -1602,9 +2356,12 @@ earliest snapshot the rest of the report could have seen, not a promise it also 
 report's last statement. Migration checksums, including V39, are pinned in
 `MigrationChecksumTest`.
 
-Since 2.60.0 the single entity `read` runs in `ontologyReadTransaction` like `list`: its revision-bearing snapshot also covers the rows the narrowed read fetches in later rounds.
+Since 2.60.0 the single entity `read` runs in `ontologyReadTransaction` like `list`: its revision-bearing snapshot also
+covers the rows the narrowed read fetches in later rounds.
 
-**The shared workspace's validity key and consistency model (2.49.0).** `entities/SharedWorkspace.kt`
+#### The shared workspace's validity key and consistency model (2.49.0)
+
+`entities/SharedWorkspace.kt`
 keeps ONE decoded, immutable copy of the active workspace per revision (a "generation": every active
 entity row in id order with its relations and team decoded, the active blueprints, the `HIERARCHY`
 values and the lookups derived from them), booked on the read ledger as its `SharedHold`
@@ -1644,6 +2401,8 @@ workspace too large to share (its build refused as its own request, or a generat
 room for a whole graph read or a scope read beside it) marks its revision unshareable until the revision moves, and
 its readers keep the unshared path.
 
+#### A write that changes what a whole-workspace read shows bumps the ontology revision in its own transaction
+
 **A write that changes what a whole-workspace read shows bumps the ontology revision in its own transaction** (2.49.0).
 - **Applies when:** code inserts, updates or soft-deletes `entities` or `blueprints` rows, or replaces the `HIERARCHY` dictionary.
 - **Requirement:** `bumpOntologyRevision()` runs in the same transaction, after the write. Since 2.49.0 the revision is the shared
@@ -1654,7 +2413,8 @@ its readers keep the unshared path.
 - **Enforcement:** `OntologyRevisionTest` (every write path, the rename cascades, the bulk change per written row, the system
   blueprints' entities, a source-only PUT, a tiers- or hierarchy-only blueprint PUT, a HIERARCHY rename or removal, MCP bulk change,
   and the writes that never bump), `SharedWorkspaceSitesTest` (exactly seven bump sites; `blueprints` written at exactly four sites,
-  each reached from a function that bumps), `EntityWriteSitesTest` (the `entities` table's five sites; the fifth, 2.72.0's review mark, is the one written exception: it bumps nothing and
+  each reached from a function that bumps), `EntityWriteSitesTest` (the `entities` table's five sites; the fifth,
+  2.72.0's review mark, is the one written exception: it bumps nothing and
   no cached read carries what it writes, "V65: entity review").
 - **Exception:** test fixtures that write rows directly (the shared suite runs with the shared workspace off,
   `.claude/docs/testing.md`); manual SQL in operations is visible after at most 60 s or after the next service write.
@@ -1683,7 +2443,8 @@ five-minute peak survives), kept 90 days.
   the list against the CHECK.
 - **Writes.** Parameterized multi-row `INSERT ... ON CONFLICT DO NOTHING` statements, one per power-of-two chunk, all in the
   tick's one transaction (`infra/db/MultiRowInsert.kt`, never values interpolated into the SQL): at most ~100 rows per tick, so
-  98 rows go out as 64 + 32 + 2 (a duplicate keeps the first), after the tick's collectors ran. No statement carries a per-transaction `queryTimeout`; the global `postgres.statementTimeoutSeconds`
+  98 rows go out as 64 + 32 + 2 (a duplicate keeps the first), after the tick's collectors ran. No statement carries a
+  per-transaction `queryTimeout`; the global `postgres.statementTimeoutSeconds`
   (30 s) and the 45 s response deadline bound every one, and the tick's own `interval / 2` budget bounds the whole tick.
 - **Cluster section.** One short transaction under the advisory lock ("Advisory lock (V46 telemetry)" above): it skips when the
   `telemetry.cluster_ms` marker already sits at this bucket, otherwise runs the retention (rollup, then prune) in a savepoint and
@@ -1692,6 +2453,7 @@ five-minute peak survives), kept 90 days.
   by the `telemetry.storage_ms` marker row in the cluster transaction, run AFTER it) issues `pg_database_size`, one `pg_class`/
   `pg_namespace` query for `pg_total_relation_size` of the `public` relations and one `SELECT count(*)` per counted table (`WHERE
   NOT marked_as_deleted` for the soft-deleting ones, every row for `catalog_file_events`/`entity_events`), each in a short transaction of its own.
-  The only interpolated identifiers are the fixed `COUNTED_TABLES` names (a plain-name check guards them; the group names are map keys only); no content column is selected, so these are identity-only
+  The only interpolated identifiers are the fixed `COUNTED_TABLES` names (a plain-name check guards them; the group
+  names are map keys only); no content column is selected, so these are identity-only
   reads outside the read ledger (`security.md` ledger rule, Exception). A table added by a later migration must be assigned to a
   group (`StorageCollectorsTest`).

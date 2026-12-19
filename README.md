@@ -28,10 +28,10 @@ replay the guides in English or Polish and follow them on an empty workspace.
   cost center, then map each to a blueprint's single-valued parent relation. Entity graph
   and Entity hierarchy support filtering and folding. Entity graph shows nested frames for
   expanded branches and saves layouts per user. Mirror, jq calculation, and aggregation
-  properties are computed on reads. See [Entity graph and hierarchy](web/CLAUDE.md#entity-graph--hierarchy-pagesentitygraphtsx-pagesentityhierarchytsx).
+  properties are computed on reads. See [Entity graph and hierarchy](.claude/docs/web/entity-canvases.md).
 - **Entity matrix:** compare directed dependency counts between entities of one blueprint.
   Switch hierarchies to see how dependencies roll up through descendants, filter by relation
-  type, and open a cell to inspect its original relationships. See the [Entity matrix guide](web/CLAUDE.md#entity-matrix).
+  type, and open a cell to inspect its original relationships. See the [Entity matrix guide](.claude/docs/web/entity-canvases.md).
 - **Entity queries:** use the bounded, read-only openCypher-shaped subset or its guided
   builder to select entities without memorizing syntax. Queries support saved PRIVATE/PUBLIC
   definitions and canvas actions such as expansion, ancestors, and descendants. This is

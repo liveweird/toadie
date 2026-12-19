@@ -313,7 +313,7 @@ function BulkSelection({
 }
 
 /**
- * Bulk change (2.38.0, `/entities/bulk-change`, "Bulk change" in `web/CLAUDE.md`): pick ONE
+ * Bulk change (2.38.0, `/entities/bulk-change`, `.claude/docs/web/bulk-change.md`): pick ONE
  * blueprint (`?blueprint=`, the `BlueprintPickPills` row), tick entities in a tree of that
  * blueprint's entities with their ancestors along the selected hierarchy as non-editable
  * context rows (a context checkbox selects every target beneath it), then "Change a field" opens the

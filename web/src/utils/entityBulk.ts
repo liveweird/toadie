@@ -15,7 +15,7 @@ import type { HierarchyNode } from "./hierarchy";
 import { saveErrorMessage } from "./saveError";
 
 /**
- * Pure helpers of the bulk-change page and modal (2.38.0, "Bulk change" in `web/CLAUDE.md`):
+ * Pure helpers of the bulk-change page and modal (2.38.0, `.claude/docs/web/bulk-change.md`):
  * which blueprints supply the tree's context rows, the tree pruning and its tri-state
  * selection arithmetic, the changeable fields and their operations, and the request builder.
  * Nothing here touches React or the network.

@@ -363,7 +363,7 @@ describe("deployment and verification safety defaults", () => {
     for (const line of froms) expect(line).toMatch(/^FROM\s+(--platform=\$BUILDPLATFORM\s+)?\S+@sha256:[0-9a-f]{64}(\s+AS\s+\S+)?$/);
   });
 
-  it("retries a failed download in the image build, with the checksums still enforced", () => {
+  it("retries a failed download in the image build and the backend job, with the checksums still enforced", () => {
     const wrapper = readFileSync(resolve(repoRoot, "gradle/wrapper/gradle-wrapper.properties"), "utf8");
     expect(wrapper).toMatch(/^retries=3$/m);
     expect(wrapper).toMatch(/^networkTimeout=30000$/m);
@@ -373,9 +373,15 @@ describe("deployment and verification safety defaults", () => {
       .split("\n")
       .filter((line) => /^RUN\b.*\.\/gradlew\b/.test(line));
     expect(steps).toHaveLength(2);
-    for (const step of steps) {
-      const script = step.replace(/^RUN /, "");
-      expect(script).not.toMatch(/--dependency-verification|-F\s/);
+    const backend = parse(ciSource).jobs.backend.steps;
+    const download = backend.findIndex((step) => step.name === "Download the Gradle plugins");
+    const build = backend.findIndex((step) => step.run?.startsWith("./gradlew build"));
+    expect(download).toBeGreaterThanOrEqual(0);
+    expect(download).toBeLessThan(build);
+    expect(backend[download].run).toContain("./gradlew help --dependency-verification strict");
+    expect(backend[build].run).not.toMatch(/\bfor\b|\|\|/); // a failed test is never run again
+    for (const script of [...steps.map((step) => step.replace(/^RUN /, "")), backend[download].run]) {
+      expect(script).not.toMatch(/--dependency-verification (?!strict\b)|-F\s/);
       const run = (failures) => {
         const dir = mkdtempSync(join(tmpdir(), "gradle-retry-"));
         try {
