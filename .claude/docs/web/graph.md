@@ -142,7 +142,7 @@ re-running the job in flight — the path the page tests take; an empty request 
 The previous result stays on screen while a newer layout is pending; with none yet the page shows a named
 `role="status"` text, and `timeout`/`error` a red Alert with Retry and a hint, each under its own title — a crash never
 says it "did not finish" (`components/GraphLayoutGate.tsx`, strings under `common.graphLayout.*`). **dagre can throw on
-a small, valid graph** (2.71.1; dagrejs/dagre#537, still open on 2026-12-19, seen on 3.1.4): its crossing reduction can
+a small, valid graph** (2.71.1; dagrejs/dagre#537, still open on 2026-12-19, seen on 3.1.4 and 3.1.5): its crossing reduction can
 contradict itself on nested clusters with many edges between them, depending on edge order, so `layoutPositions` retries
 the same graph through `LAYOUT_RETRIES` — `network-simplex`, reversed edges, both, and only last
 `disableOptimalOrderHeuristic`, which never hits the bug but draws heavily overlapping frames (53 pairs on the 75-node

@@ -93,11 +93,6 @@ promotes it. A finished item is removed, not ticked.
   PUT of the old content (so a registry or reference that moved since is refused or waived the usual
   way), its own origin, and an answer for what a restore does to relations that now point nowhere.
 
-- [new] **One import row with a control character refuses the whole batch.** A line break or another control character in a
-  document's `identifier` or `title` makes `planEntityImport` (`entities/EntityImport.kt`) throw outside the per-row guard, so
-  the entity import, its check, and a source sync answer `400` for every row instead of `INVALID` for that one. Sanitize the
-  row inside the guard, and test all three routes. Check the blueprint import for the same.
-
 - [new] **Bulk change over more than 200 entities.** 2.38.0 caps one bulk change at 200
   entities in one request (the import's cap) and disables Confirm above it. Larger selections would
   need client-side chunking into 200-entity requests with progress and partial-failure reporting.

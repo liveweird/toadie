@@ -571,6 +571,7 @@ describe("toContainmentTreeLayoutRequest", () => {
 
 describe("layoutPositions when dagre crashes", () => {
   // The Entity graph's own request for the commerce-payments sample after a few edits (2026-12-19).
+  // dagre 3.1.5 lays out the original; one entity fewer crashes it again, like 184 of 600 random variations (3.1.4: 286).
   const CRASHING: LayoutRequest = { ...layoutCrashGraph, options: layoutOptions(layoutCrashGraph.nodes.length, false) };
 
   /** The frame of every cluster (its own and its nested clusters' nodes), as the canvas draws it. */
@@ -606,8 +607,8 @@ describe("layoutPositions when dagre crashes", () => {
     const layout = vi.spyOn(dagre, "layout");
     const positions = layoutPositions(CRASHING);
 
-    // The first run really threw. If a dagre upgrade makes this fail, dagrejs/dagre#537 may be
-    // fixed: then the retries may no longer be needed.
+    // The first run really threw. If a dagre upgrade makes this fail, try variations of the graph before
+    // concluding that dagrejs/dagre#537 is fixed and the retries can go.
     expect(layout.mock.results.map((r) => r.type)).toEqual(["throw", "return"]);
     expect(Object.keys(positions)).toHaveLength(CRASHING.nodes.length);
     expect(Object.values(positions).every((p) => Number.isFinite(p.x) && Number.isFinite(p.y))).toBe(true);

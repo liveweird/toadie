@@ -283,7 +283,7 @@ function runDagre(request: LayoutRequest): GraphPositions {
  * The other ways to ask dagre for the SAME graph, tried in order when a run throws. dagre's
  * crossing-reduction step can contradict itself on a compound graph with many edges between its
  * clusters, lose nodes and throw "Not possible to find intersection inside of the rectangle"
- * (dagrejs/dagre#537, still open on 2026-12-19; seen on 3.1.4). Whether it does depends on the ranks and on insertion
+ * (dagrejs/dagre#537, still open on 2026-12-19; seen on 3.1.4 and 3.1.5). Whether it does depends on the ranks and on insertion
  * order, so another ranker or edge order usually gets through with the frames intact. Only the
  * last entry cannot hit it, because it skips that step: it always answers, but its frames overlap
  * badly, so it must stay last.
