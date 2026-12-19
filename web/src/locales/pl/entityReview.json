@@ -66,5 +66,35 @@
       "saveFailed": "Zapis nie powiódł się. Sprawdź połączenie i spróbuj ponownie."
     },
     "unit": "dni"
+  },
+  "bulk": {
+    "title": "Oznacz jako przejrzane",
+    "body_one": "Oznaczyć {{count}} encję jako przejrzaną? Jej licznik przeglądu zaczyna się od nowa, a Ty zostajesz zapisany/a jako osoba przeglądająca. Sama encja się nie zmienia.",
+    "body_few": "Oznaczyć {{count}} encje jako przejrzane? Ich liczniki przeglądu zaczynają się od nowa, a Ty zostajesz zapisany/a jako osoba przeglądająca. Same encje się nie zmieniają.",
+    "body_many": "Oznaczyć {{count}} encji jako przejrzane? Ich liczniki przeglądu zaczynają się od nowa, a Ty zostajesz zapisany/a jako osoba przeglądająca. Same encje się nie zmieniają.",
+    "body_other": "Oznaczyć {{count}} encji jako przejrzane? Ich liczniki przeglądu zaczynają się od nowa, a Ty zostajesz zapisany/a jako osoba przeglądająca. Same encje się nie zmieniają.",
+    "confirm_one": "Oznacz {{count}} jako przejrzaną",
+    "confirm_few": "Oznacz {{count}} jako przejrzane",
+    "confirm_many": "Oznacz {{count}} jako przejrzane",
+    "confirm_other": "Oznacz {{count}} jako przejrzane",
+    "marked_one": "Oznaczono {{count}} encję jako przejrzaną",
+    "marked_few": "Oznaczono {{count}} encje jako przejrzane",
+    "marked_many": "Oznaczono {{count}} encji jako przejrzane",
+    "marked_other": "Oznaczono {{count}} encji jako przejrzane",
+    "summary": "Przejrzano: {{reviewed}}, nie przejrzano: {{failed}}.",
+    "resultsTableLabel": "Wyniki zbiorczego przeglądu",
+    "status": {
+      "REVIEWED": "Przejrzana",
+      "STALE": "Pominięta",
+      "ERROR": "Błąd"
+    },
+    "failedHint": "Encje, których nie oznaczono, pozostają zaznaczone, więc możesz spróbować ponownie.",
+    "error": {
+      "invalid": "Serwer odrzucił to żądanie. Zaznacz mniej encji i spróbuj ponownie.",
+      "unknown": "Wynik jest nieznany: żądanie nie powiodło się lub przekroczyło limit czasu, więc część encji mogła już zostać oznaczona. Odśwież stronę, aby zobaczyć ich aktualny stan."
+    },
+    "filtered": "Pokazano tylko encje ze statusem przeglądu: {{status}}",
+    "filteredHint": "Pozostałe są ukryte, więc akcja zbiorcza obejmie tylko te.",
+    "filterClear": "Pokaż wszystkie"
   }
 }

@@ -13,6 +13,18 @@ describe("entityBulkChangePath", () => {
   });
 });
 
+describe("entityBulkChangePath review scope", () => {
+  test("carries the review-status filter after the other params, and drops a blank one", () => {
+    expect(entityBulkChangePath({ blueprint: "service", reviewStatus: "overdue" })).toBe(
+      "/entities/bulk-change?blueprint=service&reviewStatus=overdue",
+    );
+    expect(entityBulkChangePath({ blueprint: "service", q: "x", team: "t", reviewStatus: "due-or-overdue" })).toBe(
+      "/entities/bulk-change?blueprint=service&q=x&team=t&reviewStatus=due-or-overdue",
+    );
+    expect(entityBulkChangePath({ reviewStatus: " " })).toBe("/entities/bulk-change");
+  });
+});
+
 describe("entityViewPath", () => {
   test("is the readable path for an ordinary identity", () => {
     expect(entityViewPath("service", "payments-api")).toBe("/entities/service/payments-api");

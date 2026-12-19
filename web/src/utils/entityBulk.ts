@@ -9,6 +9,7 @@ import type {
   EntityBulkStatus,
   EntityGraphNode,
 } from "../api/entities";
+import type { EntityBulkReviewResult, EntityBulkReviewStatus } from "../api/entityReview";
 import { ApiError } from "../api/http";
 import type { HierarchyNode } from "./hierarchy";
 import { saveErrorMessage } from "./saveError";
@@ -288,6 +289,15 @@ export type BulkCounts = Record<EntityBulkStatus, number>;
 
 export function bulkCounts(results: readonly Pick<EntityBulkResult, "status">[]): BulkCounts {
   const counts: BulkCounts = { UPDATED: 0, UNCHANGED: 0, INVALID: 0, STALE: 0, ERROR: 0 };
+  for (const result of results) counts[result.status] += 1;
+  return counts;
+}
+
+export type BulkReviewCounts = Record<EntityBulkReviewStatus, number>;
+
+/** How many rows of a bulk review ended in each status (2.73.0). */
+export function bulkReviewCounts(results: readonly Pick<EntityBulkReviewResult, "status">[]): BulkReviewCounts {
+  const counts: BulkReviewCounts = { REVIEWED: 0, STALE: 0, ERROR: 0 };
   for (const result of results) counts[result.status] += 1;
   return counts;
 }

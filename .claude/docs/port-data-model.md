@@ -273,7 +273,7 @@ or are all absent). They are envelope state like `updatedAt`: never part of the 
 predicate, so a threshold change moves every status without touching a row. A write counts as a review of the entity it writes when it
 changes a stored field (a create always, a kept-local source sync always); a bulk change, an unlink, a rename's rewrite of a referrer, a
 no-op save and a `sourceUrl`-only change do not; "Mark as reviewed" (`POST /api/v1/entities/{id}/review`) is the explicit review and
-changes nothing else. Rules and enforcement: `persistence.md` "V65: entity review"; the status is not readable from the entity query language.
+changes nothing else, and "Bulk mark as reviewed" (2.73.0, below) does it for up to 200 entities at once. Rules and enforcement: `persistence.md` "V65: entity review"; the status is not readable from the entity query language.
 
 ### Validation — `entityFindings`, a PURE function
 
@@ -959,6 +959,30 @@ and `entities/EntityBulkService.kt` (the `EntityService.bulkChange`/`bulkChangeC
   around `readStoredEntities` (`EntityService.bulkStaleFields`).
 - **Tests:** `EntityBulkPlanTest` (pure: the request rules, each operation, one case per classification step), `EntityBulkChangeTest`
   (HTTP + the real service), plus the bulk cases in `EntityEventsTest`, `EntityHistoryTest` and `EntityAtomicHistoryTest`.
+
+## Bulk mark as reviewed (2.73.0)
+
+The review counterpart of the bulk change above (2.38.0), and the one operation that restarts many entities' review timers at once
+(`persistence.md` "V65: entity review": the rule, the write site and the enforcement live there; this section is the contract).
+
+- `POST /api/v1/entities/bulk-review`, any authenticated user (the shared-workspace rule, no admin gate), body `{entities: [{id,
+  updatedAt?}]}`: 1 to 200 DISTINCT ids of any blueprints (the bulk change's `EntityBulkTarget` and batch rules; no blueprint member, no
+  negative stamp), answer `200 {bulkId, results}` with one `{id, identifier?, title?, status, message?, updatedAt?}` per target in request
+  order. Status: `REVIEWED` (marked), `STALE` (no longer an active entity, or `updatedAt` was sent and the stored stamp differs — nothing
+  written, and the row carries the CURRENT stamp so a retry is not stale again) or `ERROR` (a storage failure on that row, nothing written).
+- **A mark is a review, a bulk change is not.** Each marked row stamps `last_reviewed_at`/`last_reviewed_by` with the caller and mints its
+  own `REVIEWED` history event (`origin=bulk`, the run's server-minted `bulkId`), in its own transaction; it moves no `updatedAt`, stores
+  no version, bumps no ontology revision, and emits one `entity.reviewed` audit line with `bulk: true` and `bulkId` (`observability.md`).
+  One row failing never fails its siblings; nothing is rolled back across rows; there is no bulk log and no undo.
+- **No dry run.** One confirm that names the count, then a result per row: a mark changes nothing in the entity, so there is nothing to
+  preview. The ONE guard against marking an entity that changed since it was looked at is the per-target `updatedAt`, which the SPA's
+  bulk page does not send (its tree comes from the Entity graph, whose nodes carry no stamp); the single mark's `expectedUpdatedAt` is the
+  guarded path.
+- **Filtering what a bulk action reaches.** `GET /api/v1/entities/graph` and `/errors` take the list's repeatable `reviewStatus`
+  (2.73.0), so the bulk page can show exactly the overdue (or due, or current) entities and carry the Entities list's choice
+  (`?reviewStatus=overdue` on `/entities/bulk-change`). The conversion export never takes it.
+- **Reference:** `entities/EntityBulkReview.kt`, `EntityReviewMark.kt`, `EntityRoutes.kt`, `web/src/components/EntityBulkReviewModal.tsx`.
+- **Tests:** `EntityBulkReviewTest` (HTTP), `EntityAtomicHistoryTest` (a failed row), `EntityReviewGraphFilterTest`.
 
 ## Source locations (2.63.0, remote state 2.64.0)
 

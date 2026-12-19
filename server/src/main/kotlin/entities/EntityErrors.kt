@@ -362,7 +362,7 @@ internal suspend fun loadVisibleSavedQueries(callerId: UInt): List<SavedQueryCan
 internal data class ShownScope(val predicate: Op<Boolean>, val candidates: List<ErrorsActiveBlueprint>)
 
 /**
- * [EntityGraphFilter.blueprints]/[EntityGraphFilter.q]/[EntityGraphFilter.team] resolved against
+ * [EntityGraphFilter.blueprints]/[EntityGraphFilter.q]/[EntityGraphFilter.team]/[EntityGraphFilter.review] resolved against
  * [activeBlueprints] into ONE SQL predicate plus the candidate blueprint set the filter narrowed
  * to — shared by `materializeGraph` (`EntityGraphRead.kt`) and [errors]. `null` only when
  * [EntityGraphFilter.blueprints] names EXCLUSIVELY unknown identifiers (an empty graph/report,
@@ -390,6 +390,7 @@ internal suspend fun EntityService.shownScope(
         candidates = activeBlueprints
     }
     filter.q?.let { q -> predicate = predicate and qPredicate(q) }
+    filter.review?.predicate()?.let { predicate = predicate and it }
     filter.team?.let { team ->
         val inheritedIds = inheritedTeamMatches(team, candidates, blueprintsByIdentifier, reservation)
         predicate = predicate and teamPredicate(team, blueprintsByIdentifierFolded, inheritedIds)

@@ -131,7 +131,7 @@
 }
 
 .identity > span,
-.identityTitle > span {
+.identityTitle > span:first-child {
   display: block;
   max-inline-size: 100%;
   overflow: hidden;

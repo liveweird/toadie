@@ -127,6 +127,26 @@ describe("EntityGraph layout", () => {
       expect(mockFetch.mock.calls.filter(([url]) => url === "/api/v1/entities/review-status")).toHaveLength(1);
     });
 
+    test("a canvas rebuilt after the overlay is known (a late graph, then manual mode) keeps its stamps", async () => {
+      setReviewOverlay({ generatedAt: 1, due: [2], overdue: [1] });
+      mockGraph(mockFetch);
+      const release = holdGets((url) => url.startsWith("/api/v1/entities/graph"));
+      const user = userEvent.setup();
+      renderPage();
+      await waitFor(() =>
+        expect(mockFetch.mock.calls.some(([url]) => url === "/api/v1/entities/review-status")).toBe(true),
+      );
+      await flush();
+
+      release();
+      expect(await screen.findByTestId("node:service|checkout")).toHaveAttribute("data-review", "DUE");
+      await waitFor(() => expect(screen.getByRole("radio", { name: "Manual" })).toBeEnabled());
+      await user.click(screen.getByRole("radio", { name: "Manual" }));
+      await waitFor(() => expect(screen.getByRole("radio", { name: "Manual" })).toBeChecked());
+      expect(screen.getByTestId("node:service|checkout")).toHaveAttribute("data-review", "DUE");
+      expect(screen.getByTestId("node:team|platform")).toHaveAttribute("data-review", "OVERDUE");
+    });
+
     test("a failed review overlay leaves the graph drawn and unstamped", async () => {
       mockGraph(mockFetch);
       renderPage();

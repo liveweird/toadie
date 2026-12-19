@@ -80,14 +80,15 @@ function EntityGraphNode({ data }: NodeProps<LaidOutNode<EntityGraphNodeApi>>) {
           ...(fold?.collapsed ? COLLAPSED_FACE_STYLE.STORED : {}),
         }}
       >
-        <Tooltip label={<NodeTooltipLabel node={node} />} multiline w={240} withArrow position="top">
-          <Group gap={4} wrap="nowrap" align="center">
+        {/* The marker has a tooltip of its own, so it sits outside the details tooltip's target: one opens, never both. */}
+        <Group gap={4} wrap="nowrap" align="center">
+          <Tooltip label={<NodeTooltipLabel node={node} />} multiline w={240} withArrow position="top">
             <Text size="sm" fw={600} truncate style={{ flex: 1, minWidth: 0 }}>
               {node.title}
             </Text>
-            <ReviewStatusIcon status={review} />
-          </Group>
-        </Tooltip>
+          </Tooltip>
+          <ReviewStatusIcon status={review} />
+        </Group>
         <Group gap={6} wrap="nowrap" align="center" mt={2}>
           <Text size="xs" ff="monospace" truncate className={classes.entityGraphIdentifier}>
             {node.identifier}

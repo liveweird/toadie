@@ -1,4 +1,4 @@
-# Entity review (the review marker, filter, mark action and policy, 2.72.0)
+# Entity review (the review marker, filter, mark action and policy, 2.72.0; bulk mark 2.73.0; canvases 2.74.0)
 
 - **Spec**: [tests/entity-review.spec.ts](../tests/entity-review.spec.ts)
 - **Actors**: the seed administrator (`admin@toadie.local`) — an ordinary user for entities (no
@@ -68,6 +68,29 @@
    - *Expected*: the dialog opens and closes without a request; the page wears the "Review due"
      marker too.
 
+## Scenario: bulk-marking a selection as reviewed records each entity in its history and skips the one that is gone
+
+1. The admin seeds a blueprint with three entities through the API and, on the Entities list for
+   it, picks **Review status → Overdue** in the Filters.
+   - *Expected*: the **Bulk change** link's address carries both `blueprint=` and
+     `reviewStatus=overdue`.
+2. They follow the link.
+   - *Expected*: a banner "Showing only entities with review status: Overdue" with a **Show all**
+     button; the real server holds every fresh entity as current, so the tree says nothing matches.
+3. They press **Show all**.
+   - *Expected*: the banner goes, `reviewStatus` leaves the URL and "Entities shown: 3" appears.
+4. They select all three; one of them is then deleted through the API; they press **Mark as
+   reviewed** and read the dialog.
+   - *Expected*: ONE dialog that says "Mark 3 entities as reviewed?" with a "Mark 3 as reviewed" button.
+5. They confirm.
+   - *Expected*: `POST /entities/bulk-review` answers `200` with the two live entities `REVIEWED`
+     and the deleted one `STALE`, in request order; the dialog reads "Reviewed: 2, not reviewed:
+     1." and the deleted entity's row says **Skipped**.
+6. They read the two marked entities through the API and open one in the editor.
+   - *Expected*: each keeps its `updatedAt`, names the admin as reviewer, and has exactly ONE
+     `REVIEWED` event by the admin whose params are `origin: bulk` and the response's `bulkId`;
+     the editor's History shows "Marked as reviewed in a bulk action."
+
 ## Scenario: the Entity graph and the Entity hierarchy wear the review marker beside the name and filter by review status
 
 1. The admin seeds a blueprint with three entities through the API and stubs the review-status
@@ -82,7 +105,7 @@
    real server answers: three entities created a moment ago are all current).
    - *Expected*: Overdue hides all three and the **Bulk change** link carries the choice; Current
      brings them back.
-5. They go back to the Entity graph, set **Overdue** there, then clear it.
+5. They go back to the Entity graph, set **Overdue** there, then **Current**.
    - *Expected*: the graph remembers its own filters, the nodes disappear and come back.
 
 ## Not covered here (and why)
@@ -94,9 +117,15 @@
 - **A non-admin reading the policy read-only, the 403/400 save errors, Polish wording and every
   rendering branch** — pinned by `ReviewPolicy.test.tsx`, `Entities.review.test.tsx`,
   `ViewEntity.test.tsx` and `EditEntity.test.tsx`.
-- **Bulk "Mark as reviewed", the review filter on the canvases** — not part of the marker work.
+- **The bulk dialog's failure branches** (a refused request, a result of unknown outcome, the
+  singular wording, the polished Polish text) and **a bulk mark of entities that are really due or
+  overdue** — pinned by `EntityBulkReviewModal.test.tsx` and `EntityBulkChange.test.tsx`; the
+  server's per-row rules (a moved stamp is skipped, a failing row never stops its neighbours,
+  the events and audit lines) by `EntityBulkReviewTest` and `EntityAtomicHistoryTest`.
 - **The marker on the matrix headers, the Errors rows, the source-location members, the rule's
   records and the Versions header** — pinned by their page tests (`EntityMatrix.test.tsx`,
   `EntityErrors.test.tsx`, `EntitySource.test.tsx`, `ConformanceRule.test.tsx`,
-  `EntityVersions.test.tsx`); the browser journey covers the two canvases, the only ones with a
-  virtualised or React Flow rendering path of their own.
+  `EntityVersions.test.tsx`); the browser journey covers the two canvases, where the marker
+  is part of a React Flow node and of a virtualised tree row.
+- **The review filter on the Errors page** — pinned by `EntityErrors.test.tsx` and the server's
+  `EntityReviewGraphFilterTest`.

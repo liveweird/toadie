@@ -145,7 +145,8 @@ internal suspend fun EntityService.sharedShownRows(
 }
 
 /**
- * The ids the `q` filter matches (null when the filter has none), read AFTER the lease, inside the read's [reservation], in their own
+ * The ids the `q` and review filters match (null when the filter has neither; 2.73.0: the review status is read here, from the
+ * database, and never from the generation — a mark bumps no revision), read AFTER the lease, inside the read's [reservation], in their own
  * short transaction (T3), by the unshared read's own SQL predicate ([shownScope] over the generation's blueprints: the `blueprint`
  * narrowing and [qPredicate], whose PostgreSQL `unaccent` and `lower()` fold Kotlin cannot reproduce) — every id charged
  * [SHARED_MATCH_ID_BYTES] as it arrives, so the set is never held outside the ledger, and never across a wait. Read-committed against the
@@ -157,7 +158,7 @@ private suspend fun EntityService.sharedQMatches(
     filter: EntityGraphFilter,
     reservation: ReadLedger.Reservation,
 ): Set<UInt>? {
-    if (filter.q == null) return null
+    if (filter.q == null && filter.review == null) return null
     val scope = shownScope(filter, generation.blueprints) ?: return emptySet()
     val entities = EntityService.Entities
     return suspendTransaction(database) {

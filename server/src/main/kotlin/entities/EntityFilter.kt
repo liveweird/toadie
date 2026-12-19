@@ -47,11 +47,20 @@ data class EntityFilter(
 
 /**
  * `GET …/entities/graph`'s filter: `blueprints` is the repeated any-of param (IN semantics).
+ * [review] (2.73.0) is the `reviewStatus` filter the graph and Errors ROUTES resolved against the policy ([ReviewScope]); the conversion
+ * export's route never sets it. It narrows the shown rows by the review columns in SQL — never by anything a cached read holds
+ * (`.claude/docs/persistence.md` "V65: entity review"), so a filtered graph is neither served from nor written to the kept body.
  * [query] (phase 7, 2.0.0 — `.claude/docs/entity-query-language.md`) is the optional entity
  * query text; `null` = no query, never evaluated. The route rejects a query longer than
  * [ch.nokillswit.entityquery.MAX_QUERY_LENGTH] before this filter is even built.
  */
-data class EntityGraphFilter(val blueprints: List<String>, val q: String?, val team: String? = null, val query: String? = null)
+data class EntityGraphFilter(
+    val blueprints: List<String>,
+    val q: String?,
+    val team: String? = null,
+    val query: String? = null,
+    val review: ReviewScope? = null,
+)
 
 private typealias ActiveBlueprint = EntityService.ActiveBlueprint
 private typealias Entities = EntityService.Entities
