@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.74.3",
+    date: "2026-12-19",
+    en: `**A more accurate sync report, and clearer buttons for screen readers.** If a sync from source stopped halfway, its report could name the wrong entity as saved when two blueprints had an entity with the same identifier. It now always names the right one. A change sent by an AI assistant no longer starts if its request was cancelled while the change was waiting its turn. The page arrows under an entity’s history, versions and field history now have names that screen readers can read, and so does the loading sign in the matrix details.`,
+    pl: `**Dokładniejszy raport synchronizacji i czytelniejsze przyciski dla czytników ekranu.** Gdy synchronizacja ze źródła zatrzymała się w połowie, jej raport mógł wskazać niewłaściwą encję jako zapisaną, jeśli dwa blueprinty miały encję o tym samym identyfikatorze. Teraz zawsze wskazuje właściwą. Zmiana wysłana przez asystenta AI nie rozpocznie się już, jeśli jej żądanie anulowano, gdy czekała na swoją kolej. Strzałki stron pod historią encji, wersjami i historią pola mają teraz nazwy odczytywane przez czytniki ekranu, podobnie jak znak ładowania w szczegółach macierzy.`,
+  },
+  {
     version: "2.74.2",
     date: "2026-12-19",
     en: `**Safer log entries and sign-in answers.** Text that someone types, such as an email address at sign-in, can no longer break or reorder a line of the security log. Browsers and proxies are now told never to store the answers that carry sign-in keys. A fetch from an address that brings nothing back is now recorded in the security log too.`,
