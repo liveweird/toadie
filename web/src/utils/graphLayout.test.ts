@@ -1,5 +1,7 @@
-import { describe, expect, test } from "vitest";
+import dagre from "@dagrejs/dagre";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import type { CatalogGraph } from "../api/catalogFiles";
+import layoutCrashGraph from "../test/layoutCrashGraph.json";
 import {
   applyManualPositions,
   clusterFrames,
@@ -19,6 +21,8 @@ import {
   toLayoutRequest,
   RELATION_FAMILIES,
   type ClusterAccessor,
+  type GraphPositions,
+  type LayoutRequest,
 } from "./graphLayout";
 
 const GRAPH: CatalogGraph = {
@@ -562,5 +566,100 @@ describe("toContainmentTreeLayoutRequest", () => {
     const request = toContainmentTreeLayoutRequest(big, options);
     expect(request.edges).toHaveLength(2999);
     expect(Object.keys(layoutPositions(request))).toHaveLength(3000);
+  });
+});
+
+describe("layoutPositions when dagre crashes", () => {
+  // The Entity graph's own request for the commerce-payments sample after a few edits (2026-12-19).
+  const CRASHING: LayoutRequest = { ...layoutCrashGraph, options: layoutOptions(layoutCrashGraph.nodes.length, false) };
+
+  /** The frame of every cluster (its own and its nested clusters' nodes), as the canvas draws it. */
+  function overlappingFrames(request: LayoutRequest, positions: GraphPositions): string[] {
+    const parentOf = new Map(request.clusters?.map((c) => [c.key, c.parent]));
+    const ancestry = (key: string | undefined): string[] => (key === undefined ? [] : [key, ...ancestry(parentOf.get(key))]);
+    const boxes = new Map<string, { left: number; top: number; right: number; bottom: number }>();
+    for (const n of request.nodes) {
+      const { x, y } = positions[n.id];
+      for (const key of ancestry(n.cluster)) {
+        const b = boxes.get(key) ?? { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
+        boxes.set(key, {
+          left: Math.min(b.left, x),
+          top: Math.min(b.top, y),
+          right: Math.max(b.right, x + GRAPH_NODE_WIDTH),
+          bottom: Math.max(b.bottom, y + GRAPH_NODE_HEIGHT),
+        });
+      }
+    }
+    const keys = [...boxes.keys()];
+    return keys.flatMap((a, i) =>
+      keys.slice(i + 1).flatMap((b) => {
+        if (ancestry(a).includes(b) || ancestry(b).includes(a)) return [];
+        const [p, q] = [boxes.get(a)!, boxes.get(b)!];
+        return p.left < q.right && q.left < p.right && p.top < q.bottom && q.top < p.bottom ? [`${a} / ${b}`] : [];
+      }),
+    );
+  }
+
+  afterEach(() => vi.restoreAllMocks());
+
+  test("a graph dagre throws on is laid out on the first retry, every node placed and no frames overlapping", () => {
+    const layout = vi.spyOn(dagre, "layout");
+    const positions = layoutPositions(CRASHING);
+
+    // The first run really threw. If a dagre upgrade makes this fail, dagrejs/dagre#537 may be
+    // fixed: then the retries may no longer be needed.
+    expect(layout.mock.results.map((r) => r.type)).toEqual(["throw", "return"]);
+    expect(Object.keys(positions)).toHaveLength(CRASHING.nodes.length);
+    expect(Object.values(positions).every((p) => Number.isFinite(p.x) && Number.isFinite(p.y))).toBe(true);
+    expect(overlappingFrames(CRASHING, positions)).toEqual([]);
+  });
+
+  test("crossing reduction is given up only as the last retry", () => {
+    const real = dagre.layout;
+    const layout = vi.spyOn(dagre, "layout").mockImplementation((g, options) => {
+      if (!options?.disableOptimalOrderHeuristic) throw new Error("dagre crashed");
+      return real(g, options);
+    });
+
+    expect(Object.keys(layoutPositions(CRASHING))).toHaveLength(CRASHING.nodes.length);
+    expect(layout.mock.results.map((r) => r.type)).toEqual(["throw", "throw", "throw", "throw", "return"]);
+  });
+
+  test("slow retries are skipped for the one that always answers", () => {
+    const real = dagre.layout;
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const layout = vi.spyOn(dagre, "layout").mockImplementation((g, options) => {
+      now += 5_000;
+      if (!options?.disableOptimalOrderHeuristic) throw new Error("dagre crashed");
+      return real(g, options);
+    });
+
+    expect(Object.keys(layoutPositions(CRASHING))).toHaveLength(CRASHING.nodes.length);
+    // 5 s for the first run, 10 s after the first retry: past the budget, straight to the last one.
+    expect(layout.mock.results.map((r) => r.type)).toEqual(["throw", "throw", "return"]);
+  });
+
+  test("a graph that lays out the first time runs dagre once", () => {
+    const layout = vi.spyOn(dagre, "layout");
+    layoutPositions({ ...CRASHING, nodes: CRASHING.nodes.map((n) => ({ id: n.id })), clusters: [] });
+    expect(layout).toHaveBeenCalledTimes(1);
+  });
+
+  test("when every run throws, the first error is reported", () => {
+    let run = 0;
+    vi.spyOn(dagre, "layout").mockImplementation(() => {
+      throw new Error(`run ${++run}`);
+    });
+    expect(() => layoutPositions(CRASHING)).toThrow("run 1");
+    expect(run).toBe(5);
+  });
+
+  test("a request that already skips crossing reduction is not retried", () => {
+    const layout = vi.spyOn(dagre, "layout").mockImplementation(() => {
+      throw new Error("too large");
+    });
+    expect(() => layoutPositions({ ...CRASHING, options: layoutOptions(LARGE_GRAPH_NODES + 1, true) })).toThrow("too large");
+    expect(layout).toHaveBeenCalledTimes(1);
   });
 });

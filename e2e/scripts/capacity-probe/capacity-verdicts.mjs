@@ -167,7 +167,7 @@ export function judgeShowEverything(record) {
 }
 
 /**
- * Text of a `layout-failed` outcome with its message class. The probe records the SPA's Alert (`graphLayout.failedTitle`);
+ * Text of a `layout-failed` outcome with its message class. The probe records the SPA's Alert (`graphLayout.failedTitle` or `errorTitle`);
  * which of the two messages sits under it is read from how long it took: the worker's own error answers at once, the
  * 30-second deadline answers after the deadline. `errorClass` / `message` (a recorded worker error such as RangeError) win when present.
  */

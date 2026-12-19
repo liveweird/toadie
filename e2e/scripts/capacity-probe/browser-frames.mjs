@@ -115,6 +115,9 @@ async function interactionTimings(page) {
   })
 }
 
+/** The Alert titles of a layout that timed out and (since 2.71.1) of one that crashed. */
+export const GRAPH_LAYOUT_FAILED = ['The graph layout did not finish', 'The graph could not be laid out']
+
 async function showLargeCanvas(page, now, total) {
   const leave = page.getByRole('button', { name: 'Leave the top-level view' })
   if ((await leave.count()) > 0) await leave.click()
@@ -128,9 +131,9 @@ async function showLargeCanvas(page, now, total) {
         || (title && document.getElementById(title)?.textContent?.trim() === 'Large graph')
     })
     if (gate) return { outcome: 'gate', drawn }
-    if (text.includes(failed)) return { outcome: 'failed', drawn }
+    if (failed.some((title) => text.includes(title))) return { outcome: 'failed', drawn }
     return false
-  }, { expected: total, failed: 'The graph layout did not finish' }, { polling: 50, timeout: 10_000 }).then((handle) => handle.jsonValue())
+  }, { expected: total, failed: GRAPH_LAYOUT_FAILED }, { polling: 50, timeout: 10_000 }).then((handle) => handle.jsonValue())
   if (initial.outcome === 'full') {
     return { outcome: fullCanvasOutcome(total), drawn: initial.drawn, ms: 0 }
   }
@@ -142,9 +145,9 @@ async function showLargeCanvas(page, now, total) {
     const drawn = Number(document.querySelector('[data-testid="rf__wrapper"]')?.getAttribute('data-drawn-nodes') ?? 0)
     const text = document.querySelector('main')?.textContent ?? ''
     if (drawn === expected) return { outcome: 'drawn', drawn }
-    if (text.includes(failed)) return { outcome: 'failed', drawn }
+    if (failed.some((title) => text.includes(title))) return { outcome: 'failed', drawn }
     return false
-  }, { expected: total, failed: 'The graph layout did not finish' }, { polling: 50, timeout: 65_000 })
+  }, { expected: total, failed: GRAPH_LAYOUT_FAILED }, { polling: 50, timeout: 65_000 })
   const state = await handle.jsonValue()
   await twoFrames(page)
   return { ...state, ms: now() - from }
