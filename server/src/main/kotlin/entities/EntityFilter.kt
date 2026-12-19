@@ -34,6 +34,7 @@ import org.jetbrains.exposed.v1.r2dbc.selectAll
  * `identifier` (2.44.0): the exact, case-insensitive entity identifier, same single-value rules.
  * `sourceKey` (2.63.0): the entities linked to ONE source location — the 64-hex SHA-256 of the exact stored `sourceUrl`
  * (`entities/EntitySource.kt`), never the URL; the route has already refused a value of any other shape.
+ * `review` (2.72.0): the review statuses to keep, already resolved against the policy by the route ([ReviewScope]); list-only for now.
  */
 data class EntityFilter(
     val blueprint: String?,
@@ -41,6 +42,7 @@ data class EntityFilter(
     val team: String? = null,
     val identifier: String? = null,
     val sourceKey: String? = null,
+    val review: ReviewScope? = null,
 )
 
 /**
@@ -78,9 +80,9 @@ internal fun qPredicate(q: String): Op<Boolean> =
 internal fun identifierPredicate(identifier: String): Op<Boolean> =
     LowerCase(Entities.identifier) eq LowerCase(stringParam(identifier))
 
-/** The list's row-local filters (`q`, `identifier`, `sourceKey`) as one optional predicate. */
+/** The list's row-local filters (`q`, `identifier`, `sourceKey`, `review`) as one optional predicate. */
 internal fun EntityFilter.rowPredicate(): Op<Boolean>? =
-    listOfNotNull(q?.let(::qPredicate), identifier?.let(::identifierPredicate), sourceKey?.let(::sourceKeyPredicate))
+    listOfNotNull(q?.let(::qPredicate), identifier?.let(::identifierPredicate), sourceKey?.let(::sourceKeyPredicate), review?.predicate())
         .reduceOrNull { a, b -> a and b }
 
 /**

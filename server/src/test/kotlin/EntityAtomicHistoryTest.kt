@@ -18,6 +18,7 @@ import ch.nokillswit.entities.toDocument
 import ch.nokillswit.infra.fetch.SourceWrite
 import ch.nokillswit.entities.bulkChange
 import ch.nokillswit.entities.import
+import ch.nokillswit.entities.markReviewed
 import ch.nokillswit.entities.syncFromSource
 import ch.nokillswit.infra.importing.OntologyImportStatus
 import ch.nokillswit.users.UserRole
@@ -210,6 +211,36 @@ class EntityAtomicHistoryTest {
             assertEquals(eventsBefore, eventCount(created.id))
             assertEquals(0, eventCountForActor(actor))
             assertNotNull(service.read(created.id), "the entity is still readable after the failed delete")
+        } finally {
+            TestEntities.remove(entId)
+            TestBlueprints.remove(bpId)
+        }
+    }
+
+    @Test
+    fun `a failed REVIEWED event rolls the mark back and the same mark succeeds without the fault`() = testApplication {
+        usePostgresTestcontainer()
+        val creator = seedUser("eatomic-review-creator")
+        val marker = seedUser("eatomic-reviewer")
+        val bpId = unique("bp-eatomic-review")
+        val entId = unique("ent-eatomic-review")
+        try {
+            simpleBlueprint(bpId, creator)
+            val created = service.create(request(bpId, entId), creator)
+            TestEntities.backdateReview(created.id, TestEntities.twentyYearsAgo(), by = creator)
+            val before = rowJson(created.id)
+            val eventsBefore = eventCount(created.id)
+
+            withFailingEventInsert(forActorOn(marker, created.id)) {
+                assertFails { service.markReviewed(created.id, marker) }
+            }
+            assertEquals(before, rowJson(created.id), "the review columns rolled back with the failed event, every other column untouched")
+            assertEquals(eventsBefore, eventCount(created.id))
+            assertEquals(0, eventCountForActor(marker))
+
+            assertEquals(1, service.markReviewed(created.id, marker).affected)
+            assertEquals(marker, TestEntities.reviewOf(created.id).lastReviewedBy)
+            assertEquals(eventsBefore + 1, eventCount(created.id))
         } finally {
             TestEntities.remove(entId)
             TestBlueprints.remove(bpId)

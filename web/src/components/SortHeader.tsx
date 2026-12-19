@@ -38,7 +38,9 @@ export default function SortHeader<F extends string>({
   const SecondaryIcon = !isSecondaryActive ? IconArrowsSort : activeDir === "asc" ? IconArrowUp : IconArrowDown;
   const ariaSort = isActive || isSecondaryActive ? (activeDir === "asc" ? "ascending" : "descending") : "none";
   return (
-    <Table.Th aria-sort={ariaSort} w={width}>
+    // With a secondary control the two buttons may not fit one line in a narrow column (a longer language), so the
+    // header may wrap instead of bleeding into its neighbour (the table's headers are `nowrap` otherwise).
+    <Table.Th aria-sort={ariaSort} w={width} style={secondary ? { whiteSpace: "normal" } : undefined}>
       <UnstyledButton
         onClick={() => onToggle(field)}
         aria-pressed={secondary ? isActive : undefined}

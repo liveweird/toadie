@@ -13,6 +13,7 @@ import ch.nokillswit.auth.sso.SSO_ERROR_FAILED
 import ch.nokillswit.auth.sso.ssoErrorLocation
 import ch.nokillswit.catalog.CatalogRevisionConflictException
 import ch.nokillswit.conformance.ConformanceRegistryFullException
+import ch.nokillswit.entities.EntityChangedException
 import ch.nokillswit.entityquery.EntityQueryChangedException
 import ch.nokillswit.entityquery.SavedEntityQueryLimitException
 import ch.nokillswit.infra.fetch.SourceReferenceConflictException
@@ -375,6 +376,10 @@ fun Application.configureErrorHandling() {
                 cause.message,
                 type = "urn:toadie:password-not-set",
             )
+        }
+        // 2.72.0: "mark as reviewed" over a copy the entity has since moved past (this subclass handler wins over ConflictException).
+        exception<EntityChangedException> { call, cause ->
+            call.respondProblem(HttpStatusCode.Conflict, cause.message ?: "The entity changed", type = "urn:toadie:entity-changed")
         }
         exception<EntityQueryChangedException> { call, cause ->
             call.respondProblem(

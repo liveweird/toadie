@@ -1,0 +1,70 @@
+{
+  "due": "Czas na przegląd",
+  "overdue": "Przegląd zaległy",
+  "statusWithDate": "{{state}} — ostatni przegląd {{date}}",
+  "lastReviewed": "Ostatni przegląd",
+  "lastReviewedBy": "{{when}}, przejrzał/a: {{name}}",
+  "never": "Nigdy nie przeglądana",
+  "markAction": "Oznacz jako przejrzaną",
+  "markActionAria": "Oznacz jako przejrzaną: {{name}}",
+  "list": {
+    "sortLabel": "Przegląd",
+    "reviewed": "Przegląd: {{when}}",
+    "never": "Nigdy nie przeglądana",
+    "tooltip": "Ostatni przegląd: {{date}}, przejrzał/a: {{name}}",
+    "tooltipNever": "Nigdy nie przeglądana",
+    "tooltipNoName": "Ostatni przegląd: {{date}}"
+  },
+  "filter": {
+    "label": "Status przeglądu",
+    "any": "Dowolny status przeglądu",
+    "clear": "Wyczyść filtr statusu przeglądu",
+    "overdue": "Zaległe",
+    "due": "Do przeglądu",
+    "dueOrOverdue": "Do przeglądu lub zaległe",
+    "current": "Aktualne"
+  },
+  "mark": {
+    "title": "Oznaczyć jako przejrzaną?",
+    "body": "Potwierdź, że encja „{{identifier}}” jest nadal poprawna. Jej licznik przeglądu zaczyna się od nowa. Sama encja się nie zmienia.",
+    "confirm": "Oznacz jako przejrzaną",
+    "changedTitle": "Zmieniono od otwarcia",
+    "changed": "Ta encja zmieniła się od chwili jej otwarcia, więc nie oznaczono jej jako przejrzanej. Odśwież, aby zobaczyć aktualną wersję, i przejrzyj ją ponownie.",
+    "reload": "Odśwież",
+    "gone": "Ta encja już nie istnieje.",
+    "failedTitle": "Nie udało się oznaczyć jako przejrzanej",
+    "unsaved": "Najpierw zapisz lub odrzuć zmiany."
+  },
+  "toast": {
+    "marked": "Oznaczono jako przejrzaną",
+    "policySaved": "Zapisano zasady przeglądu"
+  },
+  "policy": {
+    "title": "Zasady przeglądu",
+    "intro": "Jak długo encja może pozostać bez przeglądu. Encja uchodzi za przejrzaną, gdy zostanie utworzona, gdy zmieni się jej treść (w Toadie, przez import, synchronizację lub integrację) oraz gdy ktoś oznaczy ją jako przejrzaną. Zmiana zbiorcza się nie liczy.",
+    "loadFailed": "Nie udało się wczytać zasad przeglądu",
+    "should": "Czas na przegląd po",
+    "must": "Przegląd zaległy po",
+    "days_one": "{{count}} dniu",
+    "days_few": "{{count}} dniach",
+    "days_many": "{{count}} dniach",
+    "days_other": "{{count}} dnia",
+    "shouldDescription": "Encje nieprzeglądane tak długo mają znacznik „Czas na przegląd”.",
+    "mustDescription": "Encje nieprzeglądane tak długo mają znacznik „Przegląd zaległy”. Musi być dłużej niż okres „czas na przegląd”.",
+    "readOnly": "Te okresy mogą zmieniać tylko administratorzy/administratorki.",
+    "save": "Zapisz",
+    "validation": {
+      "whole": "Podaj całkowitą liczbę dni",
+      "shouldMin": "Musi to być co najmniej 1 dzień",
+      "mustMax": "Może to być najwyżej 3650 dni",
+      "mustAfterShould": "Musi być dłużej niż okres „czas na przegląd”"
+    },
+    "error": {
+      "permission": "Tylko administratorzy/administratorki mogą zmieniać zasady przeglądu",
+      "validation": "Te okresy są nieprawidłowe",
+      "saveFailedStatus": "Zapis nie powiódł się ({{status}})",
+      "saveFailed": "Zapis nie powiódł się. Sprawdź połączenie i spróbuj ponownie."
+    },
+    "unit": "dni"
+  }
+}

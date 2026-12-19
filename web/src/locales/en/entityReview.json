@@ -1,0 +1,68 @@
+{
+  "due": "Review due",
+  "overdue": "Review overdue",
+  "statusWithDate": "{{state}} — last reviewed {{date}}",
+  "lastReviewed": "Last reviewed",
+  "lastReviewedBy": "{{when}} by {{name}}",
+  "never": "Never reviewed",
+  "markAction": "Mark as reviewed",
+  "markActionAria": "Mark as reviewed: {{name}}",
+  "list": {
+    "sortLabel": "Reviewed",
+    "reviewed": "Reviewed {{when}}",
+    "never": "Never reviewed",
+    "tooltip": "Last reviewed {{date}} by {{name}}",
+    "tooltipNever": "Never reviewed",
+    "tooltipNoName": "Last reviewed {{date}}"
+  },
+  "filter": {
+    "label": "Review status",
+    "any": "Any review status",
+    "clear": "Clear review status filter",
+    "overdue": "Overdue",
+    "due": "Due",
+    "dueOrOverdue": "Due or overdue",
+    "current": "Current"
+  },
+  "mark": {
+    "title": "Mark as reviewed?",
+    "body": "Confirm that \"{{identifier}}\" is still correct. Its review timer restarts. The entity itself does not change.",
+    "confirm": "Mark as reviewed",
+    "changedTitle": "Changed since you opened it",
+    "changed": "This entity changed since you opened it, so it was not marked as reviewed. Reload to see the current version, then review it again.",
+    "reload": "Reload",
+    "gone": "This entity no longer exists.",
+    "failedTitle": "Could not mark as reviewed",
+    "unsaved": "Save or discard your changes first."
+  },
+  "toast": {
+    "marked": "Marked as reviewed",
+    "policySaved": "Review policy saved"
+  },
+  "policy": {
+    "title": "Review policy",
+    "intro": "How long an entity may go without a review. An entity counts as reviewed when it is created, when its content changes (in Toadie, by an import, a sync or an integration) and when someone marks it as reviewed. A bulk change does not count.",
+    "loadFailed": "Could not load the review policy",
+    "should": "Review due after",
+    "must": "Review overdue after",
+    "days_one": "{{count}} day",
+    "days_other": "{{count}} days",
+    "shouldDescription": "Entities not reviewed for this long show the “Review due” marker.",
+    "mustDescription": "Entities not reviewed for this long show the “Review overdue” marker. Must be longer than the due period.",
+    "readOnly": "Only administrators can change these periods.",
+    "save": "Save",
+    "validation": {
+      "whole": "Enter a whole number of days",
+      "shouldMin": "Must be at least 1 day",
+      "mustMax": "Must be at most 3650 days",
+      "mustAfterShould": "Must be longer than the due period"
+    },
+    "error": {
+      "permission": "Only administrators can change the review policy",
+      "validation": "These periods are not valid",
+      "saveFailedStatus": "Save failed ({{status}})",
+      "saveFailed": "Save failed. Check your connection and try again."
+    },
+    "unit": "days"
+  }
+}

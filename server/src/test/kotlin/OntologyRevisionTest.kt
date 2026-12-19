@@ -22,6 +22,7 @@ import ch.nokillswit.entities.EntityImportRequest
 import ch.nokillswit.entities.EntityImportResponse
 import ch.nokillswit.entities.EntityRequest
 import ch.nokillswit.entities.EntityResponse
+import ch.nokillswit.entities.EntityReviewMarkRequest
 import ch.nokillswit.entities.SyncEntityRequest
 import ch.nokillswit.entities.ontologyRevision
 import ch.nokillswit.entityquery.SavedEntityQuery
@@ -743,6 +744,32 @@ class OntologyRevisionTest {
         } finally {
             TestIntegrationClients.service.revoke(clientId)
             TestEntities.remove(*idents.toTypedArray())
+            TestBlueprints.remove(bpId)
+        }
+    }
+
+    @Test
+    fun `a review mark never bumps the ontology revision, and the edit after it still does`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = seededClient("rev-review-mark", UserRole.ADMIN)
+        val bpId = unique("rev-bp-review")
+        val entId = unique("rev-ent-review")
+        try {
+            admin.postJson("/api/v1/blueprints", simpleBlueprint(bpId))
+            val created = admin.postJson("/api/v1/entities", entityRequest(bpId, entId)).body<EntityResponse>()
+
+            // No cached whole-workspace read, graph body or query consults the review columns (`.claude/docs/persistence.md` "V65"),
+            // so a mark changes what no revision-keyed read shows. The settings row of the thresholds is equally outside the counter.
+            val before = TestOntologyRevision.current()
+            val mark = admin.postJson("/api/v1/entities/${created.id}/review", EntityReviewMarkRequest(created.updatedAt))
+            assertEquals(HttpStatusCode.NoContent, mark.status, mark.bodyAsText())
+            assertEquals(before, TestOntologyRevision.current(), "a mark never bumps")
+
+            val edit = admin.putJson("/api/v1/entities/${created.id}", entityRequest(bpId, entId))
+            assertEquals(HttpStatusCode.NoContent, edit.status)
+            assertEquals(before + 1, TestOntologyRevision.current(), "an ordinary write after it still bumps once")
+        } finally {
+            TestEntities.remove(entId)
             TestBlueprints.remove(bpId)
         }
     }

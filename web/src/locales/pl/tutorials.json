@@ -196,6 +196,10 @@
       "overview": { "title": "Hierarchie", "body": "Ten uporządkowany słownik nazywa równoległe sposoby organizowania encji Port, na przykład według kompozycji, wdrożenia lub kosztów." },
       "rules": { "title": "Blueprint dostarcza relację rodzica", "body": "Dla każdej hierarchii blueprint może wskazać jedną ze swoich relacji pojedynczych jako łącze do rodzica. Administratorzy/ki zarządzają tutaj nazwami i kolejnością." }
     },
+    "reviewPolicy": {
+      "overview": { "title": "Zasady przeglądu", "body": "Encje powinny być co jakiś czas przeglądane: zaktualizowane albo potwierdzone jako niezmienione. Dwa okresy decydują, kiedy Toadie oznacza encję jako wymagającą przeglądu lub zaległą." },
+      "rules": { "title": "Co liczy się jako przegląd", "body": "Utworzenie, zmiana treści i akcja Oznacz jako przejrzaną uruchamiają licznik encji od nowa. Zmiana zbiorcza tego nie robi. Okresy mogą zmieniać tylko administratorzy/ki; nowe obowiązują od razu wszystkie encje." }
+    },
     "users": {
       "overview": { "title": "Użytkownicy/czki", "body": "Administratorzy/ki tworzą konta, edytują tożsamość i rolę, resetują hasła oraz otwierają ustawienia funkcji danej osoby." },
       "safety": { "title": "Dane logowania są pokazywane raz", "body": "Wygenerowane i zresetowane hasła pojawiają się tylko w oknie potwierdzenia. Skopiuj je przed zamknięciem; zmiana danych logowania unieważnia aktywne sesje tej osoby." }

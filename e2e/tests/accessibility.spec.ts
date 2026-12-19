@@ -95,6 +95,7 @@ const AUTHED_PAGES: { path: string; heading: string }[] = [
   { path: "/lifecycles", heading: "Lifecycles" },
   { path: "/namespaces", heading: "Namespaces" },
   { path: "/hierarchies", heading: "Hierarchies" },
+  { path: "/review-policy", heading: "Review policy" },
   { path: "/users", heading: "Users" },
   { path: "/changelog", heading: "Changelog" },
 ];

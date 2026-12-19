@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import i18n from "../i18n";
 import { ApiError } from "../api/http";
-import { loadErrorMessage, saveErrorMessage } from "./saveError";
+import { isEntityChanged, loadErrorMessage, saveErrorMessage } from "./saveError";
 
 const t = i18n.t;
 
@@ -38,5 +38,15 @@ describe("loadErrorMessage", () => {
     expect(loadErrorMessage(new ApiError(502, null), t)).toBe("Load failed (502)");
     expect(loadErrorMessage(timeout, t)).toBe(t("common.error.timeout"));
     expect(loadErrorMessage(new Error("net"), t)).toBe(t("common.error.network"));
+  });
+});
+
+describe("isEntityChanged", () => {
+  test("only the typed entity-changed 409 counts (2.72.0)", () => {
+    expect(isEntityChanged(new ApiError(409, { type: "urn:toadie:entity-changed" }))).toBe(true);
+    expect(isEntityChanged(new ApiError(409, { type: "about:blank" }))).toBe(false);
+    expect(isEntityChanged(new ApiError(409, null))).toBe(false);
+    expect(isEntityChanged(new ApiError(400, { type: "urn:toadie:entity-changed" }))).toBe(false);
+    expect(isEntityChanged(new Error("net"))).toBe(false);
   });
 });

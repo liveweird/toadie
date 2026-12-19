@@ -12,12 +12,15 @@ import { Link as RouterLink, useLocation } from "react-router-dom";
  */
 export default function PageHeader({
   title,
+  titleMarker,
   description,
   backTo,
   actions,
   toolbar,
 }: {
   title: string;
+  /** A small marker right after the title (the review icon); beside the heading, never part of its name. */
+  titleMarker?: ReactNode;
   description?: ReactNode;
   backTo?: { to: string; label: string };
   actions?: ReactNode;
@@ -37,7 +40,10 @@ export default function PageHeader({
               </Group>
             </Anchor>
           )}
-          <Title order={2} data-tour="page-heading" data-tour-path={pathname}>{title}</Title>
+          <Group gap="xs" wrap="nowrap">
+            <Title order={2} data-tour="page-heading" data-tour-path={pathname}>{title}</Title>
+            {titleMarker}
+          </Group>
           {description && (
             <Text c="dimmed" size="sm">
               {description}

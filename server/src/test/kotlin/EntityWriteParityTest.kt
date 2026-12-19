@@ -164,7 +164,7 @@ class EntityWriteParityTest {
     private fun EntityResponse.normalised(): EntityResponse =
         copy(
             id = 0u, blueprintId = 0u, createdBy = 0u, creatorName = "", createdAt = 0, updatedAt = 0,
-            lastSyncedAt = if (lastSyncedAt > 0) 1 else 0,
+            lastSyncedAt = if (lastSyncedAt > 0) 1 else 0, lastReviewedAt = if (lastReviewedAt > 0) 1 else 0,
         )
 
     private fun encode(response: EntityResponse): String = blueprintJson.encodeToString(EntityResponse.serializer(), response.normalised())
@@ -194,6 +194,7 @@ class EntityWriteParityTest {
                         listOf(
                             it[b.identifier], it[e.identifier], it[e.title], it[e.icon], it[e.team], it[e.document], it[e.sourceUrl],
                             if (it[e.lastSyncedAt] > 0) "synced" else "never",
+                            if (it[e.lastReviewedAt] > 0) "reviewed" else "unreviewed",
                             if (it[e.syncedContent] != null) "baseline" else "no-baseline",
                             if (it[e.markedAsDeleted]) "deleted" else "active",
                         ).joinToString(" | "),

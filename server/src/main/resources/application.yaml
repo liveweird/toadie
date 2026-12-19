@@ -58,6 +58,8 @@ ktor:
       - ch.nokillswit.entities.EntityRoutesKt.configureEntityRoutes
       # Source locations (2.63.0): reads over the entities' own source_url column; no state of its own.
       - ch.nokillswit.entities.EntitySourceRoutesKt.configureEntitySourceRoutes
+      # Entity review (2.72.0): the thresholds, the due/overdue overlay and "mark as reviewed".
+      - ch.nokillswit.entities.EntityReviewRoutesKt.configureEntityReviewRoutes
       - ch.nokillswit.entityquery.SavedEntityQueryRoutesKt.configureSavedEntityQueryRoutes
       - ch.nokillswit.conversion.ConversionMappingRoutesKt.configureConversionMappingRoutes
       - ch.nokillswit.auth.AuthRoutesKt.configureAuthRoutes

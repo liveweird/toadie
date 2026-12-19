@@ -5,7 +5,16 @@ import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import DataTable from "../components/DataTable";
 import { Link as RouterLink } from "react-router-dom";
-import { IconBox, IconDownload, IconFileImport, IconPencil, IconPlus, IconRefresh, IconTrash } from "@tabler/icons-react";
+import {
+  IconBox,
+  IconClockCheck,
+  IconDownload,
+  IconFileImport,
+  IconPencil,
+  IconPlus,
+  IconRefresh,
+  IconTrash,
+} from "@tabler/icons-react";
 import type { Blueprint } from "../api/blueprints";
 import { deleteEntity, type Entity } from "../api/entities";
 import ClearableTextInput from "../components/ClearableTextInput";
@@ -16,8 +25,11 @@ import EntityComputedValue from "../components/EntityComputedValue";
 import EntityFindingsBadge from "../components/EntityFindingsBadge";
 import EntityLinkMenuItems from "../components/EntityLinkMenuItems";
 import FilterPanel from "../components/FilterPanel";
+import MarkReviewedModal from "../components/MarkReviewedModal";
 import PageHeader from "../components/PageHeader";
 import PaginationBar from "../components/PaginationBar";
+import ReviewStatusIcon from "../components/ReviewStatusIcon";
+import ReviewStatusSelect from "../components/ReviewStatusSelect";
 import RowActionsMenu from "../components/RowActionsMenu";
 import SortHeader from "../components/SortHeader";
 import SyncEntityModal from "../components/SyncEntityModal";
@@ -26,11 +38,13 @@ import TableLoadingRow from "../components/TableLoadingRow";
 import TierDot from "../components/TierDot";
 import { renderTierOption } from "../components/renderTierOption";
 import TierFocusSelect from "../components/TierFocusSelect";
-import { useBlueprintParam, useQParam, useTeamParam } from "../hooks/useBlueprintParam";
+import { useBlueprintParam, useQParam, useReviewStatusParam, useTeamParam } from "../hooks/useBlueprintParam";
 import { useBlueprints } from "../hooks/useBlueprints";
 import { useDeleteConfirm } from "../hooks/useDeleteConfirm";
 import { useEntities } from "../hooks/useEntities";
 import { useEntityOptions } from "../hooks/useEntityOptions";
+import { useEntityReviewStatus } from "../hooks/useEntityReviewStatus";
+import { useMarkReviewed } from "../hooks/useMarkReviewed";
 import { usePagedSort } from "../hooks/usePagedSort";
 import { useTierFocus } from "../hooks/useTierFocus";
 import { previewComputedColumns, type ComputedDefinition } from "../utils/computedProperties";
@@ -40,19 +54,24 @@ import { editEntityPath, entityViewPath, newEntityPath } from "../utils/entityLi
 import { entityExportFileName, entityExportJson, downloadJson } from "../utils/ontologyExport";
 import { ontologyImportPath } from "../utils/ontologyLinks";
 import { formatDateTime, relativeTimeAgo } from "../utils/relativeTime";
+import { reviewedTitle } from "../utils/entityReview";
+import { reviewFilterStatuses } from "../utils/reviewStatus";
 import { loadErrorMessage } from "../utils/saveError";
 import { TEAM_BLUEPRINT } from "../utils/systemBlueprints";
 import { blueprintTier, blueprintTierLookup, byTier, propertyTier, withinFocus, type Tier } from "../utils/tiers";
 
-const SORT_FIELDS = ["identifier", "title", "updatedAt", "lastSyncedAt"] as const;
+const SORT_FIELDS = ["identifier", "title", "updatedAt", "lastReviewedAt", "lastSyncedAt"] as const;
 type SortField = (typeof SORT_FIELDS)[number];
 
 const SETTINGS_KEY = "entities";
 const MAX_COLUMN_PROPERTIES = 3;
-const IDENTITY_COLUMN_WIDTH = 260;
-const TEAM_COLUMN_WIDTH = 170;
-const UPDATED_COLUMN_WIDTH = 140;
-const LAST_SYNC_COLUMN_WIDTH = 140;
+// 2.72.0: the Updated header now carries a second sort control (last review) and its cell a second
+// line, so it took 40 px; the table's total stays where it was so a 1440-wide viewport still fits
+// the typical blueprint without sideways scrolling (identity -20, team -10, last sync -10).
+const IDENTITY_COLUMN_WIDTH = 240;
+const TEAM_COLUMN_WIDTH = 160;
+const UPDATED_COLUMN_WIDTH = 180;
+const LAST_SYNC_COLUMN_WIDTH = 130;
 const OPERATIONS_COLUMN_WIDTH = 48;
 
 // One preview column is either a plain schema property (string/number/boolean, rendered
@@ -164,6 +183,12 @@ function schemaPreviewColumns(blueprint: Blueprint): Extract<PreviewColumn, { ki
  * widths, Updated, Last sync (source references & HTTP re-sync, 2.9.0 — `SyncStateText`, the
  * catalog files' own column one level down), and the row's Operations kebab. The identifier
  * header's `SortHeader` carries a `secondary` slot so Title stays sortable from the same cell.
+ *
+ * Entity review (2.72.0): a review-due/overdue marker beside the findings badge (the status comes
+ * from the server's overlay, never a client date comparison), the last review as a dimmed second
+ * line in the Updated cell with its own sort control in that header (no extra column — the table
+ * must still fit a 1440-wide viewport), a Review status filter in the drawer (`?reviewStatus=`)
+ * and "Mark as reviewed" in the row menu.
  */
 export default function Entities() {
   const { t, i18n } = useTranslation();
@@ -174,11 +199,14 @@ export default function Entities() {
   const { options: teamOptions } = useEntityOptions(TEAM_BLUEPRINT);
   const selectedBlueprint = blueprint ? blueprints.find((b) => b.identifier === blueprint) : undefined;
   const { q, setQ } = useQParam();
+  const { reviewFilter, setReviewFilter } = useReviewStatusParam();
+  const { statusOf } = useEntityReviewStatus();
+  const markReviewed = useMarkReviewed();
   const [focus, setFocus] = useTierFocus("entities.filter.focusTier");
   const [syncTarget, setSyncTarget] = useState<EntitySyncTarget | null>(null);
 
   const { page, setPage, pageSize, setPageSize, sortField, sortDir, sortParam, toggleSort } =
-    usePagedSort<SortField>("identifier", [blueprint, team, q], {
+    usePagedSort<SortField>("identifier", [blueprint, team, q, reviewFilter], {
       key: SETTINGS_KEY,
       sortFields: SORT_FIELDS,
     });
@@ -187,6 +215,7 @@ export default function Entities() {
     blueprint: blueprint ?? undefined,
     team: team ?? undefined,
     q: q || undefined,
+    reviewStatus: reviewFilter ? reviewFilterStatuses(reviewFilter) : undefined,
     page,
     pageSize,
     sort: sortParam,
@@ -250,7 +279,7 @@ export default function Entities() {
         toolbar={
           <FilterPanel
             storageKey="entities"
-            activeFilterCount={(team ? 1 : 0) + (q ? 1 : 0) + (focus !== null ? 1 : 0)}
+            activeFilterCount={(team ? 1 : 0) + (q ? 1 : 0) + (focus !== null ? 1 : 0) + (reviewFilter ? 1 : 0)}
             aside={
               <Select
                 aria-label={t("entities.field.blueprint")}
@@ -276,6 +305,7 @@ export default function Entities() {
               clearButtonProps={{ "aria-label": t("entities.filter.clearTeam") }}
               w={240}
             />
+            <ReviewStatusSelect value={reviewFilter} onChange={setReviewFilter} />
             <TierFocusSelect value={focus} onChange={setFocus} />
             <ClearableTextInput label={t("entities.filter.q")} value={q} onChange={setQ} clearLabel={t("entities.filter.clearQ")} />
           </FilterPanel>
@@ -324,6 +354,7 @@ export default function Entities() {
                 activeField={sortField}
                 activeDir={sortDir}
                 onToggle={toggleSort}
+                secondary={{ field: "lastReviewedAt", label: t("entityReview.list.sortLabel") }}
                 width={UPDATED_COLUMN_WIDTH}
               />
               <SortHeader
@@ -363,6 +394,7 @@ export default function Entities() {
                       <Text size="xs" c="dimmed" truncate style={{ minWidth: 0 }} title={entity.title}>
                         {entity.title}
                       </Text>
+                      <ReviewStatusIcon status={statusOf(entity.id)} lastReviewedAt={entity.lastReviewedAt} />
                       <EntityFindingsBadge findings={entity.findings} />
                     </Group>
                   </Table.Td>
@@ -402,6 +434,11 @@ export default function Entities() {
                     <Text size="sm" title={formatDateTime(entity.updatedAt, i18n.language)}>
                       {relativeTimeAgo(entity.updatedAt, i18n.language)}
                     </Text>
+                    <Text size="xs" c="dimmed" truncate title={reviewedTitle(entity, t, i18n.language)}>
+                      {entity.lastReviewedAt > 0
+                        ? t("entityReview.list.reviewed", { when: relativeTimeAgo(entity.lastReviewedAt, i18n.language) })
+                        : t("entityReview.list.never")}
+                    </Text>
                   </Table.Td>
                   <Table.Td>
                     <SyncStateText file={syncStateSource(entity)} />
@@ -416,6 +453,15 @@ export default function Entities() {
                         aria-label={t("common.action.editAria", { name: entity.identifier })}
                       >
                         {t("common.action.edit")}
+                      </Menu.Item>
+                      <Menu.Item
+                        leftSection={<IconClockCheck size={14} />}
+                        aria-label={t("entityReview.markActionAria", { name: entity.identifier })}
+                        onClick={() =>
+                          markReviewed.request({ id: entity.id, identifier: entity.identifier, updatedAt: entity.updatedAt })
+                        }
+                      >
+                        {t("entityReview.markAction")}
                       </Menu.Item>
                       <Menu.Item
                         leftSection={<IconDownload size={14} />}
@@ -473,6 +519,7 @@ export default function Entities() {
         errorMessage={(err) => entityDeleteErrorMessage(err, t)}
       />
       <SyncEntityModal target={syncTarget} onClose={() => setSyncTarget(null)} />
+      <MarkReviewedModal review={markReviewed} />
     </Stack>
   );
 }

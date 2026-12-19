@@ -18,6 +18,7 @@ import {
   IconSchema,
   IconShieldCheck,
   IconBinaryTree2,
+  IconClockCheck,
   IconSitemap,
   IconTag,
   IconToggleLeft,
@@ -30,7 +31,7 @@ import { catalogFilesPath } from "./catalogFileLinks";
 import { conformancePath } from "./conformanceLinks";
 import { conversionMappingsPath, exportBackstagePath } from "./conversionLinks";
 import { entitiesBasePath, entityGraphPath, entityHierarchyPath, entityMatrixPath } from "./entityLinks";
-import { entitySourcesPath, ontologyErrorsPath, ontologyImportPath } from "./ontologyLinks";
+import { entitySourcesPath, ontologyErrorsPath, ontologyImportPath, reviewPolicyPath } from "./ontologyLinks";
 
 /**
  * The two product worlds (v2.3.0): Backstage's catalog files and Port's ontology. The sidebar
@@ -126,7 +127,10 @@ const NAV_SECTIONS: ReadonlyArray<NavSection> = [
   {
     label: "appShell.section.portDictionaries",
     world: "port",
-    items: [{ to: "/hierarchies", label: "appShell.nav.hierarchies", icon: IconBinaryTree2 }],
+    items: [
+      { to: "/hierarchies", label: "appShell.nav.hierarchies", icon: IconBinaryTree2 },
+      { to: reviewPolicyPath, label: "appShell.nav.reviewPolicy", icon: IconClockCheck },
+    ],
   },
   {
     label: "appShell.section.administration",

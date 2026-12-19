@@ -43,7 +43,7 @@ describe("sectionsFor", () => {
       "/ontology/import",
     ]);
     const dictionaries = sections.find((s) => s.label === "appShell.section.portDictionaries");
-    expect(dictionaries?.items.map((l) => l.to)).toContain("/hierarchies");
+    expect(dictionaries?.items.map((l) => l.to)).toEqual(["/hierarchies", "/review-policy"]);
   });
 
   describe("feature-tagged leaves", () => {
@@ -124,6 +124,7 @@ describe("worldOf", () => {
   test("Port routes", () => {
     for (const path of [
       "/hierarchies",
+      "/review-policy",
       "/entities/new",
       "/entities/versions",
       "/ontology/import",

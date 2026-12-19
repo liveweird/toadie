@@ -23,7 +23,12 @@ import org.jetbrains.exposed.v1.core.ResultRow
  * lives in the params' field-level diff rather than in the type.
  */
 @Serializable
-enum class EntityEventType { CREATED, UPDATED, SYNCED, DELETED }
+enum class EntityEventType {
+    CREATED, UPDATED, SYNCED, DELETED,
+
+    /** 2.72.0: someone confirmed the entity is still right ("Mark as reviewed") — no field changed, so no params but a bulk run's. */
+    REVIEWED,
+}
 
 /**
  * One history entry as the (later) `GET /entities/{id}/events` serves it. Structural on purpose:

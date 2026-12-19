@@ -85,6 +85,7 @@ internal val SORTABLE_COLUMNS: Map<String, Column<*>> = mapOf(
     "title" to EntityService.Entities.title,
     "updatedAt" to EntityService.Entities.updatedAt,
     "lastSyncedAt" to EntityService.Entities.lastSyncedAt,
+    "lastReviewedAt" to EntityService.Entities.lastReviewedAt,
 )
 
 /** The ONE sortable whitelist — mirrors `catalog/CatalogFileService.kt`'s `CATALOG_FILE_SORT_FIELDS`. */
@@ -210,6 +211,10 @@ class EntityService(
         val lastSyncedAt = long("last_synced_at").default(0)
         // The request-shaped document snapshot taken at sync time — the sync modal's baseline. NULL = never synced.
         val syncedContent = text("synced_content").nullable()
+        // Entity review (2.72.0, V65): epoch millis of the last review (a create, a change of a stored field, a kept-local sync or an
+        // explicit mark), 0 = never; and who did it (null only for a row written without one). Status is computed from these, never stored.
+        val lastReviewedAt = long("last_reviewed_at").default(0)
+        val lastReviewedBy = reference("last_reviewed_by", UserService.Users).nullable()
     }
 
     /**
@@ -229,7 +234,9 @@ class EntityService(
         }
 
     private fun wroteNothing(result: Any?): Boolean =
-        (result is EntityUpdateResult && result.affected == 0) || (result is EntityDeleteResult && result.affected == 0)
+        (result is EntityUpdateResult && result.affected == 0) || (result is EntityDeleteResult && result.affected == 0) ||
+            // A review mark changes nothing the conformance reconciler reads (2.72.0): never a wake.
+            result is EntityReviewMarkResult
 
     internal fun active(): Op<Boolean> = Entities.markedAsDeleted eq false
 
@@ -240,6 +247,7 @@ class EntityService(
     internal fun joined() = Entities
         .join(UserService.Users, JoinType.INNER, onColumn = Entities.createdBy, otherColumn = UserService.Users.id)
         .join(BlueprintService.Blueprints, JoinType.INNER, onColumn = Entities.blueprintId, otherColumn = BlueprintService.Blueprints.id)
+        .join(reviewerAlias, JoinType.LEFT, onColumn = Entities.lastReviewedBy, otherColumn = reviewerAlias[UserService.Users.id])
 
     // Widened to internal (from private) so entities/EntityFilter.kt's team/blueprint filter
     // helpers — which need to read `.id`/`.definition` — can take it as a parameter; the ONE
@@ -342,6 +350,8 @@ class EntityService(
         val updatedAt: Long,
         val sourceUrl: String?,
         val lastSyncedAt: Long,
+        val lastReviewedAt: Long = 0L,
+        val reviewer: EntityReviewer? = null,
     )
 
     internal fun ResultRow.toRawEntity(budget: OntologyReadBudget? = null): RawEntity = RawEntity(
@@ -359,6 +369,8 @@ class EntityService(
         updatedAt = this[Entities.updatedAt],
         sourceUrl = this[Entities.sourceUrl],
         lastSyncedAt = this[Entities.lastSyncedAt],
+        lastReviewedAt = this[Entities.lastReviewedAt],
+        reviewer = reviewerOf(),
     )
 
     /**
@@ -403,6 +415,10 @@ class EntityService(
             updatedAt = raw.updatedAt,
             sourceUrl = raw.sourceUrl,
             lastSyncedAt = raw.lastSyncedAt,
+            lastReviewedAt = raw.lastReviewedAt,
+            reviewerName = raw.reviewer?.name,
+            reviewerDeleted = raw.reviewer?.deleted,
+            reviewerServiceAccount = raw.reviewer?.serviceAccount,
         )
     }
 
@@ -652,7 +668,7 @@ class EntityService(
     /**
      * The create's write: the row, its CREATED history event, its first version and the ontology-revision bump, in the caller's locked
      * transaction —
-     * kept here, beside the other three sites that write `entities` (`EntityWriteSitesTest`), though the create itself (`EntityCreate.kt`)
+     * kept here, beside the other sites that write `entities` (`EntityWriteSitesTest`), though the create itself (`EntityCreate.kt`)
      * lives in extension functions.
      */
     internal suspend fun storeCreated(
@@ -701,6 +717,9 @@ class EntityService(
             it[Entities.sourceUrl] = sourceUrlValue
             it[Entities.lastSyncedAt] = lastSyncedAtValue
             it[Entities.syncedContent] = syncedContentValue
+            // A creation is a review (2.72.0, V65): by the acting user, an MCP write's service account included.
+            it[lastReviewedAt] = now
+            it[lastReviewedBy] = callerId
         }[Entities.id].value
     }
 
@@ -824,7 +843,11 @@ class EntityService(
         )
 
         val finalRequest = request.copy(team = team, properties = document.properties, relations = document.relations)
-        val resolved = replaceRow(id, row, finalRequest, source, now) ?: return EntityUpdateResult(0, emptyList(), null)
+        // Whether this write is a review (2.72.0, V65): decided per kind from the diff History records (the reference
+        // left out), before the row is written, so the one UPDATE of `replaceRow` carries it and no write gains a statement.
+        val contentChanges = entityChanges(storedState, finalRequest.toEventState(storedState.sourceUrl), currentBlueprint.definition)
+        val reviewer = actingUserId.takeIf { kind.resetsReview(changed = !contentChanges.isEmpty) }
+        val resolved = replaceRow(id, row, finalRequest, source, now, reviewer) ?: return EntityUpdateResult(0, emptyList(), null)
         // V39 — a PUT always bumps, even a byte-identical resubmission (updatedAt already does
         // the same unconditionally, `.claude/docs/persistence.md`'s "D2" rule); shared by
         // `update` and `entities/EntitySync.kt`'s `syncFromSource`, which both call this.

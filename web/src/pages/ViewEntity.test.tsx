@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes, useLocation } from "react-router-dom";
 import ViewEntity from "./ViewEntity";
 import { blueprintResponse, entityConformanceRow, entityResponse, pageOf } from "../test/fixtures";
@@ -200,6 +200,92 @@ describe("ViewEntity page", () => {
     // The fixed alert lines AND the per-field message each carry the server's wording.
     expect(screen.getAllByText("Docs is not a valid URL").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByRole("link", { name: "gateway" })).toBeInTheDocument();
+  });
+
+  describe("entity review (2.72.0)", () => {
+    const REVIEWED = {
+      ...ENTITY,
+      lastReviewedAt: 1_700_000_500_000,
+      reviewerName: "Ada Lovelace",
+      reviewerDeleted: false,
+      reviewerServiceAccount: false,
+    };
+
+    test("the Details name when the entity was last reviewed and by whom; a never-reviewed row says so", async () => {
+      stub({ entity: REVIEWED });
+      const first = renderView("/entities/service/payments-api");
+      expect(await screen.findByText("Last reviewed")).toBeInTheDocument();
+      expect(screen.getByText(/ by Ada Lovelace$/)).toBeInTheDocument();
+      first.unmount();
+
+      stub({ entity: { ...ENTITY, lastReviewedAt: 0 } });
+      renderView("/entities/service/payments-api");
+      expect(await screen.findByText("Never reviewed")).toBeInTheDocument();
+    });
+
+    test("a due or overdue review wears the marker beside the title actions, a current one wears none", async () => {
+      stub({
+        extra: [
+          {
+            match: "/api/v1/entities/review-status",
+            respond: { status: 200, body: { generatedAt: 1, due: [], overdue: [5] } },
+          },
+        ],
+      });
+      renderView("/entities/service/payments-api");
+      expect(await screen.findByRole("img", { name: /^Review overdue/ })).toBeInTheDocument();
+    });
+
+    test("a failed overlay leaves the page working without a marker", async () => {
+      stub({ extra: [{ match: "/api/v1/entities/review-status", respond: { status: 500, body: { title: "x" } } }] });
+      renderView("/entities/service/payments-api");
+      expect(await screen.findByRole("heading", { level: 2, name: "Payments API" })).toBeInTheDocument();
+      expect(screen.queryByRole("img", { name: /^Review/ })).not.toBeInTheDocument();
+    });
+
+    test("Mark as reviewed confirms, sends the updatedAt the page displays and refreshes the page", async () => {
+      const fetchStub = stub({
+        extra: [{ method: "POST", match: "/api/v1/entities/5/review", respond: new Response(null, { status: 204 }) }],
+      });
+      const user = userEvent.setup();
+      renderView("/entities/service/payments-api");
+
+      await user.click(await screen.findByRole("button", { name: "Mark as reviewed" }));
+      const dialog = await screen.findByRole("dialog", { name: "Mark as reviewed?" });
+      await user.click(within(dialog).getByRole("button", { name: "Mark as reviewed" }));
+
+      await waitFor(() => expect(showSuccessToast).toHaveBeenCalledWith("Marked as reviewed"));
+      const post = fetchStub.mock.calls.find(([, init]) => init?.method === "POST");
+      expect(post?.[0]).toBe("/api/v1/entities/5/review");
+      expect(JSON.parse(String(post?.[1]?.body))).toEqual({ expectedUpdatedAt: ENTITY.updatedAt });
+    });
+
+    test("a 409 says the entity changed since it was opened and offers a reload, never a second mark", async () => {
+      const fetchStub = stub({
+        extra: [
+          {
+            method: "POST",
+            match: "/api/v1/entities/5/review",
+            respond: new Response(JSON.stringify({ type: "urn:toadie:entity-changed", status: 409 }), {
+              status: 409,
+              headers: { "Content-Type": "application/problem+json" },
+            }),
+          },
+        ],
+      });
+      const user = userEvent.setup();
+      renderView("/entities/service/payments-api");
+
+      await user.click(await screen.findByRole("button", { name: "Mark as reviewed" }));
+      const dialog = await screen.findByRole("dialog", { name: "Mark as reviewed?" });
+      await user.click(within(dialog).getByRole("button", { name: "Mark as reviewed" }));
+
+      expect(await within(dialog).findByText(/This entity changed since you opened it/)).toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: "Reload" })).toBeInTheDocument();
+      expect(within(dialog).queryByRole("button", { name: "Mark as reviewed" })).not.toBeInTheDocument();
+      expect(showSuccessToast).not.toHaveBeenCalled();
+      expect(fetchStub.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+    });
   });
 
   describe("Copy link", () => {

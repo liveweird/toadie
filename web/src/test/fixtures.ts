@@ -75,6 +75,7 @@ export function entityResponse(overrides: Partial<Entity> = {}): Entity {
     createdAt: EPOCH,
     updatedAt: EPOCH,
     lastSyncedAt: 0,
+    lastReviewedAt: EPOCH,
     ...overrides,
   };
 }

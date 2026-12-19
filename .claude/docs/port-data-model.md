@@ -265,6 +265,16 @@ Unset optionals are ABSENT, never `null` — the `blueprintJson` convention, reu
 | `properties` | no | `{ <propertyId>: JSON value }`, keyed by the blueprint's declared property ids; defaults to empty. |
 | `relations` | no | `{ <relationId>: string \| string[] \| null }` — single vs many follows the blueprint relation's `many`; `null` means unset (never an error by itself). Defaults to empty. |
 
+**Review (2.72.0, V65).** A response also carries `lastReviewedAt` (epoch millis, 0 = never reviewed; always present) and, when a reviewer is
+recorded, `reviewerName` plus the flags `reviewerDeleted` / `reviewerServiceAccount` (the History actor shape: the three facts ride together
+or are all absent). They are envelope state like `updatedAt`: never part of the Port document, never accepted on a write, never exported
+(the SPA's export and import strip them). The status (`CURRENT` / `DUE` / `OVERDUE`) is NOT on the entity: it is derived from
+`lastReviewedAt` and the two global thresholds (`GET /api/v1/entity-review-policy`, ADMIN-replaced, default 90 / 180 days) in one SQL
+predicate, so a threshold change moves every status without touching a row. A write counts as a review of the entity it writes when it
+changes a stored field (a create always, a kept-local source sync always); a bulk change, an unlink, a rename's rewrite of a referrer, a
+no-op save and a `sourceUrl`-only change do not; "Mark as reviewed" (`POST /api/v1/entities/{id}/review`) is the explicit review and
+changes nothing else. Rules and enforcement: `persistence.md` "V65: entity review"; the status is not readable from the entity query language.
+
 ### Validation — `entityFindings`, a PURE function
 
 Two layers, the phase-1 shape: `validateEntityRequest` enforces the blueprint-FREE shape rules

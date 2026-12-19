@@ -2,13 +2,16 @@ import { useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
 import { Anchor, Button, Fieldset, Grid, Group, Paper, Stack, Text, Title } from "@mantine/core";
-import { IconHistory, IconLink, IconPencil } from "@tabler/icons-react";
+import { IconClockCheck, IconHistory, IconLink, IconPencil } from "@tabler/icons-react";
 import type { Blueprint } from "../api/blueprints";
 import type { Entity } from "../api/entities";
 import { useCopyEntityLink } from "../hooks/useCopyEntityLink";
+import { useEntityReviewStatus } from "../hooks/useEntityReviewStatus";
+import { useMarkReviewed } from "../hooks/useMarkReviewed";
 import { computedDefinitions, computedPropertyIds, computedValuesOf } from "../utils/computedProperties";
 import { entityFindingMessage, indexEntityFindings, type EntityFieldFindings } from "../utils/entityFieldFindings";
 import { teamValuesOf } from "../utils/entityForm";
+import { actorName } from "../utils/entityFieldLabels";
 import { editEntityPath, entitiesPath, entityVersionsPath } from "../utils/entityLinks";
 import { plainValueText, relationValuesOf, unknownPropertyIds } from "../utils/entityView";
 import { formatDateTime, relativeTimeAgo } from "../utils/relativeTime";
@@ -21,7 +24,9 @@ import EntityFindingsBadge from "./EntityFindingsBadge";
 import EntityPropertyValue from "./EntityPropertyValue";
 import EntityRefLink from "./EntityRefLink";
 import ExternalValueLink from "./ExternalValueLink";
+import MarkReviewedModal from "./MarkReviewedModal";
 import PageHeader from "./PageHeader";
+import ReviewStatusIcon from "./ReviewStatusIcon";
 import SyncStateText, { syncStateSource } from "./SyncStateText";
 import TierLabel from "./TierLabel";
 import { httpLink } from "../utils/conformance";
@@ -164,6 +169,28 @@ function TeamRow({ entity, blueprint, findings }: { entity: Entity; blueprint: B
   );
 }
 
+/** When the entity was last reviewed and by whom ("Never reviewed" for a row written without a reviewer). */
+function LastReviewed({ entity }: { entity: Entity }) {
+  const { t, i18n } = useTranslation();
+  if (entity.lastReviewedAt <= 0) {
+    return (
+      <Text size="sm" c="dimmed">
+        {t("entityReview.never")}
+      </Text>
+    );
+  }
+  const when = relativeTimeAgo(entity.lastReviewedAt, i18n.language);
+  const who =
+    entity.reviewerName === undefined
+      ? null
+      : actorName(entity.reviewerName, entity.reviewerDeleted ?? false, entity.reviewerServiceAccount ?? false, t);
+  return (
+    <Text size="sm" title={formatDateTime(entity.lastReviewedAt, i18n.language)}>
+      {who === null ? when : t("entityReview.lastReviewedBy", { when, name: who })}
+    </Text>
+  );
+}
+
 function DetailsPanel({ entity, blueprint, findings }: { entity: Entity; blueprint: Blueprint; findings: EntityFieldFindings }) {
   const { t, i18n } = useTranslation();
   const source = entity.sourceUrl;
@@ -199,6 +226,9 @@ function DetailsPanel({ entity, blueprint, findings }: { entity: Entity; bluepri
             {relativeTimeAgo(entity.updatedAt, i18n.language)}
           </Text>
         </FieldRow>
+        <FieldRow label={t("entityReview.lastReviewed")}>
+          <LastReviewed entity={entity} />
+        </FieldRow>
       </Stack>
     </Paper>
   );
@@ -226,11 +256,21 @@ export default function EntityView({
 }) {
   const { t } = useTranslation();
   const copyLink = useCopyEntityLink();
+  const { statusOf } = useEntityReviewStatus();
+  const markReviewed = useMarkReviewed();
   const findings = useMemo(() => indexEntityFindings(entity.findings), [entity.findings]);
   const definitions = computedDefinitions(blueprint);
   const actions = (
     <>
       <EntityFindingsBadge findings={entity.findings} />
+      <Button
+        variant="default"
+        size="sm"
+        leftSection={<IconClockCheck size={14} />}
+        onClick={() => markReviewed.request({ id: entity.id, identifier: entity.identifier, updatedAt: entity.updatedAt })}
+      >
+        {t("entityReview.markAction")}
+      </Button>
       {copyLink && (
         <Button
           variant="default"
@@ -259,6 +299,7 @@ export default function EntityView({
     <Stack gap="md">
       <PageHeader
         title={entity.title}
+        titleMarker={<ReviewStatusIcon status={statusOf(entity.id)} lastReviewedAt={entity.lastReviewedAt} />}
         description={
           <>
             {blueprint.title || blueprint.identifier} ·{" "}
@@ -313,6 +354,7 @@ export default function EntityView({
           </Grid.Col>
         )}
       </Grid>
+      <MarkReviewedModal review={markReviewed} />
     </Stack>
   );
 }

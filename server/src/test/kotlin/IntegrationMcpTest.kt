@@ -583,6 +583,12 @@ class IntegrationMcpTest {
                 val storedId = createdContent["id"]!!.jsonPrimitive.content.toUInt()
                 val serviceUserId = checkNotNull(entityCreatedBy(storedId))
                 assertNotEquals(owner, serviceUserId, "an MCP write must never be attributed to the login user")
+                // 2.72.0: the creation is a review, by the service account — the reviewer an MCP write records.
+                assertEquals(serviceUserId, TestEntities.reviewOf(storedId).lastReviewedBy)
+                val agedAt = TestEntities.twentyYearsAgo()
+                TestEntities.backdateReview(storedId, agedAt, by = owner)
+                // The flags are the REVIEWER's, not the creator's: the creator here is the service account, the reviewer a person.
+                assertEquals(false, TestEntities.service.read(storedId)!!.reviewerServiceAccount)
 
                 val createdEvent = assertNotNull(capture.awaitEvent { it.message == "entity.created" })
                 assertTrue(createdEvent.hasKeyValue("byUserId", serviceUserId.toLong()))
@@ -599,6 +605,11 @@ class IntegrationMcpTest {
                 ).rpc()
                 val updatedContent = updated["result"]!!.jsonObject["structuredContent"]!!.jsonObject
                 assertEquals("UPDATED", updatedContent["status"]!!.jsonPrimitive.content)
+                // ... and so is an MCP update that changes the entity: the service account becomes the reviewer.
+                val reviewed = TestEntities.reviewOf(storedId)
+                assertEquals(serviceUserId, reviewed.lastReviewedBy)
+                assertEquals(true, TestEntities.service.read(storedId)!!.reviewerServiceAccount)
+                assertTrue(reviewed.lastReviewedAt > agedAt)
 
                 // The entity's history (V51): an MCP write is an import-pipeline write attributed to the service account.
                 val history = TestEntityEvents.of(storedId)
@@ -1166,6 +1177,9 @@ class IntegrationMcpTest {
             }
             val client = jsonClient()
             val targets = rows.map { it.id to null as Long? }
+            // 2.72.0: a bulk change is not a review, so the reviewer and the date the rows carry must survive the run.
+            val agedAt = TestEntities.twentyYearsAgo()
+            rows.forEach { TestEntities.backdateReview(it.id, agedAt, by = owner) }
             val arguments = { dryRun: Boolean ->
                 toolCallParams(
                     "bulk_change_entities",
@@ -1184,6 +1198,11 @@ class IntegrationMcpTest {
                 val bulkId = applied["bulkId"]!!.jsonPrimitive.content
                 assertEquals(listOf("UPDATED", "UPDATED", "UNCHANGED"), applied.statuses())
                 rows.forEach { assertEquals(JsonPrimitive("new"), TestEntities.service.read(it.id)!!.properties["note"]) }
+                rows.forEach {
+                    val review = TestEntities.reviewOf(it.id)
+                    assertEquals(agedAt, review.lastReviewedAt, "an MCP bulk change is not a review")
+                    assertEquals(owner, review.lastReviewedBy)
+                }
 
                 // history: origin=bulk + bulkId, attributed to the service account (never the owner), none for the unchanged row
                 val event = TestEntityEvents.of(rows[0].id).last()
