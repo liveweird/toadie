@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicLong
  * remembered as the old value. It is kept across a successful commit, which is where the cross-transaction gain is.
  *
  * Correct only while nothing else changes the setting behind the cache: only the transaction's `queryTimeout` (Exposed's
- * `defaultQueryTimeout`, `Database.kt`) may. Neither r2dbc-pool 1.0.2 nor r2dbc-postgresql 1.1.3 ever issues a `RESET` or
+ * `defaultQueryTimeout`, `Database.kt`) may. Neither r2dbc-pool 1.0.2 nor r2dbc-postgresql 1.1.4 ever issues a `RESET` or
  * `DISCARD` on a connection (checked from the bytecode), and nothing in `server/src/main` sets the timeout itself.
  * The decorator hides `io.r2dbc.spi.Lifecycle` (postAllocate/preRelease) from `PooledConnection` should a future driver
  * implement it: re-check this class on every driver or pool upgrade.

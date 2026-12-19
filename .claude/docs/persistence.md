@@ -75,7 +75,7 @@ The `org.postgresql:postgresql` JDBC driver is on the classpath solely for Flywa
 - **Applies when:** touching `postgres.preparedStatementCacheQueries` or the `PREPARED_STATEMENT_CACHE_QUERIES` option in
   `infra/db/Database.kt`, upgrading r2dbc-postgresql, or writing any statement whose SQL TEXT varies with the request (an `IN (?, ...)`
   list, a multi-row `VALUES`, a spliced column list).
-- **Requirement:** r2dbc-postgresql 1.1.3 (verified from its bytecode: `StatementCache.fromPreparedStatementCacheQueries`) keeps every
+- **Requirement:** r2dbc-postgresql 1.1.4 (verified from its bytecode: `StatementCache.fromPreparedStatementCacheQueries`) keeps every
   parametrised statement's SQL text, keyed with its parameter types, as a NAMED server-side prepared statement per physical connection
   (`S_<n>`; a statement with no parameter runs as a simple query and is never cached). Its default `-1` is UNBOUNDED (an
   `IndefiniteStatementCache`), `0` disables the cache, and `N > 0` is a `BoundedStatementCache`: an access-ordered `LinkedHashMap`
@@ -326,7 +326,7 @@ The `org.postgresql:postgresql` JDBC driver is on the classpath solely for Flywa
   wrapper, so a new default method fails the test too (a new abstract one also fails the compile, the wrappers do not
   use `by`). The frozen-relay and paused-container cases are listed in the Enforcement of "A hung database is bounded".
 - **Exception:** the streaming gap is measured between signals, not against downstream demand, and the outer
-  `execute()` stream's second gap spans the WHOLE row consumption (driver 1.1.3 builds it with `windowUntil`). CPU
+  `execute()` stream's second gap spans the WHOLE row consumption (driver 1.1.4 builds it with `windowUntil`). CPU
   work in a consumer counts, not just suspension, and PostgreSQL does not act on a query cancel (`statement_timeout`)
   while it is blocked writing to a client that is not reading. So the rule: keep per-statement row consumption well
   under `responseTimeoutSeconds - statementTimeoutSeconds`. Today rows are `.toList()`ed inside the transaction, and
@@ -387,7 +387,7 @@ The `org.postgresql:postgresql` JDBC driver is on the classpath solely for Flywa
   `SET LOCAL`, `set_config(.., false)`, `RESET` or `DISCARD` on a pooled connection desyncs the
   cache from the backend (the next statement sees the requested value as unchanged and skips it).
   Nothing in `server/src/main` does any of these (grep, 2026-10-25), and neither r2dbc-pool 1.0.2
-  nor r2dbc-postgresql 1.1.3 issues a `RESET`/`DISCARD` on release or checkout (checked in the
+  nor r2dbc-postgresql 1.1.4 issues a `RESET`/`DISCARD` on release or checkout (checked in the
   bytecode). Deployment assumption: one client connection is one server session; a
   transaction-mode PgBouncer in front of PostgreSQL would break the cache (none today).
 - **Reference:** `infra/db/StatementTimeoutCache.kt`, `infra/db/Database.kt` (`connectPooled`),
