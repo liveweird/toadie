@@ -189,6 +189,11 @@ class EntityWriteStatementsTest {
                         "whole import ${wholeImport.size}/${wholeLargeImport.size}, whole public ${wholePublic.size}",
                 )
 
+                // 2.70.0: the version of the new entity is ONE statement (the recorder CTE, its prune included), however large the
+                // workspace.
+                listOf(smallImport, largeImport, smallPublic, largePublic, wholeImport, wholePublic).forEach { list ->
+                    assertEquals(1, list.count { "entity_versions" in it }, "one version statement per create: $list")
+                }
                 assertEquals(smallImport, largeImport, "an import create executes the same statements whatever the workspace size")
                 assertEquals(smallPublic, largePublic, "a public create executes the same statements whatever the workspace size")
                 assertTrue(smallImport.none(::readsContentWholesale), "the import create reads no content row wholesale: $smallImport")
@@ -250,6 +255,9 @@ class EntityWriteStatementsTest {
                 println("STATEMENTS update, whole twin:\n" + wholeSmall.joinToString("\n") { "  $it" })
                 println("COUNTS update narrow ${small.size}/${large.size}, whole ${wholeSmall.size}/${wholeLarge.size}")
 
+                listOf(small, large, wholeSmall, wholeLarge).forEach { list ->
+                    assertEquals(1, list.count { "entity_versions" in it }, "one version statement per changed update: $list")
+                }
                 assertEquals(small, large, "an update executes the same statements whatever the workspace size")
                 assertEquals(wholeSmall, wholeLarge, "the whole twin's statements do not depend on the size either: its COST does")
                 assertTrue(small.none(::readsContentWholesale), "the update reads no related content wholesale: $small")

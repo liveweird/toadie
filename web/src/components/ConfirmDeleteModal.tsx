@@ -11,19 +11,22 @@ export default function ConfirmDeleteModal<T>({
   errorTitle,
   body,
   errorMessage,
+  returnFocus = true,
 }: {
   confirm: DeleteConfirm<T>;
   title: string;
   errorTitle: string;
   body: (target: T) => ReactNode;
   errorMessage?: (error: unknown) => string;
+  /** False when the caller moves focus itself after a successful delete (the row that held the opener is gone). */
+  returnFocus?: boolean;
 }) {
   const { t } = useTranslation();
   const { target, opened, cancelDelete, confirmDelete, mutation } = confirm;
   return (
-    <Modal opened={opened} onClose={cancelDelete} title={title} centered>
+    <Modal opened={opened} onClose={cancelDelete} title={title} returnFocus={returnFocus} centered>
       <Stack gap="md">
-        {target && <Text>{body(target)}</Text>}
+        {target && <Text component="div">{body(target)}</Text>}
         {mutation.isError && (
           <Alert color="red" variant="light" title={errorTitle}>
             {errorMessage

@@ -11,6 +11,7 @@ internal val STORAGE_GROUPS: Map<String, List<String>> = linkedMapOf(
     "ontology" to listOf(
         "blueprints", "entities", "entity_events", "conversion_mappings", "ontology_revision", "conformance_rules", "conformance_records",
         "conformance_results", "conformance_repositories", "conformance_overrides", "conformance_waivers", "entity_sources",
+        "entity_versions",
     ),
     "registries" to listOf("dictionary_entries", "labels", "annotation_keys", "tag_categories", "entity_types"),
     "views" to listOf("lenses", "entity_queries", "graph_layouts", "entity_graph_layouts"),
@@ -38,6 +39,7 @@ internal val COUNTED_TABLES: List<CountedTable> = listOf(
     CountedTable("lenses", activeOnly = true),
     CountedTable("entity_queries", activeOnly = true),
     CountedTable("entity_events", activeOnly = false),
+    CountedTable("entity_versions", activeOnly = false),
     CountedTable("conformance_results", activeOnly = false),
     CountedTable("conformance_records", activeOnly = false),
 )

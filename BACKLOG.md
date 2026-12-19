@@ -74,6 +74,29 @@ promotes it. A finished item is removed, not ticked.
   telemetry Workspace section and decide on retention (newest N per entity, or an age prune) only
   once there is data.
 
+- [new] **Let an ADMIN redact the values of one History entry.** 2.70.0 lets an ADMIN delete one old
+  VERSION permanently, but a short scalar value (up to 200 characters) pasted into an entity by
+  mistake also stays in the `<path>.from`/`.to`/`.added`/`.removed` params of the History entries of
+  the paste and of its removal, and History is immutable. Add an audited ADMIN action that blanks
+  the recorded values of one entry (keeping the entry and the fact that the path changed), and say
+  in `.claude/docs/security.md` "Entity versions" that the residual is closed.
+
+- [new] **A byte budget or a warning for `entity_versions`.** 2.70.0 bounds the table by COUNT only
+  (the newest `ENTITY_VERSIONS_KEPT` versions per entity, 50 by default): the 16 MiB workspace cap
+  covers current rows, so an entity can hold `kept` x 256 KiB of old states, and 10,000 entities
+  changed 50 times each reach about 290 MB. Decide from the "entity_versions" series in the
+  telemetry Workspace section whether to add a byte budget per entity or only a telemetry warning.
+
+- [new] **Restore an old version.** 2.70.0 compares versions but cannot make an old one current
+  (the user's deferred decision). A restore would be its own release: an ordinary strict, stamp-guarded
+  PUT of the old content (so a registry or reference that moved since is refused or waived the usual
+  way), its own origin, and an answer for what a restore does to relations that now point nowhere.
+
+- [new] **One statement for all version inserts of a large rename cascade.** A `_team` or `_user`
+  rename rewrites every referrer and 2.70.0 stores each one's version with its own recorder
+  statement (one per referrer, in the rename's transaction). If a big rename proves slow, insert
+  the versions of one cascade in one `INSERT ... SELECT` over the rewritten ids and prune in a second.
+
 - [new] **Review conformance_results growth and retention.** 2.40.0 keeps `conformance_results`
   forever (append-only evidence, like `entity_events`) with no per-record cap; the attestation write
   is throttled per user (`conformance.attestationsPerMinute`, 30 by default) and, since 2.41.0, runner

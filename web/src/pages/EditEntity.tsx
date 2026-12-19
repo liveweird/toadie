@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Navigate, useParams } from "react-router-dom";
+import { Link as RouterLink, Navigate, useParams } from "react-router-dom";
 import { Button, Paper, Stack } from "@mantine/core";
-import { IconRefresh } from "@tabler/icons-react";
+import { IconHistory, IconRefresh } from "@tabler/icons-react";
 import { useForm } from "@mantine/form";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Blueprint } from "../api/blueprints";
@@ -21,7 +21,7 @@ import { useEntitySave } from "../hooks/useEntitySave";
 import { computedValuesOf } from "../utils/computedProperties";
 import { entityFormValidation, fromEntityResponse, teamValuesOf, type EntityFormValues } from "../utils/entityForm";
 import { toSyncTarget, type EntitySyncTarget } from "../utils/entitySync";
-import { entitiesPath } from "../utils/entityLinks";
+import { entitiesPath, entityVersionsPath } from "../utils/entityLinks";
 import { FORM_MAX_WIDTH } from "../utils/layout";
 import { loadErrorMessage } from "../utils/saveError";
 
@@ -80,6 +80,15 @@ function EditEntityForm({ entity, blueprint }: { entity: Entity; blueprint: Blue
         disabled={entity.sourceUrl == null}
       >
         {t("sync.action")}
+      </Button>
+      <Button
+        component={RouterLink}
+        to={entityVersionsPath(entity.blueprint, entity.identifier)}
+        variant="default"
+        size="sm"
+        leftSection={<IconHistory size={14} />}
+      >
+        {t("entityVersions.title")}
       </Button>
     </>
   );

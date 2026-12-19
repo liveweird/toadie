@@ -4192,6 +4192,106 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/entities/{id}/versions:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [entities]
+      operationId: listEntityVersions
+      summary: List an entity's stored versions
+      description: |
+        2.70.0. Any authenticated user (the History rule: whoever may read the entity may read its versions).
+        The timeline of the entity's stored versions, newest first (`version` descending). A version is the
+        whole stored entity as it stood after one write that changed it (identifier, title, icon, team,
+        properties, relations; never `sourceUrl`, never computed values). A write that changes nothing, or only
+        `sourceUrl`, stores no version; a write that only reorders a list of scalars does store one (`changedFields`
+        at least 1, and no `eventId`, since History lists no such change). Version 1 of an entity that existed when versions were introduced is its state on that
+        day (`origin` `BASELINE`, no actor, no history entry); earlier changes are only in History.
+
+        Each item is a summary without content. Only the newest `ENTITY_VERSIONS_KEPT` versions of an entity
+        are kept (default 50; 2..100): older ones are dropped as new ones arrive, and an administrator can
+        delete one version permanently. Both leave a gap in the version numbers, never a renumbering; a
+        number is never reused. The versions of a soft-deleted entity are removed with it, so a missing or
+        soft-deleted entity is a `404`. A pure read: no audit event.
+
+        Sortable field: `version`. Unlike the other lists this one defaults to `-version`.
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Sort'
+      responses:
+        '200':
+          description: The entity's stored versions, newest first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EntityVersionPage'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/entities/{id}/versions/{version}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+      - $ref: '#/components/parameters/EntityVersionNumber'
+    get:
+      tags: [entities]
+      operationId: getEntityVersion
+      summary: Read one stored version of an entity
+      description: |
+        2.70.0. Any authenticated user. The version's content as it was stored: `properties` holds the STORED
+        properties only (never a mirror, calculation or aggregation value), `relations` the stored relations.
+        The SPA compares two versions by reading both; there is no server-side diff.
+
+        A missing or soft-deleted entity, and a version that is not (or no longer) stored, are `404`. The
+        document is admitted through the process-wide read ledger like any content read: `429` with
+        `Retry-After: 1` means other reads hold the read budget at the moment. A pure read: no audit event.
+      responses:
+        '200':
+          description: The stored version with its content
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EntityVersion'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    delete:
+      tags: [entities]
+      operationId: deleteEntityVersion
+      summary: Permanently delete one stored version of an entity
+      description: |
+        2.70.0. ADMIN only. `403` is answered before every check of the handler (a version number of 0, a
+        missing entity or version, the newest version); only a path parameter that is not a whole number, or is
+        negative, is refused earlier, with `400`, before the handler runs. Permanently removes the stored copy of
+        one OLD version, for the case of a value that was saved by mistake and must not stay readable. It is a
+        hard delete with no undo, and leaves a gap in the version numbers. It does not touch the entity, its
+        newer versions or its History: History entries record short scalar values (up to 200 characters) of
+        the changes that were made, and those stay.
+
+        The newest version cannot be deleted (`409`): it equals the stored entity, so deleting it would remove
+        nothing and let its number be handed out again. To remove a value from the current state, change the
+        entity first, then delete the older versions that hold it. Deleting a version removes THAT copy only,
+        and the value may still be readable elsewhere: every other stored version that holds it still has it;
+        History keeps short values (up to 200 characters, members of scalar lists included) in the entries that
+        set and removed it, readable by every signed-in user and by integration keys through MCP; and for an
+        entity linked to a source, the copy from its last sync (`synced_content`, shown by
+        `GET /api/v1/entities/{id}/sync`) keeps it until the entity is synced from a cleaned source or its
+        source link is removed. A password or token must therefore be changed at its origin. A missing or soft-deleted entity, or a
+        version that is not stored (including one already deleted), is `404`: the first delete answers `204`,
+        a repeat `404`. Audited as `entity_version.deleted` (ids and the number only, never content).
+      responses:
+        '204': { description: Deleted }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/entities/{id}/conformance:
     parameters:
       - $ref: '#/components/parameters/ResourceId'
@@ -5124,6 +5224,14 @@ components:
       description: >-
         A source location's key: the lowercase hex SHA-256 of its exact `sourceUrl` (UTF-8), 64 characters.
         The URL itself never travels in a path.
+    EntityVersionNumber:
+      name: version
+      in: path
+      required: true
+      schema: { type: integer, format: int32, minimum: 1 }
+      description: >-
+        An entity's version number (2.70.0): per entity, starting at 1, never renumbered and never reused.
+        A value below 1 or not a 32-bit integer is a `400`.
     ResourceId:
       name: id
       in: path
@@ -8225,7 +8333,7 @@ components:
           description: |
             Interpolation params for the localized rendering. `CREATED` carries `blueprint`.
             `origin` marks how the write arrived when it was not an ordinary edit: `import`
-            (the bulk import, the conversion import and every MCP write), `import-deferred`
+            (the bulk import, the conversion import and an MCP upsert or import; an MCP bulk change is `bulk`), `import-deferred`
             (the import's second pass restoring the references the first pass withheld) or
             `cascade` (a referrer rewritten because another entity was renamed; carries
             `causeEntityId`, `causeBlueprint`, `causeFrom` and `causeTo`) or `bulk` (one row of
@@ -8263,6 +8371,160 @@ components:
           format: int64
           minimum: 0
           description: Event count before pagination.
+
+    EntityVersionOrigin:
+      type: string
+      enum: [EDIT, IMPORT, IMPORT_DEFERRED, SYNC, BULK, CASCADE, BASELINE]
+      description: |
+        How the write that stored the version arrived. `EDIT` an ordinary create or save (the editor, the API),
+        `IMPORT` the bulk import, the conversion import, an MCP upsert or a sync of a whole source location,
+        `IMPORT_DEFERRED` the import's second pass restoring withheld references, `SYNC` a re-sync of one entity
+        from its own source, `BULK` one row of a bulk change (from the SPA or from MCP), `CASCADE` a reference rewritten because another entity was renamed, `BASELINE` the entity's state
+        when versions were introduced. A client meeting a value it does not know should show it as it is. A version
+        a newer build stored with an origin this build does not know is reported as `EDIT`.
+
+    EntityVersionSummary:
+      type: object
+      description: One stored version without its content.
+      required: [version, createdAt, origin]
+      properties:
+        version:
+          type: integer
+          format: int32
+          minimum: 1
+          description: The version number, per entity. Never renumbered, never reused.
+        createdAt:
+          type: integer
+          format: int64
+          description: Epoch milliseconds of the write that stored this version (for `BASELINE`, the moment versions were introduced). Server-managed.
+        origin:
+          $ref: '#/components/schemas/EntityVersionOrigin'
+        changedFields:
+          type: integer
+          format: int32
+          minimum: 1
+          description: >-
+            How many stored fields (identifier, title, icon, team, each property key, each relation key) this write
+            changed against the previous version, counted when it was written. Absent for the first recorded state
+            (a creation, or `BASELINE`).
+        eventId:
+          type: integer
+          format: int32
+          minimum: 0
+          description: >-
+            The id of the History entry of the same write. Absent for `BASELINE` and for a change History does not
+            list: a pure reorder of a list of scalars, or an empty list replacing an absent value on a declared
+            property (or the reverse).
+        userId:
+          type: integer
+          format: int32
+          minimum: 0
+          description: The account that made the change. The four `user*` members are present together or all absent (`BASELINE`).
+        userName:
+          type: string
+          description: Display name of that account. Server-resolved, read-only.
+        userDeleted:
+          type: boolean
+          description: The account has since been soft-deleted (the recorded name is still shown).
+        userServiceAccount:
+          type: boolean
+          description: The account is an integration client's service account — the change arrived through the MCP endpoint.
+
+    EntityVersionPage:
+      type: object
+      required: [items, page, pageSize, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/EntityVersionSummary'
+        page: { type: integer, minimum: 1 }
+        pageSize: { type: integer, minimum: 1, maximum: 100 }
+        total:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Number of stored versions before pagination.
+
+    EntityVersion:
+      type: object
+      description: >-
+        One stored version with its content. The summary members are repeated (not composed with `allOf`).
+        Unset optional members are absent, never `null`.
+      required: [version, createdAt, origin, identifier, title, properties, relations]
+      properties:
+        version:
+          type: integer
+          format: int32
+          minimum: 1
+          description: The version number, per entity. Never renumbered, never reused.
+        createdAt:
+          type: integer
+          format: int64
+          description: Epoch milliseconds of the write that stored this version (for `BASELINE`, the moment versions were introduced). Server-managed.
+        origin:
+          $ref: '#/components/schemas/EntityVersionOrigin'
+        changedFields:
+          type: integer
+          format: int32
+          minimum: 1
+          description: >-
+            How many stored fields (identifier, title, icon, team, each property key, each relation key) this write
+            changed against the previous version, counted when it was written. Absent for the first recorded state
+            (a creation, or `BASELINE`).
+        eventId:
+          type: integer
+          format: int32
+          minimum: 0
+          description: >-
+            The id of the History entry of the same write. Absent for `BASELINE` and for a change History does not
+            list: a pure reorder of a list of scalars, or an empty list replacing an absent value on a declared
+            property (or the reverse).
+        userId:
+          type: integer
+          format: int32
+          minimum: 0
+          description: The account that made the change. The four `user*` members are present together or all absent (`BASELINE`).
+        userName:
+          type: string
+          description: Display name of that account. Server-resolved, read-only.
+        userDeleted:
+          type: boolean
+          description: The account has since been soft-deleted (the recorded name is still shown).
+        userServiceAccount:
+          type: boolean
+          description: The account is an integration client's service account — the change arrived through the MCP endpoint.
+        identifier:
+          type: string
+          maxLength: 200
+          description: The entity's identifier in this version.
+        title:
+          type: string
+          maxLength: 200
+        icon:
+          type: string
+          maxLength: 100
+          description: Absent when the entity had no icon.
+        team:
+          description: >-
+            The STORED team name or array of team names, exactly as stored. Absent when the entity had no stored
+            team (an Inherited-ownership blueprint's effective team is computed, never stored, so it is never here).
+          oneOf:
+            - type: string
+              maxLength: 100
+            - type: array
+              items: { type: string, maxLength: 100 }
+              maxItems: 50
+        properties:
+          type: object
+          additionalProperties: true
+          description: >-
+            `<propertyId>: JSON value` as stored, including a key the blueprint no longer declares. Never a computed
+            (mirror, calculation, aggregation) value.
+        relations:
+          type: object
+          additionalProperties: true
+          description: '`<relationId>`: the stored identifier string or array of identifier strings, as stored.'
 
     EntityPage:
       type: object
@@ -9742,7 +10004,7 @@ components:
       required: [name, count]
       properties:
         name: { type: string, description: The table. }
-        count: { type: integer, format: int64, minimum: 0, description: Active rows (all rows for the append-only `catalog_file_events` and `entity_events`). }
+        count: { type: integer, format: int64, minimum: 0, description: 'Active rows (all rows for `catalog_file_events`, `entity_events` and `entity_versions`, which have no soft delete).' }
     TelemetryRequests:
       type: object
       required: [windowSeconds, percentileWindowSeconds, measuredAt, total, routes]

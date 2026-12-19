@@ -6,7 +6,15 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import App from "./App";
 import { APP_VERSION } from "./changelog/version";
-import { blueprintResponse, conformanceRule, conformanceSummary, entityResponse, pageOf } from "./test/fixtures";
+import {
+  blueprintResponse,
+  conformanceRule,
+  conformanceSummary,
+  entityResponse,
+  entityVersion,
+  entityVersionSummary,
+  pageOf,
+} from "./test/fixtures";
 import { mockFetch, type MockRoute } from "./test/http";
 import { currentFixture, historyFixture } from "./test/telemetryFixtures";
 import { entityViewPath } from "./utils/entityLinks";
@@ -373,6 +381,23 @@ describe("App shell", () => {
       expect(await screen.findByRole("heading", { level: 2, name: "Org repo" })).toBeInTheDocument();
       expect(lookups(fetchStub)).toEqual([["repository", "org/repo"]]);
       expect(screen.queryByRole("heading", { name: "Page not found" })).not.toBeInTheDocument();
+    });
+
+    test("the versions deep link /entities/versions?blueprint=…&identifier=… renders the versions page, not the entity page or the not-found page", async () => {
+      const fetchStub = stubWorldFetches([
+        { match: "/api/v1/entities/77/versions", respond: { status: 200, body: pageOf([entityVersionSummary({ version: 1 })], { pageSize: 100 }) } },
+        { match: /\/api\/v1\/entities\/77\/versions\/1$/, respond: { status: 200, body: entityVersion({ version: 1 }) } },
+        { match: "/api/v1/entities", respond: { status: 200, body: pageOf([entityResponse({ id: 77, title: "Payments API" })]) } },
+        { match: "/api/v1/blueprints", respond: { status: 200, body: pageOf([blueprintResponse()]) } },
+      ]);
+      vi.stubGlobal("fetch", fetchStub);
+      renderApp("/entities/versions?blueprint=service&identifier=payments-api");
+
+      expect(await screen.findByRole("heading", { level: 2, name: "Versions" })).toBeInTheDocument();
+      expect(await screen.findByRole("table", { name: "Stored versions of this entity" })).toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "Page not found" })).not.toBeInTheDocument();
+      // The page sits under the Entities leaf of the Port world.
+      expect(screen.getByRole("link", { name: "Entities" })).toBeInTheDocument();
     });
 
     // Every identity the builder can address must come back out of the router unchanged (the identity IS the address).

@@ -108,6 +108,50 @@ class EntityWriteSitesTest {
         assertTrue(service.contains("entityDeletionEvent()"), "delete mints DELETED")
     }
 
+    @Test
+    fun `every site that mints a history event also stores a version, and the delete purges them`() {
+        val service = withoutComments(root.resolve("entities/EntityService.kt").readText())
+        val eventSites = Regex("""eventService\.recordInTransaction\(""").findAll(service).count()
+        val versionSites = Regex("""versionService\.recordInTransaction\(""").findAll(service).count()
+        // create, the replace and the cascade rewrite store a version; the soft delete mints DELETED and purges instead.
+        assertEquals(eventSites - 1, versionSites,
+            "each event site but the delete has a version site (2.70.0, persistence.md \"Entity versions\")")
+        assertEquals(1, Regex("""versionService\.purgeInTransaction\(""").findAll(service).count())
+        val delete = service.substringAfter("suspend fun delete(").substringBefore("private suspend fun findReferrers(")
+        assertTrue("versionService.purgeInTransaction(" in delete && "versionService.recordInTransaction(" !in delete,
+            "the delete purges, never records")
+        val create = service.substringAfter("internal suspend fun storeCreated(").substringBefore("private suspend fun insertRow(")
+        assertTrue("versionService.recordInTransaction(" in create, "the create stores its first version")
+        val applyUpdate = service.substringAfter("private suspend fun recordReplaceHistory(")
+            .substringBefore("private suspend fun cascadeRename(")
+        assertTrue("versionChangedFields(" in applyUpdate && "versionService.recordInTransaction(" in applyUpdate,
+            "the replace stores its version when a field changed")
+        val cascade = service.substringAfter("private suspend fun cascadeRename(").substringBefore("private fun referrerBlueprintIds(")
+        assertTrue("versionChangedFields(" in cascade && "versionService.recordInTransaction(" in cascade,
+            "each rewritten referrer stores a CASCADE version")
+    }
+
+    @Test
+    fun `entity_versions is written only by its own service`() {
+        val rawSql = Regex("""(?i)\b(?:insert\s+into|update|delete\s+from)\s+entity_versions\b""")
+        val dsl = Regex("""\bEntityVersions\s*\.\s*(?:insert\w*|batchInsert\w*|upsert\w*|replace\w*|update\w*|delete\w*)""")
+        val recorder = Regex("""\bversionService\s*\.\s*(?:recordInTransaction|purgeInTransaction)\(""")
+        val offenders = kotlinSources().flatMap { path ->
+            val code = withoutComments(path.readText()).replace(Regex("""\s+"""), " ")
+            val writes = rawSql.findAll(code).count() + dsl.findAll(code).count()
+            val calls = recorder.findAll(code).count()
+            val name = relative(path)
+            buildList {
+                if (writes > 0 && name != "entities/EntityVersionService.kt") add("$name writes entity_versions")
+                if (calls > 0 && name != "entities/EntityService.kt") add("$name calls the recorder")
+            }
+        }
+        assertEquals(emptyList(), offenders,
+            "a version is recorded by EntityService's four sites only; the table is written by EntityVersionService only")
+        val service = root.resolve("entities/EntityVersionService.kt").readText()
+        assertTrue(rawSql.containsMatchIn(service) && dsl.containsMatchIn(service), "the scanner sees the service's own writes")
+    }
+
     // ---- the scanner itself: it must SEE the evasions, and ignore prose ----------------------------------------------------
 
     @Test

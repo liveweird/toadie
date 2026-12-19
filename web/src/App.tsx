@@ -39,6 +39,7 @@ const CreateEntity = lazy(() => import("./pages/CreateEntity"));
 const EditEntity = lazy(() => import("./pages/EditEntity"));
 const ViewEntity = lazy(() => import("./pages/ViewEntity"));
 const EntityBulkChange = lazy(() => import("./pages/EntityBulkChange"));
+const EntityVersions = lazy(() => import("./pages/EntityVersions"));
 const EntityGraph = lazy(() => import("./pages/EntityGraph"));
 const EntityMatrix = lazy(() => import("./pages/EntityMatrix"));
 const EntityHierarchy = lazy(() => import("./pages/EntityHierarchy"));
@@ -252,6 +253,7 @@ export default function App() {
             <Route path="entities" element={<Entities />} />
             <Route path="entities/new" element={<CreateEntity />} />
             <Route path="entities/bulk-change" element={<EntityBulkChange />} />
+            <Route path="entities/versions" element={<EntityVersions />} />
             <Route path="entities/:id/edit" element={<EditEntity />} />
             {/* The entity page (2.44.0), by identity: the path form and the query form share one element. */}
             <Route path="entities/view" element={<ViewEntity />} />

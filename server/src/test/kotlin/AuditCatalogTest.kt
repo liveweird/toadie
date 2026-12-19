@@ -50,6 +50,7 @@ class AuditCatalogTest {
         "conversion_mapping.",
         "entity.",
         "entity_source.",
+        "entity_version.",
         "entity_types.",
         "authz.",
         "integration.",

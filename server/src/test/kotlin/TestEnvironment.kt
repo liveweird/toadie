@@ -1204,6 +1204,8 @@ object TestEntities {
         // 2.60.0: ON like production, so the suite exercises the narrowed read; the parity suite builds the false twin.
         narrowReads: Boolean = true,
         narrowLimits: ch.nokillswit.entities.NarrowReadLimits = ch.nokillswit.entities.NarrowReadLimits(),
+        // 2.70.0: how many versions of one entity stay (`entityVersions.kept`); a small window makes the prune cases cheap.
+        versionsKept: Int = ch.nokillswit.entities.DEFAULT_ENTITY_VERSIONS_KEPT,
     ): ch.nokillswit.entities.EntityService = ch.nokillswit.entities.EntityService(
         sharedTestDatabase,
         jq = jq,
@@ -1214,6 +1216,7 @@ object TestEntities {
         conformanceFacts = conformanceFacts,
         onWriteCommitted = onWriteCommitted,
         readSettings = ch.nokillswit.entities.EntityReadSettings(readWaits, sharedWorkspace, narrowReads, narrowLimits),
+        versionService = ch.nokillswit.entities.EntityVersionService(sharedTestDatabase, versionsKept, readLedger),
     )
 
     data class RawRow(val id: UInt, val identifier: String, val blueprintId: UInt, val markedAsDeleted: Boolean, val createdBy: UInt)
@@ -1223,6 +1226,16 @@ object TestEntities {
         t.selectAll()
             .map { RawRow(it[t.id].value, it[t.identifier], it[t.blueprintId].value, it[t.markedAsDeleted], it[t.createdBy].value) }
             .toList()
+    }
+
+    /** The stored content columns of an ACTIVE entity (what its newest version must equal), or null when it is gone or deleted. */
+    data class RawContent(val identifier: String, val title: String, val icon: String?, val team: String?, val document: String)
+
+    suspend fun rawContent(id: UInt): RawContent? = suspendTransaction(sharedTestDatabase) {
+        val t = ch.nokillswit.entities.EntityService.Entities
+        t.selectAll().where { (t.id eq id) and (t.markedAsDeleted eq false) }
+            .map { RawContent(it[t.identifier], it[t.title], it[t.icon], it[t.team], it[t.document]) }
+            .singleOrNull()
     }
 
     /**
@@ -1372,6 +1385,74 @@ object TestEntityEvents {
         val t = ch.nokillswit.entities.EntityEventService.EntityEvents
         t.selectAll().where { t.ownerId eq entityId }.count()
     }
+}
+
+/**
+ * Reads an entity's stored versions (V64) straight off `entity_versions` over the shared test database — raw rows, so a test can
+ * compare them with the entity row they must equal.
+ */
+object TestEntityVersions {
+    data class Row(
+        val version: Int,
+        val eventId: UInt?,
+        val createdBy: UInt?,
+        val createdAt: Long,
+        val origin: String,
+        val changedFields: Int?,
+        val identifier: String,
+        val title: String,
+        val icon: String?,
+        val team: String?,
+        val document: String,
+    )
+
+    /** Every stored version of [entityId], OLDEST first. */
+    suspend fun of(entityId: UInt): List<Row> = suspendTransaction(sharedTestDatabase) {
+        val t = ch.nokillswit.entities.EntityVersionService.EntityVersions
+        t.selectAll().where { t.entityId eq entityId }.orderBy(t.version to SortOrder.ASC).map {
+            Row(
+                it[t.version], it[t.eventId], it[t.createdBy]?.value, it[t.createdAt], it[t.origin], it[t.changedFields],
+                it[t.identifier], it[t.title], it[t.icon], it[t.team], it[t.document],
+            )
+        }.toList()
+    }
+
+    suspend fun count(entityId: UInt): Int = of(entityId).size
+
+    /** The numbers only, oldest first. */
+    suspend fun numbers(entityId: UInt): List<Int> = of(entityId).map { it.version }
+
+    /**
+     * The invariants of `.claude/docs/persistence.md` "Entity versions", for each ACTIVE entity in [ids] that has any version: numbers
+     * strictly increasing and at most [kept] stored; the NEWEST version equals the stored row (identifier, title, icon exactly; team and
+     * document as JSON values); a version's `changedFields` is null or positive; only the first-recorded state has none.
+     */
+    suspend fun assertInvariants(vararg ids: UInt, kept: Int = ch.nokillswit.entities.DEFAULT_ENTITY_VERSIONS_KEPT) {
+        for (id in ids) {
+            val versions = of(id)
+            if (versions.isEmpty()) continue
+            val numbers = versions.map { it.version }
+            check(numbers == numbers.sorted().distinct()) { "entity $id: version numbers are not strictly increasing: $numbers" }
+            check(versions.size <= kept) { "entity $id holds ${versions.size} versions, more than the $kept kept" }
+            check(versions.all { it.changedFields == null || it.changedFields >= 1 }) { "entity $id: a zero changed-field count" }
+            val row = TestEntities.rawContent(id) ?: continue
+            val newest = versions.last()
+            check(newest.identifier == row.identifier && newest.title == row.title && newest.icon == row.icon) {
+                "entity $id: the newest version does not carry the stored identifier/title/icon"
+            }
+            check(jsonOrNull(newest.team) == jsonOrNull(row.team)) { "entity $id: the newest version's team differs from the stored row" }
+            check(jsonOrNull(newest.document) == jsonOrNull(row.document)) {
+                "entity $id: the newest version's document differs from the stored row"
+            }
+        }
+    }
+
+    /** The stored row of an active entity as comparable JSON values (identifier, title, icon, team, document), or null when it is gone. */
+    suspend fun snapshot(entityId: UInt): List<Any?>? = TestEntities.rawContent(entityId)?.let {
+        listOf(it.identifier, it.title, it.icon, jsonOrNull(it.team), jsonOrNull(it.document))
+    }
+
+    private fun jsonOrNull(text: String?) = text?.let { ch.nokillswit.blueprints.blueprintJson.parseToJsonElement(it) }
 }
 
 /**

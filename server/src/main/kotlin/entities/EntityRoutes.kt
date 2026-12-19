@@ -2,8 +2,11 @@ package ch.nokillswit.entities
 
 import ch.nokillswit.audit.AuditEvent
 import ch.nokillswit.audit.audit
+import ch.nokillswit.authz.ConflictException
+import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.authz.caller
 import ch.nokillswit.authz.orNotFound
+import ch.nokillswit.authz.requireAdmin
 import ch.nokillswit.blueprints.blueprintJson
 import ch.nokillswit.conformance.ConformanceConfigKey
 import ch.nokillswit.entityquery.EntityQueryCheckRequest
@@ -61,6 +64,15 @@ class EntitiesRoute {
         @Serializable
         @Resource("events")
         class Events(val parent: Id)
+
+        // 2.70.0 (V64): the entity's stored versions; two `{param}` segments below `{id}`, so neither collides with `sync`/`events`.
+        @Serializable
+        @Resource("versions")
+        class Versions(val parent: Id) {
+            @Serializable
+            @Resource("{version}")
+            class Version(val parent: Versions, val version: Int)
+        }
     }
 
     // A literal segment beats {id} in Ktor's route resolution (the CatalogFiles.Graph idiom).
@@ -123,6 +135,7 @@ private suspend inline fun <reified T> ApplicationCall.respondEntity(status: Htt
 fun Application.configureEntityRoutes() {
     val entityService = attributes[EntityServiceKey]
     val eventService = attributes[EntityEventServiceKey]
+    val versionService = attributes[EntityVersionServiceKey]
     // The conformance rows (rule scope health, 2.39.0; shared repository addresses, 2.68.0) ride the Errors report
     // only while the feature is on.
     val errorConformance = attributes[ConformanceConfigKey].let { if (it.enabled) ErrorConformance(it.repositoryProperty) else null }
@@ -265,6 +278,55 @@ fun Application.configureEntityRoutes() {
                 val result = eventService.listForEntity(route.parent.id, paging)
                 call.respondEntity(HttpStatusCode.OK, paging.toPage(result.items, result.total))
             }
+            // 2.70.0: the entity's stored versions — the History rule (any authenticated user; a missing or soft-deleted entity is the
+            // plain 404, and 404 wins over a bad page parameter like the events route). The timeline carries no content, so it reserves
+            // nothing.
+            get<EntitiesRoute.Id.Versions> { route ->
+                call.caller()
+                entityService.exists(route.parent.id).takeIf { it }.orNotFound("Entity")
+                val paging = call.parsePaging(
+                    sortable = ENTITY_VERSION_SORT_FIELDS,
+                    defaultSort = listOf(SortField("version", descending = true)),
+                )
+                val result = versionService.list(route.parent.id, paging)
+                call.respondEntity(HttpStatusCode.OK, paging.toPage(result.items, result.total))
+            }
+            // One version with its content: the 400 for a number below 1 comes first (a malformed number is the Resources plugin's 400),
+            // then 404 for the entity or a version not stored; the body is built and encoded inside its read-ledger reservation.
+            get<EntitiesRoute.Id.Versions.Version> { route ->
+                call.caller()
+                requireVersionNumber(route.version)
+                val entityId = route.parent.parent.id
+                entityService.exists(entityId).takeIf { it }.orNotFound("Entity")
+                val body = versionService.readBody(entityId, route.version).orNotFound("Entity version")
+                // A version is a stored copy of an entity's content, possibly one an administrator is about to delete: no cache keeps it.
+                call.response.header(HttpHeaders.CacheControl, "no-store")
+                call.respond(TextContent(body, ContentType.Application.Json.withCharset(Charsets.UTF_8), HttpStatusCode.OK))
+            }
+            // ADMIN only, the guard FIRST (403 before 400/404/409). Permanently removes one OLD version; the newest is refused (409).
+            delete<EntitiesRoute.Id.Versions.Version> { route ->
+                val caller = call.caller()
+                requireAdmin(caller)
+                requireVersionNumber(route.version)
+                val entityId = route.parent.parent.id
+                when (val outcome = versionService.delete(entityId, route.version)) {
+                    EntityVersionDeleteOutcome.NotFound -> throw NotFoundException("Entity version not found")
+                    EntityVersionDeleteOutcome.Newest ->
+                        throw ConflictException("The newest version equals the stored entity and cannot be deleted")
+                    is EntityVersionDeleteOutcome.Deleted -> {
+                        // Ids and the number only — never a version's content.
+                        audit(
+                            "entity_version.deleted",
+                            "byUserId" to caller.userId.toLong(),
+                            "entityId" to entityId.toLong(),
+                            "blueprint" to outcome.blueprint,
+                            "identifier" to outcome.identifier,
+                            "version" to route.version,
+                        )
+                        call.respond(HttpStatusCode.NoContent)
+                    }
+                }
+            }
             get<EntitiesRoute.Id.Sync> { route ->
                 call.caller()
                 val state = entityService.syncState(route.parent.id).orNotFound("Entity")
@@ -392,6 +454,11 @@ internal fun requireSourceKeyFilter(sourceKey: String?) {
     if (sourceKey != null && !isSourceLocationKey(sourceKey)) {
         throw BadRequestException("sourceKey must be 64 lowercase hexadecimal characters")
     }
+}
+
+/** `version` is a positive number (API-RES-005): below 1 is a plain 400 before any lookup. */
+private fun requireVersionNumber(version: Int) {
+    if (version < 1) throw BadRequestException("version must be at least 1")
 }
 
 /** The route-level `query` length gate, shared by the graph filter and the check body — a plain 400 before the service ever sees it. */

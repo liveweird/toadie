@@ -31,6 +31,10 @@ describe("EntityLinkMenuItems", () => {
       "href",
       "/entities/view?blueprint=repository&identifier=org%2Frepo",
     );
+    expect(screen.getByRole("menuitem", { name: "Versions" })).toHaveAttribute(
+      "href",
+      "/entities/versions?blueprint=repository&identifier=org%2Frepo",
+    );
     await user.click(screen.getByRole("menuitem", { name: "Copy link" }));
 
     await waitFor(() => expect(showSuccessToast).toHaveBeenCalledWith("Link copied"));
@@ -45,6 +49,7 @@ describe("EntityLinkMenuItems", () => {
     try {
       renderMenu();
       expect(screen.getByRole("menuitem", { name: "Open" })).toBeInTheDocument();
+      expect(screen.getByRole("menuitem", { name: "Versions" })).toBeInTheDocument();
       expect(screen.queryByRole("menuitem", { name: "Copy link" })).not.toBeInTheDocument();
       expect(showSuccessToast).not.toHaveBeenCalled();
     } finally {

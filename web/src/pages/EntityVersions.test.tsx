@@ -1,0 +1,520 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { screen, waitFor, within } from "@testing-library/react";
+import { Route, Routes, useLocation } from "react-router-dom";
+import EntityVersions from "./EntityVersions";
+import type { EntityVersion } from "../api/entityVersions";
+import { blueprintResponse, entityResponse, entityVersion, entityVersionSummary, pageOf } from "../test/fixtures";
+import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
+import { renderWithProviders } from "../test/render";
+import { showSuccessToast } from "../utils/toast";
+
+vi.mock("../utils/toast", () => ({ showSuccessToast: vi.fn() }));
+
+const BLUEPRINT = blueprintResponse({
+  id: 1,
+  identifier: "service",
+  title: "Service",
+  schema: {
+    properties: {
+      language: { type: "string", title: "Language" },
+      notes: { type: "string", format: "markdown", title: "Notes" },
+      tags: { type: "array", title: "Tags", items: { type: "string" } },
+      docs: { type: "string", format: "url", title: "Docs" },
+    },
+    required: [],
+  },
+});
+
+const ENTITY = entityResponse({ id: 5, identifier: "payments-api", title: "Payments API" });
+
+const STORED: Record<number, EntityVersion> = {
+  1: entityVersion({
+    version: 1,
+    origin: "BASELINE",
+    changedFields: undefined,
+    eventId: undefined,
+    userId: undefined,
+    userName: undefined,
+    userDeleted: undefined,
+    userServiceAccount: undefined,
+    identifier: "payments-api",
+    title: "Payments API",
+    properties: { language: "kotlin", notes: "# Heading\nold line", tags: ["x"], docs: "javascript:alert(1)" },
+  }),
+  2: entityVersion({
+    version: 2,
+    origin: "EDIT",
+    changedFields: 1,
+    identifier: "payments-api",
+    title: "Payments API",
+    properties: { language: "go", notes: "# Heading\nold line", tags: ["x"], docs: "javascript:alert(1)" },
+  }),
+  3: entityVersion({
+    version: 3,
+    origin: "IMPORT",
+    changedFields: 2,
+    userName: "sync-bot",
+    userServiceAccount: true,
+    identifier: "payments-api",
+    title: "Payments API",
+    properties: { language: "go", notes: "# Heading\nnew line", tags: ["x", "y"], docs: "javascript:alert(1)" },
+  }),
+};
+
+function summaryOf({ version, createdAt, origin, changedFields, eventId, userId, userName, userDeleted, userServiceAccount }: EntityVersion) {
+  return entityVersionSummary({ version, createdAt, origin, changedFields, eventId, userId, userName, userDeleted, userServiceAccount });
+}
+
+type Stub = { versions?: number[]; admin?: boolean; deleteStatus?: number; listFails?: boolean; extra?: MockRoute[]; source?: boolean };
+
+function stub({ versions = [1, 2, 3], deleteStatus = 204, listFails = false, extra = [], source = false }: Stub = {}) {
+  let stored = [...versions];
+  const fetchStub = mockFetch([
+    ...extra,
+    {
+      method: "DELETE",
+      match: /\/api\/v1\/entities\/5\/versions\/\d+$/,
+      respond: (url) => {
+        const n = Number(url.split("/").at(-1));
+        if (deleteStatus === 204) {
+          stored = stored.filter((v) => v !== n);
+          return new Response(null, { status: 204 });
+        }
+        // 404: someone else (a prune, another administrator) already removed it.
+        if (deleteStatus === 404) stored = stored.filter((v) => v !== n);
+        return jsonResponse(deleteStatus, { type: "about:blank", title: "x", status: deleteStatus });
+      },
+    },
+    {
+      match: /\/api\/v1\/entities\/5\/versions\/\d+$/,
+      respond: (url) => {
+        const n = Number(url.split("/").at(-1));
+        return stored.includes(n)
+          ? jsonResponse(200, STORED[n])
+          : jsonResponse(404, { type: "about:blank", title: "Not Found", status: 404 });
+      },
+    },
+    {
+      match: "/api/v1/entities/5/versions",
+      respond: () =>
+        listFails
+          ? jsonResponse(500, { type: "about:blank", title: "Internal", status: 500 })
+          : jsonResponse(
+              200,
+              pageOf(
+                [...stored].sort((a, b) => b - a).map((n) => summaryOf(STORED[n])),
+                { pageSize: 100 },
+              ),
+            ),
+    },
+    { match: "/api/v1/entities", respond: { status: 200, body: pageOf([source ? { ...ENTITY, sourceUrl: "https://example.test/payments.json" } : ENTITY]) } },
+    { match: "/api/v1/blueprints", respond: { status: 200, body: pageOf([BLUEPRINT]) } },
+  ]);
+  vi.stubGlobal("fetch", fetchStub);
+  return fetchStub;
+}
+
+function Location() {
+  const { pathname, search } = useLocation();
+  return <div data-testid="location">{`${pathname}${search}`}</div>;
+}
+
+function ListStub() {
+  const { search } = useLocation();
+  return <div>entities list{search}</div>;
+}
+
+function renderPage(search = "?blueprint=service&identifier=payments-api") {
+  return renderWithProviders(
+    <>
+      <Routes>
+        <Route path="/entities" element={<ListStub />} />
+        <Route path="/entities/versions" element={<EntityVersions />} />
+      </Routes>
+      <Location />
+    </>,
+    { route: `/entities/versions${search}` },
+  );
+}
+
+const timeline = () => screen.getByRole("table", { name: "Stored versions of this entity" });
+const calls = (fetchStub: ReturnType<typeof stub>, method: string, pattern: RegExp) =>
+  fetchStub.mock.calls.filter(([url, init]) => ((init as RequestInit | undefined)?.method ?? "GET") === method && pattern.test(url as string));
+
+describe("EntityVersions page", () => {
+  beforeEach(() => localStorage.setItem("toadie.auth.token", "fake-token"));
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+    localStorage.clear();
+  });
+
+  test("lists every stored version, newest first, and compares the newest with the one before it", async () => {
+    stub();
+    renderPage();
+
+    expect(await screen.findByRole("heading", { level: 2, name: "Versions" })).toBeInTheDocument();
+    const rows = within(await screen.findByRole("table", { name: "Stored versions of this entity" })).getAllByRole("row");
+    // header + three versions
+    expect(rows).toHaveLength(4);
+    expect(within(rows[1]).getByText("Version 3")).toBeInTheDocument();
+    expect(within(rows[1]).getByText("Current")).toBeInTheDocument();
+    expect(within(rows[1]).getByText("2 fields changed")).toBeInTheDocument();
+    expect(within(rows[1]).getByText("Import or source sync")).toBeInTheDocument();
+    expect(within(rows[1]).getByText("sync-bot (integration client)")).toBeInTheDocument();
+    expect(within(rows[2]).getByText("1 field changed")).toBeInTheDocument();
+    expect(within(rows[3]).getByText("Start of version history")).toBeInTheDocument();
+    // The baseline has no account: a dash for the eye, words for a screen reader.
+    expect(within(rows[3]).getByText("No user")).toBeInTheDocument();
+    expect(within(rows[3]).getByText(/Earlier changes are listed in History/)).toBeInTheDocument();
+
+    // The default comparison: version 2 against version 3.
+    expect(await screen.findByText("Comparing version 2 with version 3: 2 fields differ")).toBeInTheDocument();
+    const properties = screen.getByRole("table", { name: "Properties: fields of version 2 compared with version 3" });
+    expect(within(properties).getByRole("rowheader", { name: "Notes" })).toBeInTheDocument();
+    expect(within(properties).getByRole("rowheader", { name: "Tags" })).toBeInTheDocument();
+    expect(within(properties).queryByRole("rowheader", { name: "Language" })).not.toBeInTheDocument();
+    expect(within(properties).getAllByText("Changed")).toHaveLength(2);
+    // The notes field is a line comparison, with prefixes, in its own named region.
+    const notes = screen.getByRole("group", { name: "Notes: version 2 compared with version 3" });
+    expect(notes).toHaveTextContent("- old line");
+    expect(notes).toHaveTextContent("+ new line");
+    // The list shows the added member with a visible sign and a spoken word.
+    expect(within(properties).getByText("added:")).toBeInTheDocument();
+  });
+
+  test("a version link compares that version with the one before it; the oldest shows itself", async () => {
+    stub();
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("Comparing version 2 with version 3: 2 fields differ");
+
+    await user.click(within(timeline()).getByRole("link", { name: "Compare version 2 with version 1" }));
+    expect(screen.getByTestId("location")).toHaveTextContent("to=2");
+    expect(await screen.findByText("Comparing version 1 with version 2: 1 field differs")).toBeInTheDocument();
+    const language = screen.getByRole("table", { name: "Properties: fields of version 1 compared with version 2" });
+    expect(within(language).getByText("kotlin")).toBeInTheDocument();
+    expect(within(language).getByText("go")).toBeInTheDocument();
+
+    await user.click(within(timeline()).getByRole("link", { name: "Show version 1" }));
+    expect(await screen.findByText("Showing version 1. Nothing earlier is stored to compare this with.")).toBeInTheDocument();
+    const single = screen.getByRole("table", { name: "Properties: fields of version 1" });
+    expect(within(single).getByRole("columnheader", { name: "Value" })).toBeInTheDocument();
+    expect(within(single).queryByRole("columnheader", { name: "Status" })).not.toBeInTheDocument();
+  });
+
+  test("the pickers rewrite the address, and the row menu offers the comparison with the current version", async () => {
+    stub();
+    const user = userEvent.setup();
+    renderPage("?blueprint=service&identifier=payments-api&from=1&to=3");
+    expect(await screen.findByText("Comparing version 1 with version 3: 3 fields differ")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("combobox", { name: "Older version" }));
+    await user.click(await screen.findByRole("option", { name: "Version 2" }));
+    expect(screen.getByTestId("location")).toHaveTextContent("from=2&to=3");
+    expect(await screen.findByText("Comparing version 2 with version 3: 2 fields differ")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Operations for version 1" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Compare version 1 with the current version (3)" }));
+    expect(screen.getByTestId("location")).toHaveTextContent("from=1&to=3");
+  });
+
+  test("an address with the numbers reversed shows the older one on the left", async () => {
+    stub();
+    renderPage("?blueprint=service&identifier=payments-api&from=3&to=1");
+    expect(await screen.findByText("Comparing version 1 with version 3: 3 fields differ")).toBeInTheDocument();
+  });
+
+  test("a version in the address that is not stored is named, and the default comparison still shows", async () => {
+    stub();
+    renderPage("?blueprint=service&identifier=payments-api&to=9");
+    expect(await screen.findByText("Version 9 is no longer stored.")).toBeInTheDocument();
+    expect(await screen.findByText("Comparing version 2 with version 3: 2 fields differ")).toBeInTheDocument();
+  });
+
+  test("a deleted number between two stored versions is a row of its own", async () => {
+    stub({ versions: [1, 3] });
+    renderPage();
+    const table = await screen.findByRole("table", { name: "Stored versions of this entity" });
+    expect(within(table).getByText("Version 2 was permanently deleted")).toBeInTheDocument();
+    expect(within(table).queryByText(/are no longer stored/)).not.toBeInTheDocument();
+  });
+
+  test("a missing start says that earlier versions are no longer stored", async () => {
+    stub({ versions: [3, 2] });
+    renderPage();
+    expect(await screen.findByText("Versions before 2 are no longer stored")).toBeInTheDocument();
+  });
+
+  test("an entity with one version shows it with the note and has nothing to pick", async () => {
+    stub({ versions: [1] });
+    renderPage();
+    expect(await screen.findByText("Showing version 1. Nothing earlier is stored to compare this with.")).toBeInTheDocument();
+    // The single-version case is announced by the same live region as a pair.
+    expect(screen.getByRole("status")).toHaveTextContent("Showing version 1. Nothing earlier is stored to compare this with.");
+    expect(screen.queryByRole("combobox", { name: "Older version" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Newer version" })).not.toBeInTheDocument();
+    // Neither comparison nor delete is offered for the one and only (current) version.
+    expect(screen.queryByRole("button", { name: /Operations for version/ })).not.toBeInTheDocument();
+  });
+
+  test("shows unchanged fields on request and the whole entity as JSON", async () => {
+    stub();
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("Comparing version 2 with version 3: 2 fields differ");
+
+    const properties = () => screen.getByRole("table", { name: "Properties: fields of version 2 compared with version 3" });
+    expect(within(properties()).queryByRole("rowheader", { name: "Language" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("switch", { name: "Show 4 unchanged fields" }));
+    expect(within(properties()).getByRole("rowheader", { name: "Language" })).toBeInTheDocument();
+    expect(within(properties()).getAllByText("Unchanged").length).toBeGreaterThan(0);
+
+    await user.click(screen.getByRole("radio", { name: "JSON" }));
+    const json = await screen.findByRole("group", { name: "The whole entity as JSON: version 2 compared with version 3" });
+    expect(json).toHaveTextContent('+ "y"');
+    expect(screen.queryByRole("table", { name: /Properties/ })).not.toBeInTheDocument();
+  });
+
+  test("stored values are text: a javascript: url value is never a link", async () => {
+    stub();
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("Comparing version 2 with version 3: 2 fields differ");
+    await user.click(screen.getByRole("switch", { name: /Show \d+ unchanged fields/ }));
+    expect(screen.getByText("javascript:alert(1)")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /javascript/ })).not.toBeInTheDocument();
+  });
+
+  test("Copy link writes the address with both numbers of the comparison on screen", async () => {
+    stub();
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    renderPage();
+    await screen.findByText("Comparing version 2 with version 3: 2 fields differ");
+    await user.click(screen.getByRole("button", { name: "Copy link" }));
+    expect(writeText).toHaveBeenCalledWith(
+      `${window.location.origin}/entities/versions?blueprint=service&identifier=payments-api&from=2&to=3`,
+    );
+    expect(showSuccessToast).toHaveBeenCalledWith("Link copied");
+  });
+
+  test("Copy link is not offered without a clipboard", async () => {
+    stub();
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    renderPage();
+    await screen.findByText("Comparing version 2 with version 3: 2 fields differ");
+    expect(screen.queryByRole("button", { name: "Copy link" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Edit" })).toBeInTheDocument();
+  });
+
+  test("a comparison that skips version numbers says its count can differ from the timeline's", async () => {
+    stub();
+    renderPage("?blueprint=service&identifier=payments-api&from=1&to=3");
+    expect(await screen.findByText(/This comparison counts what differs between the two versions/)).toBeInTheDocument();
+  });
+
+  test("two neighbouring versions need no such note", async () => {
+    stub();
+    renderPage();
+    await screen.findByText("Comparing version 2 with version 3: 2 fields differ");
+    expect(screen.queryByText(/This comparison counts what differs/)).not.toBeInTheDocument();
+  });
+
+  test("the comparison's column headers say which side is older and which newer", async () => {
+    stub();
+    renderPage();
+    const properties = await screen.findByRole("table", { name: "Properties: fields of version 2 compared with version 3" });
+    expect(within(properties).getByRole("columnheader", { name: "Older: version 2" })).toBeInTheDocument();
+    expect(within(properties).getByRole("columnheader", { name: "Newer: version 3" })).toBeInTheDocument();
+  });
+
+  test("a failed timeline load is a red alert, never an empty table", async () => {
+    stub({ listFails: true });
+    renderPage();
+    expect(await screen.findByText("Load failed (500)")).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Stored versions of this entity" })).not.toBeInTheDocument();
+  });
+
+  describe("identity", () => {
+    test("an unknown identity names itself and requests no versions", async () => {
+      const fetchStub = stub({ extra: [{ match: "/api/v1/entities", respond: { status: 200, body: pageOf([]) } }] });
+      renderPage("?blueprint=service&identifier=gone");
+      expect(await screen.findByText(/No entity "gone" in blueprint "service"/)).toBeInTheDocument();
+      expect(calls(fetchStub, "GET", /\/versions/)).toHaveLength(0);
+    });
+
+    test("an identity outside the charsets answers the generic not-found without any request", async () => {
+      const fetchStub = stub();
+      renderPage("?blueprint=service&identifier=a%20b%3Cscript%3E");
+      expect(await screen.findByText("Entity not found.")).toBeInTheDocument();
+      expect(fetchStub.mock.calls.filter(([url]) => (url as string).startsWith("/api/v1/entities"))).toHaveLength(0);
+    });
+
+    test("a bare address goes to the entities list, keeping a blueprint", async () => {
+      stub();
+      renderPage("?blueprint=service");
+      expect(await screen.findByText(/entities list\?blueprint=service/)).toBeInTheDocument();
+    });
+
+    test("a version number that is not a positive whole number is ignored", async () => {
+      stub();
+      renderPage("?blueprint=service&identifier=payments-api&to=abc&from=0");
+      expect(await screen.findByText("Comparing version 2 with version 3: 2 fields differ")).toBeInTheDocument();
+    });
+  });
+
+  describe("deleting one stored version", () => {
+    const adminRole = () => localStorage.setItem("toadie.auth.roles", JSON.stringify(["ADMIN"]));
+
+    test("a regular user has no delete anywhere", async () => {
+      stub();
+      const user = userEvent.setup();
+      renderPage();
+      await screen.findByText("Comparing version 2 with version 3: 2 fields differ");
+      await user.click(screen.getByRole("button", { name: "Operations for version 2" }));
+      expect(await screen.findByRole("menuitem", { name: "Compare version 2 with version 1" })).toBeInTheDocument();
+      expect(screen.queryByRole("menuitem", { name: /Delete version/ })).not.toBeInTheDocument();
+    });
+
+    test("an administrator deletes an old version through an honest dialog; the timeline shows the gap", async () => {
+      adminRole();
+      const fetchStub = stub();
+      const user = userEvent.setup();
+      renderPage();
+      await screen.findByText("Comparing version 2 with version 3: 2 fields differ");
+
+      // The current version offers comparison but never delete.
+      await user.click(screen.getByRole("button", { name: "Operations for version 3" }));
+      expect(await screen.findByRole("menuitem", { name: "Compare version 3 with version 2" })).toBeInTheDocument();
+      expect(screen.queryByRole("menuitem", { name: /Delete version/ })).not.toBeInTheDocument();
+      await user.keyboard("{Escape}");
+
+      await user.click(screen.getByRole("button", { name: "Operations for version 2" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Delete version 2…" }));
+      const dialog = await screen.findByRole("dialog", { name: "Delete version 2?" });
+      expect(dialog).toHaveTextContent("permanently removes the stored copy of version 2");
+      expect(dialog).toHaveTextContent("cannot be undone, and the value may still be readable elsewhere:");
+      const remains = within(dialog).getAllByRole("listitem").map((item) => item.textContent);
+      expect(remains).toEqual([
+        "Every other stored version that holds the value still has it.",
+        "History keeps short values (up to 200 characters, list members included) in the entries that set and removed it. Every signed-in user and every integration key can read them.",
+        "A password or token must be changed where it comes from.",
+      ]);
+      expect(dialog).not.toHaveTextContent("last sync");
+      await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+
+      await waitFor(() => expect(calls(fetchStub, "DELETE", /\/entities\/5\/versions\/2$/)).toHaveLength(1));
+      expect(showSuccessToast).toHaveBeenCalledWith("Version deleted");
+      expect(await screen.findByText("Version 2 was permanently deleted")).toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    test("an entity linked to a source adds the line about the copy from the last sync", async () => {
+      adminRole();
+      stub({ source: true });
+      const user = userEvent.setup();
+      renderPage();
+      await screen.findByText("Comparing version 2 with version 3: 2 fields differ");
+      await user.click(screen.getByRole("button", { name: "Operations for version 2" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Delete version 2…" }));
+      const dialog = await screen.findByRole("dialog", { name: "Delete version 2?" });
+      const remains = within(dialog).getAllByRole("listitem").map((item) => item.textContent);
+      expect(remains).toHaveLength(4);
+      expect(remains[2]).toBe(
+        "The copy from the last sync of this entity's source keeps it until the entity is synced from a cleaned source or its source link is removed.",
+      );
+      expect(remains[3]).toBe("A password or token must be changed where it comes from.");
+    });
+
+    test("after a delete the deleted version is never requested again, the dialog never reads version 0, and focus lands on the timeline heading", async () => {
+      adminRole();
+      const fetchStub = stub();
+      const user = userEvent.setup();
+      renderPage();
+      await screen.findByText("Comparing version 2 with version 3: 2 fields differ");
+      const before = calls(fetchStub, "GET", /\/entities\/5\/versions\/2$/).length;
+      expect(before).toBeGreaterThan(0);
+
+      let sawZero = false;
+      const observer = new MutationObserver(() => {
+        if (document.body.textContent?.includes("Delete version 0")) sawZero = true;
+      });
+      observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+
+      await user.click(screen.getByRole("button", { name: "Operations for version 2" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Delete version 2…" }));
+      await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }));
+
+      // The default comparison moves to the two versions that remain; that is the settled state.
+      expect(await screen.findByText("Comparing version 1 with version 3: 3 fields differ")).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByRole("heading", { level: 3, name: "Timeline" })).toHaveFocus());
+      observer.disconnect();
+
+      expect(calls(fetchStub, "GET", /\/entities\/5\/versions\/2$/)).toHaveLength(before);
+      expect(screen.queryByText("Version 2 is no longer stored.")).not.toBeInTheDocument();
+      expect(sawZero).toBe(false);
+    });
+
+    test("Cancel closes the dialog and sends nothing", async () => {
+      adminRole();
+      const fetchStub = stub();
+      const user = userEvent.setup();
+      renderPage();
+      await screen.findByText("Comparing version 2 with version 3: 2 fields differ");
+      await user.click(screen.getByRole("button", { name: "Operations for version 2" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Delete version 2…" }));
+      await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(calls(fetchStub, "DELETE", /\/versions\/\d+$/)).toHaveLength(0);
+      expect(within(timeline()).queryByText(/permanently deleted/)).not.toBeInTheDocument();
+    });
+
+    test("a version already gone (404) is explained, and the timeline is refreshed behind the dialog", async () => {
+      adminRole();
+      stub({ deleteStatus: 404 });
+      const user = userEvent.setup();
+      renderPage();
+      await screen.findByText("Comparing version 2 with version 3: 2 fields differ");
+      await user.click(screen.getByRole("button", { name: "Operations for version 2" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Delete version 2…" }));
+      await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }));
+      expect(await screen.findByText("This version is no longer stored.", { selector: ".mantine-Alert-message" })).toBeInTheDocument();
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+      expect(await within(timeline()).findByText("Version 2 was permanently deleted")).toBeInTheDocument();
+      expect(showSuccessToast).not.toHaveBeenCalled();
+    });
+
+    test("deleting the version on screen returns to the default comparison", async () => {
+      adminRole();
+      stub();
+      const user = userEvent.setup();
+      renderPage("?blueprint=service&identifier=payments-api&from=1&to=2");
+      await screen.findByText("Comparing version 1 with version 2: 1 field differs");
+      // On a slow machine the address changes after the page has placed focus: the comparison must never ask for it at all.
+      const comparisonFocus = vi.spyOn(screen.getByRole("heading", { level: 3, name: "Comparison" }), "focus");
+      await user.click(screen.getByRole("button", { name: "Operations for version 1" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Delete version 1…" }));
+      await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }));
+      await waitFor(() => expect(screen.getByTestId("location")).not.toHaveTextContent("from="));
+      expect(await screen.findByText("Comparing version 2 with version 3: 2 fields differ")).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByRole("heading", { level: 3, name: "Timeline" })).toHaveFocus());
+      expect(comparisonFocus).not.toHaveBeenCalled();
+    });
+
+    test("a refusal is explained in the dialog and keeps it open", async () => {
+      adminRole();
+      stub({ deleteStatus: 409 });
+      const user = userEvent.setup();
+      renderPage();
+      await screen.findByText("Comparing version 2 with version 3: 2 fields differ");
+      await user.click(screen.getByRole("button", { name: "Operations for version 2" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Delete version 2…" }));
+      await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }));
+      expect(await screen.findByText(/The newest version cannot be deleted/)).toBeInTheDocument();
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+    });
+  });
+});

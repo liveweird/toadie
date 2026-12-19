@@ -154,3 +154,71 @@ test("populated entity lists, deep hierarchy rows and query controls remain usab
     if (blueprintId !== undefined) expect((await page.request.delete(`/api/v1/blueprints/${blueprintId}`, { headers })).status()).toBe(204);
   }
 });
+
+test("the entity versions page keeps its timeline and comparison inside a narrow screen", async ({ page }) => {
+  await login(page);
+  const token = await page.evaluate(() => localStorage.getItem("toadie.auth.token"));
+  expect(token).not.toBeNull();
+  const headers = { Authorization: `Bearer ${token}` };
+  const marker = uniqueText("e2e-layout");
+  const identifier = `${marker}-${"x".repeat(60)}`;
+  const title = "Versions with long unbroken values";
+  let blueprintId: number | undefined;
+  let entityId: number | undefined;
+  const document = (label: string, notes: string) => ({
+    blueprint: marker, identifier, title, properties: { label, notes }, relations: {},
+  });
+  try {
+    const response = await page.request.post("/api/v1/blueprints", {
+      headers,
+      data: {
+        identifier: marker, title: "Responsive versions",
+        schema: {
+          properties: { label: { type: "string", title: "Label" }, notes: { type: "string", title: "Notes", format: "markdown" } },
+          required: [],
+        },
+      },
+    });
+    expect(response.status()).toBe(201);
+    blueprintId = (await response.json()).id;
+    // Two versions whose values are single 150- and 300-character tokens: nothing in them can wrap at a space.
+    const created = await page.request.post("/api/v1/entities", { headers, data: document("short", "A".repeat(300)) });
+    expect(created.status()).toBe(201);
+    entityId = (await created.json()).id;
+    const replaced = await page.request.put(`/api/v1/entities/${entityId}`, { headers, data: document("L".repeat(150), "B".repeat(300)) });
+    expect(replaced.status()).toBe(204);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/entities/versions?blueprint=${marker}&identifier=${identifier}`);
+    await expect(page.getByRole("heading", { level: 2, name: "Versions", exact: true })).toBeVisible();
+    await expect(page.getByText("Comparing version 1 with version 2: 2 fields differ", { exact: true })).toBeVisible();
+    await expectContainedPage(page);
+
+    // The timeline scrolls inside its own container and its row menu stays reachable.
+    const menu = page.getByRole("button", { name: "Operations for version 1", exact: true });
+    await menu.scrollIntoViewIfNeeded();
+    await expect(menu).toBeInViewport();
+    await expectContainedPage(page);
+
+    // The comparison table is wider than the screen and scrolls inside its own container: scrolled
+    // to its end, the line-diff region's right edge is on screen, and the document never widened.
+    const properties = page.getByRole("table", { name: "Properties: fields of version 1 compared with version 2" });
+    await properties.scrollIntoViewIfNeeded();
+    const notes = page.getByRole("group", { name: "Notes: version 1 compared with version 2" });
+    await expect(notes).toBeVisible();
+    await expect.poll(() => notes.evaluate((element) => {
+      let container = element.parentElement;
+      while (container && !(container.scrollWidth > container.clientWidth && /auto|scroll/.test(getComputedStyle(container).overflowX)))
+        container = container.parentElement;
+      if (!container || container.tagName === "HTML" || container.tagName === "BODY") return Number.POSITIVE_INFINITY;
+      container.scrollLeft = container.scrollWidth;
+      return Math.max(element.getBoundingClientRect().right, container.getBoundingClientRect().right) - innerWidth;
+    })).toBeLessThanOrEqual(1);
+    await expectContainedPage(page);
+  } finally {
+    // Reserve cleanup time even when a browser assertion has exhausted the journey budget.
+    test.setTimeout(test.info().timeout + 15_000);
+    if (entityId !== undefined) expect((await page.request.delete(`/api/v1/entities/${entityId}`, { headers })).status()).toBe(204);
+    if (blueprintId !== undefined) expect((await page.request.delete(`/api/v1/blueprints/${blueprintId}`, { headers })).status()).toBe(204);
+  }
+});

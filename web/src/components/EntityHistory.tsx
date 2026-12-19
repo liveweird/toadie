@@ -1,46 +1,16 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
-import type { ParseKeys, TFunction } from "i18next";
+import type { TFunction } from "i18next";
 import { Text } from "@mantine/core";
 import type { Blueprint } from "../api/blueprints";
 import { listEntityEvents, type Entity, type EntityEvent } from "../api/entities";
+import { actorName, fieldLabel } from "../utils/entityFieldLabels";
 import { changedPaths, changeLine } from "../utils/eventChanges";
 import { formatDateTime } from "../utils/relativeTime";
 import EventTimeline from "./EventTimeline";
 
 const PAGE_SIZE = 10;
-
-const PROPERTIES_PREFIX = "properties.";
-const RELATIONS_PREFIX = "relations.";
-
-/** The envelope fields, named exactly as the editor's form names them. */
-const FIELD_LABELS: Record<string, ParseKeys> = {
-  identifier: "entities.field.identifier",
-  title: "entities.field.title",
-  icon: "entities.field.icon",
-  team: "entities.field.team",
-  sourceUrl: "entities.field.sourceUrl",
-};
-
-/**
- * A wire path as the editor labels it: the envelope fields through `entities.field.*`, a
- * property or relation by the TITLE its blueprint gives it (what the form shows), falling back
- * to the raw id once the blueprint no longer declares it. A path this build does not know
- * renders raw (the forward-compat rule: a newer server must never blank a line out).
- */
-function fieldLabel(path: string, blueprint: Blueprint, t: TFunction): string {
-  if (path.startsWith(PROPERTIES_PREFIX)) {
-    const id = path.slice(PROPERTIES_PREFIX.length);
-    return blueprint.schema.properties[id]?.title ?? id;
-  }
-  if (path.startsWith(RELATIONS_PREFIX)) {
-    const id = path.slice(RELATIONS_PREFIX.length);
-    return blueprint.relations[id]?.title ?? id;
-  }
-  const key = FIELD_LABELS[path];
-  return key ? t(key) : path;
-}
 
 /** The one localized sentence a timeline entry leads with. */
 function describeEvent(event: EntityEvent, fields: string, t: TFunction): string {
@@ -89,14 +59,6 @@ function eventLines(event: EntityEvent, blueprint: Blueprint, t: TFunction): str
   const cascaded = positiveCount(event.params.cascaded);
   if (cascaded !== null) lines.push(t("entities.history.cascaded", { count: cascaded }));
   return lines;
-}
-
-/** A name with the account state that matters when reading history: revoked or deleted accounts stay named. */
-function actorName(name: string, deleted: boolean, serviceAccount: boolean, t: TFunction): string {
-  if (serviceAccount && deleted) return t("common.history.actor.serviceAccountRevoked", { name });
-  if (serviceAccount) return t("common.history.actor.serviceAccount", { name });
-  if (deleted) return t("common.history.actor.deleted", { name });
-  return name;
 }
 
 /**

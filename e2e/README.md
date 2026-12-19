@@ -481,7 +481,13 @@ from Lettuce, that any new or edited spec must satisfy:
   `hierarchyRelations` to the dictionary's first hierarchy, which it only READS) with three
   entities (run as the seed admin — entities carry no admin gate);
   `responsive-layout` owns one throwaway `e2e-layout-*` blueprint and six entities in a parent
-  chain; its other screen checks are read-only;
+  chain and, for its versions journey (2.70.0), a second `e2e-layout-*` blueprint with one entity of
+  two versions; its other screen checks are read-only;
+  `entity-versions` owns, per journey, one throwaway `e2e-evers-*` blueprint and its entities (the
+  first journey's blueprint relates to itself, with a target entity beside the main one), seeded and
+  deleted through the API (run as the seed admin; the shared-link journey also opens a second,
+  signed-out browser context, and the Polish journey sets only the browser's own `toadie.lang`,
+  never the account's stored language); an entity's versions go with the entity;
   `entity-errors` owns one throwaway `e2e-ee-*` blueprint, its one `e2e-ee-*` entity, and its
   one throwaway `e2e-ee-*`-named saved entity query (run as the seed admin — entities and
   saved queries carry no admin gate), plus (2.46.0) the check-query test's own `e2e-ec-*` blueprint,
@@ -560,6 +566,7 @@ from Lettuce, that any new or edited spec must satisfy:
   `entity-sync.spec.ts` (`e2e-esync-*` — entity source references & re-sync, 2.9.0),
   `entity-history.spec.ts` (`e2e-ehist-*` — the per-entity change trail, 2.37.0),
   `entity-links.spec.ts` (`e2e-elink-*` — entity pages and shareable links, 2.44.0),
+  `entity-versions.spec.ts` (`e2e-evers-*` — entity versions and their comparison, 2.70.0),
   `entity-bulk-change.spec.ts` (`e2e-ebulk-*` — bulk change of one field, 2.38.0), and
   `tiers.spec.ts` (`e2e-tier-*` — fill-in tiers, 2.18.0), `backstage-export.spec.ts` (`e2e-be-*` —
   conversion phase 5b), and `backstage-import.spec.ts` (`e2e-bi-*` — conversion phase 5c); the
@@ -568,7 +575,7 @@ from Lettuce, that any new or edited spec must satisfy:
   writers rely on. **The entity store follows the same per-spec-ownership rule**: every entity
   a spec creates carries its own unique marker (`e2e-ent-*`, `e2e-eg-*`, `e2e-eh-*`,
   `e2e-oi-ent-*`, `e2e-eq-*`, `e2e-query-builder-*`, `e2e-layout-*`, `e2e-eqs-*`, `e2e-ee-*`,
-  `e2e-esync-*`, `e2e-ehist-*`, `e2e-elink-*`, `e2e-ebulk-*`, `e2e-be-*`, `e2e-bi-*` today) and is removed by that same spec
+  `e2e-esync-*`, `e2e-ehist-*`, `e2e-elink-*`, `e2e-evers-*`, `e2e-ebulk-*`, `e2e-be-*`, `e2e-bi-*` today) and is removed by that same spec
   before it returns, so a future entity-creating spec can join safely as long as it never
   touches another spec's rows.
   `ontology-import.spec.ts`'s **Export JSON** step additionally downloads the WHOLE blueprint
@@ -814,7 +821,8 @@ the same commit** — this list is the coverage map, the scenario file is the de
   narrow screens → cleanup.
 - [`responsive-layout.spec.ts`](scenarios/responsive-layout.md) — full-width desktop registries,
   locally scrolling mobile tables, readable dynamic entity columns, deep hierarchy actions,
-  query-editor space, the Source locations list at 390px, and changelog wrapping.
+  query-editor space, the Source locations list at 390px, changelog wrapping, and (2.70.0) the
+  entity Versions page's timeline, long-token values and line-diff region at 390px.
 - [`entity-query-builder.spec.ts`](scenarios/entity-query-builder.md) — guided schema-aware
   query creation: cancelling preserves hand-written text, Use query changes only the draft,
   Run evaluates a generated relation/property query through the real server, reserved names
@@ -912,6 +920,20 @@ the same commit** — this list is the coverage map, the scenario file is the de
   address whose own Copy link matches the browser's URL, a sign-out/sign-in round trip returns the
   hostile address byte for byte, Edit opens the id-based editor whose own address is unchanged;
   a link matching nothing names its identity and a bare `/entities/view` lands on the list.
+- [`entity-versions.spec.ts`](scenarios/entity-versions.md) — entity versions (2.70.0), three
+  journeys on API-seeded `e2e-evers-*` blueprints: an entity changed twice after its creation
+  lists three versions newest first with their summaries and compares the two newest (a change
+  that differs only in a trailing space carries its "differs only in spaces or line endings"
+  note), any older pair by a timeline link (labelled older/newer columns, a line diff of the
+  markdown, list members with a sign and a word, an added relation), the unchanged fields on
+  request, the whole entity as JSON, and version 1 against the current one from its row menu
+  with no accessibility violations; a copied versions link opens the same comparison for a
+  signed-out visitor through sign-in, the newest version offers no delete, the administrator
+  deletes the version on screen through its dialog (gap row, back to the default comparison,
+  focus on the timeline, the old link says it is no longer stored); and the page read in
+  Polish (the browser's own language preference) with every plural form of "fields changed",
+  the import origin label, the comparison summary and the delete dialog. Its narrow-screen
+  containment is the third scenario of `responsive-layout`.
 - [`entity-bulk-change.spec.ts`](scenarios/entity-bulk-change.md) — bulk change of one field across
   a blueprint's entities (2.38.0, `/entities/bulk-change`): an API-seeded parent with three
   children (an enum Stage, two at alpha, one at beta) → from the Entities page the Bulk change

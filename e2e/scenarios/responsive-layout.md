@@ -3,7 +3,8 @@
 - **Spec**: [tests/responsive-layout.spec.ts](../tests/responsive-layout.spec.ts)
 - **Actors**: seeded administrator, with unchanged account preferences
 - **Owns** (exclusive server-side state): one uniquely named `e2e-layout-*` blueprint and
-  six entities forming a parent chain. The existing composition hierarchy is read-only.
+  six entities forming a parent chain; for the versions journey a second `e2e-layout-*`
+  blueprint with one entity of two stored versions (deleted with its blueprint in `finally`). The existing composition hierarchy is read-only.
   Delete children before parents and then the blueprint in `finally`. All other screens
   are read-only; query/filter state belongs only to this browser context.
 
@@ -30,6 +31,21 @@
 4. Open Query on Entity graph and Entity hierarchy and enter a valid draft.
    - Expected: the editor is wider than 280px, enabled Run sits beneath it, and the page
      remains within the viewport. No query is saved and no graph layout is changed.
+
+## Scenario: the entity versions page keeps its timeline and comparison inside a narrow screen
+
+1. Create an owned blueprint with a plain string and a markdown property, and one entity with a
+   60-character suffix in its identifier; give it a second stored version whose label is a single
+   150-character token and whose notes are a single 300-character token (through the API).
+2. At 390px, open that entity's Versions page.
+   - Expected: the heading, the timeline and the comparison summary
+     (**"Comparing version 1 with version 2: 2 fields differ"**) show, and the document does not
+     scroll horizontally.
+3. Scroll the first row's Operations menu into view.
+   - Expected: it is in the viewport and the document still does not overflow.
+4. Scroll the comparison's Properties table sideways to its end.
+   - Expected: the table is wider than the screen and scrolls inside its own container; scrolled to
+     its end, the diff region's right edge is on screen, and the document still does not overflow.
 
 ## Not covered here (and why)
 

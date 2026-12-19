@@ -123,6 +123,11 @@ class EntityService(
     /** The entity history log (V51) every write below appends to inside its own transaction — one shared instance in production. */
     internal val eventService: EntityEventService = EntityEventService(database),
     /**
+     * The entity version store (V64, 2.70.0) every write below also appends to, in the same transaction — one shared instance in
+     * production (`entityVersions.kept`, boot-checked). A failure to store a version rolls the whole write back.
+     */
+    internal val versionService: EntityVersionService = EntityVersionService(database, readLedger = readLedger),
+    /**
      * Where a query's `$rules`/`$violations` come from (`EntityConformanceFacts.kt`): the conformance feature's reader while it is
      * enabled, null otherwise — then both metas answer `[]` and nothing is read.
      */
@@ -645,7 +650,8 @@ class EntityService(
     }
 
     /**
-     * The create's write: the row, its CREATED history event and the ontology-revision bump, in the caller's locked transaction —
+     * The create's write: the row, its CREATED history event, its first version and the ontology-revision bump, in the caller's locked
+     * transaction —
      * kept here, beside the other three sites that write `entities` (`EntityWriteSitesTest`), though the create itself (`EntityCreate.kt`)
      * lives in extension functions.
      */
@@ -659,7 +665,9 @@ class EntityService(
         kind: EntityWriteKind,
     ): UInt {
         val id = insertRow(request, blueprint.id, document, callerId, now, source)
-        eventService.recordInTransaction(id, callerId, entityCreationEvent(blueprint.identifier, kind))
+        val eventId = eventService.recordInTransaction(id, callerId, entityCreationEvent(blueprint.identifier, kind))
+        // The first recorded state: always a version, no changed-field count (a creation has nothing before it).
+        versionService.recordInTransaction(id, callerId, kind.versionOrigin(), changedFields = null, eventId = eventId, now = now)
         bumpOntologyRevision() // V39, ch.nokillswit.infra.db.OntologyRevision — one bump per committed write
         return id
     }
@@ -828,10 +836,45 @@ class EntityService(
         } else {
             emptyList()
         }
-        val changes = entityChanges(storedState, finalRequest.toEventState(resolved.sourceUrl), currentBlueprint.definition)
-        replaceEvent(kind, source is SourceWrite.Synced, changes, cascaded.size, bulkId)
-            ?.let { eventService.recordInTransaction(id, actingUserId, it) }
+        recordReplaceHistory(
+            ReplaceHistory(id, actingUserId, kind, source is SourceWrite.Synced, bulkId, now, cascaded.size),
+            storedState,
+            finalRequest.toEventState(resolved.sourceUrl),
+            currentBlueprint.definition,
+        )
         return EntityUpdateResult(1, cascaded, if (renamed) currentIdentifier else null, updatedAt = now)
+    }
+
+    /** What one replace needs to mint its history entry and its version (the same transaction as the row write). */
+    private class ReplaceHistory(
+        val id: UInt,
+        val actingUserId: UInt,
+        val kind: EntityWriteKind,
+        val synced: Boolean,
+        val bulkId: String?,
+        val now: Long,
+        val cascadedCount: Int,
+    )
+
+    /**
+     * The History entry of a replace ([replaceEvent]) and, if and only if a stored field changed ([versionChangedFields]), its version: a
+     * no-op PUT, a reorder of object keys, a `sourceUrl`-only change and a kept-local/unlink write store none. The entry may be absent
+     * where a version is not: a pure reorder of a scalar list, or an empty list replacing an absent value on a declared property (or the
+     * reverse), changes the stored document but not History's diff.
+     */
+    private suspend fun recordReplaceHistory(
+        write: ReplaceHistory,
+        before: EntityEventState,
+        after: EntityEventState,
+        definition: BlueprintDefinition,
+    ) {
+        val changes = entityChanges(before, after, definition)
+        val eventId = replaceEvent(write.kind, write.synced, changes, write.cascadedCount, write.bulkId)
+            ?.let { eventService.recordInTransaction(write.id, write.actingUserId, it) }
+        val changedFields = versionChangedFields(before, after)
+        if (changedFields > 0) {
+            versionService.recordInTransaction(write.id, write.actingUserId, write.kind.versionOrigin(), changedFields, eventId, write.now)
+        }
     }
 
     /**
@@ -884,8 +927,15 @@ class EntityService(
                 it[team] = newTeam?.let { t -> blueprintJson.encodeToString(t) }
                 it[updatedAt] = now
             }
-            val rewritten = cascadeRewrite(candidate, candidateBlueprint.definition, candidateDocument, storedTeam, newDocument, newTeam)
-            eventService.recordInTransaction(candidate[Entities.id].value, actingUserId, cascadeEvent(rewritten, cause))
+            val (beforeState, afterState) = cascadeStates(candidate, candidateDocument, storedTeam, newDocument, newTeam)
+            val rewritten = entityChanges(beforeState, afterState, candidateBlueprint.definition)
+            val candidateId = candidate[Entities.id].value
+            val eventId = eventService.recordInTransaction(candidateId, actingUserId, cascadeEvent(rewritten, cause))
+            // A referrer is written only on a hit, which always changes a stored reference; the count is the same predicate anyway.
+            val changedFields = versionChangedFields(beforeState, afterState)
+            if (changedFields > 0) {
+                versionService.recordInTransaction(candidateId, actingUserId, EntityVersionOrigin.CASCADE, changedFields, eventId, now)
+            }
             cascaded += "${candidateBlueprint.identifier}/${candidate[Entities.identifier]}"
         }
         return cascaded
@@ -930,6 +980,8 @@ class EntityService(
         val affected = Entities.update({ (Entities.id eq id) and active() }) { it[markedAsDeleted] = true }
         if (affected > 0) {
             eventService.recordInTransaction(id, actingUserId, entityDeletionEvent())
+            // The versions of a deleted entity are unreachable (the History 404 rule) and would only grow the table: removed with it.
+            versionService.purgeInTransaction(id)
             bumpOntologyRevision() // V39
         }
         EntityDeleteResult(affected, blueprint.identifier, identifier)

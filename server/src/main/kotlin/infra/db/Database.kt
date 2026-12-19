@@ -35,9 +35,13 @@ import ch.nokillswit.conformance.readConformanceConfig
 import ch.nokillswit.dictionaries.DictionaryServiceKey
 import ch.nokillswit.entities.EntityEventService
 import ch.nokillswit.entities.EntityEventServiceKey
+import ch.nokillswit.entities.MAX_ENTITY_VERSIONS_KEPT
+import ch.nokillswit.entities.MIN_ENTITY_VERSIONS_KEPT
 import ch.nokillswit.entities.EntityReadSettings
 import ch.nokillswit.entities.EntityService
 import ch.nokillswit.entities.EntityServiceKey
+import ch.nokillswit.entities.EntityVersionService
+import ch.nokillswit.entities.EntityVersionServiceKey
 import ch.nokillswit.entities.EntitySourceService
 import ch.nokillswit.entities.EntitySourceServiceKey
 import ch.nokillswit.infra.fetch.GitHostClient
@@ -392,12 +396,15 @@ suspend fun Application.configureDatabase() {
         }
     // ONE shared event service: every entity write mints its history event through it, and the events route reads it.
     val entityEventService = EntityEventService(database)
+    // ONE shared version store (V64, 2.70.0): every entity write stores its version through it, and the versions routes read it.
+    val entityVersionService = EntityVersionService(database, readEntityVersionsKept(environment.config), readLedger)
     val entityService = EntityService(
         database,
         JqEvaluator(deadlineMillis = jqDeadlineMillis),
         queryDeadlineMillis = entityQueryDeadlineMillis,
         readLedger = readLedger,
         eventService = entityEventService,
+        versionService = entityVersionService,
         // The `$rules`/`$violations` query metas read conformance only while the feature is on (2.42.0); off, both answer `[]`.
         conformanceFacts = if (conformanceConfig.enabled) {
             ConformanceQueryFacts(conformanceClock(), conformanceQueryRecordCap())
@@ -410,6 +417,7 @@ suspend fun Application.configureDatabase() {
     )
     attributes.put(EntityServiceKey, entityService)
     attributes.put(EntityEventServiceKey, entityEventService)
+    attributes.put(EntityVersionServiceKey, entityVersionService)
     // The Source locations read (2.63.0): the active entities grouped by source_url — reads only, no write path, no ledger reservation.
     attributes.put(EntitySourceServiceKey, EntitySourceService(database))
     publishSourceRemoteState()
@@ -434,6 +442,20 @@ suspend fun Application.configureDatabase() {
         ttlMillis = environment.config.property("security.passwordReset.tokenTtlSeconds").getString().toLong()
             .also { require(it in 1..3600) { "Password reset TTL must be between 1 and 3600 seconds" } } * 1000,
     ))
+}
+
+/**
+ * `entityVersions.kept` (`ENTITY_VERSIONS_KEPT`, 2.70.0): how many of an entity's newest versions stay, boot-checked to
+ * [MIN_ENTITY_VERSIONS_KEPT]..[MAX_ENTITY_VERSIONS_KEPT]; anything else (including a non-integer) refuses the boot, naming the key.
+ */
+internal fun readEntityVersionsKept(config: ApplicationConfig): Int {
+    val key = "entityVersions.kept"
+    val raw = config.property(key).getString()
+    val kept = raw.toIntOrNull()
+    require(kept != null && kept in MIN_ENTITY_VERSIONS_KEPT..MAX_ENTITY_VERSIONS_KEPT) {
+        "$key must be an integer between $MIN_ENTITY_VERSIONS_KEPT and $MAX_ENTITY_VERSIONS_KEPT (was \"$raw\")"
+    }
+    return kept
 }
 
 /**

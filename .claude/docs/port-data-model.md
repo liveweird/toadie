@@ -574,6 +574,7 @@ Phase 3 (v1.25.0) adds one Toadie-only field that has no equivalent in Port's ow
 **Entity graph** bullet and its successors), and 2.18.0 the fill-in `tiers` (the **Tiers** bullet,
 after the entity hierarchies):
 
+- **Entity versions (2.70.0).** The whole stored state of an entity (identifier, title, icon, team, `properties`, `relations` — never `sourceUrl`, never a computed value) as it stood after each write that changed it, newest 50 per entity (`ENTITY_VERSIONS_KEPT`), read at `GET /api/v1/entities/{id}/versions[/{version}]` and compared client-side; an ADMIN may delete one old version permanently. Version 1 of an entity that existed at the upgrade is its state on upgrade day (`BASELINE`). The rule, the origins and the retention window are `persistence.md` "Entity versions". Entities only: no blueprint, Backstage file, GraphQL or MCP surface has versions.
 - **Hierarchy relations** — `Blueprint.hierarchyRelations: Map<String, String>?`, an optional
   map of hierarchy identifiers to relation keys. The keys are active values from the `HIERARCHY`
   dictionary (e.g. `"composition"`, `"deployment"`); the values are KEYs of the blueprint's own

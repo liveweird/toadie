@@ -1,0 +1,117 @@
+{
+  "title": "Wersje",
+  "backToEntity": "Powrót do encji",
+  "empty": "Dla tej encji nie zapisano jeszcze żadnej wersji.",
+  "timeline": {
+    "title": "Oś czasu",
+    "tableLabel": "Zapisane wersje tej encji",
+    "column": {
+      "version": "Wersja",
+      "change": "Zmiana",
+      "origin": "Źródło zmiany",
+      "who": "Kto",
+      "when": "Kiedy"
+    },
+    "current": "Bieżąca",
+    "compareAria": "Porównaj wersję {{version}} z wersją {{other}}",
+    "showAria": "Pokaż wersję {{version}}",
+    "operationsName": "wersji {{version}}",
+    "created": "Utworzenie",
+    "baseline": "Encja w stanie z chwili, gdy Toadie zaczął zapisywać wersje. Wcześniejsze zmiany znajdziesz w historii.",
+    "changed_one": "Zmieniono {{count}} pole",
+    "changed_few": "Zmieniono {{count}} pola",
+    "changed_many": "Zmieniono {{count}} pól",
+    "changed_other": "Zmieniono {{count}} pola",
+    "gapOne": "Wersję {{from}} trwale usunięto",
+    "gapRange": "Wersje od {{from}} do {{to}} trwale usunięto",
+    "start": "Wersje wcześniejsze niż {{oldest}} nie są już zapisane",
+    "noActor": "Brak użytkownika",
+    "menu": {
+      "compareBefore": "Porównaj wersję {{version}} z wersją {{other}}",
+      "compareCurrent": "Porównaj wersję {{version}} z bieżącą wersją ({{current}})",
+      "delete": "Usuń wersję {{version}}…"
+    }
+  },
+  "origin": {
+    "EDIT": "Edycja",
+    "IMPORT": "Import lub synchronizacja źródła",
+    "IMPORT_DEFERRED": "Import (odłożone odwołania)",
+    "SYNC": "Synchronizacja ze źródła",
+    "BULK": "Zmiana zbiorcza",
+    "CASCADE": "Zmiana nazwy powiązanej encji",
+    "BASELINE": "Początek historii wersji"
+  },
+  "comparison": {
+    "title": "Porównanie",
+    "older": "Starsza wersja",
+    "newer": "Nowsza wersja",
+    "option": "Wersja {{version}}",
+    "optionCurrent": "Wersja {{version}} (bieżąca)",
+    "view": "Widok",
+    "viewFields": "Pola",
+    "viewJson": "JSON",
+    "showUnchanged_one": "Pokaż {{count}} pole bez zmian",
+    "showUnchanged_few": "Pokaż {{count}} pola bez zmian",
+    "showUnchanged_many": "Pokaż {{count}} pól bez zmian",
+    "showUnchanged_other": "Pokaż {{count}} pola bez zmian",
+    "summary_one": "Porównanie wersji {{older}} i {{newer}}: różnica w {{count}} polu",
+    "summary_few": "Porównanie wersji {{older}} i {{newer}}: różnice w {{count}} polach",
+    "summary_many": "Porównanie wersji {{older}} i {{newer}}: różnice w {{count}} polach",
+    "summary_other": "Porównanie wersji {{older}} i {{newer}}: różnice w {{count}} polach",
+    "single": "Wersja {{version}}. Nie ma wcześniejszej zapisanej wersji, z którą można by ją porównać.",
+    "missing": "Wersja {{version}} nie jest już zapisana.",
+    "noDifference": "Żadne pole nie różni się między tymi wersjami.",
+    "noDifferenceHint": "Niektóre wartości wyglądają tu tak samo, choć zapisano je inaczej, na przykład 1 i 1.0 albo pusta wartość i brak wartości.",
+    "jsonLabel": "Cała encja jako JSON: wersja {{older}} porównana z wersją {{newer}}",
+    "jsonOldLabel": "Wersja {{version}}",
+    "jsonNewLabel": "Wersja {{version}}",
+    "jsonTooLarge": "Te wersje są zbyt duże, by porównać je wiersz po wierszu. Obie pokazano w całości.",
+    "countNote": "Oś czasu liczy zmiany wprowadzone przez każdy zapis osobno, a porównanie pokazuje różnice między dwiema wybranymi wersjami, więc liczby mogą się różnić, na przykład gdy pomiędzy nimi usunięto wersję."
+  },
+  "field": {
+    "tableLabel": "{{group}}: pola wersji {{older}} w porównaniu z wersją {{newer}}",
+    "singleTableLabel": "{{group}}: pola wersji {{version}}",
+    "column": {
+      "field": "Pole",
+      "status": "Stan",
+      "older": "Starsza: wersja {{version}}",
+      "newer": "Nowsza: wersja {{version}}",
+      "value": "Wartość"
+    },
+    "group": {
+      "basics": "Dane podstawowe"
+    },
+    "status": {
+      "added": "Dodano",
+      "removed": "Usunięto",
+      "changed": "Zmieniono",
+      "unchanged": "Bez zmian"
+    },
+    "empty": "(pusty tekst)",
+    "notSet": "Nie ustawiono",
+    "reorder": "Te same wartości w innej kolejności",
+    "reshaped": "Ta sama wartość zapisana inaczej",
+    "whitespaceOnly": "Różni się tylko spacjami lub końcami wierszy",
+    "listAdded": "dodano",
+    "listRemoved": "usunięto",
+    "diffLabel": "{{field}}: wersja {{older}} w porównaniu z wersją {{newer}}",
+    "valueLabel": "{{field}}, wersja {{version}}",
+    "tooLarge": "Ta wartość jest zbyt duża, by porównać ją wiersz po wierszu. Obie wersje pokazano w całości.",
+    "emptyList": "(pusta lista)"
+  },
+  "delete": {
+    "title": "Usunąć wersję {{version}}?",
+    "lead": "Zapisana kopia wersji {{version}} zostanie trwale usunięta i nie będzie można tego cofnąć. Wartość może nadal być czytelna w innych miejscach:",
+    "otherVersions": "Każda inna zapisana wersja zawierająca tę wartość nadal ją ma.",
+    "history": "Historia zachowuje krótkie wartości (do 200 znaków, także elementy list) we wpisach, które je ustawiły i usunęły. Czytają je wszyscy zalogowani użytkownicy i klucze integracji.",
+    "source": "Kopia z ostatniej synchronizacji ze źródłem tej encji zachowuje ją, dopóki encja nie zostanie zsynchronizowana z oczyszczonego źródła albo nie usuniesz jej powiązania ze źródłem.",
+    "origin": "Hasło lub token trzeba zmienić tam, gdzie powstały.",
+    "errorTitle": "Nie udało się usunąć wersji",
+    "forbidden": "Wersję może usunąć tylko administrator.",
+    "notFound": "Ta wersja nie jest już zapisana.",
+    "conflict": "Najnowszej wersji nie można usunąć. Najpierw zmień encję, a potem usuń starsze wersje zawierające tę wartość."
+  },
+  "toast": {
+    "deleted": "Usunięto wersję"
+  }
+}

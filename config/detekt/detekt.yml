@@ -25,7 +25,9 @@ complexity:
   LongParameterList:
     excludes: ['**/src/test/**']
     functionThreshold: 12
-    constructorThreshold: 12
+    # 13: EntityService is the entity feature's composition seam (ledger, history log, version store, conformance facts, read
+    # settings, jq and query test seams, each injectable and defaulted); the version store (2.70.0) is its twelfth.
+    constructorThreshold: 13
   # One cohesive service per feature is the architecture (UserService, CatalogFileService)
   # — splitting them by function count would fork feature logic across files — and the pure
   # rule-table helper files are the same idiom one level down: one function per validation
