@@ -40,8 +40,9 @@ fun audit(event: String, vararg fields: Pair<String, Any?>) {
 }
 
 /**
- * [value] with every character that can break a line or reorder how it reads written as its `\uXXXX` escape. A
- * value without one is returned as it is, so numbers, booleans and ordinary texts keep their type and content.
+ * [value] with every character that can break a line, reorder how it reads or end its own quotes written as its
+ * `\uXXXX` escape (the backslash too, so an escape never reads like typed text). A value without one is returned as
+ * it is, so numbers, booleans and ordinary texts keep their type and content.
  */
 internal fun neutralized(value: Any?): Any? = when (value) {
     null, is Number, is Boolean -> value
@@ -54,4 +55,5 @@ internal fun neutralized(value: Any?): Any? = when (value) {
 
 private fun Char.escaped(): String = "\\u%04x".format(code)
 
-private fun Char.isUnsafeInLog(): Boolean = isISOControl() || isBidiControlOrSeparator()
+// The console exporter prints `key="value"` and escapes nothing: a quote would let a value forge the next field.
+private fun Char.isUnsafeInLog(): Boolean = this == '"' || this == '\\' || isISOControl() || isBidiControlOrSeparator()

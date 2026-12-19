@@ -35,9 +35,12 @@ authorized server requests may still finish; client cancellation is not transact
 every outcome, rate-limit refusals included: a Setup interceptor in `configureAuthRoutes` keyed on `normalizedPath()`, the
 password-reset and SSO idiom. Enforcement: `NormalizedPathTest`, and `RateLimitResponseTest` for the `429`.
 
-**Audit values cannot break a line (2.74.2).** The one emitter (`audit/Audit.kt`) writes control characters, line separators and
-bidirectional controls in a value as `\uXXXX`, because some values come from a caller who is not signed in (the email of a
-failed login) and the console exporter prints them raw. Never escape at a call site. Enforcement: `AuditTest`.
+**Audit values cannot break or forge a line (2.74.2).** The one emitter (`audit/Audit.kt`) writes control characters, line
+separators, bidirectional controls, quotes and backslashes in a value as `\uXXXX`, because some values come from a caller who
+is not signed in (the email of a failed login) and the console exporter prints `key="value"` raw. Never escape at a call site.
+The same holds for a library's own lines: the MCP SDK's logger is `OFF`, because it logs an unknown tool name or JSON-RPC method
+raw (a key could write fake records, up to its 4 MiB body); a tool's real failure is logged by `integration/McpTools.kt`. A
+library that logs caller text gets the same treatment in `logback.xml`. Enforcement: `AuditTest`, `LogbackConfigTest`.
 
 **Login timing equalizer** (`auth/AuthRoutes.kt` + `TIMING_EQUALIZER_HASH` in `auth/Passwords.kt`): an unknown email pays a full, discarded bcrypt verify against a fixed cost-12 hash so its 401 takes as long as a wrong password's — without it, response timing is an account-enumeration oracle (the reset path equalizes via async processing; login equalizes in-line).
 
@@ -173,7 +176,8 @@ Guard rejections retain the uniform **400** `FETCH_URL_INVALID_DETAIL`. Audits r
 `catalog_file.fetch_blocked` / `catalog_file.fetched` for the files route, `entity.fetch_blocked` /
 `entity.fetched` for the entities route (since 2.9.0), and `blueprint.fetch_blocked` /
 `blueprint.fetched` for the blueprints route (since 2.10.0), plus `*.fetch_failed` on each route for a fetch
-that ended in a `502` (2.74.2) — with scheme/host ONLY, never
+that ended in a `502` (2.74.2; the address as typed, which a full fetch pool leaves unjudged) — with scheme/host
+and the recognised provider and project ONLY, never
 the full URL or upstream exception text (either may contain query-string credentials). Like
 `catalog_files.source_url` and `entities.source_url`, `blueprints.source_url` is served IN FULL
 to every authenticated user in this shared workspace (the blueprint registry's own "ADMIN-curated,

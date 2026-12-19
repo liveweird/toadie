@@ -17,6 +17,7 @@ import org.slf4j.LoggerFactory
 import org.slf4j.MDC
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -41,6 +42,13 @@ class LogbackConfigTest {
             .map { it.message }
         val deprecated = problems.filter { it.contains("deprecated", ignoreCase = true) }
         assertEquals(emptyList(), deprecated, "deprecated appender settings: $problems")
+    }
+
+    /** The SDK logs the caller's text raw ("Tool not found: <name>" at ERROR), which the console exporter prints as it is. */
+    @Test
+    fun `the MCP SDK writes no log line of its own`() {
+        assertFalse(LoggerFactory.getLogger("io.modelcontextprotocol.kotlin.sdk.server.Server").isErrorEnabled)
+        assertFalse(LoggerFactory.getLogger("io.modelcontextprotocol.kotlin.sdk.shared.Protocol").isErrorEnabled)
     }
 
     private class CollectingLogExporter : LogRecordExporter {

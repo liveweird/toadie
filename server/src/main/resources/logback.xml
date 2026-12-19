@@ -20,7 +20,10 @@
     </root>
     <logger name="org.eclipse.jetty" level="INFO"/>
     <logger name="io.netty" level="INFO"/>
-    <logger name="io.modelcontextprotocol" level="WARN"/>
+    <!-- OFF, not WARN: the SDK puts the caller's own text (an unknown tool name, a JSON-RPC method or id, up to the 4 MiB
+         body) raw into its WARN and ERROR lines, and the console exporter prints it as it is, so a key could write fake
+         records. The caller gets the JSON-RPC error; a tool that fails is logged by integration/McpTools.kt. -->
+    <logger name="io.modelcontextprotocol" level="OFF"/>
     <!-- MCP SDK 0.16 logs "Adding/Added Tool" at INFO under the bare names FeatureRegistry[<kind>] (not under
          io.modelcontextprotocol), twice per tool for every per-request Server: about 20 lines per MCP call. -->
     <logger name="FeatureRegistry[Tool]" level="WARN"/>

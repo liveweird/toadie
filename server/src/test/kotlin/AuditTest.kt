@@ -202,11 +202,15 @@ class AuditTest {
     }
 
     @Test
-    fun `an audit value keeps its type and text unless a character in it can break or reorder a line`() {
-        for (plain in listOf(7L, true, null, "zażółć 👩‍💻 a\\b", UserRole.ADMIN, listOf("a", 1))) assertEquals(plain, neutralized(plain))
+    fun `an audit value keeps its type and text unless a character in it can break, reorder or forge a line`() {
+        val untouched = listOf(7L, true, null, "zażółć 👩‍💻 a/b 'c'", UserRole.ADMIN, listOf("a", 1))
+        for (plain in untouched) assertEquals(plain, neutralized(plain))
         assertEquals("a\\u000ab\\u0085c\\u007fd", neutralized("a\nb\u0085c\u007fd"))
         assertEquals("x\\u202ey\\u2029", neutralized("x\u202Ey\u2029"))
         assertEquals(listOf("a\\u0009b", 2), neutralized(listOf("a\tb", 2)))
+        // A quote would close the value in the console line and start a forged field; a typed escape must not read like a real one.
+        assertEquals("x\\u0022, userId=1, z=\\u0022", neutralized("x\", userId=1, z=\""))
+        assertEquals("\\u005cu000a", neutralized("\\u000a"))
     }
 
     @Test
