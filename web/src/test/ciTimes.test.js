@@ -3,7 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { WEEKS, jobLimits, quantile, testReport, trend, trendReport } from "../../../.github/scripts/ci-times.mjs";
+import { MIN_RUNS, WEEKS, jobLimits, plainName, quantile, reported, testReport, trend, trendReport } from "../../../.github/scripts/ci-times.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const workflow = (name) => readFileSync(resolve(repoRoot, ".github/workflows", name), "utf8");
@@ -33,33 +33,41 @@ describe("the CI times check", () => {
   });
 
   it("is quiet about a steady job", () => {
-    const row = backend([...runs(6, 1, 10.5), ...runs(6, 10, 10)]);
-    expect(row).toMatchObject({ runs: 6, median: 10.5, baseline: 10, warnings: [] });
+    const row = backend([...runs(12, 1, 10.5), ...runs(12, 10, 10)]);
+    expect(row).toMatchObject({ runs: 12, median: 10.5, baseline: 10, warnings: [] });
     expect(row.weekly).toHaveLength(WEEKS);
     expect(row.weekly.slice(-2)).toEqual([10, 10.5]);
   });
 
   it("warns when the median grew by more than a fifth and more than a minute", () => {
-    expect(backend([...runs(6, 1, 13), ...runs(6, 10, 10)]).warnings).toEqual(["30% slower than in the weeks before"]);
+    expect(backend([...runs(12, 1, 13), ...runs(12, 10, 10)]).warnings).toEqual(["30% slower than in the weeks before"]);
     // Half a minute on a short job is noise, whatever its share.
-    expect(backend([...runs(6, 1, 1.5), ...runs(6, 10, 1)]).warnings).toEqual([]);
+    expect(backend([...runs(12, 1, 1.5), ...runs(12, 10, 1)]).warnings).toEqual([]);
   });
 
   it("warns when the slowest runs come close to the limit, timed-out runs included", () => {
-    expect(backend([...runs(6, 1, 17), ...runs(6, 10, 17)]).warnings).toEqual(["its slowest runs use 85% of the 20-minute limit"]);
-    const timedOut = backend([...runs(6, 1, 12), ...runs(4, 1, 20.2, "cancelled"), ...runs(6, 10, 12)]);
-    expect(timedOut.runs).toBe(10);
-    expect(timedOut.warnings).toEqual(["its slowest runs use 101% of the 20-minute limit"]);
+    expect(backend([...runs(12, 1, 17), ...runs(12, 10, 17)]).warnings).toEqual(["its slowest runs use 85% of the 20-minute limit"]);
+    const timedOut = backend([...runs(12, 1, 12), ...runs(4, 1, 19.9, "cancelled"), ...runs(12, 10, 12)]);
+    expect(timedOut.runs).toBe(16);
+    expect(timedOut.warnings).toEqual(["its slowest runs use 99% of the 20-minute limit"]);
   });
 
   it("ignores failed, superseded and older runs, and says nothing about too few", () => {
-    expect(backend([...runs(6, 1, 2, "failure"), ...runs(6, 1, 3, "cancelled"), ...runs(6, 50, 5), ...runs(1, 1, 10)]).runs).toBe(1);
-    expect(backend([...runs(4, 1, 19), ...runs(6, 10, 5)]).warnings).toEqual([]);
+    expect(backend([...runs(12, 1, 2, "failure"), ...runs(12, 1, 3, "cancelled"), ...runs(12, 50, 5), ...runs(1, 1, 10)]).runs).toBe(1);
+    expect(backend([...runs(MIN_RUNS - 1, 1, 19), ...runs(MIN_RUNS, 10, 5)]).warnings).toEqual([]);
+  });
+
+  it("gives every warning a row, and keeps a job name from breaking the table or the log", () => {
+    const rows = trend([...runs(MIN_RUNS, 1, 9, "success", "No limit"), ...runs(MIN_RUNS, 10, 5, "success", "No limit")], LIMITS, NOW);
+    expect(rows[0].warnings).toHaveLength(1);
+    expect(reported(rows)).toEqual([]);
+    expect(plainName("Browser journeys / e2e")).toBe("Browser journeys / e2e");
+    expect(plainName("a|b\n::error::c%0A")).toBe("a?b???error??c?0A");
   });
 
   it("prints one table row per job", () => {
-    const report = trendReport(trend([...runs(6, 1, 13), ...runs(6, 10, 10)], LIMITS, NOW));
-    expect(report).toContain("| Backend | - | - | - | 10.0 | 13.0 | 6 | 13.0 | 20 | 30% slower than in the weeks before |");
+    const report = trendReport(trend([...runs(12, 1, 13), ...runs(12, 10, 10)], LIMITS, NOW));
+    expect(report).toContain("| Backend | - | - | - | 10.0 | 13.0 | 12 | 13.0 | 20 | 30% slower than in the weeks before |");
   });
 
   it("lists the slowest test classes from their reports", () => {
@@ -77,6 +85,7 @@ describe("the CI times check", () => {
     const ci = parse(workflow("ci.yml"));
     const step = ci.jobs.backend.steps.find((candidate) => candidate.name === "List the slowest server tests");
     expect(step["continue-on-error"]).toBe(true);
-    expect(ci.jobs["quality-gate"].needs).not.toContain("trend");
+    expect(step.if).toBe("${{ !cancelled() }}");
+    expect(workflow("ci.yml")).not.toContain("ci-times.yml");
   });
 });

@@ -282,7 +282,9 @@ private val sharedTestDatabase: R2dbcDatabase by lazy {
         .option(ConnectionFactoryOptions.PASSWORD, PostgresTestSupport.password)
         .build()
     val pool = ConnectionPool(
-        ConnectionPoolConfiguration.builder(ConnectionFactories.get(options)).initialSize(0).maxSize(20).build(),
+        ConnectionPoolConfiguration.builder(ConnectionFactories.get(options)).initialSize(0).maxSize(20)
+            // A test that ran out of connections fails with a reason instead of hanging.
+            .maxAcquireTime(java.time.Duration.ofSeconds(30)).build(),
     )
     R2dbcDatabase.connect(connectionFactory = pool, databaseConfig = R2dbcDatabaseConfig { connectionFactoryOptions = options })
 }

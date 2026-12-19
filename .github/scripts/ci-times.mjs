@@ -18,8 +18,13 @@ export const GROWTH_MINUTES = 1;
 /** A job is close to its limit when its slowest tenth of runs uses more than this share of `timeout-minutes`. */
 export const LIMIT_SHARE = 0.8;
 /** Fewer runs than this say nothing: the same commit varies by minutes between GitHub's machines. */
-export const MIN_RUNS = 5;
-const RUNS_PER_WEEK = 40;
+export const MIN_RUNS = 10;
+/** A cancelled run this close to its limit was stopped by it (the recorded times are rounded), not by a newer push. */
+const TIMED_OUT_SHARE = 0.95;
+/** The newest runs of each week that are read: one page of the API. */
+const RUNS_PER_WEEK = 100;
+const ATTEMPTS = 4;
+const PARALLEL_READS = 8;
 const WEEK_MILLIS = 7 * 24 * 60 * 60 * 1000;
 
 export function quantile(values, q) {
@@ -54,7 +59,7 @@ export function trend(samples, limits, now) {
     const weeks = Array.from({ length: WEEKS }, () => []);
     for (const sample of samples) {
       if (sample.job !== job) continue;
-      const timedOut = sample.conclusion !== "success" && limit !== null && sample.minutes >= limit;
+      const timedOut = sample.conclusion === "cancelled" && limit !== null && sample.minutes >= limit * TIMED_OUT_SHARE;
       if (sample.conclusion !== "success" && !timedOut) continue;
       const age = Math.floor((now - sample.startedAt) / WEEK_MILLIS);
       if (age >= 0 && age < WEEKS) weeks[WEEKS - 1 - age].push(sample.minutes);
@@ -76,6 +81,12 @@ export function trend(samples, limits, now) {
   return rows;
 }
 
+/** Job names come from any branch's runs: none may break the table or start a workflow command of its own. */
+export const plainName = (name) => name.replace(/[^\w ./()-]/g, "?");
+
+/** The jobs worth a row (a known limit, a minute or more), so that every warning has its row. */
+export const reported = (rows) => rows.filter((row) => row.limit !== null && (row.median ?? 0) >= 1);
+
 const minutes = (value) => (value === null ? "-" : value.toFixed(1));
 
 export function trendReport(rows) {
@@ -88,7 +99,7 @@ export function trendReport(rows) {
     `|---|${"---:|".repeat(WEEKS + 3)}---|`,
     ...rows.map(
       (row) =>
-        `| ${row.job} | ${row.weekly.map(minutes).join(" | ")} | ${row.runs} | ${minutes(row.slow)} | ${row.limit ?? "-"} | ${row.warnings.join("; ")} |`,
+        `| ${plainName(row.job)} | ${row.weekly.map(minutes).join(" | ")} | ${row.runs} | ${minutes(row.slow)} | ${row.limit ?? "-"} | ${row.warnings.join("; ")} |`,
     ),
   ];
   return `${lines.join("\n")}\n`;
@@ -119,11 +130,16 @@ export function testReport(sources, top = 15) {
   ].join("\n");
 }
 
-async function api(path) {
+async function api(path, attempt = 1) {
   const response = await fetch(`https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/${path}`, {
     headers: { accept: "application/vnd.github+json", authorization: `Bearer ${process.env.GITHUB_TOKEN}` },
     signal: AbortSignal.timeout(30_000),
-  });
+  }).catch((failure) => ({ ok: false, status: failure.name }));
+  // Hundreds of requests: one hiccup must not cost the whole report.
+  if (!response.ok && attempt < ATTEMPTS) {
+    await new Promise((done) => setTimeout(done, 2_000 * attempt ** 2));
+    return api(path, attempt + 1);
+  }
   if (!response.ok) throw new Error(`GitHub answered ${response.status} for ${path.split("?")[0]}`);
   return response.json();
 }
@@ -136,13 +152,17 @@ async function readSamples(now) {
     const { workflow_runs: runs } = await api(
       `actions/workflows/ci.yml/runs?status=completed&per_page=${RUNS_PER_WEEK}&created=${encodeURIComponent(created)}`,
     );
-    for (const run of runs) {
-      const { jobs } = await api(`actions/runs/${run.id}/jobs?per_page=100`);
+    const readJobs = async (run) => {
+      // Every attempt, not only the last: a job that ran into its limit is usually run again, and passes.
+      const { jobs } = await api(`actions/runs/${run.id}/jobs?per_page=100&filter=all`);
       for (const job of jobs) {
         if (!job.started_at || !job.completed_at) continue;
         const startedAt = Date.parse(job.started_at);
         samples.push({ job: job.name, startedAt, minutes: (Date.parse(job.completed_at) - startedAt) / 60_000, conclusion: job.conclusion });
       }
+    };
+    for (let first = 0; first < runs.length; first += PARALLEL_READS) {
+      await Promise.all(runs.slice(first, first + PARALLEL_READS).map(readJobs));
     }
   }
   return samples;
@@ -167,9 +187,19 @@ async function main([command, ...directories]) {
   // A reusable workflow's job is listed as "<calling job> / <job>".
   for (const [job, limit] of jobLimits(readFileSync(join(workflows, "e2e.yml"), "utf8"))) limits.set(`Browser journeys / ${job}`, limit);
   const now = Date.now();
-  const rows = trend(await readSamples(now), limits, now);
-  publish(trendReport(rows.filter((row) => row.limit !== null && (row.median ?? 0) >= 1)));
-  const warnings = rows.flatMap((row) => row.warnings.map((warning) => `${row.job}: ${warning}`));
+  let samples;
+  try {
+    samples = await readSamples(now);
+  } catch (failure) {
+    // Red as well, but never to be mistaken for a slow job.
+    publish("## CI times\n\nThe run history could not be read from GitHub, so nothing was compared. Run this workflow again.\n");
+    console.log(`::error title=CI times could not be read::${failure.message.replace(/[\r\n%]/g, " ")}`);
+    process.exitCode = 2;
+    return;
+  }
+  const rows = reported(trend(samples, limits, now));
+  publish(trendReport(rows));
+  const warnings = rows.flatMap((row) => row.warnings.map((warning) => `${plainName(row.job)}: ${warning}`));
   for (const warning of warnings) console.log(`::error title=CI times::${warning}`);
   if (warnings.length > 0) process.exitCode = 1;
 }
