@@ -1,5 +1,6 @@
 package ch.nokillswit
 
+import ch.nokillswit.auth.LoginRequest
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.request
@@ -132,6 +133,21 @@ class NormalizedPathTest {
             val response = client.fetch(path)
             assertEquals("no-store", response.headers[HttpHeaders.CacheControl], path)
         }
+    }
+
+    @Test
+    fun `the answers that can carry session tokens are never cached, refusals included`() = testApplication {
+        usePostgresTestcontainer()
+        val client = createClient { }
+        for (path in listOf("/api/v1/login", "//api/v1/login", "/api/v1/login/mfa", "/api/v1/refresh", "/api/v1/%72efresh")) {
+            val response = client.send(io.ktor.http.HttpMethod.Post, path, "{}")
+            assertEquals("no-store", response.headers[HttpHeaders.CacheControl], path)
+        }
+        val email = uniqueEmail("nostore")
+        TestUsers.seed(email = email, password = "pw")
+        val signedIn = jsonClient().postJson("/api/v1/login", LoginRequest(email, "pw"))
+        assertEquals(HttpStatusCode.OK, signedIn.status)
+        assertEquals("no-store", signedIn.headers[HttpHeaders.CacheControl])
     }
 
     @Test
