@@ -37,6 +37,9 @@ function describeEvent(event: EntityEvent, fields: string, t: TFunction): string
       // 2.65.0: the user declined the file's change; only the stored baseline moved, so there are no changed fields to name.
       if (params.origin === "sync-kept-local") return t("entities.event.syncedKeptLocal");
       return fields ? t("entities.event.syncedChanges", { fields }) : t("entities.event.synced");
+    case "REVIEWED":
+      // 2.72.0: "mark as reviewed" changes no field; one row of a bulk mark carries `origin: bulk`.
+      return params.origin === "bulk" ? t("entities.event.reviewedBulk") : t("entities.event.reviewed");
     case "DELETED":
       return t("entities.event.deleted");
     default:

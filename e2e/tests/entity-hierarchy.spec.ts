@@ -175,8 +175,12 @@ test("the entity hierarchy nests by the hierarchy relation, pins a subtree, and 
     await expect(page.getByText(c2Title, { exact: true })).toBeVisible();
 
     // 5. Pin p1: the tree narrows to it and its descendants — c3 (outside that subtree)
-    // disappears; unpinning restores it.
+    // disappears; unpinning restores it. The window is made short first, so the long row menu fits
+    // neither below nor above its row: every item, the first one included, must still be reachable.
+    const viewport = page.viewportSize();
+    await page.setViewportSize({ width: 1280, height: 520 });
     await rowOperation(page, p1Title, "Pin");
+    if (viewport) await page.setViewportSize(viewport);
     await expect(page.getByText(`Pinned: ${p1Title}`)).toBeVisible();
     await expect(page.getByText(c1Title, { exact: true })).toBeVisible();
     await expect(page.getByText(c2Title, { exact: true })).toBeVisible();

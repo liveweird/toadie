@@ -82,11 +82,11 @@ class EntityWireNamesTest {
     }
 
     @Test
-    fun `EntityResponse wire names - icon, team and sourceUrl are the only genuinely optional fields`() {
+    fun `EntityResponse wire names - icon, team, sourceUrl and the reviewer facts are the only genuinely optional fields`() {
         val requiredKeys = setOf(
             "id", "blueprint", "blueprintId", "identifier", "title", "properties", "relations",
             "findings", "createdBy", "creatorName", "creatorDeleted", "createdAt", "updatedAt",
-            "lastSyncedAt",
+            "lastSyncedAt", "lastReviewedAt",
         )
 
         fun base(icon: String? = null, team: JsonElement? = null, sourceUrl: String? = null) = EntityResponse(
@@ -107,6 +107,7 @@ class EntityWireNamesTest {
             updatedAt = 2L,
             sourceUrl = sourceUrl,
             lastSyncedAt = 0L,
+            lastReviewedAt = 0L,
         )
 
         assertOnlyOptional(base(icon = "I"), requiredKeys, "icon", eq(JsonPrimitive("I")))
@@ -118,8 +119,16 @@ class EntityWireNamesTest {
             eq(JsonPrimitive("https://example.com/e1.json")),
         )
 
+        // 2.72.0: the three reviewer facts ride together or not at all.
+        val reviewed = Json.parseToJsonElement(
+            blueprintJson.encodeToString(
+                base().copy(reviewerName = "Ada", reviewerDeleted = false, reviewerServiceAccount = true),
+            ),
+        ).jsonObject
+        assertEquals(requiredKeys + setOf("reviewerName", "reviewerDeleted", "reviewerServiceAccount"), reviewed.keys)
+
         val neither = Json.parseToJsonElement(blueprintJson.encodeToString(base())).jsonObject
-        assertEquals(requiredKeys, neither.keys, "unset icon/team/sourceUrl must be ABSENT, never explicit null")
+        assertEquals(requiredKeys, neither.keys, "unset icon/team/sourceUrl/reviewer facts must be ABSENT, never explicit null")
         assertEquals(emptyProperties, neither.getValue("properties"))
         assertEquals(emptyRelations, neither.getValue("relations"))
     }

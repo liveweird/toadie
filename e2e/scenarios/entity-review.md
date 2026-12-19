@@ -1,0 +1,80 @@
+# Entity review (the review marker, filter, mark action and policy, 2.72.0)
+
+- **Spec**: [tests/entity-review.spec.ts](../tests/entity-review.spec.ts)
+- **Actors**: the seed administrator (`admin@toadie.local`) — an ordinary user for entities (no
+  admin gate on them) and the one role that may change the review policy
+- **Owns** (exclusive server-side state): uniquely named `e2e-erev-…` blueprints with their
+  entities, each created and deleted by the one scenario that uses it, and **the global review
+  policy** (`/api/v1/entity-review-policy`) — this spec is its only in-run writer; the policy
+  scenario changes the overdue period by one day and restores both original values in a `finally`,
+  so no other spec's statuses move. A review stamp and its history events belong to the entity
+  that carries them, so nothing one run asserts can be reached by another.
+
+## Scenario: an administrator changes the review policy and a reload reads it back
+
+1. The admin signs in and, via the API, reads the current policy.
+2. They open `/review-policy`.
+   - *Expected*: the **Review policy** heading, the two day fields holding the stored values,
+     Save disabled while nothing changed, and no accessibility violations.
+3. They enter an overdue period that is not longer than the due one and press Save.
+   - *Expected*: "Must be longer than the due period" appears and no request is sent.
+4. They enter a valid overdue period (one day more) and save.
+   - *Expected*: `PUT /entity-review-policy` answers `204`, the toast "Review policy saved" shows.
+5. They reload the page.
+   - *Expected*: both fields show the saved values.
+6. A `finally` puts the original two values back through the API.
+
+## Scenario: marking an entity as reviewed records who did it in its history and changes nothing else
+
+1. The admin creates a throwaway blueprint and one entity through the API.
+   - *Expected*: the entity already counts as reviewed (its creation restarted the timer).
+2. They open the entity's page, press **Mark as reviewed** and confirm in the dialog.
+   - *Expected*: `POST /entities/{id}/review` answers `204` and the toast "Marked as reviewed" shows.
+3. They read the stored entity through the API.
+   - *Expected*: `updatedAt` is unchanged (a mark writes no content), the reviewer is the admin,
+     and the page's Last reviewed line ends with "by <that name>".
+4. They open the editor.
+   - *Expected*: the History section holds **"Marked as reviewed."** with the admin's name, and the
+     events API lists exactly one `REVIEWED` event by the same person.
+5. They type into the Title field.
+   - *Expected*: the editor's **Mark as reviewed** button is disabled while the form has unsaved input.
+
+## Scenario: a mark on an entity that changed since it was opened asks for a reload instead of marking it
+
+1. The admin opens an entity's page.
+2. Through the API, the entity is replaced with a new title.
+3. They press **Mark as reviewed** and confirm.
+   - *Expected*: the server answers `409`; the dialog says the entity changed since it was opened,
+     offers **Reload** and no longer offers the confirm button — nothing was marked.
+4. They press **Reload**.
+   - *Expected*: the page shows the new title; marking it now answers `204`.
+
+## Scenario: the Entities list shows the review marker by shape, filters by review status and sorts by last review
+
+1. At a 1440 px viewport the admin seeds a blueprint with three entities through the API and stubs
+   the review-status overlay (`GET /entities/review-status`) to name one as due and one as overdue.
+2. They open `/entities?blueprint=<blueprint>`.
+   - *Expected*: the due row wears an image named "Review due", the overdue row one named "Review
+     overdue", the third nothing; the two icons differ in shape, not only in colour.
+   - *Expected*: every row carries "Reviewed …" as the dimmed second line of its Updated cell, and
+     the page has no horizontal scroll.
+3. They open Filters and choose **Review status → Overdue**.
+   - *Expected*: the URL gains `reviewStatus=overdue`; the real server, which has all three entities
+     current, lists none of them. Choosing **Current** lists them again.
+4. They press **Reviewed** in the Updated header.
+   - *Expected*: the list request sorts by `lastReviewedAt` and the control reads as pressed.
+5. They open the row menu and pick **Mark … as reviewed**, then Cancel the dialog; they open the
+   due entity's page.
+   - *Expected*: the dialog opens and closes without a request; the page wears the "Review due"
+     marker too.
+
+## Not covered here (and why)
+
+- **Thresholds against dates** (the due and overdue boundaries, the overlay, the filter statuses,
+  what counts as a review) — pinned by the server suites (`EntityReviewTest`,
+  `EntityReviewPolicyTest`, `EntityReviewResetTest`); the browser stubs the overlay precisely so no
+  test depends on the clock.
+- **A non-admin reading the policy read-only, the 403/400 save errors, Polish wording and every
+  rendering branch** — pinned by `ReviewPolicy.test.tsx`, `Entities.review.test.tsx`,
+  `ViewEntity.test.tsx` and `EditEntity.test.tsx`.
+- **Bulk "Mark as reviewed", the graph/hierarchy/Errors surfaces** — not part of 2.72.0.

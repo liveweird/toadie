@@ -162,6 +162,8 @@
     "synced": "Synced from the source — no changes.",
     "syncedChanges": "Synced from the source: {{fields}}.",
     "syncedKeptLocal": "Kept the Toadie version; the change in the source file was not applied.",
+    "reviewed": "Marked as reviewed.",
+    "reviewedBulk": "Marked as reviewed in a bulk action.",
     "deleted": "Entity deleted."
   },
   "history": {

@@ -164,6 +164,8 @@
     "synced": "Zsynchronizowano ze źródła — bez zmian.",
     "syncedChanges": "Zsynchronizowano ze źródła: {{fields}}.",
     "syncedKeptLocal": "Zostawiono wersję z Toadie; zmiana w pliku źródłowym nie została zastosowana.",
+    "reviewed": "Oznaczono jako przejrzaną.",
+    "reviewedBulk": "Oznaczono jako przejrzaną w akcji zbiorczej.",
     "deleted": "Usunięto encję."
   },
   "history": {

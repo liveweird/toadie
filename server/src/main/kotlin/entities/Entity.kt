@@ -141,6 +141,14 @@ data class EntityResponse(
     val sourceUrl: String? = null,
     /** Epoch millis of the last HTTP→DB sync; 0 = never. */
     val lastSyncedAt: Long,
+    /** Epoch millis of the last review (2.72.0, V65): a create, a change of a stored field, a kept-local sync or a mark; 0 = never. */
+    val lastReviewedAt: Long,
+    /** The last reviewer's display name; the three `reviewer*` members are present together or all absent (a row written without one). */
+    val reviewerName: String? = null,
+    /** The last reviewer's account has since been soft-deleted (the name is still shown). */
+    val reviewerDeleted: Boolean? = null,
+    /** The last reviewer is an integration client's service account (an MCP write). */
+    val reviewerServiceAccount: Boolean? = null,
 )
 
 typealias EntityPageResponse = PageResponse<EntityResponse>

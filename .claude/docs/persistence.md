@@ -1097,7 +1097,7 @@ before touching the session and reject a stale epoch. Cleanup uses its own trans
 avoid reversing that lock order. Renewal updates only an existing live family and never
 shortens its expiry. No runtime DDL; prior migration checksums remain untouched.
 
-`users`, `catalog_files`, `dictionary_entries`, `labels`, `annotation_keys`, `tag_categories`, `entity_types`, `lenses`, `blueprints`, `entities`, `entity_queries`, and `conversion_mappings` (V45) are **soft-deleted** — rows are flagged, never physically removed; every future business entity follows the same convention (except V31's two system blueprints, schema not content). Only join/audit/detail tables (today: `password_reset_tokens` (V26, expiring single-use credentials), `auth_sessions` (V25, expiring login families deleted at logout and pruned on login; since V49 an SSO family also carries its raw ID token, which dies with the row), `revoked_tokens`, a pure token registry, `user_disabled_features`, a pure flag join whose PUT is a wholesale replace, `graph_layouts` (V19) and its V30 twin `entity_graph_layouts`, both pure per-user settings rows whose PUT is a wholesale replace, `entity_sources` (V63), one latest-wins review record per source location, `catalog_file_events` (V23) and its entity twin `entity_events` (V51), the immutable audit trails themselves, `entity_versions` (V64, bulky copies kept only to compare the recent states of an ACTIVE entity: they leave in exactly three places, all by design — the retention window inside each version-making write, an ADMIN's permanent deletion of one old version, and the entity's own deletion; a soft-deleted copy would defeat the second, and the immutable record of a change stays `entity_events`, which is never pruned), `conformance_rules` (V52, the mirror of Hammurabi's rules — its soft delete is the pushed `deleted` flag, the row is kept) and `conformance_records` (V52, membership history closed by `left_at`: a closed row holding results is never rewritten, but one holding NO evidence is REOPENED by a returning entity since 2.42.1, which rewrites its `left_at`/`entered_at`/`team` and enforcement columns, so only evidence-bearing history is immutable — see "V56"), `conformance_results` (V53, append-only results of a record, the `entity_events` class), `conformance_repositories` (V54, a DERIVED index the reconciler keeps equal to the entities' configured repository property, its rows dying with their entity — see "V54"), `conformance_overrides` (V55, a DERIVED mirror of the rule documents' `overrides`, replaced wholesale by every applied push) and `conformance_waivers` (V55, the LATEST waiver set Hammurabi pushed per rule, replaced wholesale by a push; its history is Hammurabi's — see "V55"), `telemetry_processes`/`telemetry_samples` (V46 — regenerated, high-volume observations with no reader once old: raw samples after 7 days, hourly rollups after 90, processes unseen for 90 with their samples cascading; pruned inside the telemetry cluster transaction, a row exactly at its cutoff stays — "Telemetry (V46)" below), `ontology_revision` (V39, a single row forever UPDATEd in place — a pure counter, not a business entity, with nothing to soft-delete), and `integration_clients` (V36 — NOT a hard delete at all, but the one table outside the `marked_as_deleted` convention: a terminal `revoked_at` marks the row, which is kept for administrator inspection and can never be re-enabled — justified in "Integration identities (V36)" below) — none carry history worth keeping, or ARE the history) hard-delete — a new hard-delete table needs a documented justification, exactly like Lettuce's exceptions list. To add soft-delete to a new entity, follow the established pattern (reference implementations: `users/UserService.kt`, `catalog/CatalogFileService.kt` — the latter shows the full CRUD shape incl. the delete route):
+`users`, `catalog_files`, `dictionary_entries`, `labels`, `annotation_keys`, `tag_categories`, `entity_types`, `lenses`, `blueprints`, `entities`, `entity_queries`, and `conversion_mappings` (V45) are **soft-deleted** — rows are flagged, never physically removed; every future business entity follows the same convention (except V31's two system blueprints, schema not content). Only join/audit/detail tables (today: `password_reset_tokens` (V26, expiring single-use credentials), `auth_sessions` (V25, expiring login families deleted at logout and pruned on login; since V49 an SSO family also carries its raw ID token, which dies with the row), `revoked_tokens`, a pure token registry, `user_disabled_features`, a pure flag join whose PUT is a wholesale replace, `graph_layouts` (V19) and its V30 twin `entity_graph_layouts`, both pure per-user settings rows whose PUT is a wholesale replace, `entity_sources` (V63), one latest-wins review record per source location, `entity_review_policy` (V65, the one-row settings table of the entity review thresholds, UPDATEd in place by an ADMIN like `ontology_revision`: not a business entity, nothing to soft-delete), `catalog_file_events` (V23) and its entity twin `entity_events` (V51), the immutable audit trails themselves, `entity_versions` (V64, bulky copies kept only to compare the recent states of an ACTIVE entity: they leave in exactly three places, all by design — the retention window inside each version-making write, an ADMIN's permanent deletion of one old version, and the entity's own deletion; a soft-deleted copy would defeat the second, and the immutable record of a change stays `entity_events`, which is never pruned), `conformance_rules` (V52, the mirror of Hammurabi's rules — its soft delete is the pushed `deleted` flag, the row is kept) and `conformance_records` (V52, membership history closed by `left_at`: a closed row holding results is never rewritten, but one holding NO evidence is REOPENED by a returning entity since 2.42.1, which rewrites its `left_at`/`entered_at`/`team` and enforcement columns, so only evidence-bearing history is immutable — see "V56"), `conformance_results` (V53, append-only results of a record, the `entity_events` class), `conformance_repositories` (V54, a DERIVED index the reconciler keeps equal to the entities' configured repository property, its rows dying with their entity — see "V54"), `conformance_overrides` (V55, a DERIVED mirror of the rule documents' `overrides`, replaced wholesale by every applied push) and `conformance_waivers` (V55, the LATEST waiver set Hammurabi pushed per rule, replaced wholesale by a push; its history is Hammurabi's — see "V55"), `telemetry_processes`/`telemetry_samples` (V46 — regenerated, high-volume observations with no reader once old: raw samples after 7 days, hourly rollups after 90, processes unseen for 90 with their samples cascading; pruned inside the telemetry cluster transaction, a row exactly at its cutoff stays — "Telemetry (V46)" below), `ontology_revision` (V39, a single row forever UPDATEd in place — a pure counter, not a business entity, with nothing to soft-delete), and `integration_clients` (V36 — NOT a hard delete at all, but the one table outside the `marked_as_deleted` convention: a terminal `revoked_at` marks the row, which is kept for administrator inspection and can never be re-enabled — justified in "Integration identities (V36)" below) — none carry history worth keeping, or ARE the history) hard-delete — a new hard-delete table needs a documented justification, exactly like Lettuce's exceptions list. To add soft-delete to a new entity, follow the established pattern (reference implementations: `users/UserService.kt`, `catalog/CatalogFileService.kt` — the latter shows the full CRUD shape incl. the delete route):
 
 1. **Migration** — `marked_as_deleted BOOLEAN NOT NULL DEFAULT FALSE` in the CREATE (a retrofit adds the column plus `CREATE INDEX idx_<t>_marked_as_deleted ON <t>(marked_as_deleted);`).
 2. **Exposed table** — add `val markedAsDeleted = bool("marked_as_deleted").default(false)` and a private helper `fun active(): Op<Boolean> = <T>.markedAsDeleted eq false`.
@@ -1223,7 +1223,8 @@ including V42, are pinned in `MigrationChecksumTest`.
   rolls the whole write back (and, in an import, makes that row an ERROR while its neighbours keep their rows and events).
 - **Reference:** `entities/EntityService.kt` (`create`, `applyUpdate`, `cascadeRename`, `delete`), `entities/EntitySync.kt`
   (`replaceRow`), `entities/EntityEvents.kt`, `catalog/CatalogFileService.kt` (the same rule for catalog files).
-- **Enforcement:** `EntityWriteSitesTest` (a source grep pinning the four write sites — a fifth writer fails it) and
+- **Enforcement:** `EntityWriteSitesTest` (a source grep pinning the five write sites — a sixth writer fails it; the fifth, 2.72.0's "mark as reviewed",
+  stores two review columns and mints a REVIEWED event, "V65: entity review") and
   `EntityAtomicHistoryTest` (forced event-insert failures roll back create, update, sync, delete, a cascade and an import row);
   `EntityHistoryTest` and `EntityEventsTest` pin what each write kind records (the bulk origin and `bulkId` included; an undeclared key that disappears is always a named change), and
   `EntityAtomicHistoryTest` pins that a failed bulk-row event makes that row an ERROR while its neighbours keep their rows and events.
@@ -1288,6 +1289,66 @@ including V42, are pinned in `MigrationChecksumTest`.
   `EntityVersionRoutesTest`, and for the field history `EntityVersionFieldHistoryTest` and `EntityVersionFieldSqlPlanTest` (`planTest`).
 - **Exception:** none; `TestEntities.plant`/`seedBare`/`removeInBulk` write entity rows directly and so create no versions (a planted
   entity's first write stores version 1).
+
+### V65: entity review
+
+- **Applies when:** adding or changing ANY code path that writes the `entities` table, the review columns `last_reviewed_at` /
+  `last_reviewed_by`, the `entity_review_policy` row, or a read that shows an entity's review status.
+- **Requirement:** every entity carries WHEN it was last reviewed (`last_reviewed_at`, epoch millis, 0 = never, the V37 `last_synced_at`
+  idiom) and BY WHOM (`last_reviewed_by`, nullable so a row inserted without one reads as "never reviewed"). A write is a review of the
+  entity it writes by the rule `EntityWriteKind.resetsReview(changed)` in `entities/EntityReview.kt` — one exhaustive `when`, so a new
+  write kind does not compile until it is classified — fed whether HISTORY records a change of the entity itself (`entityChanges` with
+  `sourceUrl` left out), NOT the version rule's count, so every review has a History entry naming the reviewer: a create always; a PUT, an entity sync, an import row (pass one and pass two alike) and a
+  source-sync take only when it changed the entity; a kept-local sync (`SYNC_KEPT_LOCAL`) always. NOT reviews: a bulk change of any kind
+  (`BULK`, `BULK_CLEAR_UNDECLARED`), an unlink, the rename cascade's rewrite of a referrer, a no-op PUT, a reorder (of object keys or of a list of scalars, which stores a version and no entry), a `sourceUrl`-only
+  change and a sync whose copy matched. The reviewer is the acting user of the write — for an MCP write the client's service account.
+  `applyUpdate` computes the diff before `replaceRow` and passes `reviewedBy` into the ONE existing UPDATE (`EntitySync.kt`);
+  `insertRow` always stamps the creator; no write gains a statement, and a qualifying write mints no extra event (its own History entry
+  names the reviewer).
+- **Mark as reviewed:** `POST /api/v1/entities/{id}/review` (`entities/EntityReviewMark.kt`, `markReviewed`) is the FIFTH write site of
+  `entities` and the smallest: inside the ordinary `writeTransaction` (the documented lock order) it stamps the two review columns and
+  mints one `REVIEWED` event — and nothing else. It never writes `updated_at`, the document, `synced_content`, `last_synced_at` or
+  `source_url`, so an open editor, a bulk-change stamp, an import stamp and every source-sync comparison behave as before; it stores NO
+  version (nothing a version holds changed); it bumps NO ontology revision and wakes NO conformance reconciler (`EntityService.wroteNothing`
+  counts its result type). `expectedUpdatedAt` is compared with the row under the lock after the existence check: 404, then the typed `409`
+  `urn:toadie:entity-changed` (`EntityChangedException`, a `ConflictException`, never `EntityStaleException`, which does not reach a route).
+- **Status is never stored:** `CURRENT` / `DUE` / `OVERDUE` come from `last_reviewed_at` and the two global thresholds in ONE SQL predicate
+  (`ReviewScope.predicate`, `entities/EntityReview.kt`), shared by the `reviewStatus` list filter and the overlay `GET
+  /api/v1/entities/review-status`, with the cutoffs computed per request (`now - days * 86,400,000`; a day is 24 hours on the server clock):
+  OVERDUE when `last_reviewed_at <= overdueBefore`, DUE when `<= dueBefore` and not overdue, CURRENT otherwise. The route reads the policy
+  and hands the resolved `ReviewScope` to the filter; `EntityService` takes no new constructor parameter. A threshold change therefore
+  invalidates nothing.
+- **Thresholds:** `entity_review_policy`, one row (`id = 1`), seeded 90 / 180 days, `CHECK (1 <= should < must <= 3650)`, replaced by an
+  ADMIN (`PUT /api/v1/entity-review-policy`). A hard-update settings table of the V39 `ontology_revision` class (a row UPDATEd in place,
+  nothing to soft-delete), in the `ontology` storage group of `StorageCollectors`. Its change touches no entity, no version and no
+  ontology revision.
+- **No revision bump, written down:** the rule above ("A write that changes what a whole-workspace read shows bumps the ontology revision")
+  is deliberately NOT applied to the mark: no cached whole-workspace read, graph body (or its gzip variant), GraphQL read, query or
+  conformance scope carries the review columns, so a mark changes nothing a revision-keyed read shows. The coupling is the reason the
+  columns stay out of `SharedWorkspace.kt`, `EntityWorkspaceRead.kt` and the graph mapping (pinned below): if the query language or the
+  shared graph ever reads review data, the mark must bump the revision and wake the reconciler in the same change.
+- **Migration V65:** adds the two columns and `idx_entities_last_reviewed_by`, creates and seeds the policy, and backfills in two passes:
+  the newest history event that counts as a review today (CREATED; an UPDATED that is not `origin=bulk`, not `origin=cascade` and not a
+  `changed=sourceUrl`-only; a SYNCED that is `origin=sync-kept-local` or carries a `changed` other than `sourceUrl` alone) supplies the date
+  and the actor, else the entity's creation (`created_at`, `created_by`) — which also covers every entity older than V51, which has no
+  events. The `params` are matched as TEXT, never cast to jsonb (a stored value may hold an escape jsonb refuses); the compact encoding
+  escapes every quote inside a value, so the patterns can only match real keys. Versions are not consulted (pruning and BASELINE rows
+  are irrelevant). Known limits: a past net-identical two-pass import counts as a change (errs toward "reviewed"), and an edit
+  made before V51 has no event, so that entity counts from its creation (errs toward due or overdue; `updated_at` is no better stand-in,
+  no-op saves and cascades move it too). At release time on real data the due and overdue counts under 90 / 180
+  are worth measuring before announcing.
+- **Rollback:** `EntityEventService.listForEntity` decodes the type with `EntityEventType.valueOf`, so a build older than 2.72.0 fails one
+  entity's History read once a `REVIEWED` row exists; fix forward. The SPA already tolerates unknown types.
+- **Reference:** `entities/EntityReview.kt`, `EntityReviewMark.kt`, `EntityReviewPolicyService.kt`, `EntityReviewRoutes.kt`,
+  `EntityService.kt` (`applyUpdate`, `insertRow`, `joined` — the reviewer is a LEFT JOIN of `users` through an alias), `EntitySync.kt`
+  (`replaceRow`), `V65__entity_review.sql`.
+- **Enforcement:** `EntityReviewResetTest` (every row of the rule, including REST and MCP writes and bulk), `EntityReviewBackfillTest` (the
+  two backfill statements run verbatim from the classpath over planted events, rolled back), `EntityReviewTest` (the mark, the filter, the
+  sort, the overlay), `EntityReviewPolicyTest` (the thresholds; the ONLY class that writes the policy), `EntityWriteSitesTest` (exactly five
+  write sites, the mark's single event and absent version and bump, and the review columns absent from every cached read),
+  `OntologyRevisionTest` (a mark never bumps), `EntityAtomicHistoryTest` (a failed REVIEWED event rolls the mark back),
+  `MigrationChecksumTest`, `StorageCollectorsTest`.
+- **Exception:** the mark bumps no ontology revision (above); `TestEntities.seedBare`/`plant` write rows directly with a review date of 0.
 
 ### Entity source references (V37)
 
@@ -1573,7 +1634,8 @@ its readers keep the unshared path.
 - **Enforcement:** `OntologyRevisionTest` (every write path, the rename cascades, the bulk change per written row, the system
   blueprints' entities, a source-only PUT, a tiers- or hierarchy-only blueprint PUT, a HIERARCHY rename or removal, MCP bulk change,
   and the writes that never bump), `SharedWorkspaceSitesTest` (exactly seven bump sites; `blueprints` written at exactly four sites,
-  each reached from a function that bumps), `EntityWriteSitesTest` (the `entities` table's four sites).
+  each reached from a function that bumps), `EntityWriteSitesTest` (the `entities` table's five sites; the fifth, 2.72.0's review mark, is the one written exception: it bumps nothing and
+  no cached read carries what it writes, "V65: entity review").
 - **Exception:** test fixtures that write rows directly (the shared suite runs with the shared workspace off,
   `.claude/docs/testing.md`); manual SQL in operations is visible after at most 60 s or after the next service write.
 

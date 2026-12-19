@@ -42,6 +42,8 @@ import ch.nokillswit.entities.EntityService
 import ch.nokillswit.entities.EntityServiceKey
 import ch.nokillswit.entities.EntityVersionService
 import ch.nokillswit.entities.EntityVersionServiceKey
+import ch.nokillswit.entities.EntityReviewPolicyService
+import ch.nokillswit.entities.EntityReviewPolicyServiceKey
 import ch.nokillswit.entities.EntitySourceService
 import ch.nokillswit.entities.EntitySourceServiceKey
 import ch.nokillswit.infra.fetch.GitHostClient
@@ -420,6 +422,8 @@ suspend fun Application.configureDatabase() {
     attributes.put(EntityVersionServiceKey, entityVersionService)
     // The Source locations read (2.63.0): the active entities grouped by source_url — reads only, no write path, no ledger reservation.
     attributes.put(EntitySourceServiceKey, EntitySourceService(database))
+    // The review thresholds (2.72.0, V65): one settings row, read per request that filters or overlays by review status.
+    attributes.put(EntityReviewPolicyServiceKey, EntityReviewPolicyService(database))
     publishSourceRemoteState()
     // Always published (cheap, no I/O of its own); the routes and the reconciler that use it exist only when conformance.enabled.
     val conformanceMaxRules = conformanceConfig.maxRules

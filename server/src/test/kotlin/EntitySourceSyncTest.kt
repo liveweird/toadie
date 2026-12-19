@@ -407,6 +407,10 @@ class EntitySourceSyncTest {
             val noopEvents = listOf(inSyncE, localE).associate { it.id to TestEntityEvents.count(it.id) }
             fx.edit(staleE, "bronze") // after the stamp the row below carries
 
+            // 2.72.0: age every row (twenty years, no reviewer) so the review each action does or does not make is visible afterwards.
+            val agedAt = TestEntities.twentyYearsAgo()
+            listOf(takeE, keepE, unlinkE, inSyncE, localE).forEach { TestEntities.backdateReview(it.id, agedAt, by = null) }
+
             val takeDoc = fx.doc(takeE.identifier, "silver")
             val keepDoc = fx.doc(keepE.identifier, "silver")
             val response = fx.apply(
@@ -497,6 +501,21 @@ class EntitySourceSyncTest {
                 assertEquals(versionsBefore.getValue(it.id), TestEntityVersions.numbers(it.id), "no version for ${it.identifier}")
             }
             TestEntityVersions.assertInvariants(takeE.id, keepE.id, unlinkE.id, created.id, kept = 50)
+
+            // The review timer (2.72.0): taking a changed remote copy, declining it ("keep the Toadie version") and creating a row
+            // are reviews by the acting user; an unlink and a row that was already in sync are not.
+            val acting = takeEvent.userId
+            for (reviewed in listOf(takeE.id, keepE.id)) {
+                val review = TestEntities.reviewOf(reviewed)
+                assertTrue(review.lastReviewedAt > agedAt, "$reviewed is reviewed now")
+                assertEquals(acting, review.lastReviewedBy)
+            }
+            assertEquals(acting, TestEntities.reviewOf(created.id).lastReviewedBy, "a created row is reviewed by its creator")
+            for (untouched in listOf(unlinkE.id, inSyncE.id, localE.id)) {
+                val review = TestEntities.reviewOf(untouched)
+                assertEquals(agedAt, review.lastReviewedAt, "$untouched: not a review")
+                assertNull(review.lastReviewedBy)
+            }
         } finally {
             fx.cleanup()
         }

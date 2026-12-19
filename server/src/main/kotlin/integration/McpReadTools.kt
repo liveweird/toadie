@@ -167,7 +167,7 @@ private fun Server.addGetEntityHistory(context: McpToolContext) {
     addTool(
         name = "get_entity_history",
         description = "Get one Port entity's change history by blueprint + identifier (paged, newest first): the same events the " +
-            "entity editor's History section shows — created / updated / synced / deleted, each with its field-level diff " +
+            "entity editor's History section shows — created / updated / synced / reviewed / deleted, each with its field-level diff " +
             "in params (`changed` plus `<path>.from/.to/.added/.removed`, `origin` import/bulk/cascade, `bulkId`). Document text " +
             "is recorded by name only. The actor is `userName` plus `userDeleted`/`userServiceAccount` (no account id).",
         inputSchema = objectSchema(

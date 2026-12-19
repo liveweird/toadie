@@ -108,6 +108,12 @@ const COMMON_STRIP_KEYS = [
   // whole-entity export re-imported) must lose them the same way it loses `id`/`createdAt`.
   "sourceUrl",
   "lastSyncedAt",
+  // 2.72.0's entity review facts (`lastReviewedAt` and the three `reviewer*` members on `Entity`) — response-only like the sync ones:
+  // the server's import decode is strict, so a GET-shaped entity re-imported or used as a sync source must lose them.
+  "lastReviewedAt",
+  "reviewerName",
+  "reviewerDeleted",
+  "reviewerServiceAccount",
 ] as const;
 
 /** Port's own definition-export additionally carries these two blueprint-only keys. */

@@ -49,9 +49,11 @@
      and `_team` carries its own seeded `hierarchyRelations` (ownership never nests) — stay
      visible; expanding restores c1/c2. This is the proof that c1/c2 nest under p1 and neither
      c3 nor the team does.
-6. They **Pin** p1 from its row's Operations menu, then clear the pin.
+6. In a short window, where the long row menu fits neither below nor above its row, they **Pin** p1
+   from its row's Operations menu, then clear the pin.
    - *Expected*: pinning narrows the tree to p1 and its descendants (c1, c2 stay, c3
-     disappears) behind a "Pinned: p1" badge; clearing it restores c3.
+     disappears) behind a "Pinned: p1" badge; clearing it restores c3. The menu stays inside the
+     window, its first item ("Pin") included.
 7. They try to **Delete** p1 from its row's Operations menu and confirm.
    - *Expected*: the request is refused (`409`); the confirm dialog names the reason ("This
      entity is still targeted by another entity's relation") since c1/c2's `parent` relation

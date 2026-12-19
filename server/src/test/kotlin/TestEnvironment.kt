@@ -1219,6 +1219,33 @@ object TestEntities {
         versionService = ch.nokillswit.entities.EntityVersionService(sharedTestDatabase, versionsKept, readLedger),
     )
 
+    /** Twenty years before now: a row last reviewed then is OVERDUE under every valid review policy (the thresholds stop at ten years). */
+    fun twentyYearsAgo(): Long = System.currentTimeMillis() - 20L * 365 * 86_400_000L
+
+    /** An entity's review columns (V65) beside the write stamp, read raw: [lastReviewedAt] 0 = never, [lastReviewedBy] null = none. */
+    data class RawReview(val lastReviewedAt: Long, val lastReviewedBy: UInt?, val updatedAt: Long)
+
+    suspend fun reviewOf(id: UInt): RawReview = suspendTransaction(sharedTestDatabase) {
+        val t = ch.nokillswit.entities.EntityService.Entities
+        t.selectAll().where { t.id eq id }
+            .map { RawReview(it[t.lastReviewedAt], it[t.lastReviewedBy]?.value, it[t.updatedAt]) }
+            .toList().single()
+    }
+
+    /**
+     * Sets an entity's review columns directly, as if it had last been reviewed at [to] by [by]: the way a test ages an entity (a row
+     * backdated 20 years is OVERDUE under any valid policy, a fresh one is CURRENT). Touches nothing else, `updated_at` included.
+     */
+    suspend fun backdateReview(id: UInt, to: Long, by: UInt? = null) {
+        suspendTransaction(sharedTestDatabase) {
+            val t = ch.nokillswit.entities.EntityService.Entities
+            t.update({ t.id eq id }) {
+                it[t.lastReviewedAt] = to
+                it[t.lastReviewedBy] = by
+            }
+        }
+    }
+
     data class RawRow(val id: UInt, val identifier: String, val blueprintId: UInt, val markedAsDeleted: Boolean, val createdBy: UInt)
 
     suspend fun rawRows(): List<RawRow> = suspendTransaction(sharedTestDatabase) {

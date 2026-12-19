@@ -133,6 +133,22 @@ describe("sanitizeDocument", () => {
     expect(body).toEqual({ blueprint: "b", identifier: "checkout" });
     expect(stripped.sort()).toEqual(["lastSyncedAt", "sourceUrl"]);
   });
+
+  test("drops the 2.72.0 review members (lastReviewedAt and the reviewer facts) from an entity document", () => {
+    const { body, stripped } = sanitizeDocument(
+      {
+        blueprint: "b",
+        identifier: "checkout",
+        lastReviewedAt: 1000,
+        reviewerName: "Ada",
+        reviewerDeleted: false,
+        reviewerServiceAccount: true,
+      },
+      "entity",
+    );
+    expect(body).toEqual({ blueprint: "b", identifier: "checkout" });
+    expect(stripped.sort()).toEqual(["lastReviewedAt", "reviewerDeleted", "reviewerName", "reviewerServiceAccount"]);
+  });
 });
 
 describe("stripComputedProperties", () => {

@@ -2270,9 +2270,9 @@ export interface paths {
          *
          *     Supports offset pagination, sorting and filtering.
          *
-         *     - Sortable fields: `identifier`, `title`, `updatedAt`, `lastSyncedAt`. Default sort is
-         *       `identifier` ascending; `id` ascending is always appended as a deterministic
-         *       tiebreaker.
+         *     - Sortable fields: `identifier`, `title`, `updatedAt`, `lastSyncedAt`, `lastReviewedAt`
+         *       (2.72.0). Default sort is `identifier` ascending; `id` ascending is always appended as a
+         *       deterministic tiebreaker.
          *     - Filters (optional): `blueprint` — exact (case-insensitive) match against the
          *       blueprint identifier (an unknown identifier answers an empty page, not `404`);
          *       `q` — case- and accent-insensitive substring match against `identifier` OR
@@ -2283,7 +2283,9 @@ export interface paths {
          *       the response's `team` field carries; an Inherited entity whose path does not
          *       resolve has no team and never matches; `identifier` (2.44.0) — exact,
          *       case-insensitive match against the entity identifier (the entity page's address
-         *       lookup); `sourceKey` (2.63.0) — the entities linked to one source location.
+         *       lookup); `sourceKey` (2.63.0) — the entities linked to one source location;
+         *       `reviewStatus` (2.72.0) — the entities whose review status is any of the given
+         *       values, against the thresholds in force now (`GET /api/v1/entity-review-policy`).
          *
          *     Each returned item carries `findings` — the same validation a strict save would
          *     enforce, re-evaluated against the blueprint's CURRENT definition, so an entity left
@@ -2323,6 +2325,36 @@ export interface paths {
          *     entity's document would push the total over the budget.
          */
         post: operations["createEntity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/entity-review-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the entity review thresholds
+         * @description Any authenticated user (2.72.0, V65). The two global thresholds of the entity review process: an entity
+         *     is DUE for review once `shouldReviewAfterDays` days have passed since its last review, and OVERDUE once
+         *     `mustReviewAfterDays` have (`must` is always greater than `should`). Shipped as 90 and 180; `updatedAt` is
+         *     0 until an administrator changes them. A pure read, not audited.
+         */
+        get: operations["getEntityReviewPolicy"];
+        /**
+         * Replace the entity review thresholds (ADMIN)
+         * @description ADMIN only, the guard first (`403` before `400`). Replaces both thresholds as one: `1 <= shouldReviewAfterDays
+         *     < mustReviewAfterDays <= 3650`, else `400`. It changes no entity and no ontology revision — status is
+         *     computed per request from the thresholds in force — so every entity's status moves at once. Audited as
+         *     `entity_review_policy.updated` with the new and the previous values.
+         */
+        put: operations["replaceEntityReviewPolicy"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2779,6 +2811,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/entities/review-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The entities that are due or overdue for review
+         * @description Any authenticated user (2.72.0, V65). The ids of every ACTIVE entity that is due and of every one that is
+         *     overdue right now, under the same definition as the `reviewStatus` list filter and the thresholds of `GET
+         *     /api/v1/entity-review-policy`; a current entity is in neither list. Identity only (no document is read), so a
+         *     screen that already holds a set of entities can mark the late ones without comparing dates itself. `generatedAt`
+         *     is the server clock the cutoffs were computed at. A pure read, not audited, and not a query: it neither takes
+         *     nor changes the ontology revision.
+         */
+        get: operations["getEntityReviewStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/entities/bulk-change": {
         parameters: {
             query?: never;
@@ -3175,6 +3232,37 @@ export interface paths {
         get: operations["listEntityEvents"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/entities/{id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark an entity as reviewed
+         * @description Any authenticated user (2.72.0, V65). Records that the caller looked at the entity and it is still right:
+         *     `lastReviewedAt` becomes now and the reviewer the caller. It writes nothing else — `updatedAt`, the document,
+         *     the sync state and the source reference are untouched, no version is stored, no ontology revision bumps and an
+         *     open editor keeps saving. One `REVIEWED` entry lands in the entity's history, in the same transaction.
+         *
+         *     `expectedUpdatedAt` is the `updatedAt` of the copy the caller looked at. When the entity has changed since,
+         *     marking it reviewed would vouch for something the caller never saw: `409` with the ProblemDetail type
+         *     `urn:toadie:entity-changed`, nothing written. Omit it for an unguarded mark.
+         *
+         *     Order: `401`, `400` (the body), `404` (no such active entity), `409`. Audited as `entity.reviewed`.
+         */
+        post: operations["markEntityReviewed"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5289,6 +5377,66 @@ export interface components {
              * @description Epoch millis of the last HTTP→DB sync; 0 = never. A sync stamps `updatedAt` equal, so `updatedAt > lastSyncedAt` means "modified in Toadie since the sync".
              */
             lastSyncedAt: number;
+            /**
+             * Format: int64
+             * @description Epoch millis of the last review (2.72.0): the creation, a change of a stored field (an edit, an import or a source sync that altered the entity), a decision to keep the Toadie version in a source sync, or an explicit "mark as reviewed"; 0 = never (a row written without a reviewer). Not a bulk change, an unlink or a rename's rewrite of a reference. The status (current, due, overdue) is derived from it and is deliberately not a member: filter by `reviewStatus` or read `GET /api/v1/entities/review-status`.
+             */
+            lastReviewedAt: number;
+            /** @description Display name of the last reviewer (2.72.0), server-resolved; `reviewerName`, `reviewerDeleted` and `reviewerServiceAccount` are present together or all absent. */
+            reviewerName?: string;
+            /** @description The last reviewer's account has since been soft-deleted (the name is still shown). */
+            reviewerDeleted?: boolean;
+            /** @description The last reviewer is an integration client's service account (an MCP write). */
+            reviewerServiceAccount?: boolean;
+        };
+        /**
+         * @description An entity's review status (2.72.0), computed from `lastReviewedAt` and the thresholds of `GET /api/v1/entity-review-policy` and never stored: `CURRENT` until `shouldReviewAfterDays` days have passed since the last review, `DUE` until `mustReviewAfterDays`, `OVERDUE` after.
+         * @enum {string}
+         */
+        EntityReviewStatus: "CURRENT" | "DUE" | "OVERDUE";
+        EntityReviewPolicy: {
+            /**
+             * Format: int32
+             * @description Days after the last review at which an entity is DUE.
+             */
+            shouldReviewAfterDays: number;
+            /**
+             * Format: int32
+             * @description Days after the last review at which an entity is OVERDUE; always greater than `shouldReviewAfterDays`.
+             */
+            mustReviewAfterDays: number;
+            /**
+             * Format: int64
+             * @description Epoch millis of the last change by an administrator; 0 = never changed.
+             */
+            updatedAt: number;
+        };
+        EntityReviewPolicyRequest: {
+            /** Format: int32 */
+            shouldReviewAfterDays: number;
+            /**
+             * Format: int32
+             * @description Must be greater than `shouldReviewAfterDays`, else `400`.
+             */
+            mustReviewAfterDays: number;
+        };
+        EntityReviewStatusResponse: {
+            /**
+             * Format: int64
+             * @description Epoch millis of the server clock the cutoffs were computed at.
+             */
+            generatedAt: number;
+            /** @description Ids of the active entities that are DUE (and not overdue). */
+            due: number[];
+            /** @description Ids of the active entities that are OVERDUE. */
+            overdue: number[];
+        };
+        EntityReviewMarkRequest: {
+            /**
+             * Format: int64
+             * @description The `updatedAt` of the entity copy the caller looked at; a different stored value is `409` (`urn:toadie:entity-changed`). Absent = unguarded.
+             */
+            expectedUpdatedAt?: number;
         };
         /** @description GET …/entities/{id}/sync's body — the `SyncStateResponse` shape one level down, with the entity DTOs' ABSENT-not-null convention (never `nullable`). */
         EntitySyncStateResponse: {
@@ -5357,7 +5505,7 @@ export interface components {
              * @description Structured event kind; the client renders it in the viewer's language. DELETED entries exist for the record but are unreachable through the API — the entity they belong to is gone from every read.
              * @enum {string}
              */
-            type: "CREATED" | "UPDATED" | "SYNCED" | "DELETED";
+            type: "CREATED" | "UPDATED" | "SYNCED" | "DELETED" | "REVIEWED";
             /**
              * @description Interpolation params for the localized rendering. `CREATED` carries `blueprint`.
              *     `origin` marks how the write arrived when it was not an ordinary edit: `import`
@@ -5383,6 +5531,11 @@ export interface components {
              *     were duplicated or reshaped without a different member, and every value once the
              *     event's 4,000-character value budget is spent. `DELETED` carries no params;
              *     `SYNCED` carries none when the remote copy matched.
+             *
+             *     `REVIEWED` (2.72.0) is a "mark as reviewed": no field changed, so it carries no params, except
+             *     that one row of a bulk mark carries `origin: bulk` and the run's `bulkId`. Creations, changes
+             *     and a kept-local sync are reviews too, but they are recorded as the `CREATED`, `UPDATED` and
+             *     `SYNCED` entries they already are — the entry's actor is the reviewer.
              */
             params: {
                 [key: string]: string;
@@ -10234,6 +10387,8 @@ export interface operations {
                 identifier?: string;
                 /** @description The entities linked to ONE source location (2.63.0): the location's `key` — the lowercase hex SHA-256 of the exact stored `sourceUrl`, as `GET /api/v1/entity-sources` lists it — never the URL itself, which may carry credentials. An entity without a reference never matches; a key no entity has yields an empty page, never `404`. Combines with the other filters. Blank is absent; repetition or any value that is not 64 lowercase hexadecimal characters is `400`. */
                 sourceKey?: string;
+                /** @description The entities whose review status (2.72.0) is ANY of the given values; repeat the parameter for several. Status is computed on the server from `lastReviewedAt` and the two thresholds of `GET /api/v1/entity-review-policy`, as the cutoffs stood when the request was handled: `OVERDUE` when the last review is at least `mustReviewAfterDays` days old, `DUE` when it is at least `shouldReviewAfterDays` days old but not overdue, `CURRENT` otherwise (a day is 24 hours). Blank values are ignored; any other value is `400`. Combines with the other filters. */
+                reviewStatus?: components["schemas"]["EntityReviewStatus"][];
                 /** @description Free-text search (API-LIST-005). Case- and accent-insensitive substring match; the matched fields are declared per endpoint. */
                 q?: components["parameters"]["Q"];
                 /** @description Case-insensitive match against the entity's EFFECTIVE team — the stored value for Direct/absent ownership, the value computed along `ownership.path` for Inherited ownership, i.e. exactly what the response's `team` field carries — OR the row itself being the `_team` entity named by this value, so a team-filtered graph keeps that team's own node. Blank is absent; repetition is `400`. An Inherited entity whose path does not resolve has no team and never matches. */
@@ -10287,6 +10442,54 @@ export interface operations {
             400: components["responses"]["EntityInvalid"];
             401: components["responses"]["Unauthorized"];
             409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    getEntityReviewPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The thresholds in force */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntityReviewPolicy"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    replaceEntityReviewPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EntityReviewPolicyRequest"];
+            };
+        };
+        responses: {
+            /** @description Replaced */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             500: components["responses"]["InternalServerError"];
         };
     };
@@ -10541,6 +10744,28 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    getEntityReviewStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The due and overdue entity ids */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntityReviewStatusResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
             500: components["responses"]["InternalServerError"];
         };
     };
@@ -10857,6 +11082,35 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    markEntityReviewed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EntityReviewMarkRequest"];
+            };
+        };
+        responses: {
+            /** @description Marked as reviewed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             500: components["responses"]["InternalServerError"];
         };
     };

@@ -90,3 +90,25 @@ internal fun auditSyncCommit(callerId: UInt, syncId: String, commit: SyncCommit)
         is SyncCommit.Deleted -> auditEntityDeleted(callerId, commit.id, commit.result, *extra)
     }
 }
+
+/**
+ * `entity.reviewed` (2.72.0): someone marked an entity as reviewed. Ids and names only — the entity's identity, never a value. A row of a
+ * bulk mark carries `bulk` and the run's `bulkId`; the MCP surface would pass `"clientId" to <id>` as [extra].
+ */
+internal fun auditReviewedEntity(
+    callerId: UInt,
+    entityId: UInt,
+    result: EntityReviewMarkResult,
+    bulkId: String? = null,
+    vararg extra: Pair<String, Any?>,
+) {
+    audit(
+        "entity.reviewed",
+        "byUserId" to callerId.toLong(),
+        "entityId" to entityId.toLong(),
+        "blueprint" to result.blueprint,
+        "identifier" to result.identifier,
+        *(if (bulkId == null) emptyArray() else arrayOf<Pair<String, Any?>>("bulk" to true, "bulkId" to bulkId)),
+        *extra,
+    )
+}

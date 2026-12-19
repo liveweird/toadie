@@ -64,6 +64,7 @@ const Tags = lazy(() => import("./pages/Tags"));
 const Types = lazy(() => import("./pages/Types"));
 const Lifecycles = lazy(() => import("./pages/Lifecycles"));
 const Hierarchies = lazy(() => import("./pages/Hierarchies"));
+const ReviewPolicy = lazy(() => import("./pages/ReviewPolicy"));
 const Annotations = lazy(() => import("./pages/Annotations"));
 const Users = lazy(() => import("./pages/Users"));
 const UserFeatures = lazy(() => import("./pages/UserFeatures"));
@@ -294,6 +295,7 @@ export default function App() {
             <Route path="types" element={<Types />} />
             <Route path="lifecycles" element={<Lifecycles />} />
             <Route path="hierarchies" element={<Hierarchies />} />
+            <Route path="review-policy" element={<ReviewPolicy />} />
             <Route path="annotations" element={<Annotations />} />
             <Route path="users" element={<Users />} />
             <Route path="users/new" element={<CreateUser />} />

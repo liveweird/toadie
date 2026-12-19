@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useDebouncedValue } from "@mantine/hooks";
+import { asReviewFilter, type ReviewFilter } from "../utils/reviewStatus";
 
 /**
  * One `?<param>=` URL slot (the `useQuickViewParam` idiom): blank or absent reads as "none
@@ -52,6 +53,20 @@ export function useTeamParam(): {
 } {
   const { value, setValue } = useUrlParam("team");
   return { team: value, setTeam: setValue };
+}
+
+/**
+ * The Entities list's `?reviewStatus=` URL state (2.72.0) — the Review status filter choice
+ * (`overdue`, `due`, `due-or-overdue`, `current`), so a reload or shared link restores it. Junk
+ * reads as no filter; the status itself is only ever the server's (the list sends the choice's
+ * statuses as the repeatable `reviewStatus` parameter).
+ */
+export function useReviewStatusParam(): {
+  reviewFilter: ReviewFilter | null;
+  setReviewFilter: (value: ReviewFilter | null) => void;
+} {
+  const { value, setValue } = useUrlParam("reviewStatus");
+  return { reviewFilter: asReviewFilter(value), setReviewFilter: setValue };
 }
 
 /**

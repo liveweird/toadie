@@ -17,6 +17,20 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.72.0",
+    date: "2026-12-19",
+    en: `**Review your entities from time to time.** Every entity now records when it was last reviewed and by whom. An entity counts as reviewed when it is created, when its content changes (in Toadie, by an import, a sync from its source or an integration) and when someone presses **Mark as reviewed**, which is new in an entity's page, its editor and its row menu. A bulk change does not count. The mark is recorded in the entity's **History** with the person's name, and it changes nothing else about the entity. If the entity changed since you opened it, Toadie says so and asks you to reload instead of marking it.
+
+When an entity is **due** or **overdue** for review, a small clock appears beside its name, on the **Entities** list and on the entity's page and editor. The **Entities** list also gained a **Review status** filter, the last review as a second line in the **Updated** column, and a sort by it. A new **Review policy** page sets the two periods: by default a review is due after 90 days and overdue after 180. Everyone can read them; only administrators can change them, and the change applies to every entity at once. Entities that already exist start from the date they were created or last changed, so some of them may show as due or overdue right after this upgrade.
+
+The menu at the end of a table row now always stays inside the window. A long one could open partly off-screen, with its first items out of reach.`,
+    pl: `**Przeglądaj swoje encje co jakiś czas.** Każda encja zapisuje teraz, kiedy i przez kogo była ostatnio przeglądana. Encja uchodzi za przejrzaną, gdy zostanie utworzona, gdy zmieni się jej treść (w Toadie, przez import, synchronizację ze źródła lub integrację) oraz gdy ktoś kliknie **Oznacz jako przejrzaną**, co jest nowością na stronie encji, w jej edytorze i w menu wiersza. Zmiana zbiorcza się nie liczy. Oznaczenie trafia do **Historii** encji razem z imieniem i nazwiskiem osoby i nie zmienia w encji niczego więcej. Jeśli encja zmieniła się od chwili, gdy ją otwarto, Toadie mówi o tym i prosi o odświeżenie zamiast ją oznaczać.
+
+Gdy przegląd encji jest **potrzebny** lub **zaległy**, obok jej nazwy pojawia się mały zegar: na liście **Encje**, na stronie encji i w jej edytorze. Lista **Encje** dostała też filtr **Status przeglądu**, ostatni przegląd jako drugi wiersz w kolumnie **Zaktualizowano** oraz sortowanie po nim. Nowa strona **Zasady przeglądu** ustawia dwa okresy: domyślnie przegląd jest potrzebny po 90 dniach i zaległy po 180. Każdy może je zobaczyć, a zmienić mogą tylko administratorzy/ki; zmiana obowiązuje od razu wszystkie encje. Encje, które już istnieją, zaczynają od daty utworzenia lub ostatniej zmiany, więc zaraz po tej aktualizacji część z nich może wymagać przeglądu lub być zaległa.
+
+Menu na końcu wiersza tabeli zawsze mieści się teraz w oknie. Długie menu mogło otworzyć się częściowo poza ekranem, a jego pierwsze pozycje były wtedy nieosiągalne.`,
+  },
+  {
     version: "2.71.1",
     date: "2026-12-19",
     en: `**The Entity graph no longer fails on some small workspaces.** It could show "The graph layout did not finish" although there was little to draw: the layout step crashed on certain combinations of nested frames and relations, and trying again never helped. Toadie now arranges such a graph in another way by itself, and normally keeps its frames apart. The Graph page uses the same layout and gets the same fix. Graphs that already worked look the same. If a graph still cannot be laid out, the message now says so instead of suggesting that it ran out of time.`,

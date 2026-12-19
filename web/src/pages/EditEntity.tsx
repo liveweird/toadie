@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink, Navigate, useParams } from "react-router-dom";
-import { Button, Paper, Stack } from "@mantine/core";
-import { IconHistory, IconRefresh } from "@tabler/icons-react";
+import { Button, Paper, Stack, Tooltip } from "@mantine/core";
+import { IconClockCheck, IconHistory, IconRefresh } from "@tabler/icons-react";
 import { useForm } from "@mantine/form";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Blueprint } from "../api/blueprints";
@@ -12,12 +12,16 @@ import EditPageLoadState from "../components/EditPageLoadState";
 import EntityEditor from "../components/EntityEditor";
 import EntityHistory from "../components/EntityHistory";
 import EntityRules from "../components/EntityRules";
+import MarkReviewedModal from "../components/MarkReviewedModal";
 import PageHeader from "../components/PageHeader";
+import ReviewStatusIcon from "../components/ReviewStatusIcon";
 import SyncEntityModal from "../components/SyncEntityModal";
 import SyncStateText, { syncStateSource } from "../components/SyncStateText";
 import { useBlueprints } from "../hooks/useBlueprints";
 import { useConformanceEnabled } from "../hooks/useConformanceEnabled";
+import { useEntityReviewStatus } from "../hooks/useEntityReviewStatus";
 import { useEntitySave } from "../hooks/useEntitySave";
+import { useMarkReviewed } from "../hooks/useMarkReviewed";
 import { computedValuesOf } from "../utils/computedProperties";
 import { entityFormValidation, fromEntityResponse, teamValuesOf, type EntityFormValues } from "../utils/entityForm";
 import { toSyncTarget, type EntitySyncTarget } from "../utils/entitySync";
@@ -42,6 +46,15 @@ function EditEntityForm({ entity, blueprint }: { entity: Entity; blueprint: Blue
   });
   const [syncTarget, setSyncTarget] = useState<EntitySyncTarget | null>(null);
   const conformanceEnabled = useConformanceEnabled();
+  const { statusOf } = useEntityReviewStatus();
+  // The `updatedAt` of the copy the form was seeded from (2.72.0): "Mark as reviewed" vouches for THAT copy. A
+  // background refetch moves `entity` but never the form, so the mark sends the pinned value and the server refuses
+  // (409) when someone changed the entity since — only a re-seed (a sync, or the 409's Reload) moves the pin.
+  const [shownUpdatedAt, setShownUpdatedAt] = useState(entity.updatedAt);
+  const markReviewed = useMarkReviewed(() => {
+    // The form is clean whenever the modal opened; if it somehow is not, the person's input wins and nothing is re-seeded.
+    if (!form.isDirty()) void reseedFromServer();
+  });
 
   /**
    * Re-seed the form after a sync replaced the stored document underneath it — the
@@ -51,15 +64,14 @@ function EditEntityForm({ entity, blueprint }: { entity: Entity; blueprint: Blue
    */
   async function reseedFromServer() {
     try {
-      const values = fromEntityResponse(
-        await queryClient.fetchQuery({
-          queryKey: ["entities", "detail", entity.id],
-          queryFn: () => getEntity(entity.id),
-          retry: false,
-          staleTime: 0,
-        }),
-        blueprint,
-      );
+      const fresh = await queryClient.fetchQuery({
+        queryKey: ["entities", "detail", entity.id],
+        queryFn: () => getEntity(entity.id),
+        retry: false,
+        staleTime: 0,
+      });
+      const values = fromEntityResponse(fresh, blueprint);
+      setShownUpdatedAt(fresh.updatedAt);
       form.setInitialValues(values);
       form.setValues(values);
       form.resetDirty();
@@ -69,9 +81,26 @@ function EditEntityForm({ entity, blueprint }: { entity: Entity; blueprint: Blue
     }
   }
 
+  const dirty = form.isDirty();
   const actions = (
     <>
+      <ReviewStatusIcon status={statusOf(entity.id)} lastReviewedAt={entity.lastReviewedAt} />
       <SyncStateText file={syncStateSource(entity)} />
+      <Tooltip label={t("entityReview.mark.unsaved")} disabled={!dirty} events={{ hover: true, focus: true, touch: false }}>
+        {/* Not natively disabled: the button stays focusable, so the tooltip's reason reaches a keyboard too. */}
+        <Button
+          variant="default"
+          size="sm"
+          leftSection={<IconClockCheck size={14} />}
+          data-disabled={dirty || undefined}
+          aria-disabled={dirty}
+          onClick={() => {
+            if (!dirty) markReviewed.request({ id: entity.id, identifier: entity.identifier, updatedAt: shownUpdatedAt });
+          }}
+        >
+          {t("entityReview.markAction")}
+        </Button>
+      </Tooltip>
       <Button
         variant="default"
         size="sm"
@@ -115,6 +144,7 @@ function EditEntityForm({ entity, blueprint }: { entity: Entity; blueprint: Blue
         }
         history={<EntityHistory entity={entity} blueprint={blueprint} />}
       />
+      <MarkReviewedModal review={markReviewed} />
       <SyncEntityModal
         target={syncTarget}
         onClose={() => setSyncTarget(null)}

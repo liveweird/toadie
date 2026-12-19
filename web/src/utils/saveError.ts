@@ -60,6 +60,12 @@ export function isEntityQueryChanged(err: unknown): boolean {
     err.type === "urn:toadie:entity-query-changed";
 }
 
+/** A "mark as reviewed" refused because the entity changed after the person opened it (2.72.0): nothing was written, and the answer is to reload, never to mark anyway. */
+export function isEntityChanged(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 409 &&
+    err.type === "urn:toadie:entity-changed";
+}
+
 /** A saved entity query refused because the caller already has 100 active ones (2.67.0): a `400` with its own problem type. */
 export function isSavedQueryLimit(err: unknown): boolean {
   return err instanceof ApiError && err.status === 400 &&

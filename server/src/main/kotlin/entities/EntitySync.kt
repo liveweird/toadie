@@ -74,7 +74,9 @@ internal suspend fun EntityService.syncState(id: UInt): EntitySyncStateResponse?
  * `.claude/docs/persistence.md` "V37"). [row] is the row already loaded by the caller — its
  * CURRENT source columns decide the [SourceWrite.FromRequest] reset rule. [request] carries the
  * FINAL values to persist, i.e. after any rename rewriting. Returns the source columns the row now
- * holds (the history diff's `sourceUrl` side), or null when no active row matched.
+ * holds (the history diff's `sourceUrl` side), or null when no active row matched. [reviewedBy] (2.72.0, V65) is the acting user
+ * when the write counts as a review ([resetsReview]): the same UPDATE then also stamps `last_reviewed_at`/`last_reviewed_by`; null
+ * leaves both columns as stored.
  */
 internal suspend fun EntityService.replaceRow(
     id: UInt,
@@ -82,6 +84,7 @@ internal suspend fun EntityService.replaceRow(
     request: EntityRequest,
     source: SourceWrite,
     now: Long,
+    reviewedBy: UInt? = null,
 ): SourceColumns? {
     val current = SourceColumns(row[EntityRows.sourceUrl], row[EntityRows.lastSyncedAt], row[EntityRows.syncedContent])
     val resolved = resolveSourceColumns(source, request.sourceUrl, current, now) {
@@ -97,6 +100,10 @@ internal suspend fun EntityService.replaceRow(
         it[EntityRows.sourceUrl] = resolved.sourceUrl
         it[EntityRows.lastSyncedAt] = resolved.lastSyncedAt
         it[EntityRows.syncedContent] = resolved.syncedContent
+        if (reviewedBy != null) {
+            it[lastReviewedAt] = now
+            it[lastReviewedBy] = reviewedBy
+        }
     }
     return if (affected == 0) null else resolved
 }

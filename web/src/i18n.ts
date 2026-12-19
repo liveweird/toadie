@@ -22,6 +22,7 @@ import enEntityErrors from "./locales/en/entityErrors.json";
 import enEntityGraph from "./locales/en/entityGraph.json";
 import enEntityHierarchy from "./locales/en/entityHierarchy.json";
 import enEntityMatrix from "./locales/en/entityMatrix.json";
+import enEntityReview from "./locales/en/entityReview.json";
 import enEntityQueries from "./locales/en/entityQueries.json";
 import enEntityQuery from "./locales/en/entityQuery.json";
 import enEntitySources from "./locales/en/entitySources.json";
@@ -93,6 +94,7 @@ export const en = {
   entityGraph: enEntityGraph,
   entityHierarchy: enEntityHierarchy,
   entityMatrix: enEntityMatrix,
+  entityReview: enEntityReview,
   entityQueries: enEntityQueries,
   entityQuery: enEntityQuery,
   entitySources: enEntitySources,

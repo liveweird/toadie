@@ -7,14 +7,17 @@ import kotlin.io.path.name
 import kotlin.io.path.readText
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
  * The construction-site pin behind `.claude/docs/persistence.md` "Entity mutations and product
- * history": every write to the `entities` table happens at one of exactly FOUR sites, and each of
- * them mints its history event in the same transaction. A fifth writer fails this test until it is
- * either routed through one of the four or added here AFTER it mints its own event (and its
- * rollback regression lands in `EntityAtomicHistoryTest`). The `SsoConfigTest` source-grep idiom,
+ * history": every write to the `entities` table happens at one of exactly FIVE sites, and each of
+ * them mints its history event in the same transaction. A sixth writer fails this test until it is
+ * either routed through one of the five or added here AFTER it mints its own event (and its
+ * rollback regression lands in `EntityAtomicHistoryTest`). The fifth is 2.72.0's "mark as reviewed"
+ * (`EntityReviewMark.kt`): it stamps two review columns, mints a REVIEWED event, and by design stores
+ * no version and bumps no ontology revision. The `SsoConfigTest` source-grep idiom,
  * hardened: the scan reads each file as ONE whitespace-joined string (a write split across lines
  * is still seen), recognises every receiver that names the table — `Entities`, `EntityService.Entities`,
  * any `typealias`/`val`/import alias of it and any other Exposed object declared over `"entities"` —
@@ -65,7 +68,7 @@ class EntityWriteSitesTest {
     private fun relative(path: Path) = root.relativize(path).invariantSeparatorsPathString
 
     @Test
-    fun `the entities table is written at exactly four sites`() {
+    fun `the entities table is written at exactly five sites`() {
         val sites = kotlinSources().flatMap { path -> writeSites(path.readText()).map { relative(path) to it } }
         assertEquals(
             listOf(
@@ -77,6 +80,8 @@ class EntityWriteSitesTest {
                 "entities/EntityService.kt" to "Entities.update",
                 // replaceRow: update / sync / import replace / pass two
                 "entities/EntitySync.kt" to "EntityRows.update",
+                // markReviewed (2.72.0): the review stamp alone
+                "entities/EntityReviewMark.kt" to "ReviewMarkRows.update",
             ).sortedBy { it.first + it.second },
             sites.sortedBy { it.first + it.second },
             "a new writer of `entities` must mint a history event in its own transaction (persistence.md)",
@@ -106,6 +111,37 @@ class EntityWriteSitesTest {
         assertTrue(service.contains("replaceEvent("), "the replace mints UPDATED/SYNCED")
         assertTrue(service.contains("cascadeEvent("), "the cascade rewrite mints one UPDATED per referrer")
         assertTrue(service.contains("entityDeletionEvent()"), "delete mints DELETED")
+    }
+
+    @Test
+    fun `the review mark mints exactly one event, stores no version and bumps no revision`() {
+        val mark = withoutComments(root.resolve("entities/EntityReviewMark.kt").readText())
+        assertEquals(1, Regex("""eventService\.recordInTransaction\(""").findAll(mark).count(), "one REVIEWED event per mark")
+        assertTrue("EntityEventType.REVIEWED" in mark)
+        assertFalse("versionService" in mark || "versionChangedFields" in mark, "a mark changes nothing a version holds")
+        assertFalse("bumpOntologyRevision" in mark, "no cached read consults the review columns (persistence.md \"V65\")")
+        // The update names the two review columns and nothing else.
+        val update = mark.substringAfter("ReviewMarkRows.update(").substringBefore("val params")
+        assertTrue("lastReviewedAt" in update && "lastReviewedBy" in update)
+        assertFalse("updatedAt" in update || "document" in update || "lastSyncedAt" in update || "sourceUrl" in update, update)
+    }
+
+    @Test
+    fun `no cached or shared read and no graph mapping names the review columns`() {
+        // The ontology revision keys every cached whole-workspace read; the review columns change without a bump, so a cached read that
+        // carried them could go stale. They stay on the entity DTO (list/read) and the review overlay only.
+        val files = listOf(
+            "entities/SharedWorkspace.kt", "entities/EntityWorkspaceRead.kt", "entities/EntityGraph.kt", "entities/EntityGraphRead.kt",
+            "entities/EntitySharedRead.kt", "entities/EntityScopeRead.kt", "entities/EntityMergeRead.kt", "entities/EntityExportRead.kt",
+            "entities/EntityErrors.kt",
+        )
+        for (file in files) {
+            val code = withoutComments(root.resolve(file).readText())
+            assertFalse(
+                Regex("""(?i)last_?reviewed|reviewerAlias|ReviewScope|reviewStatus""").containsMatchIn(code),
+                "$file must not read the review columns: a mark bumps no revision, so a cached read of them would go stale",
+            )
+        }
     }
 
     @Test

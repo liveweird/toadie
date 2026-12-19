@@ -196,6 +196,10 @@
       "overview": { "title": "Hierarchies", "body": "This ordered dictionary names parallel ways to organize Port entities, such as composition, deployment, or cost allocation." },
       "rules": { "title": "Blueprints supply the parent relation", "body": "For each hierarchy, a blueprint may map one of its own single-valued relations as the parent link. Administrators manage names and ordering here." }
     },
+    "reviewPolicy": {
+      "overview": { "title": "Review policy", "body": "Entities should be reviewed from time to time: either updated or confirmed unchanged. Two periods decide when Toadie marks an entity as due or overdue for review." },
+      "rules": { "title": "What counts as a review", "body": "A creation, a change of content and Mark as reviewed restart an entity's timer. A bulk change does not. Only administrators can change the periods; the new ones apply to every entity at once." }
+    },
     "users": {
       "overview": { "title": "Users", "body": "Administrators create accounts, edit identity and role, reset passwords, and open a user's feature settings." },
       "safety": { "title": "Credentials are revealed once", "body": "Generated and reset passwords appear only in the confirmation dialog. Copy them before closing; changing credentials invalidates the user's active sessions." }

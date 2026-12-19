@@ -8,7 +8,9 @@ import { IconDotsVertical } from "@tabler/icons-react";
  * helper locate rows by that name and read the trigger's `aria-expanded`/`aria-controls`,
  * both of which Mantine's Menu.Target wires. The caller owns the items (`Menu.Item`,
  * `Menu.Divider`); this component owns only the trigger's shape, so every table's kebab is
- * the same control. The cell around it is `Table.Td style={{ width: 1 }} ta="right"`.
+ * the same control. A long menu that fits neither below nor above its row is moved to stay inside
+ * the window (over the trigger if it must), and scrolls when the window is shorter than the menu:
+ * no item is ever out of reach. The cell around it is `Table.Td style={{ width: 1 }} ta="right"`.
  */
 export default function RowActionsMenu({
   label,
@@ -20,13 +22,15 @@ export default function RowActionsMenu({
   children: ReactNode;
 }) {
   return (
-    <Menu>
+    <Menu middlewares={{ flip: true, shift: { crossAxis: true, padding: 8 } }}>
       <Menu.Target>
         <ActionIcon size="sm" aria-label={label} loading={loading}>
           <IconDotsVertical size={16} />
         </ActionIcon>
       </Menu.Target>
-      <Menu.Dropdown>{children}</Menu.Dropdown>
+      <Menu.Dropdown mah="calc(100dvh - 16px)" style={{ overflowY: "auto" }}>
+        {children}
+      </Menu.Dropdown>
     </Menu>
   );
 }

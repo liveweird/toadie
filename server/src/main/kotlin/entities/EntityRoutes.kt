@@ -65,6 +65,11 @@ class EntitiesRoute {
         @Resource("events")
         class Events(val parent: Id)
 
+        // 2.72.0 (V65): "mark as reviewed" — the handler lives in `EntityReviewRoutes.kt`, the resource here beside its siblings.
+        @Serializable
+        @Resource("review")
+        class Review(val parent: Id)
+
         // 2.70.0 (V64): the entity's stored versions; two `{param}` segments below `{id}`, so neither collides with `sync`/`events`.
         @Serializable
         @Resource("versions")
@@ -74,6 +79,11 @@ class EntitiesRoute {
             class Version(val parent: Versions, val version: Int)
         }
     }
+
+    // 2.72.0 (V65): the due/overdue id overlay — a literal segment beating {id}; its handler is in `EntityReviewRoutes.kt`.
+    @Serializable
+    @Resource("review-status")
+    class ReviewStatus(val parent: EntitiesRoute = EntitiesRoute())
 
     // A literal segment beats {id} in Ktor's route resolution (the CatalogFiles.Graph idiom).
     @Serializable
@@ -136,6 +146,7 @@ fun Application.configureEntityRoutes() {
     val entityService = attributes[EntityServiceKey]
     val eventService = attributes[EntityEventServiceKey]
     val versionService = attributes[EntityVersionServiceKey]
+    val reviewPolicy = attributes[EntityReviewPolicyServiceKey]
     // The conformance rows (rule scope health, 2.39.0; shared repository addresses, 2.68.0) ride the Errors report
     // only while the feature is on.
     val errorConformance = attributes[ConformanceConfigKey].let { if (it.enabled) ErrorConformance(it.repositoryProperty) else null }
@@ -157,12 +168,15 @@ fun Application.configureEntityRoutes() {
                 )
                 val identifier = call.request.queryParameters.optionalString("identifier")
                 requireIdentifierFilterLength(identifier)
+                // 400 on an unknown status BEFORE the policy is read; the cutoffs are computed once per request.
+                val review = call.reviewScope(reviewPolicy)
                 val filter = EntityFilter(
                     blueprint = call.request.queryParameters.optionalString("blueprint"),
                     q = call.request.queryParameters.optionalString("q"),
                     team = call.request.queryParameters.optionalString("team"),
                     identifier = identifier,
                     sourceKey = call.request.queryParameters.optionalString("sourceKey").also(::requireSourceKeyFilter),
+                    review = review,
                 )
                 val result = entityService.list(filter, paging, wait = entityService.userReadWait())
                 call.respondEntity(HttpStatusCode.OK, paging.toPage(result.items, result.total))

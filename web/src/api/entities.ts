@@ -5,6 +5,7 @@
 // Thin endpoint wrappers: transport (authedFetch/ApiError) in ./http, types from ./schema.
 
 import { ApiError, buildQuery, jsonRequest, voidRequest } from "./http";
+import type { EntityReviewStatus } from "./entityReview";
 import type { components, paths } from "./schema";
 
 export type Entity =
@@ -27,9 +28,12 @@ export type ListEntitiesQuery = {
   /** The entities linked to ONE source location (2.63.0) — the location's key (`api/entitySources.ts`), 64 lowercase hex
    *  digits, never the URL. */
   sourceKey?: string;
+  /** The entities whose review status (2.72.0) is ANY of these, against the thresholds in force —
+   *  the server computes it; the client never compares a date. Empty/absent = no filter. */
+  reviewStatus?: readonly EntityReviewStatus[];
   page: number;
   pageSize: number;
-  /** Whitelist identifier/title/updatedAt, "-" prefix for desc; default identifier. */
+  /** Whitelist identifier/title/updatedAt/lastSyncedAt/lastReviewedAt, "-" prefix for desc; default identifier. */
   sort?: string;
 };
 
@@ -40,6 +44,7 @@ export async function listEntities(q: ListEntitiesQuery): Promise<EntityPage> {
     q: q.q,
     identifier: q.identifier,
     sourceKey: q.sourceKey,
+    reviewStatus: q.reviewStatus,
     page: q.page,
     pageSize: q.pageSize,
     sort: q.sort,

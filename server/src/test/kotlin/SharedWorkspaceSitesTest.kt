@@ -14,7 +14,7 @@ import kotlin.test.assertTrue
  * validity key, so every write that changes what a whole-workspace read shows must bump it in its own transaction
  * (`.claude/docs/persistence.md` "A write that changes what a whole-workspace read shows bumps the ontology revision in its own
  * transaction"), and only the shared workspace keeps bytes alive on the read ledger (`.claude/docs/security.md` "A long-lived shared
- * holder is charged to the read ledger and makes way under pressure"). The `entities` table's own four sites are
+ * holder is charged to the read ledger and makes way under pressure"). The `entities` table's own five sites are
  * `EntityWriteSitesTest`'s; this suite pins the bumps, the `blueprints` writes and the ledger's shared holder.
  */
 class SharedWorkspaceSitesTest {

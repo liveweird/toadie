@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { QueryClient } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes } from "react-router-dom";
 import EditEntity from "./EditEntity";
 import { jsonResponse } from "../test/http";
@@ -22,12 +23,12 @@ const BLUEPRINTS = [
   },
 ];
 
-function renderEdit(route = "/entities/5/edit") {
+function renderEdit(route = "/entities/5/edit", queryClient?: QueryClient) {
   return renderWithProviders(
     <Routes>
       <Route path="/entities/:id/edit" element={<EditEntity />} />
     </Routes>,
-    { route },
+    { route, queryClient },
   );
 }
 
@@ -338,6 +339,116 @@ describe("EditEntity page", () => {
 
     expect(await screen.findByRole("heading", { name: "History" })).toBeInTheDocument();
     expect(await screen.findByText("Entity created.")).toBeInTheDocument();
+  });
+
+  describe("entity review (2.72.0)", () => {
+    let stored = { updatedAt: 111, language: "kotlin" };
+    let reviewAnswer: () => Response;
+
+    function serveEntity(due = false) {
+      mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+        const method = init?.method ?? "GET";
+        if (due && url === "/api/v1/entities/review-status") {
+          return Promise.resolve(jsonResponse(200, { generatedAt: 1, due: [5], overdue: [] }));
+        }
+        if (url === "/api/v1/blueprints") return Promise.resolve(jsonResponse(200, { items: BLUEPRINTS }));
+        if (method === "GET" && url === "/api/v1/entities/5") {
+          return Promise.resolve(
+            jsonResponse(
+              200,
+              entityResponse({ updatedAt: stored.updatedAt, properties: { language: stored.language }, lastReviewedAt: 50 }),
+            ),
+          );
+        }
+        if (method === "POST" && url === "/api/v1/entities/5/review") return Promise.resolve(reviewAnswer());
+        if (url.startsWith("/api/v1/entities/5/events")) return Promise.resolve(jsonResponse(200, pageOf([])));
+        return Promise.resolve(jsonResponse(404, {}));
+      });
+    }
+    const posts = () => mockFetch.mock.calls.filter(([url, init]) => init?.method === "POST" && String(url).endsWith("/review"));
+
+    beforeEach(() => {
+      stored = { updatedAt: 111, language: "kotlin" };
+      reviewAnswer = () => new Response(null, { status: 204 });
+      serveEntity();
+    });
+
+    test("Mark as reviewed sends the updatedAt of the copy the form was opened on", async () => {
+      const user = userEvent.setup();
+      renderEdit();
+
+      await user.click(await screen.findByRole("button", { name: "Mark as reviewed" }));
+      await user.click(within(await screen.findByRole("dialog", { name: "Mark as reviewed?" })).getByRole("button", { name: "Mark as reviewed" }));
+
+      await waitFor(() => expect(posts()).toHaveLength(1));
+      expect(JSON.parse(String(posts()[0][1]?.body))).toEqual({ expectedUpdatedAt: 111 });
+    });
+
+    test("a background refetch of a changed entity does not move what the mark vouches for", async () => {
+      const user = userEvent.setup();
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      renderEdit(undefined, queryClient);
+      await screen.findByRole("button", { name: "Mark as reviewed" });
+
+      stored = { updatedAt: 222, language: "java" };
+      await queryClient.refetchQueries({ queryKey: ["entities", "detail", 5] });
+      expect(queryClient.getQueryData<{ updatedAt: number }>(["entities", "detail", 5])?.updatedAt).toBe(222);
+      expect(screen.getByRole("textbox", { name: "Language" })).toHaveValue("kotlin");
+
+      await user.click(screen.getByRole("button", { name: "Mark as reviewed" }));
+      await user.click(within(await screen.findByRole("dialog", { name: "Mark as reviewed?" })).getByRole("button", { name: "Mark as reviewed" }));
+      await waitFor(() => expect(posts()).toHaveLength(1));
+      expect(JSON.parse(String(posts()[0][1]?.body))).toEqual({ expectedUpdatedAt: 111 });
+    });
+
+    test("the action is disabled while the form has unsaved changes, and the typed input stays", async () => {
+      const user = userEvent.setup();
+      renderEdit();
+
+      const mark = await screen.findByRole("button", { name: "Mark as reviewed" });
+      expect(mark).toBeEnabled();
+      const language = screen.getByRole("textbox", { name: "Language" });
+      await user.type(language, "!");
+      await waitFor(() => expect(mark).toHaveAttribute("aria-disabled", "true"));
+      await user.click(mark);
+      expect(screen.queryByRole("dialog", { name: "Mark as reviewed?" })).not.toBeInTheDocument();
+      expect(await screen.findByText("Save or discard your changes first.")).toBeInTheDocument();
+      expect(language).toHaveValue("kotlin!");
+      expect(posts()).toHaveLength(0);
+    });
+
+    test("a 409 offers Reload, which re-seeds the clean form and pins the fresh copy for the next mark", async () => {
+      reviewAnswer = () =>
+        new Response(JSON.stringify({ type: "urn:toadie:entity-changed", status: 409 }), {
+          status: 409,
+          headers: { "Content-Type": "application/problem+json" },
+        });
+      const user = userEvent.setup();
+      renderEdit();
+
+      await user.click(await screen.findByRole("button", { name: "Mark as reviewed" }));
+      const dialog = await screen.findByRole("dialog", { name: "Mark as reviewed?" });
+      await user.click(within(dialog).getByRole("button", { name: "Mark as reviewed" }));
+      expect(await within(dialog).findByText(/This entity changed since you opened it/)).toBeInTheDocument();
+
+      // Someone saved the entity meanwhile; Reload re-reads it into the (clean) form.
+      stored = { updatedAt: 222, language: "java" };
+      reviewAnswer = () => new Response(null, { status: 204 });
+      await user.click(within(dialog).getByRole("button", { name: "Reload" }));
+      await waitFor(() => expect(screen.getByRole("textbox", { name: "Language" })).toHaveValue("java"));
+
+      await user.click(screen.getByRole("button", { name: "Mark as reviewed" }));
+      await user.click(within(await screen.findByRole("dialog", { name: "Mark as reviewed?" })).getByRole("button", { name: "Mark as reviewed" }));
+      await waitFor(() => expect(posts()).toHaveLength(2));
+      expect(JSON.parse(String(posts()[1][1]?.body))).toEqual({ expectedUpdatedAt: 222 });
+    });
+
+    test("a due entity wears the marker in the header", async () => {
+      serveEntity(true);
+      renderEdit();
+
+      expect(await screen.findByRole("img", { name: /^Review due/ })).toBeInTheDocument();
+    });
   });
 
   describe("the Rules section (ADR conformance)", () => {

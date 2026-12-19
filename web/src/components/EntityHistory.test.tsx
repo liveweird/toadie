@@ -101,6 +101,21 @@ describe("EntityHistory", () => {
     expect(screen.getAllByText(/Mona Maintainer ·/)).toHaveLength(11);
   });
 
+  test("a mark as reviewed reads as its own sentence, names its reviewer, and a bulk mark says so (2.72.0)", async () => {
+    servePage(mockFetch, [
+      event("REVIEWED", { origin: "bulk", bulkId: "b-7" }, { userName: "Bulk Reviewer" }),
+      event("REVIEWED", {}, { userName: "Ada Reviewer" }),
+    ]);
+    renderHistory();
+
+    expect(await screen.findByText("Marked as reviewed.")).toBeInTheDocument();
+    expect(screen.getByText(/Ada Reviewer ·/)).toBeInTheDocument();
+    expect(screen.getByText("Marked as reviewed in a bulk action.")).toBeInTheDocument();
+    expect(screen.getByText(/Bulk Reviewer ·/)).toBeInTheDocument();
+    // A mark stores no version, so it never links to a comparison.
+    expect(screen.queryByRole("link", { name: /View changes/ })).not.toBeInTheDocument();
+  });
+
   test("an entry whose version is still stored links to that version's comparison; the others carry no link (2.71.0)", async () => {
     servePage(mockFetch, [
       event("DELETED"),

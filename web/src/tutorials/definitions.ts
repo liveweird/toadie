@@ -14,7 +14,7 @@ import {
   entityMatrixPath,
 } from "../utils/entityLinks";
 import { hierarchyPath } from "../utils/navigation";
-import { entitySourcesPath, ontologyErrorsPath, ontologyImportPath } from "../utils/ontologyLinks";
+import { entitySourcesPath, ontologyErrorsPath, ontologyImportPath, reviewPolicyPath } from "../utils/ontologyLinks";
 
 export type TutorialStep = {
   title: ParseKeys;
@@ -321,6 +321,17 @@ export const featureTutorials: Readonly<Partial<Record<string, readonly Tutorial
     {
       title: "tutorials.features.hierarchies.rules.title",
       body: "tutorials.features.hierarchies.rules.body",
+    },
+  ],
+  [reviewPolicyPath]: [
+    {
+      title: "tutorials.features.reviewPolicy.overview.title",
+      body: "tutorials.features.reviewPolicy.overview.body",
+      target: "page-heading",
+    },
+    {
+      title: "tutorials.features.reviewPolicy.rules.title",
+      body: "tutorials.features.reviewPolicy.rules.body",
     },
   ],
   "/users": [

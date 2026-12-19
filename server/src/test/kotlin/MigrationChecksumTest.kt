@@ -84,6 +84,7 @@ class MigrationChecksumTest {
         "V62__conformance_not_applicable.sql" to 45099561,
         "V63__create_entity_sources.sql" to 400352562,
         "V64__create_entity_versions.sql" to -2029361131,
+        "V65__entity_review.sql" to 1685134699,
     )
 
     @Test

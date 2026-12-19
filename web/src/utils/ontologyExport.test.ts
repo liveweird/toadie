@@ -47,6 +47,7 @@ const DIRECT_ENTITY: Entity = {
   createdAt: 1,
   updatedAt: 1,
   lastSyncedAt: 0,
+  lastReviewedAt: 0,
 };
 
 describe("blueprintExportDocument", () => {
