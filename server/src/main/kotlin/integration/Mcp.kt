@@ -23,6 +23,8 @@ import io.modelcontextprotocol.kotlin.sdk.types.Implementation
 import io.modelcontextprotocol.kotlin.sdk.types.JSONRPCMessage
 import io.modelcontextprotocol.kotlin.sdk.types.McpJson
 import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.readByteArray
 import kotlinx.serialization.json.JsonArray
@@ -78,7 +80,9 @@ internal suspend fun ApplicationCall.respondIntegrationMcp(
                     val transport = StreamableHttpServerTransport(
                         StreamableHttpServerTransport.Configuration(enableJsonResponse = true, maxRequestBodySize = MCP_MAX_BODY_BYTES),
                     ).also { it.setSessionIdGenerator(null) }
-                    val context = McpToolContext(principal, services, retained, limits, services.entities.integrationReadWait())
+                    val context = McpToolContext(
+                        principal, services, retained, limits, services.entities.integrationReadWait(), currentCoroutineContext().job,
+                    )
                     session = buildMcpServer(context).createSession(transport)
                     transport.handleRequest(null, call)
                 }

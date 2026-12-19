@@ -321,10 +321,10 @@ private fun importResult(step: SyncStep.Take, row: EntityImportRow?, committed: 
     val blueprint = row?.blueprint
     val identifier = row?.identifier
     if (row == null) {
-        // Identity is the blueprint AND the identifier (an identifier is unique per blueprint only), both case-insensitive.
-        val named = step.document.text("blueprint")
-        val seen = committed.firstOrNull {
-            it.identifier.equals(step.identifier(), ignoreCase = true) && it.blueprint.equals(named, ignoreCase = true)
+        // Identity is the blueprint AND the identifier (an identifier is unique per blueprint only), read as the import read it.
+        val identity = identityOf(step.document)
+        val seen = identity?.let { (named, wanted) ->
+            committed.firstOrNull { it.identifier.equals(wanted, ignoreCase = true) && it.blueprint.equals(named, ignoreCase = true) }
         }
         val status = when {
             seen == null -> EntitySourceSyncResultStatus.ERROR
@@ -332,7 +332,7 @@ private fun importResult(step: SyncStep.Take, row: EntityImportRow?, committed: 
             else -> EntitySourceSyncResultStatus.UPDATED
         }
         return EntitySourceSyncResult(
-            step.row, id = seen?.id, blueprint = named, identifier = step.identifier(), status = status,
+            step.row, id = seen?.id, blueprint = identity?.first, identifier = identity?.second ?: step.identifier(), status = status,
             message = if (seen == null) STORAGE_FAILED else null,
         )
     }

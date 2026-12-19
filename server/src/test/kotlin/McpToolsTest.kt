@@ -40,6 +40,7 @@ import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -349,6 +350,32 @@ class McpToolsTest {
             assertEquals(null, first.isError)
             val second = context.guarded("t") { toolResult(buildJsonObject {}) }
             assertEquals("RATE_LIMITED", code(second))
+        }
+    }
+
+    /** A queued call can get the lock before its own cancellation arrives; the request is already over, so nothing may start. */
+    @Test
+    fun `a call whose request was cancelled never starts and leaves no audit event`() = testApplication {
+        usePostgresTestcontainer()
+        val services = IntegrationServices(application.attributes[BlueprintServiceKey], application.attributes[EntityServiceKey])
+        val principal = IntegrationClientPrincipal(clientId = 1u, name = "t", scope = IntegrationScope.WRITE, serviceUserId = null)
+        val capture = LogCapture("ch.nokillswit.audit")
+        try {
+            IntegrationRetainedLedger().open().use { retained ->
+                val request = Job()
+                val context = McpToolContext(principal, services, retained, request = request)
+                assertEquals(null, context.guarded("before", write = true) { toolResult(buildJsonObject {}) }.isError)
+                request.cancel()
+                var ran = false
+                assertFailsWith<CancellationException> {
+                    context.guarded("after", write = true) { ran = true; toolResult(buildJsonObject {}) }
+                }
+                assertTrue(ran.not(), "a write must not start for a request that is over")
+            }
+            assertTrue(capture.events.any { it.hasKeyValue("tool", "before") })
+            assertTrue(capture.events.none { it.hasKeyValue("tool", "after") }, "a call that never started leaves no event")
+        } finally {
+            capture.detach()
         }
     }
 

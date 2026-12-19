@@ -895,10 +895,10 @@ class EntitySourceSyncTest {
                 assertEquals(HttpStatusCode.Created, created.status, created.bodyAsText())
                 // One identifier, two blueprints: identifiers are unique per blueprint only.
                 val shared = fx.id("same")
-                val inFirst = fx.doc(shared)
+                val inFirst = fx.doc(" $shared ") // the import trims an identifier, and so must the match
                 val inSecond = buildJsonObject {
                     put("blueprint", second)
-                    put("identifier", shared)
+                    put("identifier", " $shared ")
                     put("title", shared)
                     put("properties", buildJsonObject { put("tier", "gold") })
                     put("relations", buildJsonObject { })
@@ -1001,6 +1001,7 @@ class EntitySourceSyncTest {
                     rows.map { it.status },
                     rows.toString(),
                 )
+                assertFalse(rows[1].message.isNullOrBlank(), "the reason stays, only the advice goes")
                 assertFalse("convert again" in rows[1].message.orEmpty(), rows[1].message)
                 assertTrue(assertNotNull(rows[2].findings).isNotEmpty(), "the write-time verdict carries its findings")
                 assertEquals("Storage failed", rows[3].message)
