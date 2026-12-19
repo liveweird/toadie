@@ -426,6 +426,17 @@ test("the versions page reads in Polish", async ({ page }) => {
     await timeline.getByRole("link", { name: "Porównaj wersję 3 z wersją 2" }).click();
     await expect(page.getByText("Porównanie wersji 2 i 3: różnice w 2 polach", { exact: true })).toBeVisible();
 
+    // 3b. The field history reads in Polish too: its picker, table, plural summary and marks (2.71.0).
+    await page.getByRole("link", { name: "Historia tego pola: Alfa" }).click();
+    await expect(page).toHaveURL(/field=properties\.a$/);
+    await expect(page.getByRole("heading", { level: 3, name: "Historia pola", exact: true })).toBeFocused();
+    const alfa = page.getByRole("table", { name: "Historia pola Alfa" });
+    await expect(alfa.getByRole("row")).toHaveCount(6);
+    await expect(page.getByRole("status").filter({ hasText: "Alfa: zmieniono w 4 z 5 zapisanych wersji" })).toBeVisible();
+    await expect(alfa.getByRole("columnheader", { name: "Zmienione tutaj" })).toBeVisible();
+    await expect(alfa.getByRole("row").filter({ hasText: "a5" })).toContainText("Zmienione tutaj");
+    await expect(alfa.getByRole("row").filter({ hasText: "a1" })).toContainText("Najstarsza zapisana wersja");
+
     // 4. The delete dialog reads in Polish and states what it does.
     await pickMenuItem(page, "Operacje dla wersji 2", "Usuń wersję 2…");
     const dialog = await readyDialog(page, "Usunąć wersję 2?");
@@ -436,6 +447,140 @@ test("the versions page reads in Polish", async ({ page }) => {
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(page.getByText("Usunięto wersję", { exact: true })).toBeVisible();
     await expect(timeline.getByText("Wersję 2 trwale usunięto", { exact: true })).toBeVisible();
+  } finally {
+    await cleanUp(page.request, headers, seed);
+  }
+});
+
+test("a field's history shows its value in each version", async ({ page }) => {
+  await login(page);
+  const headers = await adminHeaders(page);
+  const seed: Seed = { entityIds: [] };
+
+  const marker = uniqueText("e2e-evers");
+  const identifier = `${marker}-m`;
+  const document = (title: string, stage: string) => ({
+    blueprint: marker,
+    identifier,
+    title,
+    properties: { stage },
+    relations: {},
+  });
+
+  try {
+    // Seed: one string property "Stage" and four versions of one entity.
+    //   v1 created: stage alpha        v2 stage beta        v3 the TITLE only (stage stays beta)
+    //   v4 stage gamma
+    await createBlueprint(page.request, headers, seed, {
+      identifier: marker,
+      title: "E2E Field History",
+      schema: { properties: { stage: { type: "string", title: "Stage" } }, required: [] },
+    });
+    const entityId = await createEntity(page.request, headers, seed, document("E2E Field One", "alpha"));
+    await replaceEntity(page.request, headers, entityId, document("E2E Field One", "beta"));
+    await replaceEntity(page.request, headers, entityId, document("E2E Field Two", "beta"));
+    await replaceEntity(page.request, headers, entityId, document("E2E Field Two", "gamma"));
+
+    // 1. A comparison row links to its field's history, keeping the compared pair.
+    await page.goto(`/entities/versions?blueprint=${marker}&identifier=${identifier}&from=3&to=4`);
+    await expect(page.getByText("Comparing version 3 with version 4: 1 field differs", { exact: true })).toBeVisible();
+    await page.getByRole("link", { name: "History of this field: Stage" }).click();
+    await expect(page).toHaveURL(/from=3&to=4&field=properties\.stage$/);
+    await expect(page.getByRole("heading", { level: 3, name: "Field history", exact: true })).toBeFocused();
+    // the comparison on screen did not change
+    await expect(page.getByText("Comparing version 3 with version 4: 1 field differs", { exact: true })).toBeVisible();
+
+    // 2. Its value in each stored version, newest first, with the change marked only where it happened.
+    const history = page.getByRole("table", { name: "History of the field Stage" });
+    await expect(history.getByRole("row")).toHaveCount(5);
+    const rowOf = (version: number) =>
+      history.getByRole("row").filter({
+        has: page.getByRole("link", {
+          name: version === 1 ? "Show version 1" : `Compare version ${version} with version ${version - 1}`,
+        }),
+      });
+    await expect(rowOf(4)).toContainText("Current");
+    await expect(rowOf(4)).toContainText("gamma");
+    await expect(rowOf(4)).toContainText("Changed here");
+    await expect(rowOf(3)).toContainText("beta");
+    await expect(rowOf(3)).toContainText("Not changed here");
+    await expect(rowOf(2)).toContainText("Changed here");
+    await expect(rowOf(1)).toContainText("alpha");
+    await expect(rowOf(1)).toContainText("Oldest stored version");
+    await expect(page.getByRole("status").filter({ hasText: "Stage: changed in 2 of 4 stored versions" })).toBeVisible();
+    await expectNoAccessibilityViolations(page);
+
+    // 3. Choosing another field from the picker changes the address and keeps the pair.
+    await page.getByRole("combobox", { name: "Field", exact: true }).click();
+    await page.getByRole("option", { name: "Title", exact: true }).click();
+    await expect(page).toHaveURL(/from=3&to=4&field=title$/);
+    const titleHistory = page.getByRole("table", { name: "History of the field Title" });
+    await expect(titleHistory.getByRole("row")).toHaveCount(5);
+    // a string `hasText` is a case-insensitive substring match, so "Changed here" would also match the hidden "Not changed here":
+    // the regular expression is case-sensitive and anchored on the capital C
+    const titleRows = titleHistory.getByRole("row");
+    await expect(titleRows.filter({ hasText: "E2E Field Two" }).filter({ hasText: /Changed here/ })).toHaveCount(1);
+    await expect(titleRows.filter({ hasText: "E2E Field Two" }).filter({ hasText: /Not changed here/ })).toHaveCount(1);
+    await expect(titleRows.filter({ hasText: "E2E Field One" }).filter({ hasText: /Changed here/ })).toHaveCount(0);
+
+    // 4. The address alone reproduces it (a shared link), and a field that does not exist is explained.
+    await page.goto(`/entities/versions?blueprint=${marker}&identifier=${identifier}&field=properties.stage`);
+    await expect(page.getByRole("table", { name: "History of the field Stage" })).toBeVisible();
+    await page.goto(`/entities/versions?blueprint=${marker}&identifier=${identifier}&field=sourceUrl`);
+    await expect(
+      page.getByText("The address names a field that does not exist, so none is chosen.", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("table", { name: /^History of the field/ })).toHaveCount(0);
+  } finally {
+    await cleanUp(page.request, headers, seed);
+  }
+});
+
+test("a History entry opens the comparison of its change", async ({ page }) => {
+  await login(page);
+  const headers = await adminHeaders(page);
+  const seed: Seed = { entityIds: [] };
+
+  const marker = uniqueText("e2e-evers");
+  const identifier = `${marker}-m`;
+  const document = (stage: string) => ({
+    blueprint: marker,
+    identifier,
+    title: "E2E History Link",
+    properties: { stage },
+    relations: {},
+  });
+
+  try {
+    // Seed: three versions (alpha, beta, gamma); the History section lists one entry per write.
+    await createBlueprint(page.request, headers, seed, {
+      identifier: marker,
+      title: "E2E History Link",
+      schema: { properties: { stage: { type: "string", title: "Stage" } }, required: [] },
+    });
+    const entityId = await createEntity(page.request, headers, seed, document("alpha"));
+    await replaceEntity(page.request, headers, entityId, document("beta"));
+    await replaceEntity(page.request, headers, entityId, document("gamma"));
+
+    // 1. Each stored version is reachable from the entry that created it.
+    await page.goto(`/entities/${marker}/${identifier}`);
+    const link = page.getByRole("link", { name: "View changes made in version 2", exact: true });
+    await expect(link).toBeVisible();
+    await expect(page.getByRole("link", { name: /^View changes made in version/ })).toHaveCount(3);
+    await link.click();
+    await expect(page).toHaveURL(/\/entities\/versions\?.*to=2$/);
+    await expect(page.getByText("Comparing version 1 with version 2: 1 field differs", { exact: true })).toBeVisible();
+    const stage = page.getByRole("table", { name: "Properties: fields of version 1 compared with version 2" });
+    await expect(stage.getByRole("row").filter({ hasText: "Stage" })).toContainText("alpha");
+    await expect(stage.getByRole("row").filter({ hasText: "Stage" })).toContainText("beta");
+
+    // 2. Once an administrator deletes that version, its entry no longer offers a link.
+    const deleted = await page.request.delete(`/api/v1/entities/${entityId}/versions/2`, { headers });
+    expect(deleted.status()).toBe(204);
+    await page.goto(`/entities/${marker}/${identifier}`);
+    await expect(page.getByRole("link", { name: "View changes made in version 3", exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "View changes made in version 1", exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "View changes made in version 2", exact: true })).toHaveCount(0);
   } finally {
     await cleanUp(page.request, headers, seed);
   }

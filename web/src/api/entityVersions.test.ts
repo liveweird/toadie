@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { entityVersionSummary, pageOf } from "../test/fixtures";
 import { jsonResponse } from "../test/http";
 import { ApiError } from "./http";
-import { deleteEntityVersion, getEntityVersion, listAllEntityVersions } from "./entityVersions";
+import { deleteEntityVersion, getEntityVersion, listAllEntityFieldHistory, listAllEntityVersions } from "./entityVersions";
 
 describe("entity versions API wrappers", () => {
   let mockFetch: ReturnType<typeof vi.fn>;
@@ -35,6 +35,17 @@ describe("entity versions API wrappers", () => {
     expect((await listAllEntityVersions(5)).map((v) => v.version)).toEqual([3, 2]);
     expect(call(1)[0]).toBe("/api/v1/entities/5/versions?page=2&pageSize=100");
     expect(mockFetch).toHaveBeenCalledTimes(3);
+  });
+
+  test("listAllEntityFieldHistory asks for one field, encoded, and pools every page (2.71.0)", async () => {
+    const first = entityVersionSummary({ version: 3, fieldPresent: true, fieldChanged: true, fieldValue: "a" });
+    const second = entityVersionSummary({ version: 2, fieldPresent: true, fieldChanged: false, fieldValue: "a" });
+    mockFetch
+      .mockResolvedValueOnce(jsonResponse(200, pageOf([first], { pageSize: 100, total: 2 })))
+      .mockResolvedValueOnce(jsonResponse(200, pageOf([second], { page: 2, pageSize: 100, total: 2 })));
+    expect(await listAllEntityFieldHistory(5, "properties.a&b=\"é")).toEqual([first, second]);
+    expect(call(0)[0]).toBe("/api/v1/entities/5/versions?page=1&pageSize=100&field=properties.a%26b%3D%22%C3%A9");
+    expect(call(1)[0]).toContain("page=2&pageSize=100&field=");
   });
 
   test("getEntityVersion reads one version by entity id and number", async () => {

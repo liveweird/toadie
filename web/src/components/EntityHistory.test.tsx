@@ -101,6 +101,26 @@ describe("EntityHistory", () => {
     expect(screen.getAllByText(/Mona Maintainer ·/)).toHaveLength(11);
   });
 
+  test("an entry whose version is still stored links to that version's comparison; the others carry no link (2.71.0)", async () => {
+    servePage(mockFetch, [
+      event("DELETED"),
+      event("UPDATED", { changed: "properties.stage" }, { version: 7 }),
+      event("SYNCED"),
+      event("CREATED", { blueprint: "service" }, { version: 1 }),
+    ]);
+    renderHistory(entityResponse({ blueprint: "service", identifier: "check/out" }));
+
+    await screen.findByText("Entity deleted.");
+    const links = screen.getAllByRole("link", { name: /View changes/ });
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      "/entities/versions?blueprint=service&identifier=check%2Fout&to=7",
+      "/entities/versions?blueprint=service&identifier=check%2Fout&to=1",
+    ]);
+    expect(links.map((link) => link.textContent)).toEqual(["View changes", "View changes"]);
+    expect(links[0]).toHaveAccessibleName("View changes made in version 7");
+    expect(screen.getAllByText(/Mona Maintainer ·/)).toHaveLength(4);
+  });
+
   test("an unknown origin falls back to the plain sentence; an incomplete cascade does too", async () => {
     servePage(mockFetch, [
       event("UPDATED", { changed: "title", origin: "teleport" }),

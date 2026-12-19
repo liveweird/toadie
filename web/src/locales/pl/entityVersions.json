@@ -113,5 +113,37 @@
   },
   "toast": {
     "deleted": "Usunięto wersję"
+  },
+  "fieldHistory": {
+    "title": "Historia pola",
+    "field": "Pole",
+    "placeholder": "Wybierz pole",
+    "nothingFound": "Brak pasujących pól",
+    "hint": "Wybierz pole, aby zobaczyć jego wartość w każdej zapisanej wersji.",
+    "unreadable": "Adres wskazuje pole, które nie istnieje, więc żadne nie jest wybrane.",
+    "open": "Historia tego pola",
+    "openAria": "Historia tego pola: {{field}}",
+    "tableLabel": "Historia pola {{field}}",
+    "summary_one": "{{field}}: zmieniono w {{changed}} z {{count}} zapisanej wersji",
+    "summary_few": "{{field}}: zmieniono w {{changed}} z {{count}} zapisanych wersji",
+    "summary_many": "{{field}}: zmieniono w {{changed}} z {{count}} zapisanych wersji",
+    "summary_other": "{{field}}: zmieniono w {{changed}} z {{count}} zapisanej wersji",
+    "changedHere": "Zmienione tutaj",
+    "notChangedHere": "Niezmienione tutaj",
+    "oldestStored": "Najstarsza zapisana wersja",
+    "nullValue": "Pusta wartość (null)",
+    "omitted": "Zbyt długa, by pokazać ją tutaj.",
+    "openComparison": "Otwórz porównanie",
+    "openComparisonAria": "Otwórz porównanie wersji {{version}}",
+    "clear": "Wyczyść wybrane pole",
+    "retry": "Spróbuj ponownie",
+    "unknown_one": "Nie udało się porównać {{count}} wersji",
+    "unknown_few": "Nie udało się porównać {{count}} wersji",
+    "unknown_many": "Nie udało się porównać {{count}} wersji",
+    "unknown_other": "Nie udało się porównać {{count}} wersji",
+    "busy": "Serwer jest zajęty odczytem innych danych. Spróbuj ponownie za chwilę.",
+    "cannotShow": "Nie można tu pokazać.",
+    "notCompared": "Nie porównano",
+    "note": "Zmiana to inna zapisana wartość: 1 i 1.0 liczą się tu jako różne, choć porównanie pokazuje je tak samo."
   }
 }

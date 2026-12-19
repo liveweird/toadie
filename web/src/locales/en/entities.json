@@ -169,6 +169,8 @@
     "more_other": "…and {{count}} more fields",
     "cascaded_one": "{{count}} referring entity updated",
     "cascaded_other": "{{count}} referring entities updated",
-    "preHistory": "Created by {{name}} on {{date}}, before change history was recorded. Earlier changes are not shown."
+    "preHistory": "Created by {{name}} on {{date}}, before change history was recorded. Earlier changes are not shown.",
+    "viewChanges": "View changes",
+    "viewChangesAria": "View changes made in version {{version}}"
   }
 }

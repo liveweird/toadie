@@ -1,9 +1,14 @@
 package ch.nokillswit.entities
 
+import ch.nokillswit.authz.TooManyRequestsException
 import ch.nokillswit.blueprints.BlueprintService
 import ch.nokillswit.blueprints.blueprintJson
+import ch.nokillswit.infra.concurrency.MAX_READ_WAITERS
+import ch.nokillswit.infra.concurrency.READ_RETRY_AFTER_SECONDS
 import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
 import ch.nokillswit.infra.concurrency.ReadLedger
+import ch.nokillswit.infra.concurrency.ReadWait
+import ch.nokillswit.infra.concurrency.acquireWithin
 import ch.nokillswit.infra.concurrency.throwReadBudgetHttp
 import ch.nokillswit.infra.db.octetLength
 import ch.nokillswit.infra.paging.PageRequest
@@ -13,6 +18,7 @@ import io.ktor.util.AttributeKey
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.singleOrNull
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.serialization.json.JsonElement
 import org.jetbrains.exposed.v1.core.IColumnType
 import org.jetbrains.exposed.v1.core.IntegerColumnType
@@ -29,6 +35,7 @@ import org.jetbrains.exposed.v1.r2dbc.deleteWhere
 import org.jetbrains.exposed.v1.r2dbc.select
 import org.jetbrains.exposed.v1.r2dbc.transactions.TransactionManager
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
+import java.util.concurrent.atomic.AtomicInteger
 import org.slf4j.LoggerFactory
 
 val EntityVersionServiceKey = AttributeKey<EntityVersionService>("EntityVersionService")
@@ -80,8 +87,20 @@ class EntityVersionService(
     val kept: Int = DEFAULT_ENTITY_VERSIONS_KEPT,
     /** The process-wide read ledger one stored version is admitted through ([readBody]). */
     internal val readLedger: ReadLedger = ReadLedger(),
+    /** How many field histories ([listWithField]) may run in the database at once — a test seam ([MAX_CONCURRENT_FIELD_HISTORIES]). */
+    fieldPermits: Int = MAX_CONCURRENT_FIELD_HISTORIES,
 ) {
+    /**
+     * The field history's places (2.71.0): the projection costs the DATABASE a read and parse of every stored version of the entity
+     * (the JVM holds nothing), so only [fieldPermits] run at once; the next waits within its [ReadWait] (at most [MAX_READ_WAITERS]
+     * waiting, [fieldWaiters]) before the `429` — the heavy reads' own permit-then-wait-then-`429` shape (`EntityGraphRead.kt`'s
+     * `acquireQuerySlot`), on a pool of its own so a field history never takes a query evaluation's place.
+     */
+    internal val fieldSlots = Semaphore(fieldPermits)
+    internal val fieldWaiters = AtomicInteger(0)
+
     init {
+        require(fieldPermits >= 1) { "fieldPermits must be at least 1" }
         require(kept in MIN_ENTITY_VERSIONS_KEPT..MAX_ENTITY_VERSIONS_KEPT) {
             "entityVersions.kept must be between $MIN_ENTITY_VERSIONS_KEPT and $MAX_ENTITY_VERSIONS_KEPT"
         }
@@ -179,6 +198,35 @@ class EntityVersionService(
             .toList()
         EntityVersionListResult(rows, total)
     }
+
+    /**
+     * The timeline of [list] with [field]'s value in each version (2.71.0, `GET …/versions?field=`): one statement projects the field
+     * inside the database ([FIELD_HISTORY_SQL]), at most [FIELD_VALUE_MAX_CHARS] characters per row, so it reads no whole document and
+     * reserves nothing (the ledger rule's bounded SQL-side projection exception, `security.md`).
+     */
+    suspend fun listWithField(
+        entityId: UInt,
+        paging: PageRequest,
+        field: EntityVersionField,
+        wait: ReadWait = ReadWait.NONE,
+    ): EntityVersionListResult {
+        val descending = paging.sort.firstOrNull { it.name == "version" }?.descending ?: false
+        if (!acquireFieldSlot(wait)) {
+            log.info("field history refused: all places are taken")
+            throw TooManyRequestsException("Too many field histories are being read — retry shortly", READ_RETRY_AFTER_SECONDS)
+        }
+        try {
+            return fieldHistoryPage(database, entityId, field, paging.pageSize, (paging.page - 1).toLong() * paging.pageSize, descending)
+        } finally {
+            fieldSlots.release()
+        }
+    }
+
+    /** Takes a field-history place at once, or waits for one within what is left of [wait]; false when none came (the `429`). */
+    internal suspend fun acquireFieldSlot(wait: ReadWait): Boolean = fieldSlots.acquireWithin(wait, fieldWaiters)
+
+    /** The version each History entry of the entity stored, for the versions still stored: one statement (2.71.0; [versionsByEvent]). */
+    suspend fun versionsByEvent(entityId: UInt): Map<UInt, Int> = versionsByEvent(database, entityId)
 
     /**
      * The JSON text of `GET …/versions/{n}`, or null when that version is not (or no longer) stored — a `404` that reserved nothing.
@@ -279,17 +327,6 @@ class EntityVersionService(
     private fun PageRequest.withoutIdTiebreaker(): PageRequest = copy(sort = sort.filterNot { it.name == "id" })
 
     /**
-     * The Kotlin enum is the whitelist for `entity_versions.origin` (no CHECK): this release writes only its constants. A row a NEWER build
-     * wrote with an origin this one does not know must not fail the whole timeline, and the contract's enum is closed, so it is reported
-     * as [EntityVersionOrigin.EDIT] ("an ordinary create or save", the one origin that claims nothing about an import, a sync or a rename
-     * cascade); the row is named in the log by its ids, never by the stored text.
-     */
-    private fun originOf(stored: String, entityId: UInt, version: Int): EntityVersionOrigin =
-        EntityVersionOrigin.entries.firstOrNull { it.name == stored } ?: EntityVersionOrigin.EDIT.also {
-            log.warn("entity version {} of entity {} has an origin this build does not know; reporting EDIT", version, entityId)
-        }
-
-    /**
      * Decodes a stored version's document and team. A text that no longer decodes (a migration that rewrote `entities.document` and left
      * the versions behind, `persistence.md` "Entity versions") fails the one read with a `500` whose message and log carry the entity id,
      * the version and the exception CLASS only: the serialization failure's own message quotes the input, which is document text.
@@ -311,3 +348,17 @@ internal class EntityVersionUnreadableException(entityId: UInt, version: Int, ca
 private val log = LoggerFactory.getLogger("ch.nokillswit.entities.EntityVersions")
 
 private const val ORIGIN_COLUMN_LENGTH = 20
+
+/** Field histories ([EntityVersionService.listWithField]) that may run in the database at once; the next waits, then the `429`. */
+const val MAX_CONCURRENT_FIELD_HISTORIES = 2
+
+/**
+ * The Kotlin enum is the whitelist for `entity_versions.origin` (no CHECK): this release writes only its constants. A row a NEWER build
+ * wrote with an origin this one does not know must not fail the whole timeline, and the contract's enum is closed, so it is reported
+ * as [EntityVersionOrigin.EDIT] ("an ordinary create or save", the one origin that claims nothing about an import, a sync or a rename
+ * cascade); the row is named in the log by its ids, never by the stored text.
+ */
+internal fun originOf(stored: String, entityId: UInt, version: Int): EntityVersionOrigin =
+    EntityVersionOrigin.entries.firstOrNull { it.name == stored } ?: EntityVersionOrigin.EDIT.also {
+        log.warn("entity version {} of entity {} has an origin this build does not know; reporting EDIT", version, entityId)
+    }

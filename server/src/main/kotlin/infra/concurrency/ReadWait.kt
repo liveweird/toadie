@@ -1,5 +1,10 @@
 package ch.nokillswit.infra.concurrency
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicInteger
+
 /**
  * The upper bound of `entityRead.waitMillis` (`ENTITY_READ_WAIT_MILLIS`, 2.48.0) and of `catalogRead.waitMillis`
  * (`CATALOG_READ_WAIT_MILLIS`, 2.59.0): a user's read waits at most ten seconds.
@@ -39,6 +44,36 @@ class ReadWait(waitMillis: Long, val lane: ReadWaitLane = ReadWaitLane.USER) {
 
         /** No wait: a contention refusal answers at once. */
         val NONE: ReadWait get() = ReadWait(0)
+    }
+}
+
+/**
+ * Takes one permit at once, or waits for one within what is left of [wait] — at most [MAX_READ_WAITERS] requests wait at once, counted
+ * in [waiters]; the next is refused at once. False when none came: the caller answers its `429`. True means the caller holds the
+ * permit and releases it. Shared by the entity query places and the field-history places (2.71.0).
+ */
+internal suspend fun Semaphore.acquireWithin(wait: ReadWait, waiters: AtomicInteger): Boolean {
+    if (tryAcquire()) return true
+    val remaining = wait.remainingMillis
+    if (remaining <= 0) return false
+    if (waiters.incrementAndGet() > MAX_READ_WAITERS) {
+        waiters.decrementAndGet()
+        return false
+    }
+    // The flag, not withTimeoutOrNull's result: the timeout can fire after acquire() returned, and the permit must still count.
+    var acquired = false
+    try {
+        withTimeoutOrNull(remaining) {
+            acquire()
+            acquired = true
+        }
+        return acquired
+    } catch (cause: CancellationException) {
+        // The request went away between getting the permit and returning: nobody else would give it back.
+        if (acquired) release()
+        throw cause
+    } finally {
+        waiters.decrementAndGet()
     }
 }
 

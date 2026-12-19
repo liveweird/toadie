@@ -46,6 +46,11 @@ data class EntityEventResponse(
     val timestamp: Long,
     val type: EntityEventType,
     val params: Map<String, String> = emptyMap(),
+    /**
+     * 2.71.0: the entity version the same write stored, while it is still stored. Filled in by the REST events route ONLY; the
+     * service's `listForEntity` (which the MCP `get_entity_history` tool serializes) never sets it, so that tool is unchanged.
+     */
+    val version: Int? = null,
 )
 
 typealias EntityEventPageResponse = PageResponse<EntityEventResponse>

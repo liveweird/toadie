@@ -411,6 +411,8 @@ class EntityVersionRoutesTest {
             val page: EntityVersionPageResponse = client.get(versionsPath(created.id)).body()
             assertEquals(listOf(2, 1), page.items.map { it.version })
             assertEquals(listOf("EDIT", "EDIT"), page.items.map { it.origin.name })
+            val field: EntityVersionPageResponse = client.get("${versionsPath(created.id)}?field=title").body()
+            assertEquals(listOf("EDIT", "EDIT"), field.items.map { it.origin.name })
             val one: EntityVersionResponse = client.get("${versionsPath(created.id)}/2").body()
             assertEquals("EDIT", one.origin.name)
         } finally {

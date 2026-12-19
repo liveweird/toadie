@@ -11,6 +11,7 @@ import { ApiError } from "../api/http";
 import { isAdmin } from "../api/session";
 import ConfirmDeleteModal from "../components/ConfirmDeleteModal";
 import EditPageLoadState from "../components/EditPageLoadState";
+import EntityFieldHistory from "../components/EntityFieldHistory";
 import EntityVersionComparison from "../components/EntityVersionComparison";
 import EntityVersionTimeline from "../components/EntityVersionTimeline";
 import LoadingBlock from "../components/LoadingBlock";
@@ -18,9 +19,10 @@ import PageHeader from "../components/PageHeader";
 import { useCopyEntityVersionsLink } from "../hooks/useCopyEntityLink";
 import { useBlueprints } from "../hooks/useBlueprints";
 import { useDeleteConfirm } from "../hooks/useDeleteConfirm";
-import { entityVersionDetailKey, entityVersionListKey, useEntityVersionList } from "../hooks/useEntityVersions";
+import { entityVersionDetailKey, entityVersionFieldsKey, entityVersionListKey, useEntityVersion, useEntityVersionList } from "../hooks/useEntityVersions";
 import { isValidBlueprintIdentifier } from "../utils/blueprintFormValidation";
 import { isValidEntityIdentifier } from "../utils/entityForm";
+import { FIELD_HISTORY_FOCUS, fieldOf, hasUnreadableField, undeclaredFieldPaths } from "../utils/entityFieldHistory";
 import { editEntityPath, entitiesPath, entityVersionsPath, entityViewPath, KEEP_FOCUS } from "../utils/entityLinks";
 import { resolveComparison, timelineRows, versionRangeOf } from "../utils/entityVersions";
 import { FORM_MAX_WIDTH } from "../utils/layout";
@@ -39,6 +41,16 @@ function EntityVersionsContent({ entity, blueprint }: { entity: Entity; blueprin
   const stored = useMemo(() => list.data?.map((summary) => summary.version) ?? [], [list.data]);
   const { from, to } = versionRangeOf(search);
   const resolved = useMemo(() => resolveComparison(stored, { from, to }), [stored, from, to]);
+  // 2.71.0: the field whose history is shown; the two compared versions (already cached for the comparison) also tell the picker
+  // which stored keys the blueprint no longer declares.
+  const field = fieldOf(search);
+  const unreadableField = hasUnreadableField(search);
+  const olderContent = useEntityVersion(entity.id, resolved.older).data;
+  const newerContent = useEntityVersion(entity.id, resolved.newer).data;
+  const extraFields = useMemo(
+    () => undeclaredFieldPaths(blueprint, [olderContent, newerContent]),
+    [blueprint, olderContent, newerContent],
+  );
   const rows = useMemo(() => timelineRows(list.data ?? []), [list.data]);
   const current = rows.find((row) => row.kind === "version" && row.current);
 
@@ -56,6 +68,8 @@ function EntityVersionsContent({ entity, blueprint }: { entity: Entity; blueprin
         // A version already gone (a prune or another administrator won): the timeline is stale, refresh it.
         if (error instanceof ApiError && error.status === 404) {
           await queryClient.invalidateQueries({ queryKey: entityVersionListKey(entity.id) });
+          // …and so is any field history that listed it.
+          await queryClient.invalidateQueries({ queryKey: entityVersionFieldsKey(entity.id) });
         }
         throw error;
       }
@@ -67,16 +81,21 @@ function EntityVersionsContent({ entity, blueprint }: { entity: Entity; blueprin
       queryClient.setQueryData<EntityVersionSummary[]>(entityVersionListKey(entity.id), (old) => old?.filter((v) => v.version !== version));
       // A comparison that named the deleted version no longer means anything: go back to the default one.
       if (from === version || to === version) {
-        void navigate(entityVersionsPath(entity.blueprint, entity.identifier), { replace: true, state: KEEP_FOCUS });
+        void navigate(entityVersionsPath(entity.blueprint, entity.identifier, { field: fieldOf(search) }), {
+          replace: true,
+          state: KEEP_FOCUS,
+        });
       }
       await queryClient.invalidateQueries({ queryKey: entityVersionListKey(entity.id) });
+      // A field history that listed the deleted version is stale too.
+      await queryClient.invalidateQueries({ queryKey: entityVersionFieldsKey(entity.id) });
       // Only a copy nothing displays any more is dropped; removing a watched one would fetch it again.
       queryClient.removeQueries({ queryKey: entityVersionDetailKey(entity.id, version), type: "inactive" });
       timelineHeading.current?.focus();
     },
   });
 
-  const shownRange = { from: resolved.older, to: resolved.newer };
+  const shownRange = { from: resolved.older, to: resolved.newer, field };
   const actions = (
     <>
       {copyLink && (
@@ -117,6 +136,7 @@ function EntityVersionsContent({ entity, blueprint }: { entity: Entity; blueprin
             identifier={entity.identifier}
             rows={rows}
             current={current.summary.version}
+            field={field}
             onDelete={
               admin
                 ? (version) => {
@@ -135,6 +155,22 @@ function EntityVersionsContent({ entity, blueprint }: { entity: Entity; blueprin
             identifier={entity.identifier}
             storedVersions={stored}
             resolved={resolved}
+          />
+        </Paper>
+        <Paper withBorder p="lg" radius="md">
+          <EntityFieldHistory
+            entityId={entity.id}
+            blueprint={blueprint}
+            identifier={entity.identifier}
+            field={field}
+            extraFields={extraFields}
+            unreadable={unreadableField}
+            onPick={(picked) =>
+              void navigate(
+                entityVersionsPath(entity.blueprint, entity.identifier, { from, to, field: picked }),
+                picked === null ? undefined : { state: FIELD_HISTORY_FOCUS },
+              )
+            }
           />
         </Paper>
       </>

@@ -163,4 +163,46 @@ describe("EntityVersionFieldDiff", () => {
     );
     expect(container.querySelector("table")).toBeNull();
   });
+
+  test("with a history address builder every row links to its field's history, outside the row header (2.71.0)", () => {
+    const { fields } = diffVersions(content({ properties: { language: "kotlin" } }), content({ title: "Checkout 2", properties: { language: "go" } }), blueprint);
+    renderWithProviders(
+      <EntityVersionFieldDiff
+        fields={fields}
+        blueprint={blueprint}
+        older={4}
+        newer={5}
+        showUnchanged={false}
+        historyTo={(path) => `/history?field=${path}`}
+      />,
+    );
+    const language = screen.getByRole("link", { name: "History of this field: Language" });
+    expect(language).toHaveAttribute("href", "/history?field=properties.language");
+    expect(language).toHaveTextContent("History of this field");
+    expect(screen.getByRole("link", { name: "History of this field: Title" })).toHaveAttribute("href", "/history?field=title");
+    // the row header stays the bare label
+    expect(screen.getByRole("rowheader", { name: "Language" })).toBeInTheDocument();
+  });
+
+  test("the pinned field's row is shown even when it is unchanged, and only that one", () => {
+    const { fields } = diffVersions(
+      content({ title: "A", properties: { language: "go", notes: "same" } }),
+      content({ title: "B", properties: { language: "go", notes: "same" } }),
+      blueprint,
+    );
+    const { unmount } = renderWithProviders(
+      <EntityVersionFieldDiff fields={fields} blueprint={blueprint} older={1} newer={2} showUnchanged={false} pinnedPath="properties.language" />,
+    );
+    expect(screen.getByRole("rowheader", { name: "Language" })).toBeInTheDocument();
+    expect(screen.getByRole("rowheader", { name: "Title" })).toBeInTheDocument();
+    expect(screen.queryByRole("rowheader", { name: "Notes" })).not.toBeInTheDocument();
+    unmount();
+    renderWithProviders(<EntityVersionFieldDiff fields={fields} blueprint={blueprint} older={1} newer={2} showUnchanged={false} />);
+    expect(screen.queryByRole("rowheader", { name: "Language" })).not.toBeInTheDocument();
+  });
+
+  test("without an address builder there is no history link", () => {
+    renderDiff({ properties: { language: "kotlin" } }, { properties: { language: "go" } });
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
 });

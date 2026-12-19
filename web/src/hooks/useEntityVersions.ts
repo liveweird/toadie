@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { getEntityVersion, listAllEntityVersions } from "../api/entityVersions";
+import { getEntityVersion, listAllEntityFieldHistory, listAllEntityVersions } from "../api/entityVersions";
 
 // The Versions page's server state. Every key sits inside the `["entities"]` prefix, so every
 // entity save, sync, import and bulk change refreshes the timeline with no extra invalidation
@@ -8,6 +8,10 @@ import { getEntityVersion, listAllEntityVersions } from "../api/entityVersions";
 export const entityVersionListKey = (entityId: number) => ["entities", "versions", entityId, "list"] as const;
 export const entityVersionDetailKey = (entityId: number, version: number) =>
   ["entities", "versions", entityId, "detail", version] as const;
+
+/** Every field history of the entity (the prefix the key below sits under). */
+export const entityVersionFieldsKey = (entityId: number) => ["entities", "versions", entityId, "field"] as const;
+const entityVersionFieldKey = (entityId: number, field: string) => ["entities", "versions", entityId, "field", field] as const;
 
 /** Every stored version of the entity as timeline summaries, newest first. */
 export function useEntityVersionList(entityId: number) {
@@ -31,5 +35,14 @@ export function useEntityVersion(entityId: number, version: number | null) {
     queryFn: () => getEntityVersion(entityId, version ?? 0),
     enabled: version !== null,
     staleTime: ENTITY_VERSION_STALE_MS,
+  });
+}
+
+/** One field's value in each stored version (2.71.0); `null` (no field chosen) sends no request. */
+export function useEntityFieldHistory(entityId: number, field: string | null) {
+  return useQuery({
+    queryKey: entityVersionFieldKey(entityId, field ?? ""),
+    queryFn: () => listAllEntityFieldHistory(entityId, field ?? ""),
+    enabled: field !== null,
   });
 }

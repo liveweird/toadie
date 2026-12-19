@@ -2,10 +2,12 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
-import { Text } from "@mantine/core";
+import { Link as RouterLink } from "react-router-dom";
+import { Anchor, Text } from "@mantine/core";
 import type { Blueprint } from "../api/blueprints";
 import { listEntityEvents, type Entity, type EntityEvent } from "../api/entities";
 import { actorName, fieldLabel } from "../utils/entityFieldLabels";
+import { entityVersionsPath } from "../utils/entityLinks";
 import { changedPaths, changeLine } from "../utils/eventChanges";
 import { formatDateTime } from "../utils/relativeTime";
 import EventTimeline from "./EventTimeline";
@@ -101,6 +103,18 @@ export default function EntityHistory({ entity, blueprint }: { entity: Entity; b
           lines: eventLines(event, blueprint, t),
           who: actorName(event.userName, event.userDeleted, event.userServiceAccount, t),
           when: event.timestamp,
+          // 2.71.0: only an entry whose version is still stored links to its comparison.
+          action:
+            event.version === undefined ? undefined : (
+              <Anchor
+                component={RouterLink}
+                to={entityVersionsPath(entity.blueprint, entity.identifier, { to: event.version })}
+                size="sm"
+                aria-label={t("entities.history.viewChangesAria", { version: event.version })}
+              >
+                {t("entities.history.viewChanges")}
+              </Anchor>
+            ),
         };
       })}
       isLoading={isLoading}

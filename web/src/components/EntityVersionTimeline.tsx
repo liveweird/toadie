@@ -59,6 +59,8 @@ type Props = {
   current: number;
   /** An ADMIN's delete of one old version; absent for everyone else (no control at all). */
   onDelete?: (version: number) => void;
+  /** 2.71.0: the field whose history is open; every link keeps it so choosing a version does not close the history. */
+  field?: string | null;
 };
 
 function VersionCells({
@@ -73,9 +75,9 @@ function VersionCells({
   props: Props;
 }) {
   const { t, i18n } = useTranslation();
-  const { blueprint, identifier, current, onDelete } = props;
+  const { blueprint, identifier, current, onDelete, field } = props;
   const version = summary.version;
-  const showTarget = entityVersionsPath(blueprint, identifier, { to: version });
+  const showTarget = entityVersionsPath(blueprint, identifier, { to: version, field });
   const canDelete = onDelete !== undefined && !isCurrent;
   const hasMenu = previous !== null || !isCurrent || canDelete;
   return (
@@ -126,7 +128,7 @@ function VersionCells({
             {previous !== null && (
               <Menu.Item
                 component={RouterLink}
-                to={entityVersionsPath(blueprint, identifier, { from: previous, to: version })}
+                to={entityVersionsPath(blueprint, identifier, { from: previous, to: version, field })}
                 leftSection={<IconGitCompare size={14} />}
               >
                 {t("entityVersions.timeline.menu.compareBefore", { version, other: previous })}
@@ -135,7 +137,7 @@ function VersionCells({
             {!isCurrent && (
               <Menu.Item
                 component={RouterLink}
-                to={entityVersionsPath(blueprint, identifier, { from: version, to: current })}
+                to={entityVersionsPath(blueprint, identifier, { from: version, to: current, field })}
                 leftSection={<IconGitCompare size={14} />}
               >
                 {t("entityVersions.timeline.menu.compareCurrent", { version, current })}

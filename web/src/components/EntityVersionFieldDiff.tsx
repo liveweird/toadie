@@ -1,8 +1,10 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { ParseKeys } from "i18next";
-import { Badge, Box, Stack, Table, Text, Title, VisuallyHidden } from "@mantine/core";
+import { Link as RouterLink } from "react-router-dom";
+import { Anchor, Badge, Box, Stack, Table, Text, Title, VisuallyHidden } from "@mantine/core";
 import type { Blueprint } from "../api/blueprints";
+import { FIELD_HISTORY_FOCUS } from "../utils/entityFieldHistory";
 import { fieldLabel } from "../utils/entityFieldLabels";
 import type {
   FieldDiff,
@@ -57,7 +59,7 @@ const WRAP = { overflowWrap: "anywhere" } as const;
 /** Stored text keeps every space and line break it was saved with, so two values that differ only there still look different. */
 const VERBATIM = { whiteSpace: "pre-wrap", overflowWrap: "anywhere" } as const;
 
-function ScalarValue({ value }: { value: Scalar }) {
+export function ScalarValue({ value }: { value: Scalar }) {
   const { t } = useTranslation();
   if (typeof value === "boolean") return <Text size="sm">{value ? t("entities.field.true") : t("entities.field.false")}</Text>;
   if (value === "") {
@@ -75,7 +77,7 @@ function ScalarValue({ value }: { value: Scalar }) {
 }
 
 /** A stored text or JSON value in a named, keyboard-scrollable block — plain text, never rendered as Markdown. */
-function TextBlock({ text, label }: { text: string; label: string }) {
+export function TextBlock({ text, label }: { text: string; label: string }) {
   return (
     <Box role="group" aria-label={label} tabIndex={0} style={BLOCK_STYLE}>
       <Text component="pre" size="xs" m={0} style={{ whiteSpace: "pre-wrap", fontFamily: "inherit", ...WRAP }}>
@@ -85,7 +87,7 @@ function TextBlock({ text, label }: { text: string; label: string }) {
   );
 }
 
-function ListValue({ entries, side }: { entries: ListEntry[]; side: "older" | "newer" | "same" }) {
+export function ListValue({ entries, side }: { entries: ListEntry[]; side: "older" | "newer" | "same" }) {
   const { t } = useTranslation();
   if (entries.length === 0) {
     return (
@@ -197,7 +199,21 @@ function useCells(field: FieldDiff, label: string, older: number | null, newer: 
   return { older: sideCell(older ?? newer, "before"), newer: sideCell(newer, "after") };
 }
 
-function FieldRow({ field, blueprint, older, newer, single }: { field: FieldDiff; blueprint: Blueprint; older: number | null; newer: number; single: boolean }) {
+function FieldRow({
+  field,
+  blueprint,
+  older,
+  newer,
+  single,
+  historyTo,
+}: {
+  field: FieldDiff;
+  blueprint: Blueprint;
+  older: number | null;
+  newer: number;
+  single: boolean;
+  historyTo?: (path: string) => string;
+}) {
   const { t } = useTranslation();
   const label = fieldLabel(field.path, blueprint, t);
   const cells = useCells(field, label, older, newer);
@@ -209,6 +225,18 @@ function FieldRow({ field, blueprint, older, newer, single }: { field: FieldDiff
       : reorder
         ? t("entityVersions.field.reorder")
         : null;
+  const historyLink = historyTo ? (
+    <Anchor
+      component={RouterLink}
+      to={historyTo(field.path)}
+      // The click moves focus to the Field history heading, every time (the address may already name that field).
+      state={FIELD_HISTORY_FOCUS}
+      size="xs"
+      aria-label={t("entityVersions.fieldHistory.openAria", { field: label })}
+    >
+      {t("entityVersions.fieldHistory.open")}
+    </Anchor>
+  ) : null;
   return (
     <Table.Tr>
       <Table.Th scope="row" style={{ verticalAlign: "top", ...WRAP }}>
@@ -231,11 +259,13 @@ function FieldRow({ field, blueprint, older, newer, single }: { field: FieldDiff
               {note}
             </Text>
           )}
+          {historyLink && <Box mt={4}>{historyLink}</Box>}
         </Table.Td>
       )}
       {"both" in cells ? (
         <Table.Td colSpan={single ? 1 : 2} style={{ verticalAlign: "top" }}>
           {cells.both}
+          {single && historyLink && <Box mt={4}>{historyLink}</Box>}
         </Table.Td>
       ) : (
         <>
@@ -251,7 +281,7 @@ function FieldRow({ field, blueprint, older, newer, single }: { field: FieldDiff
  * The comparison's field tables. With an `older` version the columns are Field | Status | older |
  * newer; without one (the oldest stored version, or an entity with a single version) the page shows
  * that version's own content in one value column and no status. Unchanged fields appear only when
- * `showUnchanged`.
+ * `showUnchanged` — or is the pinned field.
  */
 export default function EntityVersionFieldDiff({
   fields,
@@ -259,19 +289,25 @@ export default function EntityVersionFieldDiff({
   older,
   newer,
   showUnchanged,
+  historyTo,
+  pinnedPath,
 }: {
   fields: FieldDiff[];
   blueprint: Blueprint;
   older: number | null;
   newer: number;
   showUnchanged: boolean;
+  /** 2.71.0: the field the address's field history names — its row is shown even when unchanged, so a link to the comparison lands on it. */
+  pinnedPath?: string | null;
+  /** 2.71.0: the address of a field's history; absent = no "History of this field" link on the rows. */
+  historyTo?: (path: string) => string;
 }) {
   const { t } = useTranslation();
   const single = older === null;
   return (
     <Stack gap="lg">
       {GROUP_ORDER.map((group) => {
-        const rows = fields.filter((f) => f.group === group && (single || showUnchanged || f.status !== "unchanged"));
+        const rows = fields.filter((f) => f.group === group && (single || showUnchanged || f.status !== "unchanged" || f.path === pinnedPath));
         if (rows.length === 0) return null;
         const groupName = t(GROUP_KEYS[group]);
         const tableLabel = single
@@ -302,7 +338,7 @@ export default function EntityVersionFieldDiff({
                 </Table.Thead>
                 <Table.Tbody>
                   {rows.map((field) => (
-                    <FieldRow key={field.path} field={field} blueprint={blueprint} older={older} newer={newer} single={single} />
+                    <FieldRow key={field.path} field={field} blueprint={blueprint} older={older} newer={newer} single={single} historyTo={historyTo} />
                   ))}
                 </Table.Tbody>
               </DataTable>

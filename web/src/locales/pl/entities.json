@@ -175,6 +175,8 @@
     "cascaded_few": "Zaktualizowano {{count}} odwołujące się encje",
     "cascaded_many": "Zaktualizowano {{count}} odwołujących się encji",
     "cascaded_other": "Zaktualizowano {{count}} odwołującej się encji",
-    "preHistory": "{{name}} utworzył/a encję {{date}}, zanim zaczęto zapisywać historię zmian. Wcześniejsze zmiany nie są widoczne."
+    "preHistory": "{{name}} utworzył/a encję {{date}}, zanim zaczęto zapisywać historię zmian. Wcześniejsze zmiany nie są widoczne.",
+    "viewChanges": "Zobacz zmiany",
+    "viewChangesAria": "Zobacz zmiany wprowadzone w wersji {{version}}"
   }
 }

@@ -920,7 +920,7 @@ the same commit** — this list is the coverage map, the scenario file is the de
   address whose own Copy link matches the browser's URL, a sign-out/sign-in round trip returns the
   hostile address byte for byte, Edit opens the id-based editor whose own address is unchanged;
   a link matching nothing names its identity and a bare `/entities/view` lands on the list.
-- [`entity-versions.spec.ts`](scenarios/entity-versions.md) — entity versions (2.70.0), three
+- [`entity-versions.spec.ts`](scenarios/entity-versions.md) — entity versions (2.70.0, field history 2.71.0), five
   journeys on API-seeded `e2e-evers-*` blueprints: an entity changed twice after its creation
   lists three versions newest first with their summaries and compares the two newest (a change
   that differs only in a trailing space carries its "differs only in spaces or line endings"
@@ -932,8 +932,15 @@ the same commit** — this list is the coverage map, the scenario file is the de
   deletes the version on screen through its dialog (gap row, back to the default comparison,
   focus on the timeline, the old link says it is no longer stored); and the page read in
   Polish (the browser's own language preference) with every plural form of "fields changed",
-  the import origin label, the comparison summary and the delete dialog. Its narrow-screen
-  containment is the third scenario of `responsive-layout`.
+  the import origin label, the comparison summary and the delete dialog. Since 2.71.0 two more
+  journeys and Polish checks: a comparison row's "History of this field" link opens the field's
+  history (focus on its heading, the pair kept in the address), whose table shows the value in
+  each stored version newest first with "Changed here" only where it changed, "Oldest stored
+  version" on the first, a plural summary line, no accessibility violations, the picker keeping
+  the pair, the address reproducing it and an unreadable `field=` explained; a History entry's
+  "View changes" link opens the comparison of the version it created and disappears once an
+  administrator deletes that version. Its narrow-screen containment is the third scenario of
+  `responsive-layout`.
 - [`entity-bulk-change.spec.ts`](scenarios/entity-bulk-change.md) — bulk change of one field across
   a blueprint's entities (2.38.0, `/entities/bulk-change`): an API-seeded parent with three
   children (an enum Stage, two at alpha, one at beta) → from the Entities page the Bulk change
