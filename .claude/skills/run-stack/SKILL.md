@@ -55,7 +55,8 @@ For a throwaway local check use a separate compose project (`-p`, its own ports)
 ## Source host tokens (private repositories on github.com and gitlab.com)
 
 Optional and OFF by default. With `SOURCE_GITHUB_TOKEN` and/or `SOURCE_GITLAB_TOKENS` (`gitlab.com=<token>`) set, Toadie can read files and
-last-commit facts in the private repositories the token can read, under the provider's larger request allowance; without them nothing changes.
+last-commit facts in the private repositories the token can read, under the provider's larger request allowance; without them no request
+carries a credential.
 **Exposure:** every signed-in user can then read, through Toadie, any file the token can read (blueprints: an ADMIN), so create each token
 read-only and limited to the catalog repositories. Rule and enforcement: `.claude/docs/security.md` "Source host tokens".
 

@@ -19,6 +19,8 @@ import ch.nokillswit.infra.fetch.tokenBinding
 import java.io.IOException
 import java.net.InetAddress
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -31,6 +33,7 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -469,18 +472,70 @@ class SourceTokensTest {
         val states = SourceRemoteStates(rig.client, clock = rig.now::get)
         val reference = parseSourceReference(github)
         assertEquals(SourceRemoteStatus.OK, runBlocking { states.check(reference, refresh = false, userId = 7L) }.status)
-        assertEquals(1, rig.client.budgets.spent(7L, token = true))
-        rig.client.budgets.spend(7L, token = true, calls = SourceCallBudgets.TOKEN_CALLS_PER_USER)
+        assertEquals(1, rig.client.pageBudgets.spent(7L, token = true))
+        assertEquals(0, rig.client.budgets.spent(7L, token = true), "browsing never spends what a private fetch needs")
+        rig.client.pageBudgets.spend(7L, token = true, calls = SourceCallBudgets.TOKEN_CALLS_PER_USER)
         fixture.requests.clear()
+        val fresh = runBlocking { states.check(reference, refresh = true, userId = 7L) }
+        assertEquals(SourceRemoteStatus.OK to 0, fresh.status to fresh.calls, "a fresh answer is still shown")
+        assertEquals(1, runBlocking { states.check(reference, refresh = true, userId = 8L) }.calls, "its refresh slot was left to others")
+        fixture.requests.clear()
+        val readAt = rig.now.get()
         rig.now.addAndGet(SourceRemoteStates.OK_TTL_AUTHENTICATED_MILLIS + 1)
         val stale = runBlocking { states.check(reference, refresh = true, userId = 7L) }
-        assertEquals(SourceRemoteStatus.OK to sha, stale.status to stale.revision, "the last known state, never a tokenless guess")
+        assertEquals(SourceRemoteStatus.UNAVAILABLE to sha, stale.status to stale.revision, "the last good commit, never as current")
+        assertEquals(readAt, stale.checkedAt, "with the time it was read")
         val unknown = parseSourceReference("https://github.com/acme/private/blob/main/x.json")
         assertEquals(SourceRemoteStatus.UNAVAILABLE, runBlocking { states.check(unknown, refresh = false, userId = 7L) }.status)
         assertTrue(fixture.requests.isEmpty(), "a spent budget sends nothing")
         // Another user is unaffected, and what they read is theirs to pay for.
         assertEquals(1, runBlocking { states.check(reference, refresh = false, userId = 8L) }.calls)
-        assertEquals(1, rig.client.budgets.spent(8L, token = true))
+        assertEquals(2, rig.client.pageBudgets.spent(8L, token = true))
+    }
+
+    @Test
+    fun `checks asked at once stop at the budget, because each call is charged as it leaves`() = rig { fixture, rig ->
+        fixture.handler = { SourceProviderFixture.Reply(body = gitHubItem(), delayMillis = 20) }
+        val states = SourceRemoteStates(rig.client, clock = rig.now::get)
+        val left = 5
+        rig.client.pageBudgets.spend(7L, token = true, calls = SourceCallBudgets.TOKEN_CALLS_PER_USER - left)
+        val answers = runBlocking(Dispatchers.IO) {
+            List(30) { n ->
+                val reference = parseSourceReference("https://github.com/acme/repo$n/blob/main/x.json")
+                async { states.check(reference, refresh = false, userId = 7L) }
+            }.awaitAll()
+        }
+        // Two lookups run at a time and both may pass the test before either is charged: at most one call over.
+        assertTrue(fixture.requests.size in left..left + 1, "${fixture.requests.size} calls")
+        assertTrue(fixture.requests.all { it.authorization != null }, "never a tokenless guess")
+        assertEquals(30 - fixture.requests.size, answers.count { it.status == SourceRemoteStatus.UNAVAILABLE })
+    }
+
+    @Test
+    fun `page checks stuck on a slow provider do not hold up a token-bearing download`() = rig { fixture, rig ->
+        val release = CountDownLatch(1)
+        fixture.handler = { seen ->
+            if (seen.authorization == null) release.await(20, TimeUnit.SECONDS)
+            SourceProviderFixture.Reply(body = "private", headers = mapOf("Content-Type" to rawType))
+        }
+        // A client whose lookups carry no token: GitLab has none in this configuration.
+        val tokens = SourceTokens(SourceHostsConfig(SourceToken.parse(githubToken), null), clock = rig.now::get, warn = {},
+            factory = { provider, token -> fixture.tokenFetcher(provider, token) })
+        val client = GitHostClient(fetcher = { fixture.fetcher() }, clock = rig.now::get, tokens = { tokens })
+        val states = SourceRemoteStates(client, clock = rig.now::get)
+        runBlocking(Dispatchers.IO) {
+            val checks = List(6) { n ->
+                val reference = parseSourceReference("https://gitlab.com/acme/repo$n/-/blob/main/x.json")
+                async { states.check(reference, refresh = false, userId = 7L) }
+            }
+            while (fixture.requests.count { it.authorization == null } < GitHostClient.MAX_CONCURRENT_CALLS) delay(5)
+            try {
+                assertIs<GitHostClient.Download.Content>(client.download(file(github), resolved, userId = 8L))
+            } finally {
+                release.countDown()
+                checks.awaitAll()
+            }
+        }
     }
 
     @Test
@@ -509,7 +564,7 @@ class SourceTokensTest {
         val first = runBlocking { states.check(reference, refresh = false, userId = 7L) }
         assertEquals(SourceRemoteStatus.OK to 2, first.status to first.calls)
         assertFalse(first.authenticated)
-        assertEquals(1, rig.client.budgets.spent(7L, token = true), "only the call that carried the token is charged")
+        assertEquals(1, rig.client.pageBudgets.spent(7L, token = true), "only the call that carried the token is charged")
         rig.now.addAndGet(SourceRemoteStates.OK_TTL_AUTHENTICATED_MILLIS + 1)
         assertEquals(0, runBlocking { states.check(reference, refresh = false, userId = 7L) }.calls)
     }
@@ -521,7 +576,7 @@ class SourceTokensTest {
             List(8) { n -> async { rig.client.download(file(github), resolved, userId = 100L + n) } }.awaitAll()
         }
         val sent = fixture.requests.size
-        assertTrue(sent <= GitHostClient.MAX_CONCURRENT_CALLS, "only the calls already in flight: $sent")
+        assertEquals(1, sent, "only the one call already in flight")
         assertTrue(results.none { it is GitHostClient.Download.Content })
         assertEquals(1, rig.warnings.size)
     }

@@ -327,7 +327,7 @@ class SourceTokenFetchRoutesTest {
             val event = capture.events.single { it.message == "entity_source.remote_checked" && it.hasKeyValue("project", project) }
             assertTrue(event.hasKeyValue("authenticated", true) && event.hasKeyValue("byUserId", userId), event.rendered())
         }
-        assertEquals(1, client.budgets.spent(userId, token = true))
+        assertEquals(1, client.pageBudgets.spent(userId, token = true))
     }
 
     @Test

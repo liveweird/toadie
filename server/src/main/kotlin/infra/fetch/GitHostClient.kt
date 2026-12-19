@@ -42,9 +42,9 @@ sealed interface CommitLookup {
  * `url-fetch` pool, no redirects, no proxy, no retries): this class builds a URL from the parsed [SourceReference.RepositoryFile]
  * and a FIXED provider origin with [HttpUrl.Builder] (never string concatenation, never the user's own URL), and the guard's
  * address rule is neither widened nor bypassed. Two more bounds sit on top, because a page of rows asks for many files at once:
- * [maxConcurrentCalls] provider calls at a time (a suspending semaphore — below the pool's four workers, so a slow provider
- * can never starve a user's content fetch), and a per-provider "blocked until" instant set from the rate-limit headers that
- * stops calls to a provider whose allowance is spent.
+ * [maxConcurrentCalls] lookups at a time plus one token-bearing download with a permit of its own (suspending semaphores — together
+ * below the pool's four workers, so a slow provider can never starve a user's content fetch, nor a page of checks a download), and a
+ * per-provider "blocked until" instant set from the rate-limit headers that stops calls to a provider whose allowance is spent.
  *
  * A URL does not say where a branch name ends, so up to [MAX_REF_CANDIDATES] ref/path splits are tried in turn, shortest ref
  * first: on both providers an unknown ref or path answers an empty list or a 404, which means "try the next split"; only after the
@@ -61,11 +61,17 @@ class GitHostClient(
 ) {
     private val permits = Semaphore(maxConcurrentCalls)
 
+    // 2.67.0: page checks (which are not bounded per user without a token) must not hold up a private file's download.
+    private val downloadPermit = Semaphore(1)
+
     /**
-     * What each user has spent of the two per-user hourly budgets (unauthenticated lookups, token-bearing calls); shared with the
-     * policy.
+     * What each user has spent of the two per-user hourly budgets of a FETCH (unauthenticated lookups, token-bearing calls); shared
+     * with the policy.
      */
     val budgets = SourceCallBudgets(clock)
+
+    /** The token-bearing calls each user's PAGE checks made (2.67.0): counted apart, so browsing never spends what a fetch needs. */
+    val pageBudgets = SourceCallBudgets(clock)
 
     // The allowance of a provider is spent PER CREDENTIAL: a token's allowance and the shared unauthenticated one are separate pools,
     // so an exhausted one never blocks the other.
@@ -106,7 +112,7 @@ class GitHostClient(
      * [onCall] runs right before each provider call leaves, so a caller that stops waiting still knows how many were made;
      * [onTokenCall] additionally runs for a call that carries the token. [allowed] tells whether the caller's per-user budget still
      * covers a call with (true) or without (false) the token: a spent token budget makes the lookup go on without the token, a spent
-     * unauthenticated one stops it (a page check passes the default: it asks for the token budget before it starts).
+     * unauthenticated one stops it. Asked inside the permit, so a budget spent while this lookup waited counts.
      */
     suspend fun latestCommit(
         file: SourceReference.RepositoryFile,
@@ -207,7 +213,7 @@ class GitHostClient(
 
     /**
      * The content of [file] through its provider's API with the configured token (2.66.0), within the caller's per-user token budget
-     * ([userId]) and the token's own allowance, and through the same two-permit bound as the lookups. It never throws but for caller
+     * ([userId]) and the token's own allowance, and through a permit of its own (one at a time). It never throws but for caller
      * cancellation: any failure — a refusal, a redirect, a timeout, a busy pool, a blocked answer from DNS, a body that is not the raw
      * file — is a [Download.Failed], and the caller then runs exactly what it runs without a token. The ref and path are the [resolved]
      * commit and path when the fetch-time lookup read them (then that one candidate only), the commit id for a pinned address, else
@@ -260,10 +266,12 @@ class GitHostClient(
         var last = STATUS_NOT_FOUND
         var calls = 0
         for (split in candidates) {
-            val step = permits.withPermit {
-                // Re-read inside the permit: while this download waited, another may have spent the allowance or had the token rejected.
+            val step = downloadPermit.withPermit {
+                // Re-read inside the permit: while this download waited, another may have spent the allowance or the budget, or had
+                // the token rejected.
                 val bound = tokens().fetcher(file.provider)
-                if (bound == null || blockedUntil(file.provider, true) != null) {
+                val spent = userId != null && budgets.spent(userId, token = true) >= SourceCallBudgets.TOKEN_CALLS_PER_USER
+                if (bound == null || spent || blockedUntil(file.provider, true) != null) {
                     return@withPermit if (calls == 0) Download.Skipped else Download.Failed(STATUS_BLOCKED, calls)
                 }
                 calls += 1
