@@ -493,9 +493,10 @@ ch.nokillswit
 │                       list and an entity's records), ConformanceRoutes.kt (the `/api/v1` reads: the
 │                       flag probe, the rule list, the three per-rule twins of the integration reads,
 │                       `GET /entities/{id}/conformance`), ConformanceErrors.kt (the Errors report's
-│                       rule-health rows). It reads `entities/` (the scope read,
+│                       rule-health rows), ConformanceSharedRepositories.kt (2.68.0 — the
+│                       Errors report's `REPOSITORY_SHARED` read of the repository index). It reads `entities/` (the scope read,
 │                       `entities/EntityScopeRead.kt`); `entities/` imports from it only the Errors
-│                       report's rule-health read (`EntityErrors.kt`, the `conversion/MappingErrors.kt`
+│                       report's rule-health and shared-address reads (`EntityErrors.kt`, the `conversion/MappingErrors.kt`
 │                       precedent) and the config flag (`EntityRoutes.kt`) — the entity's own conformance
 │                       route is a `@Resource` HERE, not a child of `EntitiesRoute`. The machine
 │                       routes are the integration module's. It also reads ONE string property of every

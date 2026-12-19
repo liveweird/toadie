@@ -8,6 +8,10 @@ import ch.nokillswit.blueprints.blueprintJson
 import ch.nokillswit.catalog.CatalogRegistryReader
 import ch.nokillswit.catalog.RegistrySnapshot
 import ch.nokillswit.conformance.RuleErrorRow
+import ch.nokillswit.conformance.SharedRepositories
+import ch.nokillswit.conformance.SHARED_REPOSITORY_REF_BYTES
+import ch.nokillswit.conformance.SharedRepositoryGroup
+import ch.nokillswit.conformance.loadSharedRepositories
 import ch.nokillswit.conformance.loadStoredRuleHealth
 import ch.nokillswit.conversion.MappingErrorRow
 import ch.nokillswit.conversion.StoredMapping
@@ -47,7 +51,7 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
  * template one level over: pure checkers over a snapshot the service already loaded, no audit
  * event (the `/check`/`/errors`/export rule), any authenticated user.
  *
- * Eight finding classes, one report:
+ * Nine finding classes, one report:
  *
  * 1. **Stale entities** — the 19 existing [entityFindings] codes (`EntityValidation.kt`),
  *    unchanged and HARD on the entity's next save. Reported here purely so a workspace-wide
@@ -103,6 +107,14 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
  *    `WORKSPACE_TOO_LARGE`, `CHECK_NOT_EVALUATED`, `CHECK_TOO_BROAD`) on the check's own saved-query row. The
  *    ontology-only shape ([ontologyErrors], GraphQL and MCP) carries none of it.
  *
+ * 9. **Shared repository address** (2.68.0, `conformance/ConformanceSharedRepositories.kt`) — [REPOSITORY_SHARED] (field
+ *    `properties.<conformance.repositoryProperty>`) on EVERY active entity whose canonical repository address
+ *    (`conformance_repositories`, `conformance/ConformanceRepository.kt`) is held by another active entity: the rows a runner reporting by
+ *    repository answers `AMBIGUOUS_ENTITY`. Report-only, never part of [entityFindings] or a list/read `findings`. It follows the
+ *    INDEX (what a runner is resolved against), so it lags an entity edit until the next reconcile; sharing is judged workspace-wide and
+ *    the `blueprint`/`q`/`team` filters only choose the rows SHOWN. Read ONLY while conformance is enabled (the route passes
+ *    [ErrorConformance]), the ontology-only shape carries none of it.
+ *
  * Blueprint rows exist because classes 2 and 3 are properties of the BLUEPRINT's definition, not
  * of any one entity — one broken mirror path affects every entity of that blueprint alike, so
  * reporting it once (on the blueprint) rather than once per entity is both cheaper and more
@@ -121,6 +133,18 @@ const val SOURCE_MISSING = "SOURCE_MISSING"
 /** An entity returned by an ADMIN-marked check query (2.46.0, `EntityErrorChecks.kt`); field = the check's name; report-only. */
 const val CHECK_MATCHED = "CHECK_MATCHED"
 
+/**
+ * An entity whose canonical repository address another active entity also holds (2.68.0); field = `properties.<repositoryProperty>`;
+ * report-only.
+ */
+const val REPOSITORY_SHARED = "REPOSITORY_SHARED"
+
+/**
+ * What the Errors report needs of the conformance feature while it is ON (the route passes null while it is off, the rule scope-health
+ * rows' gate): the entity property that holds an entity's repository address (`conformance.repositoryProperty`).
+ */
+class ErrorConformance(val repositoryProperty: String)
+
 @Serializable
 data class EntityErrorRow(
     val id: UInt,
@@ -132,7 +156,27 @@ data class EntityErrorRow(
     /** The EFFECTIVE team ([teamValues] of [effectiveTeam]) — empty means none, never a finding on its own. */
     val team: List<String> = emptyList(),
     val findings: List<EntityFinding>,
+    /**
+     * The structured form of this row's [REPOSITORY_SHARED] finding (2.68.0), for a client that shows the other holders as links without
+     * parsing the finding's English message: absent when the entity shares no address (or conformance is off). REST only — the GraphQL
+     * and MCP shapes list the findings alone.
+     */
+    val sharedRepository: SharedRepositoryRef? = null,
 )
+
+/** One entity holding a shared repository address: its id and identity (`blueprint` identifier + `identifier`), enough for a link. */
+@Serializable
+data class SharedRepositoryHolder(val id: UInt, val blueprint: String, val identifier: String)
+
+/**
+ * A row's shared address (2.68.0): the canonical [repository], up to three OTHER holders (sorted by `blueprint/identifier`) and how many
+ * more there are beyond them.
+ */
+@Serializable
+data class SharedRepositoryRef(val repository: String, val others: List<SharedRepositoryHolder>, val more: Int)
+
+/** A row's [REPOSITORY_SHARED] finding with its structured [ref]; one instance serves every holder outside a group's named four. */
+internal class SharedRepositoryEntry(val finding: EntityFinding, val ref: SharedRepositoryRef)
 
 @Serializable
 data class BlueprintErrorRow(
@@ -235,6 +279,9 @@ internal data class EntityErrorSubjects(
     /** The ADMIN-marked check queries (2.46.0) evaluated BEFORE the report's own read, and what each came to. */
     val checks: List<ErrorCheck> = emptyList(),
     val checkOutcomes: Map<UInt, ErrorCheckOutcome> = emptyMap(),
+    /** The repository-address property and the addresses more than one entity holds (2.68.0; none while conformance is off). */
+    val repositoryProperty: String? = null,
+    val sharedRepositories: SharedRepositories = SharedRepositories.NONE,
 )
 
 /**
@@ -364,11 +411,11 @@ internal suspend fun EntityService.shownScope(
 suspend fun EntityService.errors(
     filter: EntityGraphFilter,
     callerId: UInt,
-    conformanceEnabled: Boolean = false,
+    conformance: ErrorConformance? = null,
     wait: ReadWait = ReadWait.NONE,
 ): EntityErrorsReport {
     val (checks, checkOutcomes) = errorCheckOutcomes(wait)
-    return readErrorReport(filter, callerId, null, conformanceEnabled, checks, checkOutcomes, wait).first
+    return readErrorReport(filter, callerId, null, conformance, checks, checkOutcomes, wait).first
 }
 
 /**
@@ -396,7 +443,7 @@ private suspend fun EntityService.errorCheckOutcomes(wait: ReadWait): Pair<List<
 suspend fun EntityService.errorsBody(
     filter: EntityGraphFilter,
     callerId: UInt,
-    conformanceEnabled: Boolean = false,
+    conformance: ErrorConformance? = null,
     wait: ReadWait = ReadWait.NONE,
 ): ChargedJsonBody {
     val (checks, checkOutcomes) = errorCheckOutcomes(wait)
@@ -411,12 +458,12 @@ suspend fun EntityService.errorsBody(
     }
     try {
         return errorsRead(
-            filter, callerId, conformanceEnabled, wait,
+            filter, callerId, conformance, wait,
             shared = { generation, inputs, reservation ->
                 encode(reservation, sharedErrorReport(generation, filter, inputs, checks, checkOutcomes, reservation))
             },
             unshared = { reservation ->
-                val (report, _) = buildErrorReport(reservation, filter, callerId, null, conformanceEnabled, checks, checkOutcomes)
+                val (report, _) = buildErrorReport(reservation, filter, callerId, null, conformance, checks, checkOutcomes)
                 encode(reservation, report)
             },
         )
@@ -433,7 +480,7 @@ suspend fun EntityService.errorsBody(
 private suspend fun <T> EntityService.errorsRead(
     filter: EntityGraphFilter,
     callerId: UInt,
-    conformanceEnabled: Boolean,
+    conformance: ErrorConformance?,
     wait: ReadWait,
     shared: suspend (SharedGeneration, ErrorInputs, ReadLedger.Reservation) -> T,
     unshared: suspend (ReadLedger.Reservation) -> T,
@@ -441,7 +488,7 @@ private suspend fun <T> EntityService.errorsRead(
     if (filter.team != null) {
         readLedger.withWaitingReservation(wait, read = unshared)
     } else {
-        sharedOrUnshared(wait, { loadErrorInputs(callerId, conformanceEnabled) }, shared, unshared)
+        sharedOrUnshared(wait, { loadErrorInputs(callerId, conformance) }, shared, unshared)
     }
 
 /** The Errors report scans every shown row, keeping relations/team and counting findings over properties decoded in passing. */
@@ -460,7 +507,7 @@ internal fun errorsResponseEstimate(report: EntityErrorsReport): Long {
         report.blueprints.sumOf { it.identifier.length + it.title.length } +
         report.savedQueries.sumOf { it.name.length + it.query.length }
     return rows * ERROR_ROW_RESPONSE_BYTES + UTF16_BYTES_PER_CHAR * chars +
-        report.entities.sumOf { estimatedFindingsBytes(it.findings) } +
+        report.entities.sumOf { estimatedFindingsBytes(it.findings) + estimatedSharedRepositoryBytes(it.sharedRepository) } +
         report.blueprints.sumOf { estimatedFindingsBytes(it.findings) }
 }
 
@@ -500,20 +547,20 @@ private suspend fun EntityService.readErrorReport(
     filter: EntityGraphFilter,
     callerId: UInt?,
     budget: OntologyReadBudget? = null,
-    conformanceEnabled: Boolean = false,
+    conformance: ErrorConformance? = null,
     checks: List<ErrorCheck> = emptyList(),
     checkOutcomes: Map<UInt, ErrorCheckOutcome> = emptyMap(),
     wait: ReadWait = ReadWait.NONE,
 ): Pair<EntityErrorsReport, Long> =
     try {
         val unshared: suspend (ReadLedger.Reservation) -> Pair<EntityErrorsReport, Long> = { reservation ->
-            buildErrorReport(reservation, filter, callerId, budget.forAttempt(), conformanceEnabled, checks, checkOutcomes)
+            buildErrorReport(reservation, filter, callerId, budget.forAttempt(), conformance, checks, checkOutcomes)
         }
         // GraphQL and MCP (a per-request ontology budget, no caller) stay on the 2.48.0 path; the REST seam may share.
         if (budget != null || callerId == null) {
             readLedger.withWaitingReservation(wait, read = unshared)
         } else {
-            errorsRead(filter, callerId, conformanceEnabled, wait, { generation, inputs, reservation ->
+            errorsRead(filter, callerId, conformance, wait, { generation, inputs, reservation ->
                 sharedErrorReport(generation, filter, inputs, checks, checkOutcomes, reservation) to generation.revision
             }, unshared)
         }
@@ -527,7 +574,7 @@ private suspend fun EntityService.buildErrorReport(
     filter: EntityGraphFilter,
     callerId: UInt?,
     budget: OntologyReadBudget?,
-    conformanceEnabled: Boolean,
+    conformance: ErrorConformance?,
     checks: List<ErrorCheck>,
     checkOutcomes: Map<UInt, ErrorCheckOutcome>,
 ): Pair<EntityErrorsReport, Long> {
@@ -554,7 +601,7 @@ private suspend fun EntityService.buildErrorReport(
             },
             loadActiveHierarchies(),
         )
-        val inputs = loadErrorInputs(callerId, conformanceEnabled)
+        val inputs = loadErrorInputs(callerId, conformance).also { it.charge(reservation) }
         inputs.subjects(entitySubjects, blueprintCandidates, definitionsByIdentifier, querySchema, checks, checkOutcomes) to revision
     }
     return entityErrorsReport(subjects, budget, jq::calculationVerdict) to revision
@@ -572,7 +619,20 @@ internal class ErrorInputs(
     val registry: RegistrySnapshot? = null,
     val rules: List<RuleErrorRow> = emptyList(),
     val checkedRules: Int = 0,
+    /** The repository-address property and the addresses more than one entity holds (2.68.0): only while conformance is on. */
+    val repositoryProperty: String? = null,
+    val sharedRepositories: SharedRepositories = SharedRepositories.NONE,
 ) {
+    /**
+     * Books what these inputs hold (the shared-address groups) AND the findings the report is about to build from them against
+     * [reservation], BEFORE any of those messages exists (`SharedRepositories.estimatedBytes`): a workspace whose shared addresses
+     * cannot fit is refused here, not after its strings are on the heap. Nothing to book while conformance is off.
+     */
+    fun charge(reservation: ReadLedger.Reservation) {
+        val property = repositoryProperty ?: return
+        if (sharedRepositories.groupByEntity.isNotEmpty()) reservation.charge(sharedRepositories.estimatedBytes(property))
+    }
+
     /** These inputs with the entity and blueprint subjects one read built: what [entityErrorsReport] takes. */
     fun subjects(
         entities: List<EntityErrorEntitySubject>,
@@ -583,20 +643,24 @@ internal class ErrorInputs(
         checkOutcomes: Map<UInt, ErrorCheckOutcome>,
     ): EntityErrorSubjects = EntityErrorSubjects(
         entities, blueprintCandidates, definitionsByIdentifier, savedQueries, querySchema, mappings, registry, rules, checkedRules,
-        checks, checkOutcomes,
+        checks, checkOutcomes, repositoryProperty, sharedRepositories,
     )
 }
 
 /** Reads [ErrorInputs] inside the caller's transaction (see there). */
-internal suspend fun EntityService.loadErrorInputs(callerId: UInt?, conformanceEnabled: Boolean): ErrorInputs {
+internal suspend fun EntityService.loadErrorInputs(callerId: UInt?, conformance: ErrorConformance?): ErrorInputs {
     if (callerId == null) return ErrorInputs()
     val savedQueries = loadVisibleSavedQueries(callerId)
     // Conversion mappings ride the REST report only: machine clients get the ontology-only shape.
     val mappings = loadStoredMappings()
     val registry = CatalogRegistryReader(Json).loadSnapshot()
     // Conformance rule health: REST only, and only while the feature is on (a stale code from a disabled one stays unreported).
-    val ruleHealth = if (conformanceEnabled) loadStoredRuleHealth() else null
-    return ErrorInputs(savedQueries, mappings, registry, ruleHealth?.rows.orEmpty(), ruleHealth?.checked ?: 0)
+    val ruleHealth = if (conformance != null) loadStoredRuleHealth() else null
+    // Shared repository addresses (2.68.0): the same gate, one bounded read of the index (`conformance/ConformanceSharedRepositories.kt`).
+    val shared = if (conformance != null) loadSharedRepositories() else SharedRepositories.NONE
+    return ErrorInputs(
+        savedQueries, mappings, registry, ruleHealth?.rows.orEmpty(), ruleHealth?.checked ?: 0, conformance?.repositoryProperty, shared,
+    )
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -924,6 +988,55 @@ internal fun ownershipFinding(definition: BlueprintDefinition, team: List<String
 internal fun sourceMissingFinding(sourceUrl: String?, subject: String): EntityFinding? =
     if (sourceUrl.isNullOrBlank()) EntityFinding(SOURCE_MISSING, "source", "This $subject has no source reference") else null
 
+/** How many OTHER holders of a shared address a [REPOSITORY_SHARED] message names before "and N more". */
+private const val NAMED_OTHER_HOLDERS = 3
+
+/**
+ * [REPOSITORY_SHARED] for entity [entityId] (2.68.0): its canonical repository address is held by at least one other active entity.
+ * The message names the address and up to three OTHER holders as `blueprint/identifier` (sorted, the group's order), then "and N more",
+ * and states the consequence in one sentence; a monorepo can share an address on purpose, so it never calls the sharing a mistake.
+ * `null` when [entityId] is not in [shared] or [repositoryProperty] is null (conformance off).
+ */
+internal fun repositorySharedFinding(entityId: UInt, repositoryProperty: String?, shared: SharedRepositories): EntityFinding? =
+    repositoryShared(entityId, repositoryProperty, shared)?.finding
+
+/** [repositorySharedFinding] with the structured member the REST row carries beside it ([SharedRepositoryRef]). */
+internal fun repositoryShared(entityId: UInt, repositoryProperty: String?, shared: SharedRepositories): SharedRepositoryEntry? {
+    val group = shared.groupByEntity[entityId] ?: return null
+    if (repositoryProperty == null) return null
+    // A holder outside the group's named four is told the first three: the same text for all of them, built ONCE per group.
+    if (group.named.none { it.id == entityId }) {
+        group.outsider?.takeIf { group.outsiderProperty == repositoryProperty }?.let { return it }
+        return sharedEntry(group, entityId, repositoryProperty).also {
+            group.outsider = it
+            group.outsiderProperty = repositoryProperty
+        }
+    }
+    return sharedEntry(group, entityId, repositoryProperty)
+}
+
+private fun sharedEntry(group: SharedRepositoryGroup, entityId: UInt, repositoryProperty: String): SharedRepositoryEntry {
+    val others = group.named.filter { it.id != entityId }.take(NAMED_OTHER_HOLDERS)
+    val more = group.holders - 1 - others.size
+    val names = others.joinToString(", ") { "${it.blueprint}/${it.identifier}" } + if (more > 0) " and $more more" else ""
+    val finding = EntityFinding(
+        REPOSITORY_SHARED,
+        "properties.$repositoryProperty",
+        "The repository address ${group.repository} is also held by $names. " +
+            "A conformance runner that reports by repository address cannot tell them apart; it can name the entity by identifier instead.",
+    )
+    return SharedRepositoryEntry(finding, SharedRepositoryRef(group.repository, others, more))
+}
+
+/** The estimated heap of one row's `sharedRepository` member: [SHARED_REPOSITORY_REF_BYTES] plus its characters at two bytes each. */
+private fun estimatedSharedRepositoryBytes(ref: SharedRepositoryRef?): Long =
+    if (ref == null) {
+        0L
+    } else {
+        val chars = ref.repository.length + ref.others.sumOf { it.blueprint.length + it.identifier.length + 1 }
+        SHARED_REPOSITORY_REF_BYTES + UTF16_BYTES_PER_CHAR * chars
+    }
+
 /** [text]'s parse+validate diagnostics against [schema] — [checkQuery]'s posture, never evaluated. */
 internal fun savedQueryDiagnostics(text: String, schema: QuerySchema): List<QueryDiagnostic> = try {
     validateEntityQuery(parseEntityQuery(text), schema)
@@ -965,13 +1078,15 @@ internal fun entityErrorsReport(
         if (ownership != null) budget?.retainFindings(listOf(ownership))
         val sourceMissing = sourceMissingFinding(subject.sourceUrl, "entity")
         if (sourceMissing != null) budget?.retainFindings(listOf(sourceMissing))
-        val findings = subject.findings + listOfNotNull(ownership, sourceMissing) + checkFindings[subject.id].orEmpty()
+        val repositoryShared = repositoryShared(subject.id, subjects.repositoryProperty, subjects.sharedRepositories)
+        val own = listOfNotNull(ownership, sourceMissing, repositoryShared?.finding)
+        val findings = subject.findings + own + checkFindings[subject.id].orEmpty()
         if (findings.isEmpty()) {
             null
         } else {
             EntityErrorRow(
                 subject.id, subject.blueprintId, subject.blueprint, subject.blueprintTitle,
-                subject.identifier, subject.title, subject.team, findings,
+                subject.identifier, subject.title, subject.team, findings, repositoryShared?.ref,
             )
         }
     }

@@ -7,12 +7,20 @@ import { entityViewPath } from "../utils/entityLinks";
  * costs nothing and survives the target being re-created. Always the absolute path from
  * `entityViewPath`; the visible text is the identifier.
  */
-export default function EntityRefLink({ blueprint, identifier }: { blueprint: string; identifier: string }) {
+export default function EntityRefLink({
+  blueprint,
+  identifier,
+  size = "sm",
+}: {
+  blueprint: string;
+  identifier: string;
+  size?: "xs" | "sm";
+}) {
   return (
     <Anchor
       component={RouterLink}
       to={entityViewPath(blueprint, identifier)}
-      size="sm"
+      size={size}
       ff="monospace"
       underline="always"
       style={{ overflowWrap: "anywhere" }}

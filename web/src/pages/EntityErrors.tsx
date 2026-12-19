@@ -13,11 +13,13 @@ import {
   type MappingErrorRow,
   type RuleErrorRow,
   type SavedQueryErrorRow,
+  type SharedRepositoryRef,
 } from "../api/entities";
 import { getUserId, isAdmin } from "../api/session";
 import AdrLink from "../components/AdrLink";
 import BlueprintPills from "../components/BlueprintPills";
 import EmptyState from "../components/EmptyState";
+import EntityRefLink from "../components/EntityRefLink";
 import EntityErrorsSummaryStrip from "../components/EntityErrorsSummaryStrip";
 import EntityGraphFilterControls from "../components/EntityGraphFilterControls";
 import FilterPanel from "../components/FilterPanel";
@@ -30,13 +32,13 @@ import { useConformanceEnabled } from "../hooks/useConformanceEnabled";
 import { useEntityGraphFilterState } from "../hooks/useEntityGraphFilterState";
 import { useEntityQuery } from "../hooks/useEntityQuery";
 import { useEntityQueryStoredState } from "../hooks/useEntityQueryStoredState";
-import { isStringArray, useStoredState } from "../hooks/useStoredState";
+import { useEntityErrorClasses } from "../hooks/useEntityErrorClasses";
 import { useVirtualRows } from "../hooks/useVirtualRows";
 import { editBlueprintPath } from "../utils/blueprintLinks";
 import { scopeHealthText } from "../utils/conformance";
 import { conformanceRulePath } from "../utils/conformanceLinks";
 import { editConversionMappingPath } from "../utils/conversionLinks";
-import { classOfEntityCode, colorOfEntityClass, ENTITY_ERROR_CLASSES } from "../utils/entityErrorClasses";
+import { classOfEntityCode, colorOfEntityClass } from "../utils/entityErrorClasses";
 import { editEntityPath, entityGraphPath } from "../utils/entityLinks";
 import { loadErrorMessage } from "../utils/saveError";
 import { blueprintTierLookup } from "../utils/tiers";
@@ -73,7 +75,10 @@ type ErrorTableRow =
  * rather than a defect), and stored Backstage <-> Port conversion mappings that went
  * stale (blocking findings) or drifted from the registries (report-only drift), and (2.39.0, only
  * while ADR conformance is on) ADR rules whose scope carries a health code, each linking to the
- * rule's Conformance page — both never narrowed by the filters either. `blueprint`/`q`/`team` narrow which entity AND
+ * rule's Conformance page — both never narrowed by the filters either. Two classes exist only while ADR conformance is on: `rules`
+ * and (2.68.0) `repository`, the entity finding `REPOSITORY_SHARED` — their chips are hidden otherwise
+ * (`EntityErrorsSummaryStrip`). The shown classes are stored (`useEntityErrorClasses`), and a class the stored list did not know yet is
+ * shown. `blueprint`/`q`/`team` narrow which entity AND
  * blueprint rows are REPORTED — reference resolution stays workspace-wide, so narrowing never
  * manufactures a finding a wider view wouldn't also show (the catalog Errors report's own
  * REPORTED-vs-SHOWN asymmetry); saved queries are never narrowed by these filters. The
@@ -86,11 +91,7 @@ export default function EntityErrors() {
   const activeBlueprints = useMemo(() => blueprints.map((b) => b.identifier), [blueprints]);
   const tierOf = useMemo(() => blueprintTierLookup(blueprints), [blueprints]);
   const filters = useEntityGraphFilterState("entityErrors", activeBlueprints, blueprintsLoading, tierOf);
-  const [classes, setClasses] = useStoredState<string[]>(
-    "entityErrors.filter.classes",
-    [...ENTITY_ERROR_CLASSES],
-    isStringArray,
-  );
+  const [classes, setClasses] = useEntityErrorClasses();
   const query = useEntityQuery();
   // Rule rows (and the chip beside them) exist only while the status probe says ADR conformance is on.
   const conformanceEnabled = useConformanceEnabled();
@@ -248,26 +249,76 @@ export default function EntityErrors() {
   );
 }
 
-function FindingsList({ findings }: { findings: readonly EntityFinding[] }) {
+/**
+ * The structured form of a `REPOSITORY_SHARED` finding (2.68.0): the address and the other holders, each a link to its entity page,
+ * then "and N more" — read from the row's `sharedRepository` member, never parsed out of the finding's English message. Every part
+ * wraps (`overflowWrap: anywhere`), so a long address never widens the table, and it sits in the row's flow, so the virtualized row
+ * is measured with it.
+ */
+function SharedRepositoryDetail({ value }: { value: SharedRepositoryRef }) {
+  const { t } = useTranslation();
+  return (
+    <Stack gap={2} data-testid="shared-repository" style={{ minWidth: 0 }}>
+      <Text size="xs" style={{ overflowWrap: "anywhere" }}>
+        <Text span size="xs" c="dimmed">
+          {t("entityErrors.sharedRepository.address")}:{" "}
+        </Text>
+        <Text span size="xs" ff="monospace">
+          {value.repository}
+        </Text>
+      </Text>
+      <Group gap={6} align="baseline">
+        <Text size="xs" c="dimmed">
+          {t("entityErrors.sharedRepository.others")}:
+        </Text>
+        {value.others.map((other) => (
+          <Group key={other.id} gap={0} wrap="wrap" style={{ minWidth: 0 }}>
+            <Text size="xs" c="dimmed" ff="monospace" style={{ overflowWrap: "anywhere" }}>
+              {other.blueprint}/
+            </Text>
+            <EntityRefLink blueprint={other.blueprint} identifier={other.identifier} size="xs" />
+          </Group>
+        ))}
+        {value.more > 0 && (
+          <Text size="xs" c="dimmed">
+            {t("entityErrors.sharedRepository.more", { count: value.more })}
+          </Text>
+        )}
+      </Group>
+    </Stack>
+  );
+}
+
+function FindingsList({
+  findings,
+  sharedRepository,
+}: {
+  findings: readonly EntityFinding[];
+  /** The entity row's structured shared address, shown under its `REPOSITORY_SHARED` finding. */
+  sharedRepository?: SharedRepositoryRef;
+}) {
   const { t } = useTranslation();
   return (
     <Stack gap={4}>
       {findings.map((f, index) => (
-        <Group gap={6} wrap="nowrap" key={`${f.field}-${f.code}-${index}`} align="flex-start">
-          <Badge
-            variant="light"
-            size="xs"
-            color={colorOfEntityClass(classOfEntityCode(f.code))}
-            title={f.message}
-            style={{ flexShrink: 0 }}
-          >
-            {t(`entityErrors.code.${f.code}`)}
-          </Badge>
-          <Text size="xs" c="dimmed" style={{ flexShrink: 0 }}>
-            {f.field}
-          </Text>
-          <Text size="xs">{t(`entityErrors.explain.${f.code}`)}</Text>
-        </Group>
+        <Stack gap={2} key={`${f.field}-${f.code}-${index}`}>
+          <Group gap={6} wrap="nowrap" align="flex-start">
+            <Badge
+              variant="light"
+              size="xs"
+              color={colorOfEntityClass(classOfEntityCode(f.code))}
+              title={f.message}
+              style={{ flexShrink: 0 }}
+            >
+              {t(`entityErrors.code.${f.code}`)}
+            </Badge>
+            <Text size="xs" c="dimmed" style={{ flexShrink: 0 }}>
+              {f.field}
+            </Text>
+            <Text size="xs">{t(`entityErrors.explain.${f.code}`)}</Text>
+          </Group>
+          {f.code === "REPOSITORY_SHARED" && sharedRepository && <SharedRepositoryDetail value={sharedRepository} />}
+        </Stack>
       ))}
     </Stack>
   );
@@ -310,7 +361,7 @@ function EntityRow({ row, measureRef, index }: { row: EntityErrorRow } & Measure
         )}
       </Table.Td>
       <Table.Td>
-        <FindingsList findings={row.findings} />
+        <FindingsList findings={row.findings} sharedRepository={row.sharedRepository} />
       </Table.Td>
     </Table.Tr>
   );

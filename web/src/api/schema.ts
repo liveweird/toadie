@@ -2644,7 +2644,7 @@ export interface paths {
          * @description Any authenticated user; no admin gate. The `catalog/Errors.kt` Errors report's Port-world
          *     twin (2.5.0): a workspace-wide sweep over the ACTIVE entity/blueprint/saved-query
          *     registries, unpaged, never audited (the same rule as `GET …/files/errors`,
-         *     `POST …/entities/query/check`, and export). Eight finding classes, one report:
+         *     `POST …/entities/query/check`, and export). Nine finding classes, one report:
          *
          *     1. **Stale entities** — the same 19 `EntityFindingCode` values every strict save already
          *        enforces (`Entity.findings`), re-evaluated against each entity's blueprint's CURRENT
@@ -2736,6 +2736,21 @@ export interface paths {
          *        read is admitted like any other whole-workspace read and can still answer `429`
          *        (contention) or `400` (too large on its own). A failure inside one check is
          *        `CHECK_NOT_EVALUATED` on that check alone. `checkedChecks` counts the checks considered.
+         *     9. **Shared repository address** (2.68.0) — report-only, present only while conformance is
+         *        enabled: `REPOSITORY_SHARED` (an entity row; `field` is `properties.<the configured
+         *        repository property>`, `repository` by default) flags EVERY active entity whose canonical
+         *        repository address (`https://host/path`: an `ssh`, scp, `http://` or differently cased
+         *        spelling folds to it) is also held by another active entity. A conformance runner that
+         *        reports by repository address gets `AMBIGUOUS_ENTITY` for such an address and cannot tell
+         *        the entities apart; it can name the entity by identifier instead. The `message` names the
+         *        address and up to three other holders as `blueprint/identifier` (sorted), then "and N more".
+         *        A monorepo can share an address on purpose, so it is a finding to read, not an error. Sharing
+         *        is judged over the WHOLE workspace and the stored repository index (the table a runner is
+         *        resolved against, refreshed by the conformance reconciler), so it can lag an entity edit
+         *        until the next reconcile; `blueprint`/`q`/`team` only choose which rows are shown. The row also
+         *        carries a structured `sharedRepository` member (the address, up to three other holders as
+         *        `{id, blueprint, identifier}` and a `more` count) for a client to link them. Never
+         *        part of a save, of an entity's `findings` on a list/read, or of the ontology-only shape.
          *
          *     Filter semantics (REPORTED vs SHOWN, the catalog Errors report's own asymmetry):
          *     `blueprint` (any-of, case-insensitive, unknown identifiers ignored — an all-unknown list
@@ -5066,10 +5081,10 @@ export interface components {
             sourceUrl?: string;
         };
         /**
-         * @description Properties: UNKNOWN_PROPERTY (key not declared by the blueprint), COMPUTED_PROPERTY (key is a mirror/calculation/aggregation id — never accepted as input), REQUIRED_MISSING, TYPE_MISMATCH, ENUM_MISMATCH, FORMAT_INVALID, LENGTH_OUT_OF_RANGE, PATTERN_MISMATCH, RANGE_OUT_OF_BOUNDS, ARRAY_SIZE, ARRAY_NOT_UNIQUE, OBJECT_SHAPE. Relations: UNKNOWN_RELATION (key not declared), RELATION_SHAPE (single vs many mismatch), RELATION_REQUIRED (missing/empty required relation), RELATION_TARGET_MISSING (target does not resolve to an active entity of the target blueprint). Phase 4 ownership (field `team`, or `properties.<id>` for a `format: team|user` property): TEAM_TARGET_MISSING (a `team` value, or a `format: team` property value, does not resolve to an active `_team` entity), TEAM_NOT_ALLOWED (a `team` value was supplied on an Inherited-ownership blueprint), USER_TARGET_MISSING (a `format: user` property value does not resolve to an active `_user` entity). The remaining eight codes are **report-only — emitted only by `getEntityErrors`** (2.5.0), never by a strict save: OWNERSHIP_UNRESOLVED (an entity row; an Inherited entity's effective team resolved to nothing), OWNERSHIP_PATH_STALE (a blueprint row; its `ownership.path` can never resolve), MIRROR_PATH_STALE / AGGREGATION_PATH_STALE / AGGREGATION_PROPERTY_STALE / CALCULATION_COMPILE_FAILED / CALCULATION_QUARANTINED (all blueprint rows; a mirror/ aggregation/calculation property's STATIC health — see `getEntityErrors`'s own description for the full rule table), and SOURCE_MISSING (2.9.1, an entity or blueprint row; field `source` — the entity or blueprint carries no `sourceUrl` reference; the OPPOSITE kind of report-only code, since the reference is optional on writes and this never blocks a save; never emitted on saved-query rows), and CHECK_MATCHED (2.46.0, an entity row; `field` is the NAME of the ADMIN-marked check query that returned the entity — see `getEntityErrors` class 8; report-only, never emitted by a save).
+         * @description Properties: UNKNOWN_PROPERTY (key not declared by the blueprint), COMPUTED_PROPERTY (key is a mirror/calculation/aggregation id — never accepted as input), REQUIRED_MISSING, TYPE_MISMATCH, ENUM_MISMATCH, FORMAT_INVALID, LENGTH_OUT_OF_RANGE, PATTERN_MISMATCH, RANGE_OUT_OF_BOUNDS, ARRAY_SIZE, ARRAY_NOT_UNIQUE, OBJECT_SHAPE. Relations: UNKNOWN_RELATION (key not declared), RELATION_SHAPE (single vs many mismatch), RELATION_REQUIRED (missing/empty required relation), RELATION_TARGET_MISSING (target does not resolve to an active entity of the target blueprint). Phase 4 ownership (field `team`, or `properties.<id>` for a `format: team|user` property): TEAM_TARGET_MISSING (a `team` value, or a `format: team` property value, does not resolve to an active `_team` entity), TEAM_NOT_ALLOWED (a `team` value was supplied on an Inherited-ownership blueprint), USER_TARGET_MISSING (a `format: user` property value does not resolve to an active `_user` entity). The remaining codes are **report-only — emitted only by `getEntityErrors`** (2.5.0), never by a strict save: OWNERSHIP_UNRESOLVED (an entity row; an Inherited entity's effective team resolved to nothing), OWNERSHIP_PATH_STALE (a blueprint row; its `ownership.path` can never resolve), MIRROR_PATH_STALE / AGGREGATION_PATH_STALE / AGGREGATION_PROPERTY_STALE / CALCULATION_COMPILE_FAILED / CALCULATION_QUARANTINED (all blueprint rows; a mirror/ aggregation/calculation property's STATIC health — see `getEntityErrors`'s own description for the full rule table), and SOURCE_MISSING (2.9.1, an entity or blueprint row; field `source` — the entity or blueprint carries no `sourceUrl` reference; the OPPOSITE kind of report-only code, since the reference is optional on writes and this never blocks a save; never emitted on saved-query rows), and CHECK_MATCHED (2.46.0, an entity row; `field` is the NAME of the ADMIN-marked check query that returned the entity — see `getEntityErrors` class 8; report-only, never emitted by a save), and REPOSITORY_SHARED (2.68.0, an entity row; `field` is `properties.<the configured repository property>` — another active entity holds the same canonical repository address; emitted only while conformance is enabled, see `getEntityErrors` class 9; report-only).
          * @enum {string}
          */
-        EntityFindingCode: "UNKNOWN_PROPERTY" | "COMPUTED_PROPERTY" | "REQUIRED_MISSING" | "TYPE_MISMATCH" | "ENUM_MISMATCH" | "FORMAT_INVALID" | "LENGTH_OUT_OF_RANGE" | "PATTERN_MISMATCH" | "RANGE_OUT_OF_BOUNDS" | "ARRAY_SIZE" | "ARRAY_NOT_UNIQUE" | "OBJECT_SHAPE" | "UNKNOWN_RELATION" | "RELATION_SHAPE" | "RELATION_REQUIRED" | "RELATION_TARGET_MISSING" | "TEAM_TARGET_MISSING" | "TEAM_NOT_ALLOWED" | "USER_TARGET_MISSING" | "OWNERSHIP_UNRESOLVED" | "OWNERSHIP_PATH_STALE" | "MIRROR_PATH_STALE" | "AGGREGATION_PATH_STALE" | "AGGREGATION_PROPERTY_STALE" | "CALCULATION_COMPILE_FAILED" | "CALCULATION_QUARANTINED" | "SOURCE_MISSING" | "CHECK_MATCHED";
+        EntityFindingCode: "UNKNOWN_PROPERTY" | "COMPUTED_PROPERTY" | "REQUIRED_MISSING" | "TYPE_MISMATCH" | "ENUM_MISMATCH" | "FORMAT_INVALID" | "LENGTH_OUT_OF_RANGE" | "PATTERN_MISMATCH" | "RANGE_OUT_OF_BOUNDS" | "ARRAY_SIZE" | "ARRAY_NOT_UNIQUE" | "OBJECT_SHAPE" | "UNKNOWN_RELATION" | "RELATION_SHAPE" | "RELATION_REQUIRED" | "RELATION_TARGET_MISSING" | "TEAM_TARGET_MISSING" | "TEAM_NOT_ALLOWED" | "USER_TARGET_MISSING" | "OWNERSHIP_UNRESOLVED" | "OWNERSHIP_PATH_STALE" | "MIRROR_PATH_STALE" | "AGGREGATION_PATH_STALE" | "AGGREGATION_PROPERTY_STALE" | "CALCULATION_COMPILE_FAILED" | "CALCULATION_QUARANTINED" | "SOURCE_MISSING" | "CHECK_MATCHED" | "REPOSITORY_SHARED";
         /** @description One violation of the owning blueprint's current schema/relations — the same rule a strict save enforces. A non-empty `findings` list on a GET/list response means the entity is STALE (its blueprint changed since its last save) and its next save is refused until fixed. Since 2.5.0 `getEntityErrors` reuses this SAME shape for its report-only blueprint-health codes, on both entity AND blueprint rows. */
         EntityFinding: {
             code: components["schemas"]["EntityFindingCode"];
@@ -5669,6 +5684,27 @@ export interface components {
             /** @description The entity's EFFECTIVE team (Direct/absent stored, or Inherited computed) — empty when unowned. */
             team: string[];
             findings: components["schemas"]["EntityFinding"][];
+            /** @description Present only on a row carrying a `REPOSITORY_SHARED` finding (2.68.0, class 9; only while conformance is enabled): the structured form of that finding's message, so a client can link the other holders without parsing it. Absent otherwise. */
+            sharedRepository?: components["schemas"]["SharedRepositoryRef"];
+        };
+        /** @description The repository address a `REPOSITORY_SHARED` row shares (2.68.0): the canonical `https://host/path` address, up to three OTHER active holders (sorted by `blueprint/identifier`, never the row's own entity) and how many more hold it beyond those. Report-only. */
+        SharedRepositoryRef: {
+            /** @description The canonical repository address. */
+            repository: string;
+            others: components["schemas"]["SharedRepositoryHolder"][];
+            /**
+             * Format: int32
+             * @description How many further holders there are beyond `others`.
+             */
+            more: number;
+        };
+        /** @description One entity holding a shared repository address; `blueprint` + `identifier` is its identity (the entity page address). */
+        SharedRepositoryHolder: {
+            /** Format: int32 */
+            id: number;
+            /** @description The owning blueprint's identifier. */
+            blueprint: string;
+            identifier: string;
         };
         /** @description One blueprint flagged by `getEntityErrors` (2.5.0): its `ownership.path` and/or one or more mirror/aggregation/calculation properties are stale or unhealthy against the CURRENT blueprint graph — see `getEntityErrors`'s own description for the rule table. Plus any report-only `SOURCE_MISSING` finding (field `source`) when the blueprint carries no `sourceUrl` reference. */
         BlueprintErrorRow: {

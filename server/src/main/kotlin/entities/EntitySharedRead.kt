@@ -269,6 +269,8 @@ internal suspend fun EntityService.sharedErrorReport(
     } else {
         val shown = checkNotNull(sharedShownRows(generation, filter, reservation))
         reservation.occupy(generation.scanRoom(shown))
+        // After the occupation, so the shared-address groups and the findings built from them are overflow, never a draw on its room.
+        inputs.charge(reservation)
         materializeEntityErrorSubjects(
             shown.map { LeasedRow(it, shown = true, reservation) }, generation, candidates, generation.blueprintsById,
             generation.definitionsByIdentifier, budget = null, reservation = reservation,

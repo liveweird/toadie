@@ -82,7 +82,9 @@ By default both loaders stamp every blueprint and entity they create or extend w
 raw-GitHub address of its own sample file: `sourceUrl = $TOADIE_SOURCE_BASE/blueprints/<file>` or
 `$TOADIE_SOURCE_BASE/entities/<file>` (an entity's `sourceUrl` names the ARRAY file it came from,
 since the sync picker matches an entity by identifier inside one). A freshly loaded workspace
-therefore shows a clean Port Errors report, and **Sync from source** — in the Blueprints and
+therefore shows a clean Port Errors report (while ADR conformance is on, `storefront-web` and `storefront-bff` deliberately share one
+repository address, so two orange `REPOSITORY_SHARED` findings, one on each, are expected after the first conformance
+reconciliation), and **Sync from source** — in the Blueprints and
 Entities row menus and editors — works right away, provided the app has outbound https access to
 `raw.githubusercontent.com`. Set `TOADIE_SOURCE_BASE` to point the loaders at a fork or branch's
 own checkout, or to an empty string to load completely without source references. With sources, every row
@@ -189,8 +191,8 @@ the default admin account can; any other user sees "needs an administrator" and 
 succeeds; the mark is bound to the stored text, so a row whose text differs from the sample file is left unmarked). The Port **Errors** report then evaluates the four queries and lists every entity each one
 returns, named after the query, as a report-only `CHECK_MATCHED` finding: 10, 3, 6 and 3 entities
 (`SampleQueriesTest` pins them), so a marked sample workspace shows 22 `CHECK_MATCHED` findings (one per entity per
-check) beside its otherwise clean report. That is why marking is not the default: the default load keeps a freshly loaded
-workspace's Errors report clean. A check loses its mark when a non-admin renames it or edits its text, when it goes
+check) beside its otherwise clean report (bar the two expected `REPOSITORY_SHARED` findings while conformance is on). That is why marking is not the default: the default load keeps a freshly loaded
+workspace's Errors report clean (bar those two). A check loses its mark when a non-admin renames it or edits its text, when it goes
 private, or when it is deleted; `--delete` needs nothing extra.
 
 ## Backstage conversion mapping

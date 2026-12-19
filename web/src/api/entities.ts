@@ -161,6 +161,8 @@ export type BlueprintErrorRow = EntityErrorsReport["blueprints"][number];
 export type SavedQueryErrorRow = EntityErrorsReport["savedQueries"][number];
 export type MappingErrorRow = EntityErrorsReport["mappings"][number];
 export type RuleErrorRow = EntityErrorsReport["rules"][number];
+/** A row's structured shared repository address (2.68.0): the address, up to three other holders, a count beyond them. */
+export type SharedRepositoryRef = NonNullable<EntityErrorRow["sharedRepository"]>;
 
 export type EntityErrorsQuery = Pick<GetEntityGraphQuery, "blueprints" | "team" | "q">;
 

@@ -621,8 +621,22 @@ report-only code must be named there). The check's own saved-query row carries a
 (`SavedQueryErrorRow.check`) and its evaluation refusals (`CHECK_NOT_EVALUATED`, `CHECK_TOO_BROAD`,
 `DEADLINE_EXCEEDED`, …) as ordinary saved-query diagnostics, so they stay with the `queries` chip; the server
 rules and the table are `.claude/docs/port-data-model.md` "Check queries on the Errors report". A stored class
-filter written before 2.46.0 does not list `checks`, so such a user switches the Checks chip on once (the
-`rules` chip precedent).
+filter written before 2.46.0 does not list `checks` and, having no record of the classes it knew, keeps it hidden:
+such a user switches the Checks chip on once (the `rules` chip precedent; classes added from 2.68.0 on are shown, below). Since 2.68.0 a `repository` class (orange, report-only, chip "Shared repository") holds every
+`REPOSITORY_SHARED` finding: an entity whose canonical repository address another entity holds, labelled "Repository
+address shared" with the `properties.<repository property>` field and a localized sentence (a monorepo may share an address
+on purpose, so it is not worded as a mistake; the server's own message, naming the other holders, is the badge's tooltip only).
+Under the sentence the row shows the address and the other holders (`SharedRepositoryDetail` in `pages/EntityErrors.tsx`), read from the
+row's structured `sharedRepository` member (`{repository, others: ≤3 {id, blueprint, identifier}, more}`, REST only) and never parsed
+out of the English message: each holder is an `EntityRefLink` (the identity-path `entityViewPath`, so the link survives a re-import)
+behind a dim `blueprint/`, then "and N more" with Polish plural forms (`entityErrors.sharedRepository.more_*`). Every part wraps
+(`overflowWrap: anywhere`) and sits in the row's flow, so a long address never widens the table and the virtualized row is measured with it.
+The server sends it only while ADR conformance is on, so the chip is hidden otherwise (`EntityErrorsSummaryStrip`, the `rules`
+chip's gate). **A class the stored filter does not know yet is shown** (2.68.0, `hooks/useEntityErrorClasses.ts`,
+`effectiveEntityErrorClasses`): the shown list is stored beside a record of the classes it was written knowing
+(`entityErrors.filter.knownClasses`), every chip change writes both, and a list with no record is taken to have known every class that existed
+before 2.68.0, so existing choices are kept (a class hidden then stays hidden, `repository` appears) while a hidden `repository` survives a reload.
+A later release that adds a class needs no migration for this to hold.
 
 **REPORTED vs SHOWN, restated one level over.** The row-mode toolbar composes
 `FilterPanel storageKey="entityErrors"` directly (no `CatalogToolbar`/`EntityGraphToolbar`

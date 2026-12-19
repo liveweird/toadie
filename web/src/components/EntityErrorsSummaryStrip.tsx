@@ -21,7 +21,7 @@ const EMPTY_REPORT: EntityErrorsReport = {
 /**
  * The Port-world Errors report's summary strip (v2.5.0) — the `ErrorsSummaryStrip` shape over
  * the entity/blueprint/saved-query registries: three stat tiles (entities checked, blueprints
- * checked, errors shown) and the class chips (seven, Checks included, plus Rules while ADR conformance is on), rendered through the shared
+ * checked, errors shown) and the class chips (seven, Checks included, plus Rules and Shared repository while ADR conformance is on), rendered through the shared
  * `ReportSummaryStrip`. Class counts come from the UNFILTERED report; `shownErrors` is the
  * count AFTER the page's own class filter (the `ErrorsSummaryStrip` convention).
  */
@@ -38,9 +38,11 @@ export default function EntityErrorsSummaryStrip({
 }) {
   const { t } = useTranslation();
   const counts = countByEntityClass(report ?? EMPTY_REPORT);
-  // The Rules chip exists only while ADR conformance is on — the server sends no rule rows otherwise.
+  // The Rules and Shared repository chips exist only while ADR conformance is on — the server sends neither otherwise.
   const conformanceEnabled = useConformanceEnabled();
-  const allClasses = ENTITY_ERROR_CLASSES.filter((entityClass) => entityClass !== "rules" || conformanceEnabled);
+  const allClasses = ENTITY_ERROR_CLASSES.filter(
+    (entityClass) => (entityClass !== "rules" && entityClass !== "repository") || conformanceEnabled,
+  );
   return (
     <ReportSummaryStrip<EntityErrorClass>
       tiles={[

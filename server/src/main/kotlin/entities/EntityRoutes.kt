@@ -123,7 +123,9 @@ private suspend inline fun <reified T> ApplicationCall.respondEntity(status: Htt
 fun Application.configureEntityRoutes() {
     val entityService = attributes[EntityServiceKey]
     val eventService = attributes[EntityEventServiceKey]
-    val conformanceEnabled = attributes[ConformanceConfigKey].enabled
+    // The conformance rows (rule scope health, 2.39.0; shared repository addresses, 2.68.0) ride the Errors report
+    // only while the feature is on.
+    val errorConformance = attributes[ConformanceConfigKey].let { if (it.enabled) ErrorConformance(it.repositoryProperty) else null }
     // Stateless, no DB — constructed here rather than in the composition root, the
     // `catalog/CatalogFileRoutes.kt` idiom (same shared `UrlFetcherKey` test seam).
     val urlFetcher by lazy { attributes.getOrNull(UrlFetcherKey) ?: UrlFetcher() }
@@ -174,9 +176,8 @@ fun Application.configureEntityRoutes() {
             // traversal); [entityGraphFilter] simply reads `null` for it.
             get<EntitiesRoute.Errors> {
                 val caller = call.caller()
-                // The conformance rule-health rows ride the report only while the feature is on (2.39.0).
                 val wait = entityService.userReadWait()
-                val body = entityService.errorsBody(call.entityGraphFilter(), caller.userId, conformanceEnabled, wait)
+                val body = entityService.errorsBody(call.entityGraphFilter(), caller.userId, errorConformance, wait)
                 call.respond(body.toContent(HttpStatusCode.OK))
             }
             // 2.9.0: source references & HTTP re-sync — the SSRF-guarded fetch, verbatim from
