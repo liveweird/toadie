@@ -1,0 +1,26 @@
+name: ci-times
+
+# A weekly look at how long CI takes (.claude/docs/testing.md "CI times"). Not a gate and not a Quality gate dependency: a red run means
+# a job got clearly slower or is close to its time limit. GitHub keeps the run history, so nothing is stored.
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  trend:
+    name: CI times trend
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare this week with the weeks before
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .github/scripts/ci-times.mjs trend

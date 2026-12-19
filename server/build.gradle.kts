@@ -263,7 +263,7 @@ tasks.withType<Test> {
 // Parallel test JVMs: every fork owns its own PostgreSQL container (`PostgresTestSupport` is a per-JVM singleton), every port is
 // ephemeral and every temp file is created fresh, so classes never share state across forks (`.claude/docs/testing.md` "Parallel test
 // forks"). `-PtestForks=1` restores one JVM; a flake that only appears under forks is bisected with it first.
-val testForks = providers.gradleProperty("testForks").map { it.toInt() }.orElse(2)
+val testForks = providers.gradleProperty("testForks").map { it.toInt() }.orElse(3)
 
 // The PostgreSQL plan-shape tests (`*SqlPlanTest`, `.claude/docs/testing.md` "SQL plan-shape tests") run in their OWN task: one JVM
 // (and so one PostgreSQL container, `PostgresTestSupport`) per class, started with autovacuum off, so no other class's rows and no
@@ -277,7 +277,7 @@ val planTest = tasks.register<Test>("planTest") {
     classpath = sourceSets["test"].runtimeClasspath
     include("**/*SqlPlanTest.class")
     forkEvery = 1
-    maxParallelForks = 1
+    maxParallelForks = 2
     systemProperty("toadie.test.postgres.autovacuum", "off")
     // The plan tests are not the subject of the coverage report: their JVMs write no raw hits (`OpenApiCoverage`).
     systemProperty("openapi.coverage.report", "off")

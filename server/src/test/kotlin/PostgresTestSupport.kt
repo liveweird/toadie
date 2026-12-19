@@ -12,12 +12,20 @@ object PostgresTestSupport {
      */
     val DATA_TMPFS: Map<String, String> = mapOf("/var/lib/postgresql" to "rw")
 
+    /**
+     * The test role's password verifier takes one SCRAM iteration instead of 4096: the suite opens thousands of connections and every
+     * one pays the iterations twice (driver and server), which protects nothing in a database that is thrown away. `initdb` creates the
+     * role, so the setting has to reach it.
+     */
+    const val INITDB_ARGS = "-c scram_iterations=1"
+
     private val container: PostgreSQLContainer by lazy {
         PostgreSQLContainer(IMAGE).apply {
             withDatabaseName("toadie_test")
             withUsername("toadie")
             withPassword("toadie")
             withTmpFs(DATA_TMPFS)
+            withEnv("POSTGRES_INITDB_ARGS", INITDB_ARGS)
             // `planTest` (server/build.gradle.kts) turns autovacuum off so no background ANALYZE moves the statistics a plan is read from.
             // `withCommand` replaces the image's default command, so the module's own `-c fsync=off` is restated.
             if (System.getProperty("toadie.test.postgres.autovacuum") == "off") {
