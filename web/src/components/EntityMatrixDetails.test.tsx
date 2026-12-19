@@ -118,6 +118,14 @@ describe("EntityMatrixDetails", () => {
     expect(screen.getAllByRole("button", { name: "Hide entity properties" })).toHaveLength(1);
   });
 
+  test("the properties still loading are a named status", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => undefined)));
+    renderDetails([edge(WORKLOAD.id, API.id, "consumes")]); // the sole group opens by itself
+    await user.click(screen.getByRole("button", { name: "Show entity properties" }));
+    expect(await screen.findByRole("status", { name: "Loading…" })).toBeInTheDocument();
+  });
+
   test("keeps stale graph edges understandable when their definition or endpoint is unavailable", () => {
     const unknownTarget = edge(WORKLOAD.id, "api|gone", "removedRelation");
     renderDetails([unknownTarget]);

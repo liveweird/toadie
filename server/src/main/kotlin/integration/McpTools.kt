@@ -18,7 +18,9 @@ import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
@@ -50,11 +52,17 @@ internal class McpToolContext(
     val limits: IntegrationLimits = IntegrationLimits(),
     /** The request's one wait deadline for entity reads (2.48.0): every read tool of this request shares it. */
     val readWait: ReadWait = ReadWait.NONE,
+    /** The request's own job: a call that was queued behind another asks IT whether the request still stands. */
+    private val request: Job? = null,
 ) {
     private val requestLock = Mutex()
     private val callCount = AtomicInteger(0)
 
-    internal suspend fun <T> withRequestLock(block: suspend () -> T): T = requestLock.withLock { block() }
+    /** The lock can be handed over before a cancelled request's cancellation reaches the queued call, so a call asks the request first. */
+    internal suspend fun <T> withRequestLock(block: suspend () -> T): T = requestLock.withLock {
+        request?.ensureActive()
+        block()
+    }
 
     internal fun isFirstCallInRequest(): Boolean = callCount.getAndIncrement() == 0
 }

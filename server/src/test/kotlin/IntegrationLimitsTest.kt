@@ -4,6 +4,8 @@ import graphql.introspection.IntrospectionQuery
 import graphql.ExecutionInput
 import graphql.GraphQL
 import java.math.BigDecimal
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -24,6 +26,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
@@ -273,6 +276,51 @@ class IntegrationLimitsTest {
             assertTrue(loadCancelled.isCompleted)
             assertFalse(queuedLoadRan)
             ledger.open().use { afterCancel -> afterCancel.charge("y".repeat(10)) }
+        }
+    }
+
+    /**
+     * A cancellation reaches a scope's children one after another: the running load lets go of the memo's lock before the queued
+     * one has heard of it. The handler in between holds the canceller exactly there, so the window is certain instead of one in
+     * tens of thousands (it once failed the test above in CI, run 50529783643).
+     */
+    @Test
+    fun `a queued memo load never starts once its request is cancelled, even before the cancellation reaches it`() = runBlocking {
+        val queuedLoadRan = CountDownLatch(1)
+        IntegrationExecutor().use { executor ->
+            val started = CompletableDeferred<Unit>()
+            val queued = CompletableDeferred<Unit>()
+            val request = launch(executor.dispatcher) {
+                IntegrationRetainedLedger(capacity = 100).open().use { reservation ->
+                    supervisorScope {
+                        val memo = RequestMemo(this, reservation)
+                        launch {
+                            memo.get(RootRequestKey.Entity(1u)) {
+                                started.complete(Unit)
+                                awaitCancellation()
+                            }
+                        }
+                        started.await()
+                        launch(start = CoroutineStart.UNDISPATCHED) {
+                            suspendCancellableCoroutine<Unit> { waiting ->
+                                waiting.invokeOnCancellation { queuedLoadRan.await(300, TimeUnit.MILLISECONDS) }
+                            }
+                        }
+                        launch(start = CoroutineStart.UNDISPATCHED) {
+                            memo.get(RootRequestKey.Entity(2u)) {
+                                queuedLoadRan.countDown()
+                                emptyMap<String, Any?>()
+                            }
+                        }
+                        delay(50) // the queued load reaches the lock
+                        queued.complete(Unit)
+                        awaitCancellation()
+                    }
+                }
+            }
+            queued.await()
+            request.cancelAndJoin()
+            assertEquals(1, queuedLoadRan.count, "the queued load started after the request was cancelled")
         }
     }
 

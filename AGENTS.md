@@ -411,8 +411,8 @@ markers (`uniqueEmail(...)`) instead of asserting global counts.
 
 Every `/api/` interaction made through the shared backend test clients is checked against OpenAPI.
 Prefer `jsonClient()`/`authedClient()` so tests do not bypass conformance validation. `check`
-enforces Kover floors of 97% lines and 78% branches (`server/build.gradle.kts`). Frontend floors in
-`web/vite.config.ts` are 97% lines, 95% statements, 92% functions, and 91% branches. Re-measure and
+enforces Kover floors of 97% lines and 79% branches (`server/build.gradle.kts`). Frontend floors in
+`web/vite.config.ts` are 97% lines, 96% statements, 95% functions, and 92% branches. Re-measure and
 raise floors as coverage improves; do not lower them to accommodate new code. Any test-local
 Mantine provider must set `env="test"` so popovers and selects work under happy-dom, and use
 `TEST_THEME`/`respectReducedMotion: true` with the shared reduced-motion mock so transitions

@@ -258,7 +258,8 @@ describe("EntityFieldHistory", () => {
     renderHistory();
     const table = await screen.findByRole("table", { name: "History of the field Language" });
     expect(within(table).getAllByRole("row")).toHaveLength(11);
-    await user.click(screen.getByRole("button", { name: "2" }));
+    expect(screen.getByRole("button", { name: "Previous page" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Next page" }));
     expect(within(screen.getByRole("table", { name: "History of the field Language" })).getAllByRole("row")).toHaveLength(3);
   });
 });

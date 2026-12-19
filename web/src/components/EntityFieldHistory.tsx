@@ -311,7 +311,13 @@ export default function EntityFieldHistory({
         </Text>
         {pages > 1 && (
           <Group justify="center">
-            <Pagination size="sm" value={shown} onChange={setPage} total={pages} />
+            <Pagination
+              size="sm"
+              value={shown}
+              onChange={setPage}
+              total={pages}
+              getControlProps={(control) => ({ "aria-label": t(`common.table.${control}Page`) })}
+            />
           </Group>
         )}
       </Stack>

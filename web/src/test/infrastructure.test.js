@@ -388,8 +388,8 @@ describe("deployment and verification safety defaults", () => {
         }
       };
       expect(run(0)).toEqual({ status: 0, calls: 1 });
-      expect(run(2)).toEqual({ status: 0, calls: 3 });
-      expect(run(3)).toEqual({ status: 1, calls: 3 });
+      expect(run(3)).toEqual({ status: 0, calls: 4 });
+      expect(run(4)).toEqual({ status: 1, calls: 4 });
     }
   });
 

@@ -1446,7 +1446,7 @@ even when a millisecond stamp coincides; `TAKE_REMOTE` re-links by design. Every
 entity requires `expectedUpdatedAt`; a `CREATE` of an identity that appeared meanwhile is `STALE`, never an
 overwrite; one row's failure never touches its neighbours (the per-row catch ladder of the bulk change) and an
 unexpected failure of one phase never hides what an earlier phase committed (a failing import reports the
-rows its commit callback saw as written). Audit: `observability.md`. Enforcement: `EntitySourceSyncTest`,
+rows its commit callback saw as written, each matched by blueprint AND identifier — an identifier is unique per blueprint only). Audit: `observability.md`. Enforcement: `EntitySourceSyncTest`,
 `EntitySourceSyncPlanTest`, `EntitySourceWriteTest`, `EntityAtomicHistoryTest`.
 
 **Import expectations (entities and catalog files).**

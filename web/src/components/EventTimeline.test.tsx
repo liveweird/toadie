@@ -64,6 +64,14 @@ describe("EventTimeline", () => {
     expect(onPageChange).toHaveBeenCalledWith(2);
   });
 
+  test("the pager's arrows are named, like every other pager's", async () => {
+    const onPageChange = vi.fn();
+    renderWithProviders(shell({ total: 25, page: 2, onPageChange }));
+    expect(screen.getByRole("button", { name: "Previous page" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(onPageChange).toHaveBeenCalledWith(3);
+  });
+
   test("exactly one page shows no pager; one more item does", () => {
     const { unmount } = renderWithProviders(shell({ total: 10 }));
     expect(screen.queryByRole("button", { name: "2" })).not.toBeInTheDocument();
