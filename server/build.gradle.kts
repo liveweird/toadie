@@ -236,8 +236,8 @@ dependencies {
     // families arrive transitively only; the platform/constraints raise them to the fixed versions.
     implementation(platform(libs.jackson.bom))
     constraints {
-        implementation(libs.scram.client) { because("CVE-2026-53712 (r2dbc-postgresql pulls 3.2)") }
-        implementation(libs.scram.common) { because("CVE-2026-53712 (r2dbc-postgresql pulls 3.2)") }
+        implementation(libs.scram.client) { because("CVE-2026-53712 (r2dbc-postgresql before 1.1.4 pulled 3.2)") }
+        implementation(libs.scram.common) { because("CVE-2026-53712 (r2dbc-postgresql before 1.1.4 pulled 3.2)") }
         implementation(libs.guava) { because("CVE-2026-102554 (transitive 32.1.3-android / 33.6.0-jre)") }
     }
 
