@@ -323,20 +323,29 @@ fun sanitizedSourceUrl(raw: String?): String? {
     return trimmed
 }
 
+/** The audit events of one fetch route: refused by the address rule, fetched, or tried without bringing anything back. */
+class FetchAuditEvents(val blocked: AuditEvent, val fetched: AuditEvent, val failed: AuditEvent)
+
+/** The address of a fetch that failed, read for its scheme and host only; null when it is no URI at all. */
+private fun fetchTargetOrNull(raw: String): URI? = try {
+    URI(raw.trim())
+} catch (_: URISyntaxException) {
+    null
+}
+
 /**
  * The shared body of the three fetch routes (`catalog/CatalogFileRoutes.kt`,
  * `entities/EntityRoutes.kt`, `blueprints/BlueprintRoutes.kt`) AFTER their own guard (`call.
  * caller()`; blueprints additionally `requireAdmin` BEFORE receive — the guard-before-receive
  * rule, left in each route): receive [FetchUrlRequest], fetch through [fetcher], and audit the
- * caller's [blocked]/[fetched] events with scheme+host only — never the full URL, which may carry
- * query-string credentials. The two event names arrive as [AuditEvent] LITERALS from each route
+ * caller's [FetchAuditEvents] with scheme+host only — never the full URL, which may carry
+ * query-string credentials. The event names arrive as [AuditEvent] LITERALS from each route
  * (`AuditEvent("catalog_file.fetched")`, …), never as an interpolated prefix, so
  * `AuditCatalogTest`'s doc/code sweep still sees every name where it is emitted.
  */
 suspend fun ApplicationCall.fetchForCaller(
     fetcher: UrlFetcher,
-    blocked: AuditEvent,
-    fetched: AuditEvent,
+    events: FetchAuditEvents,
     byUserId: UInt,
     lookupSource: (suspend (rawUrl: String) -> FetchSource?)? = null,
 ) {
@@ -344,7 +353,7 @@ suspend fun ApplicationCall.fetchForCaller(
     // An over-long address is refused FIRST, before anything parses it (a ten-megabyte body would exhaust the heap in a parser): the same
     // 400 and the same audit as ever, with nothing of the address in it.
     if (request.url.length > MAX_FETCH_URL_LENGTH) {
-        audit(blocked, "byUserId" to byUserId.toLong(), "scheme" to null, "host" to null)
+        audit(events.blocked, "byUserId" to byUserId.toLong(), "scheme" to null, "host" to null)
         throw BadRequestException(FETCH_URL_INVALID_DETAIL)
     }
     // Parsed ONCE: the token dispatch and the audit both read it. The audit record stays bounded (provider and project only).
@@ -354,26 +363,38 @@ suspend fun ApplicationCall.fetchForCaller(
     val done = try {
         withTimeoutOrNull(FETCH_REQUEST_DEADLINE_MILLIS) {
             fetchBestWay(fetcher, request.url, reference, byUserId, lookupSource)
-        }
+        } ?: throw BadGatewayException("The URL could not be fetched")
     } catch (refusal: BlockedUrlException) {
         // A blocked fetch attempt is a probe signal worth keeping; the response
         // itself stays uniform so nothing about the internal network leaks. (A refusal of an address the SERVER built never gets
         // here: the token-bearing read and the commit read turn it into a failed step.)
         audit(
-            blocked,
+            events.blocked,
             "byUserId" to byUserId.toLong(),
             "scheme" to refusal.scheme,
             "host" to refusal.host,
             *providerAuditFields(reference, authenticated = null),
         )
         throw BadRequestException(FETCH_URL_INVALID_DETAIL)
-    } ?: throw BadGatewayException("The URL could not be fetched")
+    } catch (failure: BadGatewayException) {
+        // The address passed the rule (or, with the fetch pool full, was never judged) and nothing came back: that leaves a trace
+        // too, since the server may have reached out on the caller's command.
+        val target = fetchTargetOrNull(request.url)
+        audit(
+            events.failed,
+            "byUserId" to byUserId.toLong(),
+            "scheme" to target?.scheme,
+            "host" to target?.host,
+            *providerAuditFields(reference, authenticated = null),
+        )
+        throw failure
+    }
     val result = done.content
     val source = if (done.tied) done.lookup?.response else done.lookup?.response?.copy(revision = null, committedAt = null)
     // The success trail: the server pulled a body from a public host on user
     // command — record who and from where (scheme/host ONLY, never the full URL).
     audit(
-        fetched,
+        events.fetched,
         "byUserId" to byUserId.toLong(),
         "scheme" to result.uri.scheme,
         "host" to result.uri.host,

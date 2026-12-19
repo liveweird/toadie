@@ -1,5 +1,6 @@
 package ch.nokillswit.audit
 
+import ch.nokillswit.infra.validation.isBidiControlOrSeparator
 import org.slf4j.LoggerFactory
 import org.slf4j.Marker
 import org.slf4j.MarkerFactory
@@ -17,6 +18,10 @@ import org.slf4j.MarkerFactory
  * still appears verbatim in the calling feature's source and `AuditCatalogTest`'s doc/code parity
  * sweep (which recognises both spellings) keeps seeing it; never build an event name by string
  * interpolation.
+ *
+ * Every value passes through [neutralized] on its way out: some come from a caller who is not signed in (the
+ * email of a failed login), and the console exporter prints them as they are, so a line break in one
+ * would start a new line in the trail.
  */
 private val logger = LoggerFactory.getLogger("ch.nokillswit.audit")
 
@@ -30,6 +35,25 @@ fun audit(event: AuditEvent, vararg fields: Pair<String, Any?>) = audit(event.na
 
 fun audit(event: String, vararg fields: Pair<String, Any?>) {
     var builder = logger.atInfo().addMarker(AUDIT).setMessage(event)
-    for ((k, v) in fields) builder = builder.addKeyValue(k, v)
+    for ((k, v) in fields) builder = builder.addKeyValue(k, neutralized(v))
     builder.log()
 }
+
+/**
+ * [value] with every character that can break a line, reorder how it reads or end its own quotes written as its
+ * `\uXXXX` escape (the backslash too, so an escape never reads like typed text). A value without one is returned as
+ * it is, so numbers, booleans and ordinary texts keep their type and content.
+ */
+internal fun neutralized(value: Any?): Any? = when (value) {
+    null, is Number, is Boolean -> value
+    is Collection<*> -> value.map(::neutralized)
+    else -> {
+        val text = value.toString()
+        if (text.none(Char::isUnsafeInLog)) value else text.map { if (it.isUnsafeInLog()) it.escaped() else it.toString() }.joinToString("")
+    }
+}
+
+private fun Char.escaped(): String = "\\u%04x".format(code)
+
+// The console exporter prints `key="value"` and escapes nothing: a quote would let a value forge the next field.
+private fun Char.isUnsafeInLog(): Boolean = this == '"' || this == '\\' || isISOControl() || isBidiControlOrSeparator()

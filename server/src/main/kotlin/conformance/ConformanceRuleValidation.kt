@@ -3,6 +3,7 @@ package ch.nokillswit.conformance
 import ch.nokillswit.blueprints.requireIdentifierGrammar
 import ch.nokillswit.entities.requireEntityIdentifier
 import ch.nokillswit.entityquery.MAX_QUERY_LENGTH
+import ch.nokillswit.infra.validation.hasBidiControl
 import ch.nokillswit.infra.validation.sanitizeMultiLine
 import ch.nokillswit.infra.validation.sanitizeSingleLine
 import io.ktor.server.plugins.BadRequestException

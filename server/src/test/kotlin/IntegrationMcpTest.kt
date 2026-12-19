@@ -799,6 +799,35 @@ class IntegrationMcpTest {
     }
 
     @Test
+    fun `every tool that is not marked read-only refuses a read key, and no other tool does`() = testApplication {
+        enabledApp()
+        val owner = TestUsers.seed(uniqueEmail("mcp-gate"), "pw")
+        val (clientId, key) = TestIntegrationClients.service.create("mcp-gate-${UUID.randomUUID()}", owner, IntegrationScope.READ)
+        try {
+            val client = jsonClient()
+            val tools = client.mcp(key, "tools/list").rpc()["result"]!!.jsonObject["tools"]!!.jsonArray.map { it.jsonObject }
+            val (readOnly, writing) = tools.partition { it["annotations"]?.jsonObject?.get("readOnlyHint")?.jsonPrimitive?.boolean == true }
+                .let { (read, write) -> read.map { it.toolName() } to write.map { it.toolName() } }
+            assertEquals(setOf("upsert_entity", "import_entities", "bulk_change_entities", "delete_entity"), writing.toSet())
+            withAuditCapture { capture ->
+                for (tool in writing + readOnly) {
+                    val content = client.mcp(key, "tools/call", toolCallParams(tool)).rpc()["result"]!!.jsonObject
+                    val refused = content["structuredContent"]?.jsonObject?.get("code")?.jsonPrimitive?.content == "FORBIDDEN"
+                    assertEquals(tool in writing, refused, "$tool: $content")
+                }
+                val denied = capture.events.filter {
+                    it.message == "integration.scope_denied" && it.hasKeyValue("clientId", clientId.toLong())
+                }
+                assertEquals(writing.toSet(), denied.map { e -> e.keyValuePairs.single { it.key == "tool" }.value }.toSet())
+            }
+        } finally {
+            TestIntegrationClients.service.revoke(clientId)
+        }
+    }
+
+    private fun JsonObject.toolName(): String = this["name"]!!.jsonPrimitive.content
+
+    @Test
     fun `a read-scope key cannot call a write tool and nothing is stored`() = testApplication {
         enabledApp()
         val owner = TestUsers.seed(uniqueEmail("mcp-readonly"), "pw")

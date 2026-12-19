@@ -1,6 +1,7 @@
 package ch.nokillswit.plugins
 
 import ch.nokillswit.audit.audit
+import ch.nokillswit.audit.neutralized
 import ch.nokillswit.authz.BadGatewayException
 import ch.nokillswit.authz.ConflictException
 import ch.nokillswit.authz.ForbiddenException
@@ -206,8 +207,8 @@ private suspend fun ApplicationCall.respondDbFailure(cause: Throwable) = when {
 // see "An outage reads as 500, never 401" in .claude/docs/security.md).
 internal suspend fun ApplicationCall.respondInternalError(cause: Throwable) {
     application.log.error(
-        // The PATH only: the query string can carry user data (an entity query's text, filters).
-        "Unhandled exception while processing ${request.local.method.value} ${request.path()}",
+        // The PATH only: the query string can carry user data (an entity query's text, filters). Neutralized, like an audit value.
+        "Unhandled exception while processing ${request.local.method.value} ${neutralized(request.path())}",
         cause.safeForLog(),
     )
     respondProblem(HttpStatusCode.InternalServerError, "An unexpected error occurred")

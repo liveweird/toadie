@@ -8,6 +8,7 @@ import ch.nokillswit.infra.mail.mailAppUrl
 import ch.nokillswit.infra.mail.mailer
 import ch.nokillswit.plugins.JwtConfig
 import ch.nokillswit.plugins.JwtConfigKey
+import ch.nokillswit.plugins.normalizedPath
 import ch.nokillswit.users.Feature
 import ch.nokillswit.users.MAX_EMAIL_LENGTH
 import ch.nokillswit.users.User
@@ -104,6 +105,13 @@ data class LoginResponse(
     /** False for a passwordless (SSO-only, V48) account — the SPA hides password-change affordances. */
     val hasPassword: Boolean,
 )
+
+private const val LOGIN_PATH = "/api/v1/login"
+private const val MFA_PATH = "$LOGIN_PATH/mfa"
+private const val REFRESH_PATH = "/api/v1/refresh"
+
+/** The routes that answer with session tokens, or with the challenge that leads to them. */
+private val TOKEN_ANSWER_PATHS = setOf(LOGIN_PATH, MFA_PATH, REFRESH_PATH)
 
 // The refresh rejection detail per audited reason — data beside the handler, not control flow
 // in it. Every reason has its explicit entry; the handler's fallback is generic, so a typo in
@@ -276,9 +284,15 @@ fun Application.configureAuthRoutes() {
         }
     }
 
+    // Setup also covers a rate-limit or malformed-body answer before any handler runs (the password-reset idiom): these
+    // answers carry session tokens or a challenge id, so nothing on the way may keep a copy.
+    intercept(ApplicationCallPipeline.Setup) {
+        if (call.request.normalizedPath() in TOKEN_ANSWER_PATHS) call.response.header("Cache-Control", "no-store")
+    }
+
     routing {
         rateLimit(RateLimitName(LOGIN_RATE_LIMIT)) {
-            post("/api/v1/login") {
+            post(LOGIN_PATH) {
                 val req = call.receive<LoginRequest>()
                 // No stored account can exceed this length, so an over-long email is rejected
                 // up front — before the lockout/throttle machinery ever sees it — with a plain
@@ -341,7 +355,7 @@ fun Application.configureAuthRoutes() {
             // Second login step for MFA-enabled accounts: exchange the challenge id + the
             // emailed code for the ordinary token pair. Not behind `authenticate` — there is
             // no token yet.
-            post("/api/v1/login/mfa") {
+            post(MFA_PATH) {
                 val req = call.receive<MfaVerifyRequest>()
                 // Nothing this endpoint issued is longer, so an over-long value is a plain 400 before it reaches the
                 // challenge store's lock (the formats are public — there is nothing to enumerate).
@@ -377,7 +391,7 @@ fun Application.configureAuthRoutes() {
         rateLimit(RateLimitName(REFRESH_RATE_LIMIT)) {
             // Not behind `authenticate`: the access token may already be expired here. Pure-sliding —
             // a fresh pair stays in the same server-side family; logout revokes ALL its pairs.
-            post("/api/v1/refresh") {
+            post(REFRESH_PATH) {
                 val req = call.receive<RefreshRequest>()
                 fun reject(reason: String, userId: Long? = null): Nothing {
                     audit("refresh.rejected", "reason" to reason, "userId" to userId)

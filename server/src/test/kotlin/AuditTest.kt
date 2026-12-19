@@ -1,5 +1,6 @@
 package ch.nokillswit
 
+import ch.nokillswit.audit.neutralized
 import ch.nokillswit.auth.LoginRequest
 import ch.nokillswit.blueprints.BlueprintRequest
 import ch.nokillswit.blueprints.BlueprintResponse
@@ -184,6 +185,32 @@ class AuditTest {
             assertNotNull(event, "expected a login.failure audit event for $email")
             assertTrue(event.hasKeyValue("reason", "wrong_password"))
         }
+    }
+
+    @Test
+    fun `an email that carries line breaks cannot start a new line in the audit trail`() = testApplication {
+        usePostgresTestcontainer()
+        val marker = UUID.randomUUID().toString()
+        withAuditCapture { capture ->
+            val response = jsonClient().postJson("/api/v1/login", LoginRequest("$marker\r\nlogin.success email=forged@test\u2028x", "pw"))
+            assertEquals(HttpStatusCode.Unauthorized, response.status)
+            val event = assertNotNull(
+                capture.awaitEvent { e -> e.message == "login.failure" && e.keyValuePairs.any { marker in it.value.toString() } },
+            )
+            assertTrue(event.hasKeyValue("email", "$marker\\u000d\\u000alogin.success email=forged@test\\u2028x"), "${event.keyValuePairs}")
+        }
+    }
+
+    @Test
+    fun `an audit value keeps its type and text unless a character in it can break, reorder or forge a line`() {
+        val untouched = listOf(7L, true, null, "zażółć 👩‍💻 a/b 'c'", UserRole.ADMIN, listOf("a", 1))
+        for (plain in untouched) assertEquals(plain, neutralized(plain))
+        assertEquals("a\\u000ab\\u0085c\\u007fd", neutralized("a\nb\u0085c\u007fd"))
+        assertEquals("x\\u202ey\\u2029", neutralized("x\u202Ey\u2029"))
+        assertEquals(listOf("a\\u0009b", 2), neutralized(listOf("a\tb", 2)))
+        // A quote would close the value in the console line and start a forged field; a typed escape must not read like a real one.
+        assertEquals("x\\u0022, userId=1, z=\\u0022", neutralized("x\", userId=1, z=\""))
+        assertEquals("\\u005cu000a", neutralized("\\u000a"))
     }
 
     @Test

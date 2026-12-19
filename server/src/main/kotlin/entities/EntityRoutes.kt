@@ -14,6 +14,7 @@ import ch.nokillswit.entityquery.EntityQueryCheckResponse
 import ch.nokillswit.entityquery.MAX_QUERY_LENGTH
 import ch.nokillswit.infra.db.EVENT_LOG_DEFAULT_SORT
 import ch.nokillswit.infra.db.EVENT_LOG_SORT_FIELDS
+import ch.nokillswit.infra.fetch.FetchAuditEvents
 import ch.nokillswit.infra.fetch.FetchSource
 import ch.nokillswit.infra.fetch.FetchSourceResponse
 import ch.nokillswit.infra.fetch.SourceRemoteStatesKey
@@ -221,8 +222,11 @@ fun Application.configureEntityRoutes() {
                 val caller = call.caller()
                 call.fetchForCaller(
                     urlFetcher,
-                    blocked = AuditEvent("entity.fetch_blocked"),
-                    fetched = AuditEvent("entity.fetched"),
+                    FetchAuditEvents(
+                        blocked = AuditEvent("entity.fetch_blocked"),
+                        fetched = AuditEvent("entity.fetched"),
+                        failed = AuditEvent("entity.fetch_failed"),
+                    ),
                     byUserId = caller.userId,
                     // 2.64.0: the repository file's last commit, read first and bounded; the download then reads the file AT that
                     // commit, so the import page can record the location as reconciled at that revision. Null (an address

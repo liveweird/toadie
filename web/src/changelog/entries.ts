@@ -17,6 +17,18 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.74.2",
+    date: "2026-12-19",
+    en: `**Safer log entries and sign-in answers.** Text that someone types, such as an email address at sign-in, can no longer break or reorder a line of the security log. Browsers and proxies are now told never to store the answers that carry sign-in keys. A fetch from an address that brings nothing back is now recorded in the security log too.`,
+    pl: `**Bezpieczniejsze wpisy w dzienniku i odpowiedzi logowania.** Tekst wpisany przez użytkownika, na przykład adres e-mail przy logowaniu, nie może już rozbić ani przestawić wiersza w dzienniku bezpieczeństwa. Przeglądarki i serwery pośredniczące dostają teraz polecenie, by nigdy nie zapisywać odpowiedzi zawierających klucze logowania. Pobranie spod adresu, które nic nie przyniosło, także trafia teraz do dziennika bezpieczeństwa.`,
+  },
+  {
+    version: "2.74.1",
+    date: "2026-12-19",
+    en: `**Fewer rare errors when many people work at once.** Under heavy load, a page that reads a lot of data could now and then fail with an unexpected error, although nothing was wrong with the request. The cause was a fault in the component Toadie uses to talk to its database. Its new release fixes that fault, and Toadie now uses it.`,
+    pl: `**Mniej sporadycznych błędów, gdy wiele osób pracuje naraz.** Przy dużym obciążeniu strona odczytująca dużo danych potrafiła od czasu do czasu zakończyć się nieoczekiwanym błędem, choć z samym żądaniem wszystko było w porządku. Przyczyną była usterka komponentu, przez który Toadie łączy się z bazą danych. Jego nowe wydanie usuwa tę usterkę i Toadie już z niego korzysta.`,
+  },
+  {
     version: "2.74.0",
     date: "2026-12-19",
     en: `**See what needs a review wherever you work.** The small clock that marks an entity as **due** or **overdue** for review now also appears beside its name on the **Entity graph**, in the **Entity hierarchy**, in the headers of the **Entity matrix**, on the **Errors** page, on a source location's page, among a conformance rule's records and on an entity's **Versions** page. A folded node on the graph shows its own status, not that of the entities hidden inside it.

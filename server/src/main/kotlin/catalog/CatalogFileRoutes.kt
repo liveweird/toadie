@@ -7,6 +7,7 @@ import ch.nokillswit.authz.caller
 import ch.nokillswit.infra.db.EVENT_LOG_DEFAULT_SORT
 import ch.nokillswit.infra.db.EVENT_LOG_SORT_FIELDS
 import ch.nokillswit.infra.db.orVanished
+import ch.nokillswit.infra.fetch.FetchAuditEvents
 import ch.nokillswit.infra.fetch.fetchForCaller
 import ch.nokillswit.infra.fetch.UrlFetcher
 import ch.nokillswit.infra.fetch.UrlFetcherKey
@@ -301,8 +302,11 @@ fun Application.configureCatalogFileRoutes() {
                 val caller = call.caller()
                 call.fetchForCaller(
                     urlFetcher,
-                    blocked = AuditEvent("catalog_file.fetch_blocked"),
-                    fetched = AuditEvent("catalog_file.fetched"),
+                    FetchAuditEvents(
+                        blocked = AuditEvent("catalog_file.fetch_blocked"),
+                        fetched = AuditEvent("catalog_file.fetched"),
+                        failed = AuditEvent("catalog_file.fetch_failed"),
+                    ),
                     byUserId = caller.userId,
                 )
             }

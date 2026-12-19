@@ -2,6 +2,7 @@ package ch.nokillswit.conformance
 
 import ch.nokillswit.blueprints.requireIdentifierGrammar
 import ch.nokillswit.entities.requireEntityIdentifier
+import ch.nokillswit.infra.validation.hasBidiControl
 import io.ktor.server.plugins.BadRequestException
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
