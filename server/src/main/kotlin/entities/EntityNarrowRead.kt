@@ -69,8 +69,11 @@ internal enum class NarrowAbandon(val capped: Boolean) {
     INBOUND_SOURCE(false),
 }
 
+/** Whether the narrowed attempt that gave up was a read or a write (the abandon log line says which). */
+internal enum class NarrowSite { READ, WRITE }
+
 /** The abandon signal: no stack (a control-flow value); it propagates through `withWaitingReservation`, which closes the reservation. */
-private class NarrowReadAbandoned(val reason: NarrowAbandon, val counts: String) : RuntimeException(reason.name, null, false, false)
+internal class NarrowReadAbandoned(val reason: NarrowAbandon, val counts: String) : RuntimeException(reason.name, null, false, false)
 
 /**
  * `entityRead.narrowReads` as one service instance holds it, plus the abandon counters ([abandons] is the test seam: a parity run must
@@ -121,12 +124,25 @@ internal suspend fun <T> NarrowReads.withNarrowFallback(read: suspend (narrow: B
     return try {
         read(true)
     } catch (abandon: NarrowReadAbandoned) {
-        count(abandon.reason)
-        if (logDue(abandon.reason)) {
-            val line = "narrow entity read abandoned for the whole path (at most one line a minute per reason): reason={} {}"
-            if (abandon.reason.capped) log.info(line, abandon.reason, abandon.counts) else log.warn(line, abandon.reason, abandon.counts)
-        }
+        noteAbandon(abandon)
         read(false)
+    }
+}
+
+/**
+ * Counts [abandon] and logs it (the reason and the counts, never an identifier; at most one line a minute per reason); [site] says
+ * whether it was a read or a write (2.69.0) that gave up the narrowed attempt.
+ */
+internal fun NarrowReads.noteAbandon(abandon: NarrowReadAbandoned, site: NarrowSite = NarrowSite.READ) {
+    count(abandon.reason)
+    if (logDue(abandon.reason)) {
+        val line = "narrow entity {} abandoned for the whole path (at most one line a minute per reason): reason={} {}"
+        val word = site.name.lowercase()
+        if (abandon.reason.capped) {
+            log.info(line, word, abandon.reason, abandon.counts)
+        } else {
+            log.warn(line, word, abandon.reason, abandon.counts)
+        }
     }
 }
 
@@ -376,13 +392,14 @@ private suspend fun probe(index: NarrowEntityIndex, wanted: List<Pair<NarrowKey,
 
 /**
  * One round's resolution of [wants]: probe what was never probed, reserve the content rows' admission in ONE all-or-nothing step (BEFORE
- * any document crosses the wire — the identity probe reads no content column and reserves nothing), then fetch them by id.
+ * any document crosses the wire — the identity probe reads no content column and reserves nothing), then fetch them by id. A null
+ * [reservation] is a WRITER (2.69.0, `entities/EntityWriteRead.kt`: serialized by the V28 lock, exempt from the ledger like `loadReadSet`).
  */
-private suspend fun resolve(
+internal suspend fun resolve(
     index: NarrowEntityIndex,
     wants: Map<NarrowKey, Boolean>,
     blueprintsByIdentifier: Map<String, EntityService.ActiveBlueprint>,
-    reservation: ReadLedger.Reservation,
+    reservation: ReadLedger.Reservation?,
 ) {
     val unprobed = wants.filter { (key, content) -> index.needsProbe(key, content) }.toList()
     index.meterProbes(unprobed)
@@ -391,7 +408,7 @@ private suspend fun resolve(
         .map { checkNotNull(index.probedRow(it)) }
     if (toFetch.isEmpty()) return
     val lengths = toFetch.map { checkNotNull(it.lengths) { "a content demand is probed with its lengths" } }
-    reservation.reserve(TARGETS_ONLY_ADMISSION.estimate(lengths, emptySet(), blueprintsByIdentifier))
+    reservation?.reserve(TARGETS_ONLY_ADMISSION.estimate(lengths, emptySet(), blueprintsByIdentifier))
     val blueprintsById = blueprintsByIdentifier.values.associateBy { it.id }
     index.addLoaded(loadRowsById(toFetch.map { checkNotNull(it.id) }, blueprintsById, reservation))
 }
@@ -425,7 +442,7 @@ private fun rehearse(
 internal suspend fun loadResponseIndex(
     pageRows: List<EntityService.RawEntity>,
     activeBlueprints: List<EntityService.ActiveBlueprint>,
-    reservation: ReadLedger.Reservation,
+    reservation: ReadLedger.Reservation?,
     narrow: NarrowReadLimits?,
 ): EntityLookupIndex {
     val blueprintsByIdentifier = activeBlueprints.associateBy { it.identifier }

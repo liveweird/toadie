@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.69.0",
+    date: "2026-12-19",
+    en: `**Faster entity imports.** Loading many entities used to get slower with every entity already stored, because Toadie read every related entity again for each new one, only to check that the references exist. Toadie now looks up just the entities a document names, with the same results, findings and history as before. Creating, editing and syncing entities benefits too. For operators: the setting ENTITY_NARROW_READS (on by default) also controls this; false restores the previous behavior.`,
+    pl: `**Szybszy import encji.** Wczytywanie wielu encji zwalniało z każdą już zapisaną encją, bo przy każdej nowej Toadie odczytywało od nowa wszystkie powiązane encje tylko po to, by sprawdzić, czy odwołania istnieją. Teraz Toadie wyszukuje wyłącznie encje wskazane w dokumencie, a wyniki, uwagi i historia są takie same jak dotąd. Zyskuje na tym także tworzenie, edycja i synchronizacja encji. Dla osób zarządzających serwerem: tą zmianą steruje także ustawienie ENTITY_NARROW_READS (domyślnie włączone); wartość false przywraca poprzednie działanie.`,
+  },
+  {
     version: "2.68.0",
     date: "2026-12-19",
     en: `**See repository addresses shared by several entities.** When ADR conformance is on, the **Errors** page in the Port world now lists every entity whose repository address another entity also has, with links to the others. A conformance runner that reports by repository address cannot tell such entities apart, but it can name an entity by its identifier instead. Sharing an address can be intentional, for example in a monorepo, so this is something to check rather than a mistake. The list is updated at the next conformance reconciliation.`,

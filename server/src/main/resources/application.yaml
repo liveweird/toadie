@@ -147,7 +147,9 @@ entityQuery:
 # read budget; true or false (anything else refuses to start), false = exactly the 2.48.0 reads.
 # narrowReads (2.60.0, .claude/docs/security.md "A page or single read fetches only the rows its answer consults"): an entity list page
 # and a single entity read fetch (and reserve) only the rows their answer consults instead of every row of every blueprint they touch;
-# true or false (anything else refuses to start), false = exactly the 2.59.0 reads.
+# true or false (anything else refuses to start), false = exactly the 2.59.0 reads. Since 2.69.0 the same switch chooses an entity
+# WRITE's validation read (.claude/docs/security.md "A write judges a document against the rows it names"): true probes the named
+# targets by identity and counts the create caps in one statement, false = exactly the 2.68.0 write.
 entityRead:
   waitMillis: "$ENTITY_READ_WAIT_MILLIS:3000"
   integrationWaitMillis: "$INTEGRATION_READ_WAIT_MILLIS:2000"

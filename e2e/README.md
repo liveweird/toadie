@@ -142,7 +142,8 @@ Run configurations back to back, one probe at a time, and repeat one to see the 
 so the same probe against `true` (the default) compares the shared workspace with per-request reads;
 the telemetry's `ledgerSharedBytes` (the report's "Shared workspace peak" column) is the
 generation's part of the ledger. Likewise, since 2.60.0, `--app-env ENTITY_NARROW_READS=false` runs the entity list page and single read on the
-2.59.0 whole-blueprint path, so the same probe against `true` (the default) is the A/B of the narrowed read.
+2.59.0 whole-blueprint path (and, since 2.69.0, an entity write on the 2.68.0 one: whole-target loads and three separate caps statements), so
+the same probe against `true` (the default) is the A/B of the narrowed read and write.
 `npm run test:smoke` covers the pure replication and report modules; the live run is manual and
 adds no Playwright scenario.
 

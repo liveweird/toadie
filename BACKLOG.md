@@ -143,11 +143,16 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
   every exported row's properties and stays at 8x: it is refused above ~8 MiB of exported rows
   (probe cell B13, rich payloads from ~7,300 entities). Encode and release one entity at a time.
 
-- [new] **Import gets slower per document as the workspace grows.** 9.3 ms per document at ~500
-  entities, 57 ms at ~8,700 (6.2x; services 7.2x), 17 documents/s at 10,000, about six minutes
-  for a full load. Profile the planner and the per-document re-reads; batch the existence checks. Create and
-  update still validate against the whole-target load (`loadReadSet`); the narrowed read of 2.60.0
-  (`entities/EntityNarrowRead.kt`: demand-driven rounds over an identity probe) is the tool to reuse for it.
+- [new] **A browser that leaves before its answer is logged as a server error.** Ktor raises `CancellationException: Response was
+  cancelled` while writing to a closed connection, and the catch-all (`plugins/ErrorHandling.kt`, `respondInternalError`) logs it at ERROR as
+  an unhandled exception. Nobody sees a failure, but it hides real errors in the log. Log it at DEBUG, only when the connection is gone.
+
+- [new] **Import still does some O(workspace) work per document.** 2.69.0 removed the whole-blueprint loads from every entity write.
+  Measured 2026-12-19 (`probe:ontology`, one run per path, 9,990 documents): 47 s instead of 6 min 49 s, and 4.1 ms per document
+  in the first 1,000 entities against 5.1 ms between 5,000 and 10,000 (before: 9.2 and 57.2). What is left per document: one scan of the
+  active rows for the caps' counts and byte sum, every blueprint definition read and decoded (`loadActiveBlueprints`), and a rename's scan of
+  its referrer blueprints; a public create on a blueprint with an inbound aggregation still loads its source rows whole. Candidates only if
+  it ever matters: a counter row for the caps (a migration) and a definitions cache keyed by the ontology revision.
 
 - [new] **Aggregation pages still load their source blueprints whole.** Since 2.60.0 a list page or a
   GET fetches only the rows its answer consults, but an aggregation that can look inbound (no

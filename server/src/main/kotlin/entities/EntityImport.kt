@@ -673,7 +673,7 @@ private suspend fun EntityService.writeEntityRow(
     val expected = verdict.expectedUpdatedAt
     return try {
         if (verdict.existingId == null) {
-            val created = create(verdict.pass1, callerId, source, EntityWriteKind.IMPORT)
+            val created = createStored(verdict.pass1, callerId, source, EntityWriteKind.IMPORT)
             storedIds[index] = created.id
             stamps[index] = created.updatedAt
             EntityPass1Write(

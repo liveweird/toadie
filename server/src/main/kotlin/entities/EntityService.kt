@@ -73,6 +73,9 @@ data class EntityListResult(val items: List<EntityResponse>, val total: Long, va
  */
 data class EntityUpdateResult(val affected: Int, val cascaded: List<String>, val renamedFrom: String?, val updatedAt: Long? = null)
 
+/** What the import's create keeps of the row it wrote ([EntityService.createStored]): its id and the `updatedAt` stamp the row carries. */
+internal data class WrittenEntity(val id: UInt, val updatedAt: Long)
+
 /** [EntityService.delete]'s outcome: affected-row count plus the deleted identity (for the audit). */
 data class EntityDeleteResult(val affected: Int, val blueprint: String?, val identifier: String?)
 
@@ -265,7 +268,7 @@ class EntityService(
             .toList()
 
     /** Everything [toResponse] needs beyond one row's own columns — built once per call. */
-    private data class EntityContext(
+    internal data class EntityContext(
         val blueprintsById: Map<UInt, ActiveBlueprint>,
         val definitionsByIdentifier: Map<String, BlueprintDefinition>,
         val snapshot: EntityLookupIndex,
@@ -358,7 +361,9 @@ class EntityService(
      * `list`/`read`/`create` materialize [RawEntity] rows plus the [EntityContext] snapshot INSIDE
      * their transaction, then map them through this function AFTER it closes, so a pathological
      * jq expression or a large aggregation fan-out never pins a pooled R2DBC connection or the
-     * entity write lock. The effective team is computed FIRST — it feeds the response `team`
+     * entity write lock. (What a create does under its lock is the bounded identity lookups of the discovery —
+     * no jq, no document decode, and for a blueprint with an INBOUND aggregation not even those: it loads the whole source rows, as
+     * 2.68.0 did, and evaluates only here.) The effective team is computed FIRST — it feeds the response `team`
      * field, the jq calculation input, and every `$team` mirror/aggregation terminal alike.
      * `findings` is unchanged: computed against the STORED document, never the computed values.
      * `suspend` since v1.28.1: computed-property evaluation now runs on [JqEvaluator]'s bounded
@@ -400,7 +405,7 @@ class EntityService(
     // `q` predicate, and the blueprint folded-lookup helpers — lives in `entities/EntityFilter.kt`
     // (the `catalog/CatalogFileFilter.kt` shape), called from [list]/[graph] below.
 
-    private data class Materialized<T>(val payload: T, val context: EntityContext)
+    internal data class Materialized<T>(val payload: T, val context: EntityContext)
 
     /**
      * `q` substring-matches identifier OR title; an unknown `blueprint` identifier is empty
@@ -549,48 +554,46 @@ class EntityService(
         val bytes: Long,
     )
 
+    /**
+     * The public create: the stored entity as a caller reads it (computed properties and findings included). The row is written by
+     * [createRow]; the response index is loaded in the same transaction, BEFORE the insert (the snapshot the write was judged against
+     * has never held the new row), and the computed properties evaluate after the commit.
+     */
     suspend fun create(
         request: EntityRequest,
         callerId: UInt,
         source: SourceWrite = SourceWrite.FromRequest,
         kind: EntityWriteKind = EntityWriteKind.EDIT,
     ): EntityResponse {
-        validateEntityRequest(request) // re-checked service-side so direct callers stay guarded
-        val now = System.currentTimeMillis()
-        val materialized = writeTransaction {
-            val activeBlueprints = loadActiveBlueprints()
-            val blueprintsByIdentifier = activeBlueprints.associateBy { it.identifier }
-            val blueprint = blueprintsByIdentifier[request.blueprint] ?: throw BadRequestException("Unknown blueprint")
-            checkCaps(blueprint.id, documentByteSize(request).toLong())
-            val document = request.toDocument()
-            val definitionsByIdentifier =
-                activeBlueprints.associate { it.identifier to it.definition } + (blueprint.identifier to blueprint.definition)
-            // Writers are exempt from the read budget (`reservation = null`) — already serialized
-            // by the V28 lock, at most one raw candidate set at a time (`.claude/docs/persistence.md`).
-            val targets = narrowTargets(listOf(blueprint.definition), definitionsByIdentifier, computed = true)
-            val readSet = loadReadSet(Op.FALSE, targets, blueprintsByIdentifier, reservation = null, TARGETS_ONLY_ADMISSION)
-            val findings = entityFindings(document, blueprint.definition, readSet.snapshot.targetExists, request.team)
-            requireNoFindings(findings)
-            val id = insertRow(request, blueprint.id, document, callerId, now, source)
-            eventService.recordInTransaction(id, callerId, entityCreationEvent(blueprint.identifier, kind))
-            bumpOntologyRevision() // V39, ch.nokillswit.infra.db.OntologyRevision — one bump per committed write
-            val row = joined().selectAll().where { Entities.id eq id }.singleOrNull()
-                ?: error("entity $id vanished between insert and read-back")
-            val blueprintsById = activeBlueprints.associateBy { it.id } + (blueprint.id to blueprint)
-            val context = EntityContext(blueprintsById, definitionsByIdentifier, readSet.snapshot, jq, now)
-            Materialized(row.toRawEntity(), context)
+        val created = createRow(request, callerId, source, kind, withResponse = true)
+        val materialized = checkNotNull(created.materialized) { "a create asked for its response carries it" }
+        return try {
+            toResponse(materialized.payload, materialized.context)
+        } catch (abandon: NarrowReadAbandoned) {
+            // Never expected: the response asked for a key its discovery did not. The row IS committed, so it is answered by the ordinary
+            // read (with its own whole-path fallback, and waiting for room like any user's read) instead of a 500.
+            narrowReads.noteAbandon(abandon, NarrowSite.WRITE)
+            read(created.id, wait = userReadWait()) ?: error("entity ${created.id} vanished after its create")
         }
-        return toResponse(materialized.payload, materialized.context)
     }
 
-    private suspend fun checkCaps(blueprintId: UInt, incomingBytes: Long) {
-        if (Entities.selectAll().where { active() }.count() >= MAX_ENTITIES_TOTAL) {
-            throw BadRequestException("The entity registry is full ($MAX_ENTITIES_TOTAL entities)")
+    /**
+     * The import's create (2.69.0): the same write — caps, findings, row, history event, ontology revision, one locked transaction — but
+     * nothing is read back or computed, because the import keeps only the id and the stamp the row carries ([WrittenEntity]).
+     */
+    internal suspend fun createStored(
+        request: EntityRequest,
+        callerId: UInt,
+        source: SourceWrite,
+        kind: EntityWriteKind,
+    ): WrittenEntity {
+        if (!narrowReads.enabled) {
+            // The switch is off: exactly 2.68.0's import create — the public create, response and all, of which the import keeps the stamp.
+            val response = create(request, callerId, source, kind)
+            return WrittenEntity(response.id, response.updatedAt)
         }
-        if (Entities.selectAll().where { (Entities.blueprintId eq blueprintId) and active() }.count() >= MAX_ENTITIES_PER_BLUEPRINT) {
-            throw BadRequestException("This blueprint's entities are full ($MAX_ENTITIES_PER_BLUEPRINT entities)")
-        }
-        checkDocumentByteBudget(incomingBytes)
+        val created = createRow(request, callerId, source, kind, withResponse = false)
+        return WrittenEntity(created.id, created.now)
     }
 
     /**
@@ -601,12 +604,15 @@ class EntityService(
      * (already loaded by the caller) — a replace/update only grows the workspace by the
      * DIFFERENCE, so a shrinking edit frees room for a later create.
      */
-    private suspend fun checkDocumentByteBudget(incomingBytes: Long, replacingBytes: Long = 0L) {
+    internal suspend fun checkDocumentByteBudget(incomingBytes: Long, replacingBytes: Long = 0L) {
         val documentSum = Sum(octetLength(Entities.document), LongColumnType())
         val teamSum = Sum(octetLength(Entities.team), LongColumnType())
         val row = Entities.select(documentSum, teamSum).where { active() }.singleOrNull()
             ?: error("an aggregate SELECT without GROUP BY must always answer exactly one row")
-        val total = (row.getOrNull(documentSum) ?: 0L) + (row.getOrNull(teamSum) ?: 0L)
+        requireByteRoom((row.getOrNull(documentSum) ?: 0L) + (row.getOrNull(teamSum) ?: 0L), incomingBytes, replacingBytes)
+    }
+
+    internal fun requireByteRoom(total: Long, incomingBytes: Long, replacingBytes: Long) {
         if (total - replacingBytes + incomingBytes > workspaceDocumentBytes) {
             throw BadRequestException("The entity workspace is full ($workspaceDocumentBytes bytes of documents)")
         }
@@ -632,10 +638,30 @@ class EntityService(
         else -> after()
     }
 
-    private fun requireNoFindings(findings: List<EntityFinding>) {
+    internal fun requireNoFindings(findings: List<EntityFinding>) {
         if (findings.isNotEmpty()) {
             throw EntityInvalidException(findings)
         }
+    }
+
+    /**
+     * The create's write: the row, its CREATED history event and the ontology-revision bump, in the caller's locked transaction —
+     * kept here, beside the other three sites that write `entities` (`EntityWriteSitesTest`), though the create itself (`EntityCreate.kt`)
+     * lives in extension functions.
+     */
+    internal suspend fun storeCreated(
+        request: EntityRequest,
+        blueprint: ActiveBlueprint,
+        document: EntityDocument,
+        callerId: UInt,
+        now: Long,
+        source: SourceWrite,
+        kind: EntityWriteKind,
+    ): UInt {
+        val id = insertRow(request, blueprint.id, document, callerId, now, source)
+        eventService.recordInTransaction(id, callerId, entityCreationEvent(blueprint.identifier, kind))
+        bumpOntologyRevision() // V39, ch.nokillswit.infra.db.OntologyRevision — one bump per committed write
+        return id
     }
 
     private suspend fun insertRow(
@@ -739,7 +765,6 @@ class EntityService(
         if (expectedSourceUrl != null && row[Entities.sourceUrl] != expectedSourceUrl) throw EntityStaleException(STALE_CHANGED)
         validateEntityRequest(request) // re-checked service-side so direct callers stay guarded
         val activeBlueprints = loadActiveBlueprints()
-        val blueprintsByIdentifier = activeBlueprints.associateBy { it.identifier }
         val blueprintsById = activeBlueprints.associateBy { it.id }
         val currentBlueprint = blueprintsById[row[Entities.blueprintId].value]
             ?: error("entity $id references a blueprint that is not active")
@@ -776,20 +801,17 @@ class EntityService(
         // Budgeted on the bytes that will actually be stored — AFTER the self-reference rewrite,
         // so a rename never drifts from what `octet_length` reports on the next write.
         if (!kind.leavesDocumentUntouched) checkDocumentByteBudget(documentByteSize(document, team).toLong(), replacingBytes)
-        val definitionsByIdentifierForTargets = blueprintsByIdentifier.mapValues { it.value.definition }
-        val baseTargets = narrowTargets(listOf(currentBlueprint.definition), definitionsByIdentifierForTargets, computed = false)
-        val baseSnapshot = loadReadSet(Op.FALSE, baseTargets, blueprintsByIdentifier, reservation = null, TARGETS_ONLY_ADMISSION).snapshot
-        // The SELECT backing baseSnapshot runs before THIS row's identifier rename is written,
-        // so a self-blueprint relation naming the row's own NEW identifier would be wrongly
-        // rejected; treat it as a synthetic self-match.
-        val targetExists: TargetExists = { targetBlueprint, entityId ->
-            (targetBlueprint == currentBlueprint.identifier && entityId == request.identifier) ||
-                baseSnapshot.targetExists(targetBlueprint, entityId)
-        }
         val definition = currentBlueprint.definition
+        // The SELECT backing the targets runs before THIS row's identifier rename is written, so a self-blueprint relation naming the
+        // row's own NEW identifier would be wrongly rejected; treat it as a synthetic self-match.
         requireNoFindings(
-            strictFindings(kind, clear, definition, { entityFindings(document, definition, targetExists, team) }) {
-                entityFindings(storedState.document, definition, targetExists, storedState.team)
+            judgeTargets(activeBlueprints, definition) { exists ->
+                val targetExists: TargetExists = { targetBlueprint, entityId ->
+                    (targetBlueprint == currentBlueprint.identifier && entityId == request.identifier) || exists(targetBlueprint, entityId)
+                }
+                strictFindings(kind, clear, definition, { entityFindings(document, definition, targetExists, team) }) {
+                    entityFindings(storedState.document, definition, targetExists, storedState.team)
+                }
             },
         )
 

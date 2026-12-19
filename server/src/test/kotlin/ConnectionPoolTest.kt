@@ -5,6 +5,7 @@ import ch.nokillswit.infra.db.DEFAULT_IDLE_IN_TRANSACTION_TIMEOUT
 import ch.nokillswit.infra.db.DatabaseKey
 import ch.nokillswit.infra.db.withIdleInTransactionTimeout
 import ch.nokillswit.plugins.ProblemDetail
+import ch.nokillswit.telemetry.PoolFigures
 import ch.nokillswit.telemetry.figures
 import ch.nokillswit.users.UserService
 import io.ktor.client.call.body
@@ -788,10 +789,12 @@ class ConnectionPoolTest {
         val pool = application.attributes[ConnectionPoolKey]
         // r2dbc-pool 1.0.2 exposes PoolMetrics; an upgrade that dropped it would silently blank the pool figures of the telemetry panel.
         assertTrue(pool.metrics.isPresent, "r2dbc-pool exposes PoolMetrics")
+        // The pool warms up and takes the boot's own connections back asynchronously: wait (bounded) for it to settle, then judge it.
+        val settled = { figures: PoolFigures -> figures.acquired == 0 && figures.allocated >= 1 && figures.idle == figures.allocated }
+        withTimeoutOrNull(5_000) { while (!settled(assertNotNull(pool.figures()))) delay(10) }
         val idle = assertNotNull(pool.figures())
-        assertEquals(0, idle.acquired)
+        assertTrue(settled(idle), "nothing is in use and everything allocated is idle: $idle")
         assertEquals(0, idle.pendingAcquire)
-        assertTrue(idle.allocated >= 1 && idle.idle == idle.allocated, "everything allocated is idle: $idle")
         suspendTransaction(application.attributes[DatabaseKey]) {
             touchDatabase()
             assertEquals(1, assertNotNull(pool.figures()).acquired, "the open transaction holds one connection")

@@ -362,6 +362,15 @@ ch.nokillswit
 │                       `NarrowEntityIndex`, `loadResponseIndex`, the constant-text identity probe,
 │                       `NarrowReadLimits` and the abandon-to-whole-path fallback; `security.md` "A page
 │                       or single read fetches only the rows its answer consults"),
+│                       EntityCreate.kt (2.69.0 — the create as `EntityService` extension functions,
+│                       the `EntitySync.kt` shape: `createRow` (caps, findings, the public create's
+│                       response index, the row, its event and the revision bump; the import asks for
+│                       no response), `judgeTargets`, the caps one-by-one twin),
+│                       EntityWriteRead.kt (2.69.0 — what a write reads: `judgeByIdentity`, the
+│                       write's own pure judge against the recording index with one identity probe
+│                       per round, and `readWorkspaceTotals` (the caps' one aggregate);
+│                       `security.md` "A write judges a document against the
+│                       rows it names, not the rows it might name"),
 │                       EntityConformanceFacts.kt (2.42.0: the `ConformanceFactsSource` seam an
 │                       entity query's `$rules`/`$violations` read through, `ConformanceFacts`, and
 │                       the re-key from entity id to the evaluator's row identity)

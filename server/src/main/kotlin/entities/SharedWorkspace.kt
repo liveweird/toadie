@@ -50,7 +50,8 @@ private val log = LoggerFactory.getLogger("ch.nokillswit.entities.SharedWorkspac
  * `entityRead.*` as the entity service reads it: the 2.48.0 [waits], (2.49.0) whether whole-workspace reads share one decoded
  * workspace per ontology revision ([sharedWorkspace]; off by default — the test suite's posture, `.claude/docs/testing.md`) and (2.60.0)
  * whether a list page or a single read fetches only the rows its answer consults ([narrowReads], ON by default, bounded by
- * [narrowLimits]; off = exactly the 2.59.0 read).
+ * [narrowLimits]; off = exactly the 2.59.0 read) — since 2.69.0 also whether an entity write probes the targets it names by identity
+ * instead of loading every row of every blueprint it might name (off = exactly the 2.68.0 write).
  */
 class EntityReadSettings(
     val waits: ReadWaitSettings = ReadWaitSettings(),
