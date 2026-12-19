@@ -1543,6 +1543,14 @@ paths:
         Fetch worker/queue capacity exhaustion also answers `502`. Native DNS may outlive
         cancellation on a bounded worker; the deadline bounds the caller's wait, not native
         execution. Cancelled resolution cannot initiate a later HTTP request.
+
+        2.66.0, opt-in: when the operator configured a read-only source-host token (`SOURCE_GITHUB_TOKEN`, `SOURCE_GITLAB_TOKENS`)
+        and the address is a file of that provider, the content is read through the provider's API with that token — any file
+        the token can read is readable by every signed-in user through this route (blueprints: an ADMIN), and what is imported
+        stays in the workspace. If that read fails for any reason the fetch falls back to exactly what it does without a token
+        (the address given), and a failure of that is the answer. The whole request, lookup and fallback included, is bounded at
+        20 seconds (`502`). An address longer than the accepted maximum is refused with the uniform `400` before anything parses
+        it. With no token configured no request carries a credential.
       requestBody:
         required: true
         content:
@@ -2983,6 +2991,14 @@ paths:
         the response body is capped at 1 MB, and one 10-second deadline covers validation,
         DNS resolution, connection/headers, and the complete response body. Upstream
         failures (non-200, deadline expiry, body-read failure, oversize) answer `502`.
+
+        2.66.0, opt-in: when the operator configured a read-only source-host token (`SOURCE_GITHUB_TOKEN`, `SOURCE_GITLAB_TOKENS`)
+        and the address is a file of that provider, the content is read through the provider's API with that token — any file
+        the token can read is readable by every signed-in user through this route (blueprints: an ADMIN), and what is imported
+        stays in the workspace. If that read fails for any reason the fetch falls back to exactly what it does without a token
+        (the address given), and a failure of that is the answer. The whole request, lookup and fallback included, is bounded at
+        20 seconds (`502`). An address longer than the accepted maximum is refused with the uniform `400` before anything parses
+        it. With no token configured no request carries a credential.
       requestBody:
         required: true
         content:
@@ -3287,8 +3303,10 @@ paths:
       summary: The remote file of a source location, and whether it changed after the import
       description: |
         Any authenticated user. Reads the last commit that touched the location's repository file — its id and its committer
-        date — from the PUBLIC API of github.com or gitlab.com (2.64.0), and says whether the file changed AFTER its entities
-        were imported or synced. Never the file's content, never a request to the address as written: the call is built by the
+        date — from the API of github.com or gitlab.com (2.64.0; the PUBLIC API unless the operator configured a read-only
+        source-host token for that provider, 2.66.0 — then private repositories the token can read are answered too, a rejected
+        token falls back to the public API, and an `OK` answer the token gave is believed 5 minutes instead of 30), and says whether the file changed AFTER its entities
+        were imported or synced. Never the file's content (a token, when configured, is sent only to the provider's fixed API origin and never in any response), never a request to the address as written: the call is built by the
         server from the parsed address and a fixed provider origin, through the same SSRF-guarded fetcher as every other
         outbound call (no redirects, no proxy, one ten-second deadline, the bounded shared pool).
 
@@ -4075,6 +4093,14 @@ paths:
         cached copy. The lookup is bounded (three seconds, a provider call at most five) and best-effort: when
         the commit cannot be read the given address is fetched and `source` carries no `revision`; another
         kind of address, or a pinned commit, omits `source`. It never fails the fetch itself.
+
+        2.66.0, opt-in: when the operator configured a read-only source-host token (`SOURCE_GITHUB_TOKEN`, `SOURCE_GITLAB_TOKENS`)
+        and the address is a file of that provider, the content is read through the provider's API with that token — any file
+        the token can read is readable by every signed-in user through this route (blueprints: an ADMIN), and what is imported
+        stays in the workspace. If that read fails for any reason the fetch falls back to exactly what it does without a token
+        (the address given), and a failure of that is the answer. The whole request, lookup and fallback included, is bounded at
+        20 seconds (`502`). An address longer than the accepted maximum is refused with the uniform `400` before anything parses
+        it. With no token configured no request carries a credential.
       requestBody:
         required: true
         content:

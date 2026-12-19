@@ -201,11 +201,13 @@ fun Application.configureEntityRoutes() {
                                     *sourceAuditFields(rawUrl, found.file),
                                     "status" to (state?.status ?: SourceRemoteStatus.UNAVAILABLE).name,
                                     "calls" to found.calls,
+                                    "authenticated" to found.authenticated,
                                 )
                             }
                             FetchSource(
                                 FetchSourceResponse(found.key, found.file.provider, state?.revision, state?.committedAt),
                                 found.contentUrl,
+                                found.resolved,
                             )
                         }
                     },

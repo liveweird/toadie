@@ -357,3 +357,15 @@ sso:
   scopes: "$SSO_SCOPES:openid email profile"
   # Comma-separated email domains admitted for linking AND account creation; blank = any verified email.
   allowedEmailDomains: "$SSO_ALLOWED_EMAIL_DOMAINS:"
+
+# Source host tokens (infra/fetch/SourceHostsConfig.kt, `.claude/docs/security.md` "Source host tokens", 2.66.0): an OPTIONAL read-only token for
+# github.com and one for gitlab.com. Blank (the default) = Toadie behaves exactly as without them. With a token, EVERY signed-in user can read, through
+# Toadie, any file the token can read (up to 1 MiB, plus its last-commit id and date): create it read-only and limited to the catalog repositories.
+# A malformed value refuses to start (the message names the key only); the token is never logged, audited or returned.
+sourceHosts:
+  github:
+    # A GitHub token with read access to repository contents (a fine-grained token: Contents read-only on the catalog repositories).
+    token: "$SOURCE_GITHUB_TOKEN:"
+  gitlab:
+    # One `gitlab.com=<token>` entry: a project or group access token with the Reporter role and the read_api scope.
+    tokens: "$SOURCE_GITLAB_TOKENS:"

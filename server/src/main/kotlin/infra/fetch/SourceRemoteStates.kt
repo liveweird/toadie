@@ -30,6 +30,10 @@ data class SourceRemoteState(
     val retryAt: Long?,
     val calls: Int,
     val path: String? = null,
+    /**
+     * True when the call that gave this answer carried a configured token (2.66.0; the audit's `authenticated`; never in a response).
+     */
+    val authenticated: Boolean = false,
 )
 
 /**
@@ -39,16 +43,23 @@ data class SourceRemoteState(
  * - **No call:** an address that is not a repository file (a repository or tree page, another host) and a file pinned to a commit
  *   id — answered from the text alone, never cached.
  * - **Cache:** keyed by provider + project + ref-and-path (two spellings of one file share an entry), capacity [CAPACITY], oldest
- *   evicted. Freshness: an `OK` answer [OK_TTL_MILLIS] (no token exists yet — 30 minutes keeps about thirty files inside the
- *   unauthenticated hourly limit), `NOT_FOUND`/`FORBIDDEN` an hour (one such file costs up to four calls), `UNAVAILABLE` 1 minute,
- *   `RATE_LIMITED` until the provider's reset (at most an hour). A good answer is RETAINED longer than it is fresh
- *   ([RETAIN_MILLIS]) so a failure can still show the last good commit with its age. An answer that needed no call (the provider
- *   is blocked) is never stored, so it cannot push a good one out.
+ *   evicted. Freshness: an `OK` answer [OK_TTL_MILLIS] (30 minutes keeps about thirty files inside the unauthenticated hourly
+ *   limit) — or, for an answer the configured token itself gave (2.66.0), [OK_TTL_AUTHENTICATED_MILLIS] (5 minutes: the token's
+ *   allowance is far larger) — `NOT_FOUND`/`FORBIDDEN` an hour (one such file costs up to four calls; a `FORBIDDEN` given only because
+ *   the token is rejected lasts the rejection window, [SourceTokens.REJECTED_WINDOW_MILLIS]; a negative answer read WITHOUT a token
+ *   that is in use — its allowance or the caller's budget was spent — only 1 minute, since a private file looks missing without it),
+ *   `UNAVAILABLE` 1 minute, `RATE_LIMITED`
+ *   until the provider's reset (at most an hour). A good answer is RETAINED longer than it is fresh ([RETAIN_MILLIS]) so a failure can
+ *   still show the last good commit with its age. An answer that needed no call (the provider is blocked) is never stored, so it
+ *   cannot push a good one out.
  * - **Refresh:** `refresh` bypasses freshness at most once per [REFRESH_SPACING_MILLIS] per FILE, however its address is spelled; a
  *   refused refresh is simply answered from the cache (never an error).
- * - **Per-user budget:** the provider's allowance is ONE pool for the whole instance (60 an hour on GitHub without a token), and a
- *   fetch-time lookup always reads fresh, so each user's lookups stop at [FETCH_CALLS_PER_USER] calls per [FETCH_WINDOW_MILLIS];
- *   past it the fetch goes on without a commit.
+ * - **Per-user budget** ([SourceCallBudgets]): the provider's allowance is ONE pool for the whole instance (60 an hour on GitHub
+ *   without a token), and a fetch-time lookup always reads fresh, so each user's unauthenticated lookups stop at
+ *   [FETCH_CALLS_PER_USER] calls per [FETCH_WINDOW_MILLIS]; token-bearing calls have their own 300 an hour; past either the fetch goes
+ *   on without the credential that is spent (and without a commit when neither is left). A page check is charged for its token-bearing
+ *   calls too; past that budget it shows the last state this process remembers (or `UNAVAILABLE`) without a call, never an answer read
+ *   without the token. Its unauthenticated calls are not charged to a user: the cache, the refresh spacing and the block bound them.
  * - **One read per file at a time:** identical checks queue on a striped lock and share the answer the first one got, so five people
  *   opening the page spend one call per file, and a slow read can never overwrite a newer one. The whole wait is bounded by
  *   [CHECK_BUDGET_MILLIS]; past it the caller gets `UNAVAILABLE` (with the last good commit), which is not cached.
@@ -69,12 +80,11 @@ class SourceRemoteStates(
     // Striped by cache key: two files sharing a stripe merely queue behind each other.
     private val reads = Array(READ_STRIPES) { Mutex() }
 
-    private class Spent(val calls: Int, val until: Long)
-
-    private val fetchCalls = BoundedTtlStore<Long, Spent>(CAPACITY, WhenFull.EVICT_OLDEST, clock) { it.until }
-
-    /** The state of [reference]; [refresh] asks the provider again, within the per-file spacing. */
-    suspend fun check(reference: SourceReference, refresh: Boolean): SourceRemoteState {
+    /**
+     * The state of [reference]; [refresh] asks the provider again, within the per-file spacing. Token-bearing calls are charged to
+     * [userId] ([SourceCallBudgets]).
+     */
+    suspend fun check(reference: SourceReference, refresh: Boolean, userId: Long): SourceRemoteState {
         val file = when (reference) {
             is SourceReference.Other -> return local(SourceRemoteStatus.UNSUPPORTED_HOST)
             is SourceReference.NotAFile -> return local(SourceRemoteStatus.NOT_A_FILE)
@@ -89,9 +99,19 @@ class SourceRemoteStates(
             val mayForce = refresh && forced.admit(key, now + REFRESH_SPACING_MILLIS) == Admission.ADMITTED
             if (!mayForce) return cached.state.copy(calls = 0)
         }
+        if (client.tokenInUse(file.provider) && client.budgets.spent(userId, token = true) >= SourceCallBudgets.TOKEN_CALLS_PER_USER) {
+            return cached?.state?.copy(calls = 0)
+                ?: failure(SourceRemoteStatus.UNAVAILABLE, null, now, null, 0, UNAVAILABLE_TTL_MILLIS).state
+        }
         val calls = AtomicInteger()
-        return withTimeoutOrNull(CHECK_BUDGET_MILLIS) { fetch(file, key, cached, calls) }
-            ?: failure(SourceRemoteStatus.UNAVAILABLE, goodOf(cached), clock(), null, calls.get(), UNAVAILABLE_TTL_MILLIS).state
+        val tokenCalls = AtomicInteger()
+        try {
+            return withTimeoutOrNull(CHECK_BUDGET_MILLIS) { fetch(file, key, cached, calls, tokenCalls) }
+                ?: failure(SourceRemoteStatus.UNAVAILABLE, goodOf(cached), clock(), null, calls.get(), UNAVAILABLE_TTL_MILLIS).state
+                    .copy(authenticated = tokenCalls.get() > 0)
+        } finally {
+            client.budgets.spend(userId, token = true, calls = tokenCalls.get())
+        }
     }
 
     /**
@@ -110,21 +130,33 @@ class SourceRemoteStates(
         val file = parseSourceReference(trimmed) as? SourceReference.RepositoryFile ?: return null
         if (file.pinnedCommit) return null
         val locationKey = sourceLocationKey(trimmed)
-        if (spentBy(userId) >= FETCH_CALLS_PER_USER) return FetchLookup(locationKey, file, null, null, 0)
+        val budgets = client.budgets
+        // The lookup goes on while either credential still has budget: the token's (when one is in use) or the unauthenticated one.
+        val tokenLeft = budgets.spent(userId, token = true) < SourceCallBudgets.TOKEN_CALLS_PER_USER
+        val plainLeft = budgets.spent(userId, token = false) < SourceCallBudgets.UNAUTHENTICATED_CALLS_PER_USER
+        if (!plainLeft && !(tokenLeft && client.tokenInUse(file.provider))) return FetchLookup(locationKey, file, null, null, 0)
         val calls = AtomicInteger()
+        val tokenCalls = AtomicInteger()
         val state = try {
-            withTimeoutOrNull(budgetMillis) { fetch(file, cacheKey(file), peek(cacheKey(file)), calls) }
+            withTimeoutOrNull(budgetMillis) {
+                fetch(file, cacheKey(file), peek(cacheKey(file)), calls, tokenCalls) { token -> if (token) tokenLeft else plainLeft }
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: RuntimeException) {
             null
         } finally {
-            spend(userId, calls.get())
+            budgets.spend(userId, token = true, calls = tokenCalls.get())
+            budgets.spend(userId, token = false, calls = calls.get() - tokenCalls.get())
         }
         val contentUrl = state?.takeIf { it.status == SourceRemoteStatus.OK }?.let { read ->
-            if (read.revision == null || read.path == null) null else GitHostClient.contentUrl(file, read.path, read.revision)
+            if (read.revision == null || read.path == null) null else runCatching { GitHostClient.contentUrl(file, read.path,
+                read.revision) }.getOrNull()
         }
-        return FetchLookup(locationKey, file, state, contentUrl, calls.get())
+        val resolved = state?.takeIf { it.status == SourceRemoteStatus.OK }?.let { read ->
+            if (read.revision == null || read.path == null) null else ResolvedSourceFile(read.path, read.revision)
+        }
+        return FetchLookup(locationKey, file, state, contentUrl, calls.get(), resolved, state?.authenticated ?: (tokenCalls.get() > 0))
     }
 
     /**
@@ -138,19 +170,9 @@ class SourceRemoteStates(
         val state: SourceRemoteState?,
         val contentUrl: String?,
         val calls: Int,
+        val resolved: ResolvedSourceFile? = null,
+        val authenticated: Boolean = false,
     )
-
-    // update() hands over an expired entry too: a window that has ended is judged here.
-    private fun spentBy(userId: Long): Int =
-        fetchCalls.update(userId) { current -> current to (current?.takeIf { clock() < it.until }?.calls ?: 0) }
-
-    private fun spend(userId: Long, calls: Int) {
-        if (calls == 0) return
-        // The window starts with the first call and is not extended by later ones.
-        val first = Spent(calls, clock() + FETCH_WINDOW_MILLIS)
-        if (fetchCalls.admit(userId, first) == Admission.ADMITTED) return
-        fetchCalls.update(userId) { current -> current?.let { Spent(it.calls + calls, it.until) } to Unit }
-    }
 
     private fun local(status: SourceRemoteStatus) = SourceRemoteState(status, null, null, clock(), null, 0)
 
@@ -168,10 +190,12 @@ class SourceRemoteStates(
         key: String,
         seen: Entry?,
         calls: AtomicInteger,
+        tokenCalls: AtomicInteger,
+        allowed: (Boolean) -> Boolean = { true },
     ): SourceRemoteState =
         reads[Math.floorMod(key.hashCode(), READ_STRIPES)].withLock {
             val current = peek(key)
-            if (current != null && current !== seen) current.state.copy(calls = 0) else read(file, key, current, calls)
+            if (current != null && current !== seen) current.state.copy(calls = 0) else read(file, key, current, calls, tokenCalls, allowed)
         }
 
     private suspend fun read(
@@ -179,25 +203,39 @@ class SourceRemoteStates(
         key: String,
         previous: Entry?,
         calls: AtomicInteger,
+        tokenCalls: AtomicInteger,
+        allowed: (Boolean) -> Boolean,
     ): SourceRemoteState {
-        val outcome = client.latestCommit(file, onCall = { calls.incrementAndGet() })
+        val outcome = client.latestCommit(
+            file,
+            onCall = { calls.incrementAndGet() },
+            onTokenCall = { tokenCalls.incrementAndGet() },
+            allowed = allowed,
+        )
         val now = clock()
         val lookup = outcome.lookup
         val good = goodOf(previous)
+        val missingTtl = if (outcome.tokenSkipped) UNAVAILABLE_TTL_MILLIS else NOT_FOUND_TTL_MILLIS
         val entry = when (lookup) {
             is CommitLookup.Found -> {
                 val read = state(SourceRemoteStatus.OK, lookup.revision, lookup.committedAt, now, null, outcome.calls)
                     .copy(path = outcome.path)
-                entry(read, OK_TTL_MILLIS, null)
+                entry(read, if (outcome.authenticated) OK_TTL_AUTHENTICATED_MILLIS else OK_TTL_MILLIS, null)
             }
-            CommitLookup.NotFound -> failure(SourceRemoteStatus.NOT_FOUND, good, now, null, outcome.calls, NOT_FOUND_TTL_MILLIS)
-            CommitLookup.Forbidden -> failure(SourceRemoteStatus.FORBIDDEN, good, now, null, outcome.calls, NOT_FOUND_TTL_MILLIS)
+            CommitLookup.NotFound -> failure(SourceRemoteStatus.NOT_FOUND, good, now, null, outcome.calls, missingTtl)
+            // Given only because the token is rejected: believed no longer than the rejection window.
+            CommitLookup.Forbidden -> failure(
+                SourceRemoteStatus.FORBIDDEN, good, now, null, outcome.calls,
+                if (outcome.forbiddenByRejectedToken) SourceTokens.REJECTED_WINDOW_MILLIS else missingTtl,
+            )
             is CommitLookup.RateLimited ->
                 failure(SourceRemoteStatus.RATE_LIMITED, good, now, lookup.retryAt, outcome.calls, (lookup.retryAt - now).coerceAtLeast(1))
             CommitLookup.Unavailable -> failure(SourceRemoteStatus.UNAVAILABLE, good, now, null, outcome.calls, UNAVAILABLE_TTL_MILLIS)
         }
-        if (outcome.calls > 0) store(key, entry)
-        return entry.state
+        // An answer that needed no call (the provider is blocked) is never stored; one that did carries whether the token gave it.
+        val marked = Entry(entry.state.copy(authenticated = outcome.authenticated), entry.freshUntil, entry.retainUntil, entry.lastGood)
+        if (outcome.calls > 0) store(key, marked)
+        return marked.state
     }
 
     private fun state(status: SourceRemoteStatus, revision: String?, committedAt: Long?, checkedAt: Long, retryAt: Long?, calls: Int) =
@@ -228,14 +266,15 @@ class SourceRemoteStates(
     companion object {
         const val CAPACITY = 2_000
         const val OK_TTL_MILLIS = 30 * 60_000L
+        const val OK_TTL_AUTHENTICATED_MILLIS = 5 * 60_000L
         const val NOT_FOUND_TTL_MILLIS = 60 * 60_000L
         const val UNAVAILABLE_TTL_MILLIS = 60_000L
         const val RETAIN_MILLIS = 24 * 3_600_000L
         const val REFRESH_SPACING_MILLIS = 30_000L
         const val FETCH_LOOKUP_BUDGET_MILLIS = 3_000L
         const val CHECK_BUDGET_MILLIS = 20_000L
-        const val FETCH_CALLS_PER_USER = 30
-        const val FETCH_WINDOW_MILLIS = 3_600_000L
+        const val FETCH_CALLS_PER_USER = SourceCallBudgets.UNAUTHENTICATED_CALLS_PER_USER
+        const val FETCH_WINDOW_MILLIS = SourceCallBudgets.WINDOW_MILLIS
         private const val READ_STRIPES = 256
     }
 }

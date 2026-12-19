@@ -72,6 +72,10 @@ fun ApplicationTestBuilder.configureApp(vararg overrides: Pair<String, String>) 
                 // bump, every test app builds its own service (each would decode the whole shared database), and the 2.48.0 budget suites
                 // pin the unshared arithmetic. The shared-workspace suites opt in with "true".
                 "entityRead.sharedWorkspace" to "false",
+                // 2.66.0: no source-host token ever reaches a test app, whatever the developer's shell exports (the application.yaml
+                // `$SOURCE_GITHUB_TOKEN:` substitution reads the environment); token tests publish their own `SourceTokensKey`.
+                "sourceHosts.github.token" to "",
+                "sourceHosts.gitlab.tokens" to "",
                 *overrides,
             )
         )

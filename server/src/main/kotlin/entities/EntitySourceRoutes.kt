@@ -99,7 +99,7 @@ fun Application.configureEntitySourceRoutes() {
                     else -> throw BadRequestException("refresh must be true or false")
                 }
                 val reference = parseSourceReference(location.sourceUrl)
-                val state = remote.check(reference, refresh)
+                val state = remote.check(reference, refresh, caller.userId.toLong())
                 if (state.calls > 0) {
                     audit(
                         "entity_source.remote_checked",
@@ -107,6 +107,7 @@ fun Application.configureEntitySourceRoutes() {
                         *sourceAuditFields(location.sourceUrl, reference),
                         "status" to state.status.name,
                         "calls" to state.calls,
+                        "authenticated" to state.authenticated,
                     )
                 }
                 call.respond(HttpStatusCode.OK, state.toResponse(location, review))

@@ -123,6 +123,14 @@ class SourceReferenceTest {
     }
 
     @Test
+    fun `an address no fetch would accept is not parsed at all`() {
+        val file = "https://github.com/acme/repo/blob/main/"
+        assertIs<SourceReference.RepositoryFile>(parseSourceReference(file + "a".repeat(2_048 - file.length)), "exactly at the limit")
+        assertIs<SourceReference.Other>(parseSourceReference(file + "a".repeat(2_049 - file.length)), "one over")
+        assertIs<SourceReference.Other>(parseSourceReference(file + "a/".repeat(5_000_000)), "ten megabytes")
+    }
+
+    @Test
     fun `any other host is other and never a file`() {
         listOf(
             "https://example.com/blob/main/f.json",

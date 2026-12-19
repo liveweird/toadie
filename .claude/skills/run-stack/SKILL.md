@@ -52,6 +52,25 @@ optional keys of the same ConfigMap. Hammurabi's key is an Integration-clients k
 (minted through the API until the SPA offers it).
 For a throwaway local check use a separate compose project (`-p`, its own ports) — never the long-lived one.
 
+## Source host tokens (private repositories on github.com and gitlab.com)
+
+Optional and OFF by default. With `SOURCE_GITHUB_TOKEN` and/or `SOURCE_GITLAB_TOKENS` (`gitlab.com=<token>`) set, Toadie can read files and
+last-commit facts in the private repositories the token can read, under the provider's larger request allowance; without them nothing changes.
+**Exposure:** every signed-in user can then read, through Toadie, any file the token can read (blueprints: an ADMIN), so create each token
+read-only and limited to the catalog repositories. Rule and enforcement: `.claude/docs/security.md` "Source host tokens".
+
+- **Minimal scopes.** GitHub: a fine-grained personal access token, repository access limited to the catalog repositories, **Contents: Read-only**
+  (Metadata read-only comes with it). GitLab: a project or group access token with the **Reporter** role and the **`read_api`** scope. Classic
+  GitHub tokens and GitLab personal access tokens reach the whole account: do not use them. Give each an expiry.
+- **Compose.** The two variables are passed through with empty defaults: put them in the shell or the git-ignored `.env` (never in a tracked file) and
+  recreate only the app container: `docker compose up -d --no-deps app`. Never `down -v` the default project.
+- **Kubernetes.** Optional keys of `toadie-secrets` (never the ConfigMap): `kubectl -n toadie patch secret toadie-secrets --type merge -p
+  "{\"stringData\":{\"SOURCE_GITHUB_TOKEN\":\"<token>\",\"SOURCE_GITLAB_TOKENS\":\"gitlab.com=<token>\"}}"`, then
+  `kubectl -n toadie rollout restart deployment/app`.
+- **Verify.** The boot log carries one WARN per configured token ("every signed-in user can read ..."). A provider answering 401 to a token logs ONE
+  line per 10 minutes naming the host and the variable (never the token): public files stay readable, private ones read as forbidden on the Source
+  locations page until the token is replaced. A malformed value refuses to start and names the key only.
+
 ## Enable Okta SSO
 
 SSO is opt-in (`SSO_ENABLED`, default `false`) and adds a "Sign in with Okta" button above the password

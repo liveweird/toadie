@@ -193,6 +193,21 @@ spec:
                   name: toadie-secrets
                   key: SSO_CLIENT_SECRET
                   optional: true
+            # Optional read-only source-host tokens (2.66.0, `.claude/docs/security.md` "Source host tokens"). Absent keys leave Toadie
+            # behaving as before. With one set, EVERY signed-in user can read any file that token can read. Add them to the Secret
+            # out-of-band (command in `k8s/templates/secret.yaml`); SOURCE_GITLAB_TOKENS is written `gitlab.com=<token>`.
+            - name: SOURCE_GITHUB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: toadie-secrets
+                  key: SOURCE_GITHUB_TOKEN
+                  optional: true
+            - name: SOURCE_GITLAB_TOKENS
+              valueFrom:
+                secretKeyRef:
+                  name: toadie-secrets
+                  key: SOURCE_GITLAB_TOKENS
+                  optional: true
             # Outbound email (password reset, email MFA). Ships disabled — set "smtp" plus real
             # SMTP_HOST/MAIL_FROM to enable (production refuses the `log` transport). SMTP
             # credentials come from the Secret, the public URL from the ConfigMap below.

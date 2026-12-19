@@ -494,6 +494,26 @@ describe("deployment and verification safety defaults", () => {
     expect(composeSource).not.toContain("SSO_");
   });
 
+  it("keeps source host tokens opt-in: empty compose pass-throughs, optional Secret refs in k8s, blank defaults in application.yaml", () => {
+    const names = ["SOURCE_GITHUB_TOKEN", "SOURCE_GITLAB_TOKENS"];
+    const environment = parse(composeSource).services.app.environment;
+    const env = parse(appDeploymentSource).spec.template.spec.containers[0].env;
+    const entries = env.filter((entry) => entry.name.startsWith("SOURCE_"));
+    expect(entries.map((entry) => entry.name).sort()).toEqual(names);
+    // The YAML keys the server reads (SourceHostsConfig) sit under `sourceHosts`, one per variable.
+    const block = applicationYamlSource.match(/^sourceHosts:\n((?: {2}.*\n?)+)/m)[1];
+    expect(block).toMatch(/^ {2}github:\n(?: {4}#.*\n)* {4}token: "\$SOURCE_GITHUB_TOKEN:"$/m);
+    expect(block).toMatch(/^ {2}gitlab:\n(?: {4}#.*\n)* {4}tokens: "\$SOURCE_GITLAB_TOKENS:"$/m);
+    for (const name of names) {
+      // Empty by default: with no token Toadie behaves exactly as before. Never a value in a committed file.
+      expect(environment[name]).toBe(`\${${name}:-}`);
+      expect(applicationYamlSource).toContain(`"$${name}:"`);
+      // A token is a credential: the Secret, never the ConfigMap, and optional so an absent key changes nothing.
+      const ref = entries.find((entry) => entry.name === name).valueFrom.secretKeyRef;
+      expect(ref).toEqual({ name: "toadie-secrets", key: name, optional: true });
+    }
+  });
+
   it("keeps ADR conformance opt-in: every k8s key is an optional ConfigMap ref, compose defaults it off, and the e2e stack turns it on", () => {
     const env = parse(appDeploymentSource).spec.template.spec.containers[0].env;
     const conformance = env.filter((entry) => entry.name.startsWith("CONFORMANCE_"));

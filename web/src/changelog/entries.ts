@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.66.0",
+    date: "2026-12-19",
+    en: `**Read private repositories for source locations and URL imports.** An operator can now give Toadie one read-only token for GitHub (\`SOURCE_GITHUB_TOKEN\`) and one for GitLab (\`SOURCE_GITLAB_TOKENS\`, as \`gitlab.com=<token>\`). With a token, the **Source locations** checks and imports from a URL can read files and last-commit dates in private repositories, and Toadie asks the provider again after 5 minutes instead of 30. Without a token, nothing changes. If a token is rejected or cannot read a file, Toadie falls back to the public address. **With a token, every signed-in user can read through Toadie whatever that token can read**, so give it only the repositories your catalog needs.`,
+    pl: `**Czytaj prywatne repozytoria w lokalizacjach źródeł i importach z adresu URL.** Operator może teraz dać Toadie jeden token tylko do odczytu dla GitHuba (\`SOURCE_GITHUB_TOKEN\`) i jeden dla GitLaba (\`SOURCE_GITLAB_TOKENS\`, w postaci \`gitlab.com=<token>\`). Z tokenem sprawdzanie **Lokalizacji źródeł** i importy z adresu URL mogą czytać pliki i daty ostatnich zmian w prywatnych repozytoriach, a Toadie pyta dostawcę ponownie po 5 minutach zamiast po 30. Bez tokenu nic się nie zmienia. Jeśli token zostanie odrzucony albo nie może odczytać pliku, Toadie wraca do publicznego adresu. **Z tokenem każdy zalogowany użytkownik/każda zalogowana użytkowniczka może przez Toadie czytać wszystko, co ten token może czytać**, więc nadaj mu tylko repozytoria potrzebne katalogowi.`,
+  },
+  {
     version: "2.65.0",
     date: "2026-12-19",
     en: `**Sync a whole source file, without losing your changes.** In **Source locations**, choose **Sync from source** to compare the file with the entities in Toadie. Changes made only in the file are ready to apply, and changes made only in Toadie are kept. If an entity changed in both places, Toadie shows the difference and asks which version to keep; anything you leave undecided stays as it is. If an entity is no longer in the file, you choose whether to keep, unlink or delete it. **Delete** removes a source location: it unlinks its entities or, if you choose so, also deletes them.`,
