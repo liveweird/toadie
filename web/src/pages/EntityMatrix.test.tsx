@@ -36,8 +36,19 @@ const hierarchies = [
   { id: 2, value: "deployment", isDefault: false },
 ];
 
-function renderMatrix({ data = graph, dictionary = hierarchies, status = 200, registry = blueprints } = {}) {
+function renderMatrix({
+  data = graph,
+  dictionary = hierarchies,
+  status = 200,
+  registry = blueprints,
+  overlay = { generatedAt: 1, due: [] as number[], overdue: [] as number[] } as {
+    generatedAt: number;
+    due: number[];
+    overdue: number[];
+  } | null,
+} = {}) {
   const fetch = mockFetch([
+    { match: "/api/v1/entities/review-status", respond: overlay ? { status: 200, body: overlay } : { status: 500, body: {} } },
     { match: "/api/v1/blueprints", respond: { status: 200, body: { items: registry } } },
     { match: "/api/v1/dictionaries/hierarchies", respond: { status: 200, body: { items: dictionary } } },
     { match: "/api/v1/entities/graph", respond: { status, body: data } },
@@ -57,6 +68,34 @@ describe("Entity matrix", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     localStorage.clear();
+  });
+
+  it("marks a due or overdue entity in its row and column headers, with one overlay request and unchanged names", async () => {
+    const fetch = renderMatrix({ overlay: { generatedAt: 1, due: [2], overdue: [1] } });
+    const user = userEvent.setup();
+    await chooseService(user);
+    const table = await screen.findByRole("table", { name: "Entity dependencies" });
+
+    // Alpha (overdue) and Beta (due) each head one row and one column.
+    await within(table).findAllByRole("img", { name: "Review overdue" });
+    expect(within(table).getAllByRole("img", { name: "Review overdue" })).toHaveLength(2);
+    expect(within(table).getAllByRole("img", { name: "Review due" })).toHaveLength(2);
+    const [alphaRow] = within(table).getAllByRole("rowheader");
+    expect(within(alphaRow).getByRole("img", { name: "Review overdue" })).toBeInTheDocument();
+    // Text, native titles and the cell names do not move.
+    expect(within(table).getAllByRole("rowheader").map((header) => header.textContent)).toEqual(["Alphaalpha", "Betabeta"]);
+    expect(alphaRow.querySelector("[title]")).toHaveAttribute("title", "Alpha (alpha)");
+    expect(within(table).getByRole("button", { name: "Alpha (alpha) → Beta (beta): 3 dependencies" })).toBeVisible();
+    expect(fetch.mock.calls.filter(([url]) => url === "/api/v1/entities/review-status")).toHaveLength(1);
+  });
+
+  it("a failed review overlay leaves the matrix drawn without markers", async () => {
+    renderMatrix({ overlay: null });
+    const user = userEvent.setup();
+    await chooseService(user);
+    const table = await screen.findByRole("table", { name: "Entity dependencies" });
+    expect(within(table).getAllByRole("rowheader")).toHaveLength(2);
+    expect(within(table).queryByRole("img")).not.toBeInTheDocument();
   });
 
   it("loads the entire graph only after blueprint selection and shows directional counts", async () => {

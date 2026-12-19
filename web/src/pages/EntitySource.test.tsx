@@ -27,9 +27,11 @@ const LOCATION = entitySourceResponse({
 function renderPage(
   source: () => Response = () => Response.json(LOCATION),
   remote: (url: string) => Response = () => Response.json(entitySourceRemoteStateResponse()),
-  members = [entityResponse({ identifier: "checkout" }), entityResponse({ id: 6, identifier: "billing", title: "Billing" })],
+  members = [entityResponse({ id: 5, identifier: "checkout" }), entityResponse({ id: 6, identifier: "billing", title: "Billing" })],
+  overlay: { status: number; body: unknown } = { status: 500, body: {} },
 ) {
   const stub = mockFetch([
+    { match: "/api/v1/entities/review-status", respond: overlay },
     { match: `/api/v1/entity-sources/${KEY}/remote-state`, respond: remote },
     { match: `/api/v1/entity-sources/${KEY}`, respond: source },
     { match: "/api/v1/entities", respond: () => Response.json(pageOf(members)) },
@@ -69,6 +71,25 @@ describe("EntitySource details page", () => {
     expect(stub.mock.calls.some(([url]) => String(url).includes(`sourceKey=${KEY}`))).toBe(true);
     // The key, never the address, is what reaches a path or a query string.
     expect(stub.mock.calls.every(([url]) => !String(url).includes("gitlab.example.test"))).toBe(true);
+  });
+
+  test("a due or overdue entity of the location wears the review marker beside its identifier; a failed overlay shows none", async () => {
+    const stub = renderPage(undefined, undefined, undefined, {
+      status: 200,
+      body: { generatedAt: 1, due: [6], overdue: [5] },
+    });
+    const checkout = (await screen.findByRole("link", { name: "checkout" })).closest("tr")!;
+    expect(await within(checkout).findByRole("img", { name: /^Review overdue/ })).toBeInTheDocument();
+    const billing = screen.getByRole("link", { name: "billing" }).closest("tr")!;
+    expect(within(billing).getByRole("img", { name: /^Review due/ })).toBeInTheDocument();
+    expect(stub.mock.calls.filter(([url]) => url === "/api/v1/entities/review-status")).toHaveLength(1);
+  });
+
+  test("a failed review overlay shows no marker on the location's entities", async () => {
+    const stub = renderPage();
+    await screen.findByRole("link", { name: "checkout" });
+    await waitFor(() => expect(stub.mock.calls.some(([url]) => url === "/api/v1/entities/review-status")).toBe(true));
+    expect(screen.queryByRole("img", { name: /^Review / })).not.toBeInTheDocument();
   });
 
   test("Export JSON downloads the location's entities as one bare array", async () => {

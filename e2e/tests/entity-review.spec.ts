@@ -302,3 +302,82 @@ test("the Entities list shows the review marker by shape, filters by review stat
     await cleanUp(page.request, headers, seed);
   }
 });
+
+test("the Entity graph and the Entity hierarchy wear the review marker beside the name and filter by review status", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await login(page);
+  const headers = await adminHeaders(page);
+  const seed: Seed = { entityIds: [] };
+  const marker = uniqueText("e2e-erev");
+  const dueIdentifier = `${marker}-due`;
+  const overdueIdentifier = `${marker}-over`;
+  const currentIdentifier = `${marker}-cur`;
+  const dueTitle = "E2E Review Due";
+  const overdueTitle = "E2E Review Overdue";
+  const currentTitle = "E2E Review Current";
+
+  try {
+    await createBlueprint(page.request, headers, seed, marker);
+    const dueId = await createEntity(page.request, headers, seed, marker, dueIdentifier, dueTitle);
+    const overdueId = await createEntity(page.request, headers, seed, marker, overdueIdentifier, overdueTitle);
+    await createEntity(page.request, headers, seed, marker, currentIdentifier, currentTitle);
+
+    // Both canvases read the SAME overlay, once each; stubbing it makes the statuses deterministic
+    // while the graph itself stays real.
+    await page.route("**/api/v1/entities/review-status", (route) =>
+      route.fulfill({ json: { generatedAt: Date.now(), due: [dueId], overdue: [overdueId] } }),
+    );
+
+    // 1. The Entity graph: a node wears the marker next to its title; a current one wears nothing.
+    await page.goto("/entity-graph");
+    await expect(page.getByRole("heading", { name: "Entity graph" })).toBeVisible();
+    await openFilters(page);
+    await page.getByRole("textbox", { name: "Search" }).fill(marker);
+    const node = (identifier: string) =>
+      page.locator(".react-flow__node").filter({ has: page.getByText(identifier, { exact: true }) });
+    await expect(node(dueIdentifier)).toBeVisible();
+    await expect(node(dueIdentifier).getByRole("img", { name: /^Review due/ })).toBeVisible();
+    await expect(node(overdueIdentifier).getByRole("img", { name: /^Review overdue/ })).toBeVisible();
+    await expect(node(currentIdentifier).getByRole("img", { name: /^Review/ })).toHaveCount(0);
+    // The node keeps its title and identifier text beside the marker.
+    await expect(node(dueIdentifier).getByText(dueTitle, { exact: true })).toBeVisible();
+
+    // 2. The Entity hierarchy: the row's identity wears the marker beside the title.
+    await page.goto("/entity-hierarchy");
+    await expect(page.getByRole("heading", { name: "Entity hierarchy" })).toBeVisible();
+    await openFilters(page);
+    await page.getByRole("textbox", { name: "Search" }).fill(marker);
+    const identity = (title: string) => page.getByText(title, { exact: true }).locator("..");
+    await expect(page.getByText(currentTitle, { exact: true })).toBeVisible();
+    await expect(identity(dueTitle).getByRole("img", { name: /^Review due/ })).toBeVisible();
+    await expect(identity(overdueTitle).getByRole("img", { name: /^Review overdue/ })).toBeVisible();
+    await expect(identity(currentTitle).getByRole("img", { name: /^Review/ })).toHaveCount(0);
+    // The row's controls keep their names.
+    await expect(page.getByRole("button", { name: `Operations for ${dueTitle}` })).toBeVisible();
+
+    // 3. The Review status filter asks the REAL server, for which three fresh entities are current:
+    // "Overdue" hides them all, "Current" brings them back, and the choice rides the Bulk change link.
+    const reviewStatus = page.getByRole("combobox", { name: "Review status" });
+    await reviewStatus.click();
+    await Promise.all([
+      page.waitForResponse((r) => r.url().includes("/api/v1/entities/graph?") && r.url().includes("reviewStatus=OVERDUE") && r.ok()),
+      page.getByRole("option", { name: "Overdue", exact: true }).click(),
+    ]);
+    await expect(page.getByText(currentTitle, { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Bulk change" })).toHaveAttribute("href", /reviewStatus=overdue/);
+    await reviewStatus.click();
+    await page.getByRole("option", { name: "Current", exact: true }).click();
+    await expect(page.getByText(currentTitle, { exact: true })).toBeVisible();
+
+    // 4. The Entity graph keeps its own choice (filters are stored per view) and narrows the same way.
+    await page.goto("/entity-graph");
+    await expect(node(currentIdentifier)).toBeVisible();
+    await page.getByRole("combobox", { name: "Review status" }).click();
+    await page.getByRole("option", { name: "Overdue", exact: true }).click();
+    await expect(node(currentIdentifier)).toHaveCount(0);
+    await page.getByRole("button", { name: "Clear review status filter" }).click();
+    await expect(node(currentIdentifier)).toBeVisible();
+  } finally {
+    await cleanUp(page.request, headers, seed);
+  }
+});

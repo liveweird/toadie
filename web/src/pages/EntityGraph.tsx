@@ -67,6 +67,7 @@ import {
 import {
   buildEntityHierarchy,
   entityGraphEdgeKey,
+  stampReviewStatus,
   effectiveHierarchyId,
   filterEdgesByTierFocus,
   filterEntityGraph,
@@ -98,6 +99,7 @@ import { useEntityGraphLevelView } from "../hooks/useEntityGraphLevelView";
 import { useGraphLayoutWorker } from "../hooks/useGraphLayoutWorker";
 import { useLargeGraphGate } from "../hooks/useLargeGraphGate";
 import { useStableIdSet } from "../hooks/useStableIdSet";
+import { useEntityReviewStatus } from "../hooks/useEntityReviewStatus";
 import { useSessionUserId } from "../auth";
 
 const NODE_TYPES = { entity: EntityGraphNode, entityGroup: EntityGroupNode };
@@ -310,7 +312,7 @@ export default function EntityGraph() {
   const { blueprints, loading: blueprintsLoading } = useBlueprints();
   const activeBlueprints = useMemo(() => blueprints.map((b) => b.identifier), [blueprints]);
   const tierOf = useMemo(() => blueprintTierLookup(blueprints), [blueprints]);
-  const filters = useEntityGraphFilterState("entityGraph", activeBlueprints, blueprintsLoading, tierOf);
+  const filters = useEntityGraphFilterState("entityGraph", activeBlueprints, blueprintsLoading, tierOf, { review: true });
   const focus = filters.controls.focus;
   const { hierarchies } = useHierarchies();
   const [storedHierarchyId, setStoredHierarchyId] = useStoredState("entityGraph.hierarchy", "", isString);
@@ -469,15 +471,29 @@ export default function EntityGraph() {
   const [nodes, setNodes] = useNodesState<LaidOutNode<EntityGraphNodeApi>>([]);
   const [edges, setEdges] = useEdgesState<Edge>([]);
 
+  // The review overlay (2.74.0) is stamped on the nodes ALREADY on the canvas, never on the layout
+  // job or `baseLayout`: a status that arrives late or moves (a mark) must not re-run dagre, refit
+  // the view or reset a drag in flight. One request for the page; the ref keeps a rebuilt canvas
+  // (below) stamped without making the rebuild depend on the overlay.
+  const { statusOf } = useEntityReviewStatus();
+  const statusRef = useRef(statusOf);
+  useEffect(() => {
+    statusRef.current = statusOf;
+    setNodes((current) => stampReviewStatus(current, statusOf));
+  }, [statusOf, setNodes]);
+
   useEffect(() => {
     const separated = separateHierarchyFrameNodes(
       baseLayout.nodes,
       hierarchyFrameGroupsOf(baseLayout.nodes),
     );
     setNodes(
-      mode === "manual"
-        ? applyManualPositions(separated, positions)
-        : separated,
+      stampReviewStatus(
+        mode === "manual"
+          ? applyManualPositions(separated, positions)
+          : separated,
+        statusRef.current,
+      ),
     );
     setEdges(baseLayout.edges);
   }, [mode, baseLayout, positions, setNodes, setEdges]);
@@ -697,6 +713,7 @@ export default function EntityGraph() {
           blueprint={singleVisibleBlueprint(filters.values.blueprints, activeBlueprints)}
           q={filters.values.q}
           team={filters.values.team}
+          reviewFilter={filters.controls.review}
         />
       </EntityGraphToolbar>
 

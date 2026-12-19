@@ -4,6 +4,7 @@ import { useEntityOptions } from "../hooks/useEntityOptions";
 import type { EntityGraphFilterControlsState } from "../hooks/useEntityGraphFilterState";
 import { TEAM_BLUEPRINT } from "../utils/systemBlueprints";
 import ClearableTextInput from "./ClearableTextInput";
+import ReviewStatusSelect from "./ReviewStatusSelect";
 import TierFocusSelect from "./TierFocusSelect";
 
 /**
@@ -14,7 +15,8 @@ import TierFocusSelect from "./TierFocusSelect";
  * appended so it keeps displaying — the registry-Select idiom). The blueprint slot moved OUT of
  * this panel to the always-visible `BlueprintPills` row (`EntityGraphToolbar.tsx`). Since
  * 2.18.0 the tier Focus (`TierFocusSelect`, "up to tier N") sits beside them; the hook folds it
- * into the visible blueprints. Rendered inside the Filters section via `EntityGraphToolbar.tsx`.
+ * into the visible blueprints. The Review status select (2.74.0) follows, only where the page asked
+ * the hook for it. Rendered inside the Filters section via `EntityGraphToolbar.tsx`.
  */
 export default function EntityGraphFilterControls({
   controls,
@@ -59,6 +61,7 @@ export default function EntityGraphFilterControls({
       {showFocus && controls.setFocus && (
         <TierFocusSelect value={controls.focus ?? null} onChange={controls.setFocus} />
       )}
+      {controls.setReview && <ReviewStatusSelect value={controls.review ?? null} onChange={controls.setReview} />}
     </>
   );
 }

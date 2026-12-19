@@ -221,3 +221,27 @@ export function buildEntityHierarchy(graph: EntityGraph, hierarchyId: string): H
 
   return roots;
 }
+
+/**
+ * Stamps the review overlay (2.74.0) on the drawn ENTITY nodes' data, by their own entity id: a
+ * synthetic group node (type `entityGroup`) is no entity and gets nothing, and a collapsed node
+ * shows its own status, never its hidden descendants'. Pure decoration — it runs on the nodes
+ * already on the canvas, never on the layout job, so a status that arrives late or moves (a mark,
+ * a policy change) can neither re-run dagre nor refit the view; only the nodes whose status
+ * differs get a new object (the rest, their positions and a drag in flight, are untouched), and
+ * the SAME array comes back when nothing differs, so the state setter bails out.
+ */
+export function stampReviewStatus<T extends { type?: string; data: { apiNode: { entityId: number }; review?: unknown } }>(
+  nodes: T[],
+  statusOf: (entityId: number) => string | undefined,
+): T[] {
+  let changed = false;
+  const next = nodes.map((n) => {
+    if (n.type !== "entity") return n;
+    const status = statusOf(n.data.apiNode.entityId);
+    if (n.data.review === status) return n;
+    changed = true;
+    return { ...n, data: { ...n.data, review: status } };
+  });
+  return changed ? next : nodes;
+}

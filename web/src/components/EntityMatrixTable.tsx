@@ -2,9 +2,11 @@ import { useId, type CSSProperties, type ReactNode } from "react";
 import { Group, Pagination, Stack, Table, Text, UnstyledButton } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import type { EntityGraphNode } from "../api/entities";
+import type { EntityReviewStatus } from "../api/entityReview";
 import themeClasses from "../theme.module.css";
 import type { MatrixAxisGroup, MatrixCellCategory } from "../utils/entityMatrix";
 import DataTable from "./DataTable";
+import ReviewStatusIcon from "./ReviewStatusIcon";
 import classes from "./EntityMatrixTable.module.css";
 
 const LEVELS = [
@@ -67,18 +69,25 @@ function AxisPager({ label, page, total, pageSize, onChange }: {
   );
 }
 
-function Identity({ entity }: { entity: EntityGraphNode }) {
+/** The review overlay's lookup (2.74.0), read by entity id; the page owns the one request. */
+type StatusOf = (id: number) => EntityReviewStatus | undefined;
+
+function Identity({ entity, statusOf }: { entity: EntityGraphNode; statusOf: StatusOf }) {
   return (
     <div title={`${entity.title} (${entity.identifier})`} className={classes.identity}>
-      <span>{entity.title}</span>
+      {/* The marker takes the title line's own height: no row or column changes size. */}
+      <div className={classes.identityTitle}>
+        <span>{entity.title}</span>
+        <ReviewStatusIcon status={statusOf(entity.entityId)} />
+      </div>
       <Text component="span" size="xs" className={classes.mutedLabel}>{entity.identifier}</Text>
     </div>
   );
 }
 
-function ParentIdentity({ parent }: { parent: EntityGraphNode | null }) {
+function ParentIdentity({ parent, statusOf }: { parent: EntityGraphNode | null; statusOf: StatusOf }) {
   const { t } = useTranslation();
-  return parent ? <Identity entity={parent} /> : <Text size="xs" truncate className={classes.mutedLabel}>{t("entityMatrix.noParent")}</Text>;
+  return parent ? <Identity entity={parent} statusOf={statusOf} /> : <Text size="xs" truncate className={classes.mutedLabel}>{t("entityMatrix.noParent")}</Text>;
 }
 
 function axisHeaders(groups: readonly MatrixAxisGroup[], prefix: string) {
@@ -99,7 +108,7 @@ function axisHeaders(groups: readonly MatrixAxisGroup[], prefix: string) {
 
 export default function EntityMatrixTable({
   controls, rowGroups, columnGroups, showParentGroups, counts, rowTotal, columnTotal, pageSize, rowPage, columnPage,
-  onRowPageChange, onColumnPageChange, categoryFor, onSelectCell,
+  onRowPageChange, onColumnPageChange, categoryFor, onSelectCell, statusOf,
 }: {
   controls: ReactNode;
   rowGroups: readonly MatrixAxisGroup[];
@@ -115,6 +124,7 @@ export default function EntityMatrixTable({
   onColumnPageChange: (page: number) => void;
   categoryFor: (rowId: string, columnId: string) => MatrixCellCategory;
   onSelectCell: (rowId: string, columnId: string, trigger: HTMLButtonElement) => void;
+  statusOf: StatusOf;
 }) {
   const { t } = useTranslation();
   const tableId = useId();
@@ -167,7 +177,7 @@ export default function EntityMatrixTable({
                 {corner}
                 {columnHeaders.map((group) => (
                   <Table.Th key={group.id} id={group.id} scope="colgroup" colSpan={group.leaves.length} className={classes.columnGroup}>
-                    <ParentIdentity parent={group.parent} />
+                    <ParentIdentity parent={group.parent} statusOf={statusOf} />
                   </Table.Th>
                 ))}
               </Table.Tr>
@@ -176,7 +186,7 @@ export default function EntityMatrixTable({
               {!showParentGroups && corner}
               {columns.map((column) => (
                 <Table.Th key={column.entity.id} id={column.id} scope="col" className={classes.columnHeader}>
-                  <div className={classes.columnIdentity}><Identity entity={column.entity} /></div>
+                  <div className={classes.columnIdentity}><Identity entity={column.entity} statusOf={statusOf} /></div>
                 </Table.Th>
               ))}
             </Table.Tr>
@@ -187,10 +197,10 @@ export default function EntityMatrixTable({
                 <Table.Tr key={row.entity.id}>
                   {showParentGroups && groupIndex === 0 && (
                     <Table.Th id={group.id} scope="rowgroup" rowSpan={group.leaves.length} className={classes.rowGroup}>
-                      <ParentIdentity parent={group.parent} />
+                      <ParentIdentity parent={group.parent} statusOf={statusOf} />
                     </Table.Th>
                   )}
-                  <Table.Th id={row.id} scope="row" className={classes.rowHeader}><Identity entity={row.entity} /></Table.Th>
+                  <Table.Th id={row.id} scope="row" className={classes.rowHeader}><Identity entity={row.entity} statusOf={statusOf} /></Table.Th>
                   {columns.map((column) => {
                     const count = counts[row.index][column.index];
                     const level = LEVELS.findLast(({ minimum }) => count >= minimum);

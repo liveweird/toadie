@@ -10,6 +10,7 @@ import {
   filterEntityGraph,
   hierarchyEdgeKeys,
   relationsOf,
+  stampReviewStatus,
   toFoldable,
   toTreeLayoutRequest,
 } from "./entityGraph";
@@ -381,3 +382,39 @@ describe("toTreeLayoutRequest", () => {
   });
 });
 
+
+describe("stampReviewStatus", () => {
+  type StubNode = { id: string; type: string; data: { apiNode: { entityId: number }; review?: unknown } };
+  const entity = (id: string, entityId: number, review?: unknown): StubNode => ({
+    id,
+    type: "entity",
+    data: { apiNode: { entityId }, ...(review === undefined ? {} : { review }) },
+  });
+  const statuses: Record<number, string> = { 1: "OVERDUE", 2: "DUE" };
+  const statusOf = (id: number) => statuses[id];
+
+  test("stamps each entity node by its own entity id and leaves a current one unstamped", () => {
+    const stamped = stampReviewStatus([entity("a", 1), entity("b", 2), entity("c", 3)], statusOf);
+    expect(stamped.map((n) => n.data.review)).toEqual(["OVERDUE", "DUE", undefined]);
+  });
+
+  test("a synthetic group node is no entity and is never stamped, even under entity id 0", () => {
+    const group: StubNode = { id: "group:x", type: "entityGroup", data: { apiNode: { entityId: 1 } } };
+    const stamped = stampReviewStatus([group], statusOf);
+    expect(stamped[0]).toBe(group);
+    expect(stamped[0].data.review).toBeUndefined();
+  });
+
+  test("returns the SAME array and node objects when nothing differs, and renews only the nodes that moved", () => {
+    const nodes = [entity("a", 1, "OVERDUE"), entity("b", 2, "DUE"), entity("c", 3)];
+    expect(stampReviewStatus(nodes, statusOf)).toBe(nodes);
+
+    const moved = stampReviewStatus(nodes, (id) => (id === 2 ? undefined : statusOf(id)));
+    expect(moved).not.toBe(nodes);
+    expect(moved[0]).toBe(nodes[0]);
+    expect(moved[2]).toBe(nodes[2]);
+    expect(moved[1].data.review).toBeUndefined();
+    // The rest of the node (its position and the like) is carried over untouched.
+    expect(moved[1].id).toBe("b");
+  });
+});

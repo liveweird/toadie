@@ -184,6 +184,27 @@ describe("EntityVersions page", () => {
     expect(within(properties).getByText("added:")).toBeInTheDocument();
   });
 
+  test("an overdue entity wears the review marker beside its identifier in the header; a failed overlay shows none", async () => {
+    stub({
+      extra: [{ match: "/api/v1/entities/review-status", respond: { status: 200, body: { generatedAt: 1, due: [], overdue: [5] } } }],
+    });
+    const { unmount } = renderPage();
+    const heading = await screen.findByRole("heading", { level: 2, name: "Versions" });
+    expect(await screen.findByRole("img", { name: /^Review overdue/ })).toBeInTheDocument();
+    // The heading keeps its name; the marker sits with the identifier, not in the title.
+    expect(heading).toHaveAccessibleName("Versions");
+    const description = screen.getAllByText("payments-api")[0].closest("p")!;
+    expect(within(description).getByRole("img", { name: /^Review overdue/ })).toBeInTheDocument();
+    unmount();
+
+    vi.unstubAllGlobals();
+    stub({ extra: [{ match: "/api/v1/entities/review-status", respond: { status: 500, body: {} } }] });
+    renderPage();
+    await screen.findByRole("heading", { level: 2, name: "Versions" });
+    await screen.findByText("Comparing version 2 with version 3: 2 fields differ");
+    expect(screen.queryByRole("img", { name: /^Review / })).not.toBeInTheDocument();
+  });
+
   test("a version link compares that version with the one before it; the oldest shows itself", async () => {
     stub();
     const user = userEvent.setup();

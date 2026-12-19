@@ -68,6 +68,23 @@
    - *Expected*: the dialog opens and closes without a request; the page wears the "Review due"
      marker too.
 
+## Scenario: the Entity graph and the Entity hierarchy wear the review marker beside the name and filter by review status
+
+1. The admin seeds a blueprint with three entities through the API and stubs the review-status
+   overlay (`GET /entities/review-status`) to name one as due and one as overdue.
+2. They open `/entity-graph` and narrow it to the run with the Search filter.
+   - *Expected*: the due node wears an image named "Review due", the overdue node one named "Review
+     overdue", the third node nothing; each node still shows its title and identifier.
+3. They open `/entity-hierarchy` and narrow it the same way.
+   - *Expected*: the due and overdue rows wear the same two markers beside the title, the current
+     row nothing, and the row's operations button keeps its name.
+4. In the hierarchy's Filters they set **Review status** to **Overdue**, then to **Current** (the
+   real server answers: three entities created a moment ago are all current).
+   - *Expected*: Overdue hides all three and the **Bulk change** link carries the choice; Current
+     brings them back.
+5. They go back to the Entity graph, set **Overdue** there, then clear it.
+   - *Expected*: the graph remembers its own filters, the nodes disappear and come back.
+
 ## Not covered here (and why)
 
 - **Thresholds against dates** (the due and overdue boundaries, the overlay, the filter statuses,
@@ -77,4 +94,9 @@
 - **A non-admin reading the policy read-only, the 403/400 save errors, Polish wording and every
   rendering branch** — pinned by `ReviewPolicy.test.tsx`, `Entities.review.test.tsx`,
   `ViewEntity.test.tsx` and `EditEntity.test.tsx`.
-- **Bulk "Mark as reviewed", the graph/hierarchy/Errors surfaces** — not part of 2.72.0.
+- **Bulk "Mark as reviewed", the review filter on the canvases** — not part of the marker work.
+- **The marker on the matrix headers, the Errors rows, the source-location members, the rule's
+  records and the Versions header** — pinned by their page tests (`EntityMatrix.test.tsx`,
+  `EntityErrors.test.tsx`, `EntitySource.test.tsx`, `ConformanceRule.test.tsx`,
+  `EntityVersions.test.tsx`); the browser journey covers the two canvases, the only ones with a
+  virtualised or React Flow rendering path of their own.

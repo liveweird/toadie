@@ -1,7 +1,8 @@
 import { useDebouncedValue } from "@mantine/hooks";
 import type { GetEntityGraphQuery } from "../api/entities";
+import { REVIEW_FILTERS, reviewFilterStatuses, type ReviewFilter } from "../utils/reviewStatus";
 import { withinFocus, type Tier } from "../utils/tiers";
-import { isString, isStringArray, useStoredState } from "./useStoredState";
+import { isOneOfOrNull, isString, isStringArray, useStoredState } from "./useStoredState";
 import { useTierFocus } from "./useTierFocus";
 
 /** The raw control values + setters `EntityGraphFilterControls` renders — Search and Team only
@@ -15,6 +16,9 @@ export type EntityGraphFilterControlsState = {
   /** The persisted "up to tier N" Focus; `null` = all tiers. */
   focus: Tier | null;
   setFocus: (next: Tier | null) => void;
+  /** The Review status filter (2.74.0) and its setter; absent on a page that did not ask for it. */
+  review?: ReviewFilter | null;
+  setReview?: (next: ReviewFilter | null) => void;
 };
 
 /** The blueprint-pills row's own state (2.4.1): every ACTIVE blueprint plus which of them the
@@ -62,12 +66,18 @@ export type EntityGraphBlueprintPillsState = {
  * registry has no tiers to resolve), and an active Focus counts +1 into `activeFilterCount`
  * (it is a Select in the filter panel, unlike the pills). The pills themselves stay
  * independent of the Focus: toggling one never changes it, and a dimmed pill is still togglable.
+ *
+ * **Review status (2.74.0).** Only with `{ review: true }` — the Entity graph, hierarchy and Errors
+ * pages. The Backstage export shares this hook but its request knows no such filter, so it neither
+ * offers nor stores one. A stored `${viewKey}.filter.review` choice goes out as `values.reviewStatus`
+ * (the server decides which entities match) and counts +1 into `activeFilterCount`.
  */
 export function useEntityGraphFilterState(
   viewKey: string,
   activeBlueprints: readonly string[],
   registryLoading = false,
   tierOf: (identifier: string) => Tier | null = () => null,
+  { review: withReview = false }: { review?: boolean } = {},
 ): {
   values: GetEntityGraphQuery;
   activeFilterCount: number;
@@ -85,6 +95,12 @@ export function useEntityGraphFilterState(
   const [debouncedQ] = useDebouncedValue(q, 300);
   const [team, setTeam] = useStoredState(`${viewKey}.filter.team`, "", isString);
   const [focus, setFocus] = useTierFocus(`${viewKey}.filter.focusTier`);
+  const [storedReview, setReview] = useStoredState<ReviewFilter | null>(
+    `${viewKey}.filter.review`,
+    null,
+    isOneOfOrNull(REVIEW_FILTERS),
+  );
+  const review = withReview ? storedReview : null;
 
   const activeSet = new Set(activeBlueprints);
   const hiddenActive = storedHidden.filter((id) => activeSet.has(id));
@@ -101,16 +117,17 @@ export function useEntityGraphFilterState(
     blueprints: narrowed ? visible : undefined,
     q: debouncedQ || undefined,
     team: team || undefined,
+    reviewStatus: review ? reviewFilterStatuses(review) : undefined,
   };
 
   const noBlueprints = activeBlueprints.length > 0 && visible.length === 0;
   const ready = (storedHidden.length === 0 && focus === null) || !registryLoading;
-  const activeFilterCount = (q.trim() ? 1 : 0) + (team ? 1 : 0) + (focus === null ? 0 : 1);
+  const activeFilterCount = (q.trim() ? 1 : 0) + (team ? 1 : 0) + (focus === null ? 0 : 1) + (review ? 1 : 0);
 
   return {
     values,
     activeFilterCount,
-    controls: { q, setQ, team, setTeam, focus, setFocus },
+    controls: { q, setQ, team, setTeam, focus, setFocus, ...(withReview ? { review, setReview } : {}) },
     blueprintPills: { active: activeBlueprints, hidden: hiddenActive, setHidden, focus, tierOf },
     noBlueprints,
     ready,

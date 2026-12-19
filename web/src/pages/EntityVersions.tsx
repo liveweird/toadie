@@ -16,9 +16,11 @@ import EntityVersionComparison from "../components/EntityVersionComparison";
 import EntityVersionTimeline from "../components/EntityVersionTimeline";
 import LoadingBlock from "../components/LoadingBlock";
 import PageHeader from "../components/PageHeader";
+import ReviewStatusIcon from "../components/ReviewStatusIcon";
 import { useCopyEntityVersionsLink } from "../hooks/useCopyEntityLink";
 import { useBlueprints } from "../hooks/useBlueprints";
 import { useDeleteConfirm } from "../hooks/useDeleteConfirm";
+import { useEntityReviewStatus } from "../hooks/useEntityReviewStatus";
 import { entityVersionDetailKey, entityVersionFieldsKey, entityVersionListKey, useEntityVersion, useEntityVersionList } from "../hooks/useEntityVersions";
 import { isValidBlueprintIdentifier } from "../utils/blueprintFormValidation";
 import { isValidEntityIdentifier } from "../utils/entityForm";
@@ -52,6 +54,8 @@ function EntityVersionsContent({ entity, blueprint }: { entity: Entity; blueprin
     [blueprint, olderContent, newerContent],
   );
   const rows = useMemo(() => timelineRows(list.data ?? []), [list.data]);
+  // The review overlay (2.74.0): the entity's own marker, beside its identifier in the header.
+  const { statusOf } = useEntityReviewStatus();
   const current = rows.find((row) => row.kind === "version" && row.current);
 
   // The title keeps the number while the dialog closes (the hook clears its target at once), and
@@ -185,7 +189,8 @@ function EntityVersionsContent({ entity, blueprint }: { entity: Entity; blueprin
             {blueprint.title || blueprint.identifier} ·{" "}
             <Text span ff="monospace" inherit>
               {entity.identifier}
-            </Text>
+            </Text>{" "}
+            <ReviewStatusIcon status={statusOf(entity.id)} lastReviewedAt={entity.lastReviewedAt} />
           </>
         }
         backTo={{ to: entityViewPath(entity.blueprint, entity.identifier), label: t("entityVersions.backToEntity") }}

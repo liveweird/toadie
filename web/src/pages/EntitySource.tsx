@@ -15,11 +15,13 @@ import EntitySourceRemoteStatus from "../components/EntitySourceRemoteStatus";
 import LoadingBlock from "../components/LoadingBlock";
 import PageHeader from "../components/PageHeader";
 import PaginationBar from "../components/PaginationBar";
+import ReviewStatusIcon from "../components/ReviewStatusIcon";
 import SortHeader from "../components/SortHeader";
 import SyncEntitySourceModal from "../components/SyncEntitySourceModal";
 import SyncStateText, { syncStateSource } from "../components/SyncStateText";
 import TableLoadingRow from "../components/TableLoadingRow";
 import { useEntitySource, useEntitySourceEntities, useEntitySourceRemote } from "../hooks/useEntitySources";
+import { useEntityReviewStatus } from "../hooks/useEntityReviewStatus";
 import { useEntitySourceExport } from "../hooks/useEntitySourceExport";
 import { usePagedSort } from "../hooks/usePagedSort";
 import { entityViewPath } from "../utils/entityLinks";
@@ -61,6 +63,8 @@ function EntitySourceView({ sourceKey }: { sourceKey: string }) {
     [sourceKey],
     { key: "entitySource", sortFields: SORT_FIELDS },
   );
+  // The review overlay (2.74.0): ONE request for the page, read by entity id in the member rows.
+  const { statusOf } = useEntityReviewStatus();
   const members = useEntitySourceEntities(sourceKey, { page, pageSize, sort: sortParam });
   const remote = useEntitySourceRemote({ key: sourceKey, reference: source.data?.reference ?? { provider: "OTHER", file: false } });
   const sortProps = { activeField: sortField, activeDir: sortDir, onToggle: toggleSort };
@@ -205,15 +209,18 @@ function EntitySourceView({ sourceKey }: { sourceKey: string }) {
               members.data.items.map((entity) => (
                 <Table.Tr key={entity.id}>
                   <Table.Td>
-                    <Anchor
-                      component={RouterLink}
-                      to={entityViewPath(entity.blueprint, entity.identifier)}
-                      size="sm"
-                      ff="monospace"
-                      style={{ overflowWrap: "anywhere" }}
-                    >
-                      {entity.identifier}
-                    </Anchor>
+                    <Group gap={6} wrap="nowrap" align="center">
+                      <Anchor
+                        component={RouterLink}
+                        to={entityViewPath(entity.blueprint, entity.identifier)}
+                        size="sm"
+                        ff="monospace"
+                        style={{ overflowWrap: "anywhere", minWidth: 0 }}
+                      >
+                        {entity.identifier}
+                      </Anchor>
+                      <ReviewStatusIcon status={statusOf(entity.id)} lastReviewedAt={entity.lastReviewedAt} />
+                    </Group>
                     <Text size="xs" c="dimmed" truncate title={entity.title}>
                       {entity.title}
                     </Text>

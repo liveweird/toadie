@@ -130,12 +130,35 @@
   max-inline-size: 100%;
 }
 
-.identity span {
+.identity > span,
+.identityTitle > span {
   display: block;
   max-inline-size: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The title line carries the review marker (2.74.0) after the name: the name keeps the room it had
+   (it shrinks, ellipsised, only by the icon's own width), and the line stays one text line high with
+   the slightly taller icon centred over it, so no row or column changes size. */
+.identityTitle {
+  display: flex;
+  block-size: 1lh;
+  align-items: center;
+  gap: 0.25rem;
+  min-inline-size: 0;
+}
+
+.identityTitle > span:first-child {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+}
+
+/* A column header is set sideways and turned a half-turn; an icon is not text, so turn it back
+   (a clock lying on its side, upside down, would hide its exclamation mark). */
+.columnIdentity [role="img"] svg {
+  transform: rotate(180deg);
 }
 
 .mutedLabel {

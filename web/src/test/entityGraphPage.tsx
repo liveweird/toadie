@@ -37,6 +37,12 @@ const BLUEPRINTS = [
   blueprintResponse({ id: 2, identifier: "service", title: "Service" }),
 ];
 
+/** The review overlay's answer for `mockGraph` (2.74.0); `null` (the default) = the request fails. */
+let reviewOverlay: { generatedAt: number; due: number[]; overdue: number[] } | null = null;
+export function setReviewOverlay(body: typeof reviewOverlay) {
+  reviewOverlay = body;
+}
+
 export function mockGraph(
   mockFetch: FetchMock,
   body: unknown = GRAPH,
@@ -47,6 +53,8 @@ export function mockGraph(
   blueprints: unknown = BLUEPRINTS,
 ) {
   mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+    if (url === "/api/v1/entities/review-status")
+      return Promise.resolve(reviewOverlay ? jsonResponse(200, reviewOverlay) : jsonResponse(500, {}));
     if (url.startsWith("/api/v1/blueprints")) return Promise.resolve(jsonResponse(200, { items: blueprints }));
     if (url.startsWith("/api/v1/dictionaries/hierarchies")) return Promise.resolve(jsonResponse(200, { items: hierarchies }));
     if (url.startsWith("/api/v1/entity-queries")) return Promise.resolve(jsonResponse(200, { items: [] }));

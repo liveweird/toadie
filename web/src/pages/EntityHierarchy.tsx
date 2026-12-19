@@ -5,6 +5,7 @@ import { Link as RouterLink, useNavigate } from "react-router-dom";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconChevronDown, IconChevronRight, IconChevronsDown, IconChevronsUp, IconPin, IconSitemap } from "@tabler/icons-react";
 import { deleteEntity, getEntityGraph, type EntityGraphNode } from "../api/entities";
+import type { EntityReviewStatus } from "../api/entityReview";
 import EntityFindingsBadge from "../components/EntityFindingsBadge";
 import BulkChangeButton from "../components/BulkChangeButton";
 import EntityGraphToolbar from "../components/EntityGraphToolbar";
@@ -15,9 +16,11 @@ import ConfirmDeleteModal from "../components/ConfirmDeleteModal";
 import EmptyState from "../components/EmptyState";
 import HierarchyPicker from "../components/HierarchyPicker";
 import RowActionsMenu from "../components/RowActionsMenu";
+import ReviewStatusIcon from "../components/ReviewStatusIcon";
 import TierDot from "../components/TierDot";
 import { useDeleteConfirm } from "../hooks/useDeleteConfirm";
 import { singleVisibleBlueprint } from "../utils/entityBulk";
+import { useEntityReviewStatus } from "../hooks/useEntityReviewStatus";
 import { useEntityGraphFilterState } from "../hooks/useEntityGraphFilterState";
 import { useEntityQuery } from "../hooks/useEntityQuery";
 import { useQueryDiagnostics } from "../hooks/useQueryDiagnostics";
@@ -46,6 +49,7 @@ function TreeItem({
   hierarchyId,
   onRunQuery,
   tierOf,
+  statusOf,
 }: {
   row: TreeRow<EntityGraphNode>;
   onToggle: (key: string) => void;
@@ -56,6 +60,8 @@ function TreeItem({
   onRunQuery: (query: string) => void;
   /** Blueprint identifier → its fill-in tier (2.18.0), for the dot in the blueprint badge. */
   tierOf: (identifier: string) => Tier | null;
+  /** The review overlay's lookup (2.74.0): the one page-level request, read by entity id. */
+  statusOf: (id: number) => EntityReviewStatus | undefined;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -87,6 +93,7 @@ function TreeItem({
         <Text size="sm" fw={500} className={classes.treeIdentityText}>
           {node.title}
         </Text>
+        <ReviewStatusIcon status={statusOf(node.entityId)} />
         <Anchor
           component={RouterLink}
           to={entityViewPath(node.blueprint, node.identifier)}
@@ -136,7 +143,9 @@ export default function EntityHierarchy() {
   const { blueprints, loading: blueprintsLoading } = useBlueprints();
   const activeBlueprints = useMemo(() => blueprints.map((b) => b.identifier), [blueprints]);
   const tierOf = useMemo(() => blueprintTierLookup(blueprints), [blueprints]);
-  const filters = useEntityGraphFilterState("entityHierarchy", activeBlueprints, blueprintsLoading, tierOf);
+  const filters = useEntityGraphFilterState("entityHierarchy", activeBlueprints, blueprintsLoading, tierOf, { review: true });
+  // The review overlay (2.74.0): ONE request for the page, read by entity id in every row.
+  const { statusOf } = useEntityReviewStatus();
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [pinnedId, setPinnedId] = useStoredState("entityHierarchy.pinnedNodeId", "", isString);
   const { hierarchies } = useHierarchies();
@@ -261,6 +270,7 @@ export default function EntityHierarchy() {
           blueprint={singleVisibleBlueprint(filters.values.blueprints, activeBlueprints)}
           q={filters.values.q}
           team={filters.values.team}
+          reviewFilter={filters.controls.review}
         />
       </EntityGraphToolbar>
 
@@ -286,6 +296,7 @@ export default function EntityHierarchy() {
                 hierarchyId={hierarchyId}
                 onRunQuery={query.runText}
                 tierOf={tierOf}
+                statusOf={statusOf}
               />
             )}
           />

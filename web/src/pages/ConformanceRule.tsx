@@ -24,9 +24,11 @@ import EmptyState from "../components/EmptyState";
 import LoadingBlock from "../components/LoadingBlock";
 import PageHeader from "../components/PageHeader";
 import PaginationBar from "../components/PaginationBar";
+import ReviewStatusIcon from "../components/ReviewStatusIcon";
 import ScopeHealthBadge from "../components/ScopeHealthBadge";
 import TableLoadingRow from "../components/TableLoadingRow";
 import { useEntityQuery } from "../hooks/useEntityQuery";
+import { useEntityReviewStatus } from "../hooks/useEntityReviewStatus";
 import { CONFORMANCE_STATUSES, scopeHealthText, STATUS_COLORS, STATUS_LABEL_KEYS, tileColor } from "../utils/conformance";
 import { conformancePath, conformanceRulePath } from "../utils/conformanceLinks";
 import { entityGraphPath, entityViewPath } from "../utils/entityLinks";
@@ -64,6 +66,8 @@ function ConformanceRuleView({ ruleKey: key }: { ruleKey: string }) {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(INITIAL_PAGE_SIZE);
   const query = useEntityQuery();
+  // The review overlay (2.74.0): ONE request for the page, read by entity id in the records table.
+  const { statusOf } = useEntityReviewStatus();
 
   const rule = useQuery({
     queryKey: ["conformance", "rule", key],
@@ -339,14 +343,18 @@ function ConformanceRuleView({ ruleKey: key }: { ruleKey: string }) {
                   <Table.Tr key={record.entity.id}>
                     <Table.Td>
                       <Stack gap={0}>
-                        <Anchor
-                          component={RouterLink}
-                          to={entityViewPath(record.entity.blueprint, record.entity.identifier)}
-                          size="sm"
-                          ff="monospace"
-                        >
-                          {record.entity.identifier}
-                        </Anchor>
+                        <Group gap={6} wrap="nowrap" align="center">
+                          <Anchor
+                            component={RouterLink}
+                            to={entityViewPath(record.entity.blueprint, record.entity.identifier)}
+                            size="sm"
+                            ff="monospace"
+                            style={{ minWidth: 0 }}
+                          >
+                            {record.entity.identifier}
+                          </Anchor>
+                          <ReviewStatusIcon status={statusOf(record.entity.id)} />
+                        </Group>
                         <Text size="xs" c="dimmed">
                           {record.entity.title}
                         </Text>

@@ -63,6 +63,27 @@ describe("ConformanceRule page", () => {
     localStorage.clear();
   });
 
+  test("a due or overdue entity in the records table wears the review marker beside its identifier, by entity id", async () => {
+    const stub = renderRule([
+      {
+        match: "/api/v1/entities/review-status",
+        respond: { status: 200, body: { generatedAt: 1, due: [6], overdue: [5] } },
+      },
+    ]);
+    const checkout = (await screen.findByRole("link", { name: "checkout" })).closest("tr")!;
+    expect(await within(checkout).findByRole("img", { name: /^Review overdue/ })).toBeInTheDocument();
+    const billing = screen.getByRole("link", { name: "billing-api" }).closest("tr")!;
+    expect(within(billing).getByRole("img", { name: /^Review due/ })).toBeInTheDocument();
+    expect(stub.mock.calls.filter(([url]) => url === "/api/v1/entities/review-status")).toHaveLength(1);
+  });
+
+  test("a failed review overlay shows no marker in the records table", async () => {
+    const stub = renderRule([{ match: "/api/v1/entities/review-status", respond: { status: 500, body: {} } }]);
+    await screen.findByRole("link", { name: "checkout" });
+    await waitFor(() => expect(stub.mock.calls.some(([url]) => url === "/api/v1/entities/review-status")).toBe(true));
+    expect(screen.queryByRole("img", { name: /^Review / })).not.toBeInTheDocument();
+  });
+
   test("the header names the rule, links out to its ADR and shows the status, health, mode and comply-by date", async () => {
     renderRule([
       {

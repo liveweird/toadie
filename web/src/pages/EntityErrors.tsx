@@ -15,6 +15,7 @@ import {
   type SavedQueryErrorRow,
   type SharedRepositoryRef,
 } from "../api/entities";
+import type { EntityReviewStatus } from "../api/entityReview";
 import { getUserId, isAdmin } from "../api/session";
 import AdrLink from "../components/AdrLink";
 import BlueprintPills from "../components/BlueprintPills";
@@ -24,11 +25,13 @@ import EntityErrorsSummaryStrip from "../components/EntityErrorsSummaryStrip";
 import EntityGraphFilterControls from "../components/EntityGraphFilterControls";
 import FilterPanel from "../components/FilterPanel";
 import PageHeader from "../components/PageHeader";
+import ReviewStatusIcon from "../components/ReviewStatusIcon";
 import TableLoadingRow from "../components/TableLoadingRow";
 import VirtualSpacerRow from "../components/VirtualSpacerRow";
 import VirtualTableFrame from "../components/VirtualTableFrame";
 import { useBlueprints } from "../hooks/useBlueprints";
 import { useConformanceEnabled } from "../hooks/useConformanceEnabled";
+import { useEntityReviewStatus } from "../hooks/useEntityReviewStatus";
 import { useEntityGraphFilterState } from "../hooks/useEntityGraphFilterState";
 import { useEntityQuery } from "../hooks/useEntityQuery";
 import { useEntityQueryStoredState } from "../hooks/useEntityQueryStoredState";
@@ -90,11 +93,13 @@ export default function EntityErrors() {
   const { blueprints, loading: blueprintsLoading } = useBlueprints();
   const activeBlueprints = useMemo(() => blueprints.map((b) => b.identifier), [blueprints]);
   const tierOf = useMemo(() => blueprintTierLookup(blueprints), [blueprints]);
-  const filters = useEntityGraphFilterState("entityErrors", activeBlueprints, blueprintsLoading, tierOf);
+  const filters = useEntityGraphFilterState("entityErrors", activeBlueprints, blueprintsLoading, tierOf, { review: true });
   const [classes, setClasses] = useEntityErrorClasses();
   const query = useEntityQuery();
   // Rule rows (and the chip beside them) exist only while the status probe says ADR conformance is on.
   const conformanceEnabled = useConformanceEnabled();
+  // The review overlay (2.74.0): ONE request for the page, read by entity id in the entity rows.
+  const { statusOf } = useEntityReviewStatus();
   const [, setPickedQuery] = useEntityQueryStoredState<string | null>(
     "picked",
     null,
@@ -222,7 +227,7 @@ export default function EntityErrors() {
                   const measure = { measureRef: measureRow, index };
                   switch (entry.type) {
                     case "entity":
-                      return <EntityRow key={entry.key} row={entry.row} {...measure} />;
+                      return <EntityRow key={entry.key} row={entry.row} statusOf={statusOf} {...measure} />;
                     case "blueprint":
                       return <BlueprintRow key={entry.key} row={entry.row} {...measure} />;
                     case "savedQuery":
@@ -324,7 +329,16 @@ function FindingsList({
   );
 }
 
-function EntityRow({ row, measureRef, index }: { row: EntityErrorRow } & MeasureProps) {
+function EntityRow({
+  row,
+  statusOf,
+  measureRef,
+  index,
+}: {
+  row: EntityErrorRow;
+  /** The review overlay's lookup (2.74.0), read by entity id. */
+  statusOf: (id: number) => EntityReviewStatus | undefined;
+} & MeasureProps) {
   const { t } = useTranslation();
   return (
     <Table.Tr ref={measureRef} data-index={measureRef ? index : undefined} aria-rowindex={measureRef ? index + 2 : undefined}>
@@ -339,6 +353,7 @@ function EntityRow({ row, measureRef, index }: { row: EntityErrorRow } & Measure
           >
             {row.identifier}
           </Anchor>
+          <ReviewStatusIcon status={statusOf(row.id)} />
           <Badge variant="outline" color="gray" size="sm">
             {t("entityErrors.subject.entity")}
           </Badge>

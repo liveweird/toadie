@@ -87,8 +87,13 @@ const REPORT = entityErrorsReport({
   checkedSavedQueries: 1,
 });
 
+/** The review overlay's answer (2.74.0); `null` = the request fails, which must show no marker. */
+let overlay: { generatedAt: number; due: number[]; overdue: number[] } | null = null;
+
 function mockReport(mockFetch: FetchMock, body: unknown = REPORT, status = 200) {
   mockFetch.mockImplementation((url: string) => {
+    if (url === "/api/v1/entities/review-status")
+      return Promise.resolve(overlay ? jsonResponse(200, overlay) : jsonResponse(500, {}));
     if (url.startsWith("/api/v1/blueprints")) return Promise.resolve(jsonResponse(200, { items: BLUEPRINTS }));
     if (url.startsWith("/api/v1/entities/errors")) return Promise.resolve(jsonResponse(status, body));
     return Promise.resolve(jsonResponse(404, {}));
@@ -125,11 +130,35 @@ describe("EntityErrors page", () => {
     localStorage.setItem(TOKEN_KEY, "fake-token");
     localStorage.setItem(ROLES_KEY, "[]");
     localStorage.setItem(USER_ID_KEY, "1");
+    overlay = null;
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
     localStorage.clear();
+  });
+
+  test("an entity row wears the review marker beside its name by entity id (one request), a current one nothing, a failed overlay nothing", async () => {
+    overlay = { generatedAt: 1, due: [11], overdue: [10] };
+    mockReport(mockFetch);
+    renderPage();
+
+    const checkout = (await screen.findByRole("link", { name: "Edit checkout" })).closest("tr")!;
+    expect(await within(checkout).findByRole("img", { name: "Review overdue" })).toBeInTheDocument();
+    const billing = screen.getByRole("link", { name: "Edit billing" }).closest("tr")!;
+    expect(within(billing).getByRole("img", { name: "Review due" })).toBeInTheDocument();
+    expect(mockFetch.mock.calls.filter(([url]) => url === "/api/v1/entities/review-status")).toHaveLength(1);
+  });
+
+  test("a failed review overlay shows no marker and the report still renders", async () => {
+    mockReport(mockFetch);
+    renderPage();
+
+    expect(await screen.findByRole("link", { name: "Edit checkout" })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(mockFetch.mock.calls.some(([url]) => url === "/api/v1/entities/review-status")).toBe(true),
+    );
+    expect(screen.queryByRole("img", { name: /^Review / })).not.toBeInTheDocument();
   });
 
   test("renders the summary tiles and class chips from the unfiltered report", async () => {
@@ -453,6 +482,15 @@ describe("EntityErrors page", () => {
       expect(reportUrls().every((url) => url.includes("blueprint=service") && !url.includes("blueprint=team"))).toBe(true);
       expect(screen.getByRole("checkbox", { name: "team" }).closest("[data-out-of-focus]")).not.toBeNull();
       expect(screen.getByRole("checkbox", { name: "service" }).closest("[data-out-of-focus]")).toBeNull();
+    });
+
+    test("a stored Review status narrows the report", async () => {
+      localStorage.setItem("toadie.viewSettings.entityErrors.filter.review", JSON.stringify("overdue"));
+      serveTiered({});
+      renderPage();
+
+      await waitFor(() => expect(reportUrls().length).toBeGreaterThan(0));
+      expect(reportUrls().every((url) => url.includes("reviewStatus=OVERDUE"))).toBe(true);
     });
 
     test("a Focus that excludes every blueprint asks for the match-nothing scope", async () => {
