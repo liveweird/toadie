@@ -48,7 +48,7 @@ class SourceRemoteStatesTest {
 
     @Test
     fun `an address that is not a repository file, another host and a pinned commit are answered without any call`() = rig { fixture, rig ->
-        fun status(url: String) = runBlocking { rig.states.check(parseSourceReference(url), refresh = true) }
+        fun status(url: String) = runBlocking { rig.states.check(parseSourceReference(url), refresh = true, userId = 7L) }
         assertEquals(SourceRemoteStatus.NOT_A_FILE, status("https://github.com/acme/catalog").status)
         assertEquals(SourceRemoteStatus.NOT_A_FILE, status("https://gitlab.com/acme/catalog/-/tree/main").status)
         assertEquals(SourceRemoteStatus.UNSUPPORTED_HOST, status("https://example.test/acme/file.json").status)
@@ -63,29 +63,29 @@ class SourceRemoteStatesTest {
     fun `a good answer is believed for thirty minutes, then asked again`() = rig { fixture, rig ->
         fixture.handler = { found }
         val reference = parseSourceReference(fileUrl)
-        val first = runBlocking { rig.states.check(reference, refresh = false) }
+        val first = runBlocking { rig.states.check(reference, refresh = false, userId = 7L) }
         assertEquals(SourceRemoteStatus.OK, first.status)
         assertEquals(sha, first.revision)
         assertEquals(committed, first.committedAt)
         assertEquals(1, first.calls)
 
         rig.now.addAndGet(29 * minute)
-        val cached = runBlocking { rig.states.check(reference, refresh = false) }
+        val cached = runBlocking { rig.states.check(reference, refresh = false, userId = 7L) }
         assertEquals(0, cached.calls)
         assertEquals(first.checkedAt, cached.checkedAt)
         assertEquals(1, fixture.requests.size)
 
         rig.now.addAndGet(2 * minute)
-        assertEquals(1, runBlocking { rig.states.check(reference, refresh = false) }.calls)
+        assertEquals(1, runBlocking { rig.states.check(reference, refresh = false, userId = 7L) }.calls)
         assertEquals(2, fixture.requests.size)
     }
 
     @Test
     fun `two spellings of one file share one cache entry`() = rig { fixture, rig ->
         fixture.handler = { found }
-        runBlocking { rig.states.check(parseSourceReference(fileUrl), refresh = false) }
+        runBlocking { rig.states.check(parseSourceReference(fileUrl), refresh = false, userId = 7L) }
         val raw = "https://raw.githubusercontent.com/acme/catalog/main/entities/services.json"
-        assertEquals(0, runBlocking { rig.states.check(parseSourceReference(raw), refresh = false) }.calls)
+        assertEquals(0, runBlocking { rig.states.check(parseSourceReference(raw), refresh = false, userId = 7L) }.calls)
         assertEquals(1, fixture.requests.size)
     }
 
@@ -93,39 +93,39 @@ class SourceRemoteStatesTest {
     fun `a refresh bypasses the cache at most once per thirty seconds per file, however it is spelled`() = rig { fixture, rig ->
         fixture.handler = { found }
         val reference = parseSourceReference(fileUrl)
-        runBlocking { rig.states.check(reference, refresh = false) }
-        assertEquals(1, runBlocking { rig.states.check(reference, refresh = true) }.calls)
+        runBlocking { rig.states.check(reference, refresh = false, userId = 7L) }
+        assertEquals(1, runBlocking { rig.states.check(reference, refresh = true, userId = 7L) }.calls)
         // Too soon: answered from the cache, never an error.
-        assertEquals(0, runBlocking { rig.states.check(reference, refresh = true) }.calls)
+        assertEquals(0, runBlocking { rig.states.check(reference, refresh = true, userId = 7L) }.calls)
         assertEquals(2, fixture.requests.size)
         // Another file may refresh at once.
         val other = "https://github.com/acme/catalog/blob/main/other.json"
-        runBlocking { rig.states.check(parseSourceReference(other), refresh = false) }
-        assertEquals(1, runBlocking { rig.states.check(parseSourceReference(other), refresh = true) }.calls)
+        runBlocking { rig.states.check(parseSourceReference(other), refresh = false, userId = 7L) }
+        assertEquals(1, runBlocking { rig.states.check(parseSourceReference(other), refresh = true, userId = 7L) }.calls)
 
         rig.now.addAndGet(31_000)
-        assertEquals(1, runBlocking { rig.states.check(reference, refresh = true) }.calls)
+        assertEquals(1, runBlocking { rig.states.check(reference, refresh = true, userId = 7L) }.calls)
         // Another spelling of the same file shares the spacing.
         val raw = parseSourceReference("https://raw.githubusercontent.com/acme/catalog/main/entities/services.json?x=1")
-        assertEquals(0, runBlocking { rig.states.check(raw, refresh = true) }.calls)
+        assertEquals(0, runBlocking { rig.states.check(raw, refresh = true, userId = 7L) }.calls)
     }
 
     @Test
     fun `not found, forbidden and unavailable are believed for an hour, an hour and one minute`() = rig { fixture, rig ->
         val reference = parseSourceReference(fileUrl)
-        fun calls() = runBlocking { rig.states.check(reference, refresh = false) }.calls
+        fun calls() = runBlocking { rig.states.check(reference, refresh = false, userId = 7L) }.calls
 
         fixture.handler = { SourceProviderFixture.Reply(body = "[]") }
-        assertEquals(SourceRemoteStatus.NOT_FOUND, runBlocking { rig.states.check(reference, false) }.status)
+        assertEquals(SourceRemoteStatus.NOT_FOUND, runBlocking { rig.states.check(reference, false, userId = 7L) }.status)
         rig.now.addAndGet(59 * minute)
         assertEquals(0, calls())
         rig.now.addAndGet(2 * minute)
         fixture.handler = { SourceProviderFixture.Reply(403, "{}") }
-        assertEquals(SourceRemoteStatus.FORBIDDEN, runBlocking { rig.states.check(reference, false) }.status)
+        assertEquals(SourceRemoteStatus.FORBIDDEN, runBlocking { rig.states.check(reference, false, userId = 7L) }.status)
 
         rig.now.addAndGet(61 * minute)
         fixture.handler = { SourceProviderFixture.Reply(500, "boom") }
-        assertEquals(SourceRemoteStatus.UNAVAILABLE, runBlocking { rig.states.check(reference, false) }.status)
+        assertEquals(SourceRemoteStatus.UNAVAILABLE, runBlocking { rig.states.check(reference, false, userId = 7L) }.status)
         rig.now.addAndGet(30_000)
         assertEquals(0, calls())
         rig.now.addAndGet(31_000)
@@ -136,13 +136,13 @@ class SourceRemoteStatesTest {
     fun `a rate limit holds until the provider's reset and the last good commit stays visible with its age`() = rig { fixture, rig ->
         val reference = parseSourceReference(fileUrl)
         fixture.handler = { found }
-        val good = runBlocking { rig.states.check(reference, false) }
+        val good = runBlocking { rig.states.check(reference, false, userId = 7L) }
         rig.now.addAndGet(31 * minute)
         val reset = rig.now.get() / 1_000 + 20 * 60
         fixture.handler = {
             SourceProviderFixture.Reply(403, "{}", mapOf("x-ratelimit-remaining" to "0", "x-ratelimit-reset" to reset.toString()))
         }
-        val limited = runBlocking { rig.states.check(reference, false) }
+        val limited = runBlocking { rig.states.check(reference, false, userId = 7L) }
         assertEquals(SourceRemoteStatus.RATE_LIMITED, limited.status)
         assertEquals(reset * 1_000, limited.retryAt)
         // The last good answer is still shown, dated by when it was read.
@@ -152,19 +152,19 @@ class SourceRemoteStatesTest {
 
         val requestsBefore = fixture.requests.size
         rig.now.addAndGet(19 * minute)
-        assertEquals(0, runBlocking { rig.states.check(reference, false) }.calls)
+        assertEquals(0, runBlocking { rig.states.check(reference, false, userId = 7L) }.calls)
         assertEquals(requestsBefore, fixture.requests.size)
         // After the reset the provider is asked again (and answers).
         rig.now.addAndGet(2 * minute)
         fixture.handler = { found }
-        assertEquals(SourceRemoteStatus.OK, runBlocking { rig.states.check(reference, false) }.status)
+        assertEquals(SourceRemoteStatus.OK, runBlocking { rig.states.check(reference, false, userId = 7L) }.status)
     }
 
     @Test
     fun `the fetch-time lookup reads fresh, names the location key and the commit, and ignores the cache`() = rig { fixture, rig ->
         fixture.handler = { found }
         val reference = parseSourceReference(fileUrl)
-        runBlocking { rig.states.check(reference, refresh = false) }
+        runBlocking { rig.states.check(reference, refresh = false, userId = 7L) }
         val padded = "  $fileUrl  "
         val lookup = assertNotNull(runBlocking { rig.states.lookupForFetch(padded, userId = 1) })
         assertEquals(key, lookup.key, "the key is the one of the TRIMMED address, as the entities will store it")
@@ -177,7 +177,7 @@ class SourceRemoteStatesTest {
         val newer = "e".repeat(40)
         fixture.handler = { SourceProviderFixture.Reply(body = found.body.replace(sha, newer)) }
         assertEquals(newer, runBlocking { rig.states.lookupForFetch(fileUrl, userId = 1) }?.state?.revision)
-        val shown = runBlocking { rig.states.check(reference, refresh = false) }
+        val shown = runBlocking { rig.states.check(reference, refresh = false, userId = 7L) }
         assertEquals(newer, shown.revision)
         assertEquals(0, shown.calls)
     }
@@ -186,7 +186,9 @@ class SourceRemoteStatesTest {
     fun `identical checks at the same moment spend one provider call and share its answer`() = rig { fixture, rig ->
         fixture.handler = { found.copy(delayMillis = 300) }
         val reference = parseSourceReference(fileUrl)
-        val answers = runBlocking(Dispatchers.IO) { List(5) { async { rig.states.check(reference, refresh = false) } }.awaitAll() }
+        val answers = runBlocking(Dispatchers.IO) {
+            List(5) { async { rig.states.check(reference, refresh = false, userId = 7L) } }.awaitAll()
+        }
         assertEquals(setOf(sha), answers.map { it.revision }.toSet())
         assertEquals(1, answers.sumOf { it.calls })
         assertEquals(1, fixture.requests.size)

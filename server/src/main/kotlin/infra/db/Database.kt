@@ -339,10 +339,7 @@ private fun Application.publishSourceRemoteState() {
     val sourceTokens = { attributes[SourceTokensKey] }
     val gitHostClient = GitHostClient(fetcher = { attributes.getOrNull(UrlFetcherKey) ?: sourceFetcher }, tokens = sourceTokens)
     attributes.put(GitHostClientKey, gitHostClient)
-    attributes.put(
-        SourceRemoteStatesKey,
-        SourceRemoteStates(gitHostClient, okTtlMillis = SourceRemoteStates.tokenAwareTtl(sourceTokens)),
-    )
+    attributes.put(SourceRemoteStatesKey, SourceRemoteStates(gitHostClient))
 }
 
 /**

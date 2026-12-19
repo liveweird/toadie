@@ -121,10 +121,11 @@ class SourceHostsConfigTest {
     @Test
     fun `a UrlFetcher with a customised client is built only for a token, in SourceTokens`() {
         val root = Path.of("src/main/kotlin")
-        val construction = Regex("""\bUrlFetcher\s*\(\s*customizeClient""")
+        // Anywhere in the argument list, over line breaks too: the whole file is searched, not one line at a time.
+        val construction = Regex("""\bUrlFetcher\s*\((?:[^()]|\([^()]*\))*\bcustomizeClient\s*=""")
         val sites = Files.walk(root).use { stream ->
             stream.filter { it.name.endsWith(".kt") }
-                .filter { path -> path.readText().lineSequence().filterNot(::isComment).any { construction.containsMatchIn(it) } }
+                .filter { path -> construction.containsMatchIn(path.readText().lineSequence().filterNot(::isComment).joinToString("\n")) }
                 .map { root.relativize(it).invariantSeparatorsPathString }
                 .toList()
         }

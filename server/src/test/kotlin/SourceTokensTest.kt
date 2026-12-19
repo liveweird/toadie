@@ -28,6 +28,9 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -359,23 +362,24 @@ class SourceTokensTest {
             fixture.handler = { seen ->
                 if (seen.authorization != null) SourceProviderFixture.Reply(401, "{}") else SourceProviderFixture.Reply(404, "{}")
             }
-            val states = SourceRemoteStates(rig.client, clock = rig.now::get, okTtlMillis = SourceRemoteStates.tokenAwareTtl { rig.tokens })
+            val states = SourceRemoteStates(rig.client, clock = rig.now::get)
             val reference = parseSourceReference(github)
-            val first = runBlocking { states.check(reference, refresh = false) }
+            val first = runBlocking { states.check(reference, refresh = false, userId = 7L) }
             assertEquals(SourceRemoteStatus.FORBIDDEN, first.status)
             rig.now.addAndGet(5 * 60_000L)
-            assertEquals(0, runBlocking { states.check(reference, refresh = false) }.calls, "believed inside the rejection window")
+            fun calls() = runBlocking { states.check(reference, refresh = false, userId = 7L) }.calls
+            assertEquals(0, calls(), "believed inside the rejection window")
             rig.now.addAndGet(5 * 60_000L + 1)
             fixture.requests.clear()
-            assertTrue(runBlocking { states.check(reference, refresh = false) }.calls > 0, "past the window the answer is read again")
+            assertTrue(calls() > 0, "past the window the answer is read again")
             assertEquals("Bearer $githubToken", fixture.requests.first().authorization, "and the token is tried once more")
             // A FORBIDDEN that is the provider's own is believed for the full hour.
             val plain = Rig(fixture, SourceHostsConfig.NONE)
             fixture.handler = { SourceProviderFixture.Reply(403, "{}") }
             val plainStates = SourceRemoteStates(plain.client, clock = plain.now::get)
-            assertEquals(SourceRemoteStatus.FORBIDDEN, runBlocking { plainStates.check(reference, refresh = false) }.status)
+            assertEquals(SourceRemoteStatus.FORBIDDEN, runBlocking { plainStates.check(reference, refresh = false, userId = 7L) }.status)
             plain.now.addAndGet(SourceTokens.REJECTED_WINDOW_MILLIS + 1)
-            assertEquals(0, runBlocking { plainStates.check(reference, refresh = false) }.calls)
+            assertEquals(0, runBlocking { plainStates.check(reference, refresh = false, userId = 7L) }.calls)
         }
 
     // ---- allowances and budgets ---------------------------------------------------------------------------------------------------
@@ -445,6 +449,69 @@ class SourceTokensTest {
         assertNull(fixture.requests.single().authorization)
     }
 
+    @Test
+    fun `a page check is charged to its caller, and past the token budget shows the last state without any call`() = rig { fixture, rig ->
+        fixture.handler = { SourceProviderFixture.Reply(body = gitHubItem()) }
+        val states = SourceRemoteStates(rig.client, clock = rig.now::get)
+        val reference = parseSourceReference(github)
+        assertEquals(SourceRemoteStatus.OK, runBlocking { states.check(reference, refresh = false, userId = 7L) }.status)
+        assertEquals(1, rig.client.budgets.spent(7L, token = true))
+        rig.client.budgets.spend(7L, token = true, calls = SourceCallBudgets.TOKEN_CALLS_PER_USER)
+        fixture.requests.clear()
+        rig.now.addAndGet(SourceRemoteStates.OK_TTL_AUTHENTICATED_MILLIS + 1)
+        val stale = runBlocking { states.check(reference, refresh = true, userId = 7L) }
+        assertEquals(SourceRemoteStatus.OK to sha, stale.status to stale.revision, "the last known state, never a tokenless guess")
+        val unknown = parseSourceReference("https://github.com/acme/private/blob/main/x.json")
+        assertEquals(SourceRemoteStatus.UNAVAILABLE, runBlocking { states.check(unknown, refresh = false, userId = 7L) }.status)
+        assertTrue(fixture.requests.isEmpty(), "a spent budget sends nothing")
+        // Another user is unaffected, and what they read is theirs to pay for.
+        assertEquals(1, runBlocking { states.check(reference, refresh = false, userId = 8L) }.calls)
+        assertEquals(1, rig.client.budgets.spent(8L, token = true))
+    }
+
+    @Test
+    fun `a file not found without the token that is in use is believed for a minute, not for an hour`() = rig { fixture, rig ->
+        fixture.handler = { seen ->
+            if (seen.authorization != null) SourceProviderFixture.Reply(body = gitHubItem()) else SourceProviderFixture.Reply(404, "{}")
+        }
+        val states = SourceRemoteStates(rig.client, clock = rig.now::get)
+        rig.client.budgets.spend(7L, token = true, calls = SourceCallBudgets.TOKEN_CALLS_PER_USER)
+        val lookup = assertNotNull(runBlocking { states.lookupForFetch(github, userId = 7L, budgetMillis = 5_000L) })
+        assertEquals(SourceRemoteStatus.NOT_FOUND, assertNotNull(lookup.state).status)
+        assertFalse(lookup.authenticated)
+        rig.now.addAndGet(SourceRemoteStates.UNAVAILABLE_TTL_MILLIS + 1)
+        val other = runBlocking { states.check(parseSourceReference(github), refresh = false, userId = 8L) }
+        assertEquals(SourceRemoteStatus.OK, other.status, "one user's spent budget must not hide a private file from the others")
+        assertTrue(other.authenticated)
+    }
+
+    @Test
+    fun `an answer the plain retry gave is not marked as the token's and keeps the 30 minutes`() = rig { fixture, rig ->
+        fixture.handler = { seen ->
+            if (seen.authorization != null) SourceProviderFixture.Reply(403, "{}") else SourceProviderFixture.Reply(body = gitHubItem())
+        }
+        val states = SourceRemoteStates(rig.client, clock = rig.now::get)
+        val reference = parseSourceReference(github)
+        val first = runBlocking { states.check(reference, refresh = false, userId = 7L) }
+        assertEquals(SourceRemoteStatus.OK to 2, first.status to first.calls)
+        assertFalse(first.authenticated)
+        assertEquals(1, rig.client.budgets.spent(7L, token = true), "only the call that carried the token is charged")
+        rig.now.addAndGet(SourceRemoteStates.OK_TTL_AUTHENTICATED_MILLIS + 1)
+        assertEquals(0, runBlocking { states.check(reference, refresh = false, userId = 7L) }.calls)
+    }
+
+    @Test
+    fun `downloads waiting for a permit leave a token alone that was rejected meanwhile`() = rig { fixture, rig ->
+        fixture.handler = { SourceProviderFixture.Reply(401, "{}", delayMillis = 300) }
+        val results = runBlocking(Dispatchers.IO) {
+            List(8) { n -> async { rig.client.download(file(github), resolved, userId = 100L + n) } }.awaitAll()
+        }
+        val sent = fixture.requests.size
+        assertTrue(sent <= GitHostClient.MAX_CONCURRENT_CALLS, "only the calls already in flight: $sent")
+        assertTrue(results.none { it is GitHostClient.Download.Content })
+        assertEquals(1, rig.warnings.size)
+    }
+
     // ---- never printed ----------------------------------------------------------------------------------------------------------
 
     @Test
@@ -464,24 +531,23 @@ class SourceTokensTest {
     // ---- freshness ----------------------------------------------------------------------------------------------------------------
 
     @Test
-    fun `an answer is believed for 5 minutes with a token and 30 without, through the wiring Database uses`() = rig { fixture, rig ->
+    fun `an answer is believed for 5 minutes with a token and 30 without`() = rig { fixture, rig ->
         fixture.handler = { SourceProviderFixture.Reply(body = gitHubItem()) }
-        val states = SourceRemoteStates(rig.client, clock = rig.now::get, okTtlMillis = SourceRemoteStates.tokenAwareTtl { rig.tokens })
+        val states = SourceRemoteStates(rig.client, clock = rig.now::get)
         val reference = parseSourceReference(github)
-        val first = runBlocking { states.check(reference, refresh = false) }
+        val first = runBlocking { states.check(reference, refresh = false, userId = 7L) }
         assertEquals(SourceRemoteStatus.OK, first.status)
         assertTrue(first.authenticated && first.calls == 1)
         rig.now.addAndGet(4 * 60_000L)
-        assertEquals(0, runBlocking { states.check(reference, refresh = false) }.calls, "still believed")
+        assertEquals(0, runBlocking { states.check(reference, refresh = false, userId = 7L) }.calls, "still believed")
         rig.now.addAndGet(2 * 60_000L)
-        assertEquals(1, runBlocking { states.check(reference, refresh = false) }.calls,
+        assertEquals(1, runBlocking { states.check(reference, refresh = false, userId = 7L) }.calls,
             "past five minutes the authenticated answer is read again")
 
         val plain = Rig(fixture, SourceHostsConfig.NONE)
-        val plainStates = SourceRemoteStates(plain.client, clock = plain.now::get,
-            okTtlMillis = SourceRemoteStates.tokenAwareTtl { plain.tokens })
-        assertFalse(runBlocking { plainStates.check(reference, refresh = false) }.authenticated)
+        val plainStates = SourceRemoteStates(plain.client, clock = plain.now::get)
+        assertFalse(runBlocking { plainStates.check(reference, refresh = false, userId = 7L) }.authenticated)
         plain.now.addAndGet(20 * 60_000L)
-        assertEquals(0, runBlocking { plainStates.check(reference, refresh = false) }.calls)
+        assertEquals(0, runBlocking { plainStates.check(reference, refresh = false, userId = 7L) }.calls)
     }
 }

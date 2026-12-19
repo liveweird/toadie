@@ -1,5 +1,8 @@
 package ch.nokillswit
 
+import ch.nokillswit.blueprints.BlueprintRequest
+import ch.nokillswit.blueprints.BlueprintSchema
+import ch.nokillswit.entities.EntityRequest
 import ch.nokillswit.infra.fetch.FetchUrlRequest
 import ch.nokillswit.infra.fetch.FetchUrlResponse
 import ch.nokillswit.infra.fetch.FetchUrlWithSourceResponse
@@ -10,9 +13,11 @@ import ch.nokillswit.infra.fetch.SourceToken
 import ch.nokillswit.infra.fetch.SourceTokens
 import ch.nokillswit.infra.fetch.SourceTokensKey
 import ch.nokillswit.infra.fetch.UrlFetcherKey
+import ch.nokillswit.infra.fetch.sourceLocationKey
 import ch.nokillswit.users.UserRole
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.request.get
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
@@ -240,7 +245,9 @@ class SourceTokenFetchRoutesTest {
                     assertEquals(1, failed.size, "$label: exactly one audit per request")
                     val event = failed.single()
                     assertTrue(event.hasKeyValue("provider", "GITHUB") && event.hasKeyValue("byUserId", adminId), event.rendered())
-                    assertTrue(event.rendered().contains("status=$label") || label == "TIMEOUT" || label == "REDIRECT", event.rendered())
+                    // The fixture's 800 ms fetcher deadline ends the slow answer before the 10 s download budget does.
+                    val status = if (label == "TIMEOUT") "UNAVAILABLE" else label
+                    assertTrue(event.hasKeyValue("status", status), event.rendered())
                     assertFalse(listOf(token, "secret-dir", "file.yaml", "main", "raw.githubusercontent").any { it in event.rendered() },
                         event.rendered())
                     assertTrue(capture.events.none { it.message == "catalog_file.fetch_blocked" && it.hasKeyValue("byUserId", adminId) })
@@ -298,6 +305,30 @@ class SourceTokenFetchRoutesTest {
                 "https://raw.githubusercontent.com/$project/main/b.json").status)
             assertTrue(fixture.requests.isEmpty())
         }
+
+    @Test
+    fun `a page check reads through the token, says so in the audit, and is charged to the user who asked`() = withApp(githubOnly) {
+        val project = "${marker()}/repo"
+        val url = "https://raw.githubusercontent.com/$project/main/entity.json"
+        val blueprint = marker()
+        val definition = BlueprintRequest(identifier = blueprint, title = "T", schema = BlueprintSchema())
+        val created = admin.postJson("/api/v1/blueprints", definition)
+        assertEquals(HttpStatusCode.Created, created.status)
+        val stored = admin.postJson("/api/v1/entities", EntityRequest(blueprint, "one", title = "One", sourceUrl = url))
+        assertEquals(HttpStatusCode.Created, stored.status)
+        val email = uniqueEmail("stk-page")
+        val userId = TestUsers.seed(email = email, password = "pw", role = UserRole.USER).toLong()
+        val user = app.authedClient(email, "pw")
+        fixture.handler = { healthyToken("unused")(it) }
+        withAuditCapture { capture ->
+            val response = user.get("/api/v1/entity-sources/${sourceLocationKey(url)}/remote-state")
+            assertEquals(HttpStatusCode.OK, response.status)
+            assertFalse("authenticated" in response.bodyAsText(), "the answer never says a token was used")
+            val event = capture.events.single { it.message == "entity_source.remote_checked" && it.hasKeyValue("project", project) }
+            assertTrue(event.hasKeyValue("authenticated", true) && event.hasKeyValue("byUserId", userId), event.rendered())
+        }
+        assertEquals(1, client.budgets.spent(userId, token = true))
+    }
 
     @Test
     fun `a bracketed path is fetched through the API and through the plain commit read, never as a blocked address`() =

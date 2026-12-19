@@ -74,10 +74,14 @@ class GitHostClient(
     }.toMap()
 
     /**
-     * The outcome of one lookup and how many outbound calls it made (the audit and the cache read the latter). [path] is the
-     * repository path of the ref/path split that named the file, set only with [CommitLookup.Found]. [authenticated] says a call carried
-     * a token; [forbiddenByRejectedToken] that [CommitLookup.Forbidden] was given only because the token is rejected (not believed longer
-     * than the rejection window).
+     * The outcome of one lookup and how many outbound calls it made (the audit and the cache read the latter).
+     *
+     * - [path]: the repository path of the ref/path split that named the file, set only with [CommitLookup.Found].
+     * - [authenticated]: the LAST call, the one that gave the answer, carried a token.
+     * - [tokenSkipped]: a token is in use but some split was read without trying it (its allowance or the caller's budget is spent), so
+     *   "not found" may only mean "private".
+     * - [forbiddenByRejectedToken]: [CommitLookup.Forbidden] was given only because the token is rejected (not believed longer than the
+     *   rejection window).
      */
     data class Outcome(
         val lookup: CommitLookup,
@@ -85,6 +89,7 @@ class GitHostClient(
         val path: String? = null,
         val authenticated: Boolean = false,
         val forbiddenByRejectedToken: Boolean = false,
+        val tokenSkipped: Boolean = false,
     )
 
     /** True when a token is configured for [provider] and not rejected right now: its calls would carry it. */
@@ -101,7 +106,7 @@ class GitHostClient(
      * [onCall] runs right before each provider call leaves, so a caller that stops waiting still knows how many were made;
      * [onTokenCall] additionally runs for a call that carries the token. [allowed] tells whether the caller's per-user budget still
      * covers a call with (true) or without (false) the token: a spent token budget makes the lookup go on without the token, a spent
-     * unauthenticated one stops it (the page's own checks have no user and pass the default).
+     * unauthenticated one stops it (a page check passes the default: it asks for the token budget before it starts).
      */
     suspend fun latestCommit(
         file: SourceReference.RepositoryFile,
@@ -111,6 +116,8 @@ class GitHostClient(
     ): Outcome {
         var calls = 0
         var authenticated = false
+        var tokenSkipped = false
+        val plainCounted = { calls += 1; authenticated = false; onCall() }
         // A token the provider rejected (now, or within the last window) means a private file cannot be told from a missing one:
         // such a lookup that finds nothing says FORBIDDEN — the status the page already shows — instead of NOT_FOUND.
         var tokenRejected = tokens().rejected(file.provider)
@@ -125,7 +132,8 @@ class GitHostClient(
                     onTokenCall()
                     call(file, split, bound, true)
                 } else {
-                    plainCall(file, split, allowed) { calls += 1; onCall() }
+                    if (tokens().inUse(file.provider)) tokenSkipped = true
+                    plainCall(file, split, allowed, plainCounted)
                 }
                 if (first is Step.TokenFailed) {
                     // 401: the token is bad. 403 without a rate-limit signal: it may lack the scope, or be one repository's doing — it
@@ -136,14 +144,14 @@ class GitHostClient(
                     } else {
                         tokens().noteForbidden(file.provider)
                     }
-                    plainCall(file, split, allowed) { calls += 1; onCall() }
+                    plainCall(file, split, allowed, plainCounted)
                 } else {
                     first
                 }
             }
             if (step is Step.Stop) {
                 val found = step.lookup is CommitLookup.Found
-                return Outcome(step.lookup, calls, split.path.takeIf { found }, authenticated)
+                return Outcome(step.lookup, calls, split.path.takeIf { found }, authenticated, tokenSkipped = tokenSkipped)
             }
         }
         val forbidden = tokenRejected
@@ -152,6 +160,7 @@ class GitHostClient(
             calls,
             authenticated = authenticated,
             forbiddenByRejectedToken = forbidden,
+            tokenSkipped = tokenSkipped,
         )
     }
 
@@ -209,7 +218,7 @@ class GitHostClient(
     // that fails; only cancellation (rethrown first, unchanged) may leave.
     @Suppress("TooGenericExceptionCaught")
     suspend fun download(file: SourceReference.RepositoryFile, resolved: ResolvedSourceFile?, userId: Long?): Download {
-        val bound = tokens().fetcher(file.provider) ?: return Download.Skipped
+        if (!tokenInUse(file.provider)) return Download.Skipped
         if (userId != null && budgets.spent(userId, token = true) >= SourceCallBudgets.TOKEN_CALLS_PER_USER) return Download.Skipped
         if (blockedUntil(file.provider, true) != null) return Download.Skipped
         val candidates = when {
@@ -221,7 +230,7 @@ class GitHostClient(
         var calls = 0
         return try {
             withTimeoutOrNull(DOWNLOAD_BUDGET_MILLIS) {
-                downloadFrom(bound, file, candidates, resolved != null, userId) { calls += 1 }
+                downloadFrom(file, candidates, resolved != null, userId) { calls += 1 }
             } ?: Download.Failed(STATUS_TIMEOUT, calls)
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -241,7 +250,6 @@ class GitHostClient(
     }
 
     private suspend fun downloadFrom(
-        bound: UrlFetcher,
         file: SourceReference.RepositoryFile,
         candidates: List<Split>,
         atRevision: Boolean,
@@ -253,7 +261,11 @@ class GitHostClient(
         var calls = 0
         for (split in candidates) {
             val step = permits.withPermit {
-                if (blockedUntil(file.provider, true) != null) return@withPermit Download.Failed(STATUS_BLOCKED, calls)
+                // Re-read inside the permit: while this download waited, another may have spent the allowance or had the token rejected.
+                val bound = tokens().fetcher(file.provider)
+                if (bound == null || blockedUntil(file.provider, true) != null) {
+                    return@withPermit if (calls == 0) Download.Skipped else Download.Failed(STATUS_BLOCKED, calls)
+                }
                 calls += 1
                 counted()
                 if (userId != null) budgets.spend(userId, token = true, calls = 1)

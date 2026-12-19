@@ -60,8 +60,8 @@ last-commit facts in the private repositories the token can read, under the prov
 read-only and limited to the catalog repositories. Rule and enforcement: `.claude/docs/security.md` "Source host tokens".
 
 - **Minimal scopes.** GitHub: a fine-grained personal access token, repository access limited to the catalog repositories, **Contents: Read-only**
-  (Metadata read-only comes with it). GitLab: a project or group access token with the **Reporter** role and the **`read_api`** scope (or a personal
-  access token with `read_api`). Give each an expiry.
+  (Metadata read-only comes with it). GitLab: a project or group access token with the **Reporter** role and the **`read_api`** scope. Classic
+  GitHub tokens and GitLab personal access tokens reach the whole account: do not use them. Give each an expiry.
 - **Compose.** The two variables are passed through with empty defaults: put them in the shell or the git-ignored `.env` (never in a tracked file) and
   recreate only the app container: `docker compose up -d --no-deps app`. Never `down -v` the default project.
 - **Kubernetes.** Optional keys of `toadie-secrets` (never the ConfigMap): `kubectl -n toadie patch secret toadie-secrets --type merge -p

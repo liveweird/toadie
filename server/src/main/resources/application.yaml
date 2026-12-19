@@ -367,5 +367,5 @@ sourceHosts:
     # A GitHub token with read access to repository contents (a fine-grained token: Contents read-only on the catalog repositories).
     token: "$SOURCE_GITHUB_TOKEN:"
   gitlab:
-    # One `gitlab.com=<token>` entry: a GitLab token with the read_api scope (or a project/group access token with the Reporter role).
+    # One `gitlab.com=<token>` entry: a project or group access token with the Reporter role and the read_api scope.
     tokens: "$SOURCE_GITLAB_TOKENS:"

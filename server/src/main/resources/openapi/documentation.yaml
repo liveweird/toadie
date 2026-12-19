@@ -1550,7 +1550,7 @@ paths:
         stays in the workspace. If that read fails for any reason the fetch falls back to exactly what it does without a token
         (the address given), and a failure of that is the answer. The whole request, lookup and fallback included, is bounded at
         20 seconds (`502`). An address longer than the accepted maximum is refused with the uniform `400` before anything parses
-        it. With no token configured nothing changes.
+        it. With no token configured no request carries a credential.
       requestBody:
         required: true
         content:
@@ -2998,7 +2998,7 @@ paths:
         stays in the workspace. If that read fails for any reason the fetch falls back to exactly what it does without a token
         (the address given), and a failure of that is the answer. The whole request, lookup and fallback included, is bounded at
         20 seconds (`502`). An address longer than the accepted maximum is refused with the uniform `400` before anything parses
-        it. With no token configured nothing changes.
+        it. With no token configured no request carries a credential.
       requestBody:
         required: true
         content:
@@ -3305,7 +3305,7 @@ paths:
         Any authenticated user. Reads the last commit that touched the location's repository file — its id and its committer
         date — from the API of github.com or gitlab.com (2.64.0; the PUBLIC API unless the operator configured a read-only
         source-host token for that provider, 2.66.0 — then private repositories the token can read are answered too, a rejected
-        token falls back to the public API, and an `OK` answer is believed 5 minutes instead of 30), and says whether the file changed AFTER its entities
+        token falls back to the public API, and an `OK` answer the token gave is believed 5 minutes instead of 30), and says whether the file changed AFTER its entities
         were imported or synced. Never the file's content (a token, when configured, is sent only to the provider's fixed API origin and never in any response), never a request to the address as written: the call is built by the
         server from the parsed address and a fixed provider origin, through the same SSRF-guarded fetcher as every other
         outbound call (no redirects, no proxy, one ten-second deadline, the bounded shared pool).
@@ -4100,7 +4100,7 @@ paths:
         stays in the workspace. If that read fails for any reason the fetch falls back to exactly what it does without a token
         (the address given), and a failure of that is the answer. The whole request, lookup and fallback included, is bounded at
         20 seconds (`502`). An address longer than the accepted maximum is refused with the uniform `400` before anything parses
-        it. With no token configured nothing changes.
+        it. With no token configured no request carries a credential.
       requestBody:
         required: true
         content:
