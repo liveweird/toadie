@@ -51,9 +51,9 @@ private fun Operand.collectRead(variable: String, into: MutableSet<String>) {
 }
 
 /**
- * Which entities' decoded `properties` a query keeps alive while it runs (2.47.0): nothing, the entities of the named blueprints, or
- * (when unsure) the whole workspace. The graph read admits a row of such a blueprint at the full decoded-row ratio, every other row at the
- * skeleton ratio (`entities/EntityReadBudget.kt`).
+ * Which entities' `properties` a query decodes while it runs (2.47.0): nothing, the entities of the named blueprints, or
+ * (when unsure) the whole workspace. A read admits what the query keeps of such a row ([propertyKeys], 2.81.0) on top of its skeleton
+ * (`KeptProperties`, `entities/EntityReadBudget.kt`).
  */
 sealed interface PropertyReads {
     data object None : PropertyReads
@@ -124,6 +124,13 @@ private fun Expr.collectReads(scope: Map<String, Set<String>>, into: MutableList
         is Expr.Truthy -> into.addOperandReads(listOf(operand), scope)
     }
 }
+
+/**
+ * Every property id the query names on any variable (2.81.0): as an operand of any WHERE or a key of any inline map, `EXISTS` blocks
+ * and `OPTIONAL MATCH` included. These are the only stored values the evaluator can ask a row for (`QueryRow.property`), so they are
+ * the only ones a read keeps. `$fillTier` names none: it keeps its number.
+ */
+fun Query.propertyKeys(): Set<String> = namedKeys().filterTo(HashSet()) { it !in QUERY_NODE_META_PROPERTIES }
 
 /**
  * The blueprint identifiers among [identifiers] whose rows these reads decode: none, ALL of them, or the named ones (labels fold

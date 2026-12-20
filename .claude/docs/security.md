@@ -1099,13 +1099,16 @@ answer consults, round by round — "A page or single read fetches only the rows
   reader that decodes every skeleton (the conformance scope read, a graph with a `query`). The conversion export is
   a skeleton reader too since 2.75.0 (every row at 3, the largest row of ALL at 8 once): it decodes one entity's properties when
   it converts that entity, encodes the document at once and lets both go. The readers that RETAIN
-  properties stay at 8: the bulk change and the merge read, and a graph or export `query` that reads a property: its rows of the
+  every property stay at 8: the bulk change and the merge read. A `query` that reads a property keeps only the values it names
+  (2.81.0, `persistence.md` "A query keeps only the properties it names"): the rows of the
   blueprints it reads (`Query.propertyReads()`, a pure AST walk over every clause — `OPTIONAL MATCH` and `EXISTS` included —
   counting a non-meta property operand, a non-meta inline map key or `$fillTier`; a variable's blueprints are those of its
   INTRODUCING clause only, because each clause's `WHERE` runs before a later clause can narrow the variable and an `OPTIONAL MATCH`
   or `EXISTS` mention never narrows an outer binding, so a variable first mentioned without a label means ALL blueprints however
-  a later clause labels it) are admitted at 8 beside the skeleton ratio of every other row, so a query that reads properties of
-  unlabelled or all blueprints refuses at the old 8x line (a workspace above capacity / 8). The seven node metas
+  a later clause labels it) are admitted at the skeleton ratio like every other row, plus `KeptProperties.room` (64 B a row and 256 B a
+  named property, and the largest of them at 8 for the one decoded in passing; at most the 5 x octets that keeping everything would
+  take). A value longer than its prepay is overflow, so a query whose own named values are too much is still refused, and several
+  at once can still meet contention. The seven node metas
   (`$identifier`, `$title`, `$team`, …) are answered from a properties-free candidate (`QueryRow.metaCandidate`) and are
   NOT reads. Two terms the ratios do not model are added PER ROW (2.47.0 fix round): the raw string at its JVM
   heap and the per-row objects. A row is admitted at `(ratio - 1) x octets + rawHeap + overhead`, where `rawHeap` is `octets` when
@@ -1152,8 +1155,8 @@ answer consults, round by round — "A page or single read fetches only the rows
   `errors`, the Port-world Errors report — `.claude/docs/port-data-model.md` "Computed-property
   health") open a `readLedger.open()` reservation.
 - **Documented residuals.** (1) A `WorkspaceRow.full()` decode is charged and its memoized field lives for the
-  reservation's whole lifetime (the request) — the retaining readers (a query that reads properties, the merge) keep
-  every such row's `properties`, which is exactly what the full ratio prepays; the scans (graph, Errors, scope) use `peekFull()`
+  reservation's whole lifetime (the request) — the retaining readers (the bulk change, the merge) keep
+  every such row's `properties`, which is exactly what the full ratio prepays; a query keeps the values it names (2.81.0); the scans (graph, Errors, scope) use `peekFull()`
   and keep none (2.47.0), prepaying only the largest row once. (2) A workspace whose rows are unusually
   DENSE JSON (deeply nested, many short keys — `estimatedHeapBytes`'s per-scalar/per-entry
   overhead dominates) decodes past its prepaid estimate; the OVERFLOW is still charged at the
@@ -1769,8 +1772,8 @@ more than the heap can actually hold.
   | Errors (REST) | `scanRoom`: 192 B (`SHARED_SCAN_ROW_BYTES`) a shown row + 8 x the largest shown row's octets, occupied at once; the matched ids charged as read (overflow); the findings are the generation's (below), or charged as built (overflow) when it does not keep them; `recycle()`; the 2.47.0 response estimate and chunks |
   | Graph, unfiltered | the generation's kept body: nothing. The one encode per generation (and a reader that missed the body lock): as the row below |
   | Graph, `blueprint` / `q` / `team` / unfiltered | `graphRoom`: 512 B (`SHARED_GRAPH_ROW_BYTES`) a shown row + 256 B (`SHARED_GRAPH_EDGE_BYTES`) for every edge the shown rows can emit (their relation values + the widest stored team each) + 8 x the largest shown row, occupied at once (the matched ids charged before it as they are read); `recycle()`; `sharedGraphResponseEstimate` (96 B a node + 2 B a node-id char, 96 B an edge: the DTO's other strings are the generation's) and chunks |
-  | Graph with `query` | `queryRoom`: 1,024 B (`SHARED_QUERY_ROW_BYTES`) for EVERY row, charged at once + (8 - 3) x the octets of the rows of the blueprints the query reads properties of, which the decoded `properties` draw on before they overflow; after the evaluation `recycle()`, then `graphRoom` of the rows shown AND returned, then the response as above |
-  | Scope (preview, Errors check phase, reconciler) | `scopeRoom`: `queryRoom` of every row with the largest row decoded in passing, occupied at once; property reads are overflow, memoized for the workspace's lifetime |
+  | Graph with `query` | `queryRoom`: 1,024 B (`SHARED_QUERY_ROW_BYTES`) for EVERY row, charged at once + `KeptProperties.room` of the rows of the blueprints the query reads properties of (2.81.0): 64 B a row and 256 B a named property, which the kept values draw on before they overflow, and 8 x the largest of those rows, charged at once (at most (8 - 3) x their octets in all); after the evaluation `recycle()`, then `graphRoom` of the rows shown AND returned, then the response as above |
+  | Scope (preview, Errors check phase, reconciler) | `scopeRoom`: 1,024 B for every row and 8 x the largest row decoded in passing, occupied at once; the property values the queries name are overflow, memoized for the workspace's lifetime |
 
   **The entity findings are judged once and kept with the generation** (2.77.0, `entities/SharedFindings.kt`): an Errors
   or graph read asks for the findings of the rows it shows after its room is occupied; rows nobody asked for yet are

@@ -522,9 +522,8 @@ at `shownRatio` — a REQUIRED parameter: `ENTITY_SKELETON_ROW_RATIO` = 3 for th
 and, since 2.75.0, the conversion export — plus the
 largest peeked row (`ReadAdmission.peeks`: the shown rows of the graph and Errors, every row of the scope read and the export) at 8 for
 the one row a scan decodes in passing; every row also carries its raw string at JVM heap (`2 x char_length` for a
-non-Latin-1 document) and a per-row object overhead, `security.md` "Entity read memory budget"; a row of a
-`fullRowBlueprints` blueprint, the blueprints a graph
-`query` reads properties of, at 8; a target-only row at `targetRatio`, `ENTITY_TARGET_ADMISSION_RATIO` = 1 by default and 3 for
+non-Latin-1 document) and a per-row object overhead, `security.md` "Entity read memory budget"; what a `query` keeps
+of the rows it reads properties of, `ReadAdmission.keeps`, on top (2.81.0); a target-only row at `targetRatio`, `ENTITY_TARGET_ADMISSION_RATIO` = 1 by default and 3 for
 the scope read, the conversion export and a graph `query`) — before a single document crosses the wire; (3) selects
 the combined row set into `WorkspaceRow`s — raw, undecoded, tagged `shown = id ∈ shownIds`. `EntitySnapshot` (also in
 `EntityWorkspaceRead.kt`) wraps the resulting rows exactly as before (`targetExists`,
@@ -598,6 +597,25 @@ to a count — `EntityGraphSource` itself carries only `relations`, never `prope
 Admission is therefore at the skeleton ratio (3), not the full one (8). No lock is taken — a plain committed read, like the
 entity list.
 
+#### A query keeps only the properties it names (2.81.0)
+
+- **Applies when:** the entity query evaluator (the graph, the conversion export, the Errors checks, the conformance preview and
+  reconciler) reads `properties` of a row, or the language gains a way to read one.
+- **Requirement:** the evaluator asks a row for a stored value only through `QueryRow.property(key)`. The first such read decodes the
+  document once and the row keeps, and is charged for, the values of `Query.propertyKeys()` alone
+  (`LazyWorkspaceRow.keptProperties`); the rest is garbage at once. `propertyKeys()` must name every property the text can read, in
+  any clause, inline map or `EXISTS` block. A key it misses is answered from the whole document decoded in passing, never as absent:
+  slow, not wrong. `$fillTier` keeps its number, not the properties it was judged by. One whole document is held at a time
+  (`PassingDocument`), so a tier and a property of one row take one decode. Several queries over one `ScopeWorkspace` name their
+  properties first (`ScopeWorkspace.keep`), so a row they share is decoded once; the undetermined count reads what they kept
+  (`peekNamed`).
+- **Admission:** `KeptProperties.room`: per row of the blueprints read 64 B and 256 B a named property, plus the largest such row
+  decoded in passing (occupied at once), and never more than keeping every property would take ((8 - 3) x octets). Longer values are
+  charged as they are kept, so a query over long texts meets contention while it runs, and can still be refused (`security.md` "Entity read memory budget").
+- **Enforcement:** `QueryKeptPropertiesTest` (every query shape, the sample queries included, answered from the named values and from
+  whole documents, with no read of a property the list misses), `WorkspaceRowTest`, `EntityReadBudgetTest`, `EntityReadLineTest`.
+- **Exception:** computed properties (`EntityRowView.properties`) still read and keep the whole object.
+
 #### Entity query reads (phase 7, v2.0.0)
 
 With a `query` (`.claude/docs/entity-query-language.md`)
@@ -610,17 +628,16 @@ Levenshtein suggestion scan never holds a pooled connection); the second is `mat
 own `loadReadSet` call, this time with `targetIdentifiers` widened to EVERY active blueprint
 identifier — rather than the shown blueprints' targets only, since a traversal may pass through
 entities the `blueprint`/`q`/`team` filters hide — admission-charged like the plain graph
-above (skeleton ratio), over the full workspace — except that every row, shown or target, of the blueprints the query reads
+above (skeleton ratio), over the full workspace — plus what the query keeps of every row, shown or target, of the blueprints it reads
 `properties` of (`Query.propertyReads()`, `entityquery/QueryReads.kt`: a non-meta property operand or inline key, `$fillTier`; a
-variable's blueprints are its introducing clause's labels only — first mentioned unlabelled means all blueprints) is
-admitted at the full ratio, because the evaluation retains those rows' decoded properties. After that transaction
+variable's blueprints are its introducing clause's labels only — first mentioned unlabelled means all blueprints):
+the values it names and nothing else ("A query keeps only the properties it names" below). After that transaction
 closes, `evaluateEntityQuery` (still on
 the request-handling coroutine, then moved to the dedicated `entity-query` pool) walks every
 `WorkspaceRow` calling `budget.checkpoint()` then `row.skeleton()` — decoding/charging relations +
 team for the WHOLE workspace under the cooperative deadline BEFORE `InMemoryQueryGraph` is built,
 so its own (unbudgeted) index-building loops never do uninterruptible work; `properties` stays
-undecoded and uncharged unless a WHERE/RETURN actually reads one (`QueryRow.candidate`'s
-`by lazy`). `InMemoryQueryExecutor` then runs on that pool under the same `QueryBudget` (the
+undecoded and uncharged unless a WHERE actually reads one (`QueryRow.property`). `InMemoryQueryExecutor` then runs on that pool under the same `QueryBudget` (the
 phase-5 rule: a wide join never pins a pooled R2DBC connection or the entity lock); the shown
 rows are intersected with the returned `(blueprint, identifier)` set and handed to the unchanged
 `buildEntityGraph`. The two reads are independent committed snapshots: a blueprint changed

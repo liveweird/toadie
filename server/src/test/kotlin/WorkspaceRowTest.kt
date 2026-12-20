@@ -2,12 +2,14 @@ package ch.nokillswit
 
 import ch.nokillswit.entities.RawEntityColumns
 import ch.nokillswit.entities.LoadedRow
+import ch.nokillswit.entities.estimatedHeapBytes
 import ch.nokillswit.infra.concurrency.ReadLedger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotSame
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
@@ -96,6 +98,58 @@ class WorkspaceRowTest {
             assertSame(full, row.peekFull())
             assertEquals(fullCharge, reservation.charged)
             assertEquals(0L, reservation.overflow)
+        }
+    }
+
+    @Test
+    fun `keptProperties keeps and charges the named values alone, and a later name adds only its own`() {
+        val ledger = ReadLedger(capacity = 1_000_000)
+        ledger.open().use { reservation ->
+            reservation.reserve(PREPAID)
+            val row = row(reservation)
+            row.skeleton()
+            val before = reservation.charged
+            val stored = row(null).full().document.properties
+            fun expected(vararg keys: String) = estimatedHeapBytes(JsonObject(stored.filterKeys { it in keys }))
+
+            val kept = row.keptProperties(setOf("tier"))
+            assertEquals(JsonObject(mapOf("tier" to JsonPrimitive("gold"))), kept)
+            assertEquals(expected("tier"), reservation.charged - before)
+            assertSame(kept, row.keptProperties(setOf("tier")))
+            assertSame(kept, row.keptProperties(emptySet()))
+
+            assertEquals(setOf("tier", "notes"), row.keptProperties(setOf("notes", "absent")).keys, "what was kept stays")
+            assertEquals(expected("tier", "notes"), reservation.charged - before)
+            row.keptProperties(setOf("absent", "tier"))
+            assertEquals(expected("tier", "notes"), reservation.charged - before, "an absent property is remembered as absent")
+        }
+    }
+
+    @Test
+    fun `peekNamed answers from what is kept when that covers the names and keeps nothing new`() {
+        val ledger = ReadLedger(capacity = 1_000_000)
+        ledger.open().use { reservation ->
+            reservation.reserve(PREPAID)
+            val row = row(reservation)
+            val kept = row.keptProperties(setOf("tier", "absent"))
+            val charged = reservation.charged
+            assertSame(kept, row.peekNamed(setOf("tier")))
+            assertSame(kept, row.peekNamed(setOf("absent")))
+            assertEquals(setOf("tier", "notes"), row.peekNamed(setOf("notes")).keys, "not kept: the whole document, in passing")
+            assertEquals(charged, reservation.charged)
+            assertSame(kept, row.keptProperties(setOf("tier")))
+        }
+    }
+
+    @Test
+    fun `a row with none of the named properties is charged nothing`() {
+        ReadLedger(capacity = 1_000_000).open().use { reservation ->
+            reservation.reserve(PREPAID)
+            val row = row(reservation)
+            row.skeleton()
+            val before = reservation.charged
+            assertEquals(JsonObject(emptyMap()), row.keptProperties(setOf("absent")))
+            assertEquals(before, reservation.charged)
         }
     }
 

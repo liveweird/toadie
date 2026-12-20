@@ -4,6 +4,7 @@ import ch.nokillswit.blueprints.BlueprintDefinition
 import ch.nokillswit.blueprints.BlueprintTiers
 import ch.nokillswit.entities.ENTITY_FULL_ROW_RATIO
 import ch.nokillswit.entities.EntityService
+import ch.nokillswit.entities.KeptProperties
 import ch.nokillswit.entities.LoadedWorkspace
 import ch.nokillswit.entities.RawEntityColumns
 import ch.nokillswit.entities.RowLength
@@ -698,9 +699,11 @@ class SharedWorkspaceTest {
             SHARED_GRAPH_ROW_BYTES + 2 * SHARED_GRAPH_EDGE_BYTES + ENTITY_FULL_ROW_RATIO * 50,
             generation.graphRoom(listOf(b)),
         )
-        assertEquals(2 * SHARED_QUERY_ROW_BYTES + 5 * 100, generation.queryRoom(setOf("alpha"), peek = false))
-        assertEquals(2 * SHARED_QUERY_ROW_BYTES + largest, generation.queryRoom(emptySet(), peek = true))
-        assertEquals(generation.queryRoom(emptySet(), peek = true), generation.scopeRoom)
+        assertEquals(2 * SHARED_QUERY_ROW_BYTES, generation.queryRoom(KeptProperties.NONE).total)
+        val reading = generation.queryRoom(KeptProperties(setOf("alpha"), 1))
+        assertEquals(2 * SHARED_QUERY_ROW_BYTES + 5 * 100, reading.total, "one small row: never more than keeping every property")
+        assertEquals(2 * SHARED_QUERY_ROW_BYTES, reading.transient)
+        assertEquals(2 * SHARED_QUERY_ROW_BYTES + largest, generation.scopeRoom)
         assertEquals(maxOf(generation.graphRoom(listOf(a, b)), generation.scopeRoom), generation.widestRoom)
         assertEquals(0L, generation.scanRoom(emptyList()))
 

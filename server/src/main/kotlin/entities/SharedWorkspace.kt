@@ -53,7 +53,6 @@ class EntityReadSettings(
     val narrowLimits: NarrowReadLimits = NarrowReadLimits(),
 )
 
-private val NO_PROPERTIES = JsonObject(emptyMap())
 
 /**
  * One active entity of a generation — immutable, shared by every read that leases the generation. Keeps the raw document (only for
@@ -196,20 +195,19 @@ internal class SharedGeneration(loaded: LoadedWorkspace, val hold: ReadLedger.Sh
     }
 
     /**
-     * A query or scope read's room beside this generation: [SHARED_QUERY_ROW_BYTES] for EVERY row, the `properties` it retains of the
-     * rows of [propertyBlueprints] (the full ratio less the skeleton the generation already holds), and with [peek] the largest row
-     * decoded in passing.
+     * A query's room beside this generation: [SHARED_QUERY_ROW_BYTES] for EVERY row and what it [keeps] of the `properties` it reads.
+     * [KeptRoom.transient] and the rows' part are occupied for as long as the query runs.
      */
-    fun queryRoom(propertyBlueprints: Set<String>, peek: Boolean): Long {
-        val retainedOctets = rows.filter { it.blueprint in propertyBlueprints }.sumOf { it.octets }
-        return rows.size * SHARED_QUERY_ROW_BYTES + (ENTITY_FULL_ROW_RATIO - ENTITY_SKELETON_ROW_RATIO) * retainedOctets +
-            (if (peek) largestPeek(rows) else 0L)
+    fun queryRoom(keeps: KeptProperties): KeptRoom {
+        val kept = keeps.room(rows.filter { it.blueprint in keeps.blueprints }.map { it.octets })
+        val fixed = rows.size * SHARED_QUERY_ROW_BYTES
+        return KeptRoom(fixed + kept.total, fixed + kept.transient)
     }
 
     private fun largestPeek(rows: List<SharedRow>): Long = ENTITY_FULL_ROW_RATIO * (rows.maxOfOrNull { it.octets } ?: 0L)
 
-    /** A conformance scope read's room beside this generation: [queryRoom] of every row with the largest row decoded in passing. */
-    val scopeRoom: Long = queryRoom(emptySet(), peek = true)
+    /** A conformance scope read's room beside this generation: [SHARED_QUERY_ROW_BYTES] a row and the largest row decoded in passing. */
+    val scopeRoom: Long = rows.size * SHARED_QUERY_ROW_BYTES + largestPeek(rows)
 
     /**
      * The room this generation must always leave beside it: a whole graph read's or a scope read's, whichever is larger. A generation

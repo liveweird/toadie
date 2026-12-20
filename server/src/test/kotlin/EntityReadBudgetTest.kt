@@ -8,6 +8,7 @@ import ch.nokillswit.entities.EntityRequest
 import ch.nokillswit.entities.MAX_ENTITIES_TOTAL
 import ch.nokillswit.entities.MAX_ENTITY_DOCUMENT_BYTES
 import ch.nokillswit.entities.MAX_WORKSPACE_DOCUMENT_BYTES
+import ch.nokillswit.entities.KeptProperties
 import ch.nokillswit.entities.PeekedRows
 import ch.nokillswit.entities.ROW_OVERHEAD_BYTES
 import ch.nokillswit.entities.ReadAdmission
@@ -121,6 +122,23 @@ class EntityReadBudgetTest {
             rowsOnly + (ENTITY_FULL_ROW_RATIO - 1) * 100 + 100,
             base.copy(peeks = PeekedRows.SHOWN).estimate(rows, setOf(1u), emptyMap()),
         )
+    }
+
+    @Test
+    fun `what a query keeps is prepaid per row and key, and never above keeping every property`() {
+        val octets = List(1_000) { 2_000L }
+        val everything = (ENTITY_FULL_ROW_RATIO - ENTITY_SKELETON_ROW_RATIO) * octets.sum()
+        val transient = ENTITY_FULL_ROW_RATIO * 2_000
+        fun room(keys: Int) = KeptProperties(setOf("service"), keys).room(octets)
+        assertEquals(1_000 * 64 + transient, room(0).total, "a fill tier keeps its number alone")
+        assertEquals(1_000 * (64 + 256) + transient, room(1).total)
+        assertEquals(transient, room(1).transient)
+        // Many names over small documents: the old bound, with nothing set apart.
+        assertEquals(everything, room(100).total)
+        assertEquals(0L, room(100).transient)
+        assertEquals(0L, KeptProperties.NONE.room(emptyList()).total)
+        // One huge row: its passing decode alone would cost more than keeping everything.
+        assertEquals(5 * 100_000L, KeptProperties(setOf("service"), 1).room(listOf(100_000L)).total)
     }
 
     @Test

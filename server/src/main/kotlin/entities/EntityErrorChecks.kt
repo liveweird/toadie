@@ -236,6 +236,7 @@ private suspend fun EntityService.runChecks(
 ) {
     val startedAt = queryClock()
     val budgetNanos = ERROR_CHECKS_PHASE_BUDGET_MILLIS * NANOS_PER_MILLI
+    workspace.keep(runnable.map { it.query })
     for ((index, prepared) in runnable.withIndex()) {
         // The first check always runs; after the phase budget no further one is started.
         outcomes[prepared.check.id] = if (index > 0 && queryClock() - startedAt >= budgetNanos) {

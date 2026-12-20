@@ -1,6 +1,7 @@
 package ch.nokillswit
 
 import ch.nokillswit.authz.TooManyRequestsException
+import ch.nokillswit.blueprints.ArrayItems
 import ch.nokillswit.blueprints.BlueprintRequest
 import ch.nokillswit.blueprints.BlueprintSchema
 import ch.nokillswit.blueprints.PropertyDefinition
@@ -10,8 +11,6 @@ import ch.nokillswit.conformance.ConformanceReconciler
 import ch.nokillswit.conformance.CycleResult
 import ch.nokillswit.entities.ConformanceFacts
 import ch.nokillswit.entities.ConformanceFactsSource
-import ch.nokillswit.entities.ENTITY_FULL_ROW_RATIO
-import ch.nokillswit.entities.ENTITY_SKELETON_ROW_RATIO
 import ch.nokillswit.entities.EntityErrorsReport
 import ch.nokillswit.entities.EntityGraph
 import ch.nokillswit.entities.EntityGraphFilter
@@ -23,6 +22,7 @@ import ch.nokillswit.entities.ErrorCheckOutcome
 import ch.nokillswit.entities.ErrorCheckSet
 import ch.nokillswit.entities.ErrorChecksCache
 import ch.nokillswit.entities.ErrorInputs
+import ch.nokillswit.entities.KeptProperties
 import ch.nokillswit.entities.LoadedWorkspace
 import ch.nokillswit.entities.OntologyReadBudget
 import ch.nokillswit.entities.SHARED_MATCH_ID_BYTES
@@ -34,6 +34,7 @@ import ch.nokillswit.entities.errors
 import ch.nokillswit.entities.errorsBody
 import ch.nokillswit.entities.estimatedHeapBytes
 import ch.nokillswit.entities.evaluateErrorChecks
+import ch.nokillswit.entities.evaluateScope
 import ch.nokillswit.entities.evaluateScopeText
 import ch.nokillswit.entities.graph
 import ch.nokillswit.entities.graphBody
@@ -48,6 +49,9 @@ import ch.nokillswit.entityquery.QueryDiagnosticCodes
 import ch.nokillswit.entityquery.SavedEntityQueryRequest
 import ch.nokillswit.entityquery.SavedEntityQueryService
 import ch.nokillswit.entityquery.SavedEntityQueryVisibility
+import ch.nokillswit.entities.requireValidEntityQuery
+import ch.nokillswit.entityquery.QueryUse
+import ch.nokillswit.entityquery.subjectReads
 import ch.nokillswit.infra.concurrency.READ_BUDGET_BYTES
 import ch.nokillswit.infra.concurrency.ReadLedger
 import ch.nokillswit.infra.concurrency.ReadLedgerKey
@@ -82,6 +86,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -434,9 +439,9 @@ class SharedWorkspaceReadTest {
             val held = ledger.sharedBytes
             val (room, overflow) = service.leaseNow().use { lease ->
                 val rows = lease.generation.rows.filter { it.blueprint == fx.bp }
-                val decoded = rows.sumOf { estimatedHeapBytes(it.decodeProperties()) }
-                val prepay = (ENTITY_FULL_ROW_RATIO - ENTITY_SKELETON_ROW_RATIO) * rows.sumOf { it.octets }
-                lease.generation.queryRoom(setOf(fx.bp), peek = false) to maxOf(0L, decoded - prepay)
+                val kept = rows.sumOf { row -> estimatedHeapBytes(JsonObject(row.decodeProperties().filterKeys { it == "note" })) }
+                val room = lease.generation.queryRoom(KeptProperties(setOf(fx.bp), 1))
+                room.total to maxOf(0L, kept - (room.total - room.transient))
             }
             val query = "MATCH (s:`${fx.bp}`) WHERE s.note = 'note of ${fx.ids[0]}' RETURN s"
             var graph: EntityGraph? = null
@@ -444,7 +449,7 @@ class SharedWorkspaceReadTest {
             assertEquals(listOf(fx.ids[0]), graph?.nodes?.map { it.identifier })
             assertEquals(
                 room + overflow, peak,
-                "every row's query slot charged at once; the read blueprint's properties draw on their prepay, and overflow past it",
+                "every row's query slot charged at once; the named property draws on its prepay, and overflow past it",
             )
             assertEquals(held, ledger.sharedBytes, "nothing the query decoded was added to the generation")
             service.leaseNow().use { lease ->
@@ -464,7 +469,7 @@ class SharedWorkspaceReadTest {
             val ledger = ReadLedger()
             val service = shared(ledger)
             service.graph(filterOf(fx.bp))
-            val room = service.leaseNow().use { it.generation.queryRoom(emptySet(), peek = true) }
+            val room = service.leaseNow().use { it.generation.scopeRoom }
             service.withScopeWorkspace { workspace ->
                 assertEquals(room, ledger.inFlightBytes - ledger.sharedBytes)
                 val row = workspace.rows.single { it.identifier == fx.ids[0] }
@@ -482,6 +487,52 @@ class SharedWorkspaceReadTest {
             fx.remove()
         }
     }
+
+    @Test
+    fun `queries sharing a scope workspace name their properties first, keep the union once and answer as they do alone`() =
+        testApplication {
+            usePostgresTestcontainer()
+            val owner = TestUsers.seed(uniqueEmail("swr-keep"), "pw")
+            val bp = unique("swr-keep")
+            val ids = List(3) { unique("keep") }
+            val names = listOf("note", "size", "other")
+            val schema = BlueprintSchema(properties = names.associateWith { PropertyDefinition(type = "string") })
+            TestBlueprints.service.create(blueprintRequest(bp).copy(schema = schema), owner)
+            try {
+                ids.forEachIndexed { index, id ->
+                    val properties = buildJsonObject { put("note", "n$index"); put("other", "o"); if (index > 0) put("size", "s$index") }
+                    TestEntities.service.create(entityRequest(bp, id).copy(properties = properties), owner)
+                }
+                val ledger = ReadLedger()
+                val service = shared(ledger)
+                val texts = listOf("s.note = 'n0'", "s.size = 's1'", "s.other = 'o'").map { "MATCH (s:`$bp`) WHERE $it RETURN s" }
+
+                // Per query: who is in scope, how many are undetermined, and what the workspace had been charged by then.
+                suspend fun run(kept: Int) = service.withScopeWorkspace { workspace ->
+                    val room = ledger.inFlightBytes
+                    val queries = texts.map { requireValidEntityQuery(it, workspace.schema, QueryUse.SCOPE) }
+                    if (kept > 0) workspace.keep(queries.take(kept).map { it.first })
+                    queries.map { (query, slots) ->
+                        val scope = service.evaluateScope(workspace, query, slots, query.subjectReads())
+                        Triple(scope.members.map { it.identifier }, scope.undetermined, ledger.inFlightBytes - room)
+                    }
+                }
+                val alone = run(kept = 0)
+                assertEquals(listOf(listOf(ids[0]), listOf(ids[1]), ids), alone.map { it.first })
+                assertEquals(listOf(0, 1, 0), alone.map { it.second }, "the first entity has no size")
+                assertTrue(alone[0].third in 1 until alone[1].third, "without names each query adds its own property")
+
+                val together = run(kept = 2)
+                assertEquals(alone.map { it.first to it.second }, together.map { it.first to it.second })
+                assertEquals(together[0].third, together[1].third, "the first query kept what the second reads")
+                assertEquals(alone[1].third, together[1].third, "and the two keep the same values either way")
+                assertEquals(alone[2].third, together[2].third, "a query whose property was not named reads its own")
+                assertEquals(ledger.sharedBytes, ledger.inFlightBytes)
+            } finally {
+                TestEntities.remove(*ids.toTypedArray())
+                TestBlueprints.remove(bp)
+            }
+        }
 
     @Test
     fun `a read that can never fit beside the generation is answered by the unshared path and counts no refusal`() = runBlocking<Unit> {
@@ -646,7 +697,7 @@ class SharedWorkspaceReadTest {
             assertEquals(3, TestConformance.openRecordCount(key))
             assertEquals(1L, service.builds())
             service.leaseNow().use { lease ->
-                assertEquals(lease.generation.queryRoom(emptySet(), peek = true), during, "the cycle's room beside the generation")
+                assertEquals(lease.generation.scopeRoom, during, "the cycle's room beside the generation")
                 assertEquals(1, lease.generation.hold.leaseCount, "the cycle's lease was released")
             }
             assertEquals(ledger.sharedBytes, ledger.inFlightBytes)
@@ -779,25 +830,33 @@ class SharedWorkspaceReadTest {
         val owner = TestUsers.seed(uniqueEmail("swr-own"), "pw")
         val bp = unique("swr-own")
         val ids = List(16) { unique("own") }
-        TestBlueprints.service.create(blueprintRequest(bp), owner)
+        val schema = BlueprintSchema(
+            properties = mapOf(
+                "note" to PropertyDefinition(type = "string"),
+                "dense" to PropertyDefinition(type = "array", items = ArrayItems(type = "number")),
+            ),
+        )
+        TestBlueprints.service.create(blueprintRequest(bp).copy(schema = schema), owner)
         try {
-            // Long notes: a query reading every blueprint's properties then needs far more room than any other read of the workspace.
-            ids.forEach { TestEntities.service.create(entityRequest(bp, it, note = "n".repeat(60_000)), owner) }
+            // Long arrays of small numbers weigh about 35 times their stored size once decoded: a query that keeps them needs far more
+            // room than any other read of the workspace.
+            val dense = buildJsonObject { put("dense", JsonArray(List(DENSE_VALUES) { JsonPrimitive(1) })) }
+            ids.forEach { TestEntities.service.create(entityRequest(bp, it).copy(properties = dense), owner) }
             val probe = ReadLedger()
-            val (capacity, held, readsAll) = shared(probe).leaseNow().use { lease ->
+            val (capacity, held) = shared(probe).leaseNow().use { lease ->
                 val generation = lease.generation
                 // The least capacity that still builds and publishes this generation: its build's peak, or the generation beside the
                 // widest read every generation must leave room for.
                 val least = maxOf(probe.peak, generation.hold.bytes + generation.widestRoom)
-                Triple(least, generation.hold.bytes, generation.queryRoom(generation.blueprintsByIdentifier.keys, peek = false))
+                least to generation.hold.bytes
             }
-            assertTrue(held + readsAll > capacity, "the shared query can never fit beside the generation")
+            assertTrue(held + ids.size * estimatedHeapBytes(dense) > capacity, "the shared query can never fit beside the generation")
             val ledger = ReadLedger(capacity)
             val service = shared(ledger)
             service.leaseNow().close()
             assertEquals(1L, service.builds())
             val refused = assertFailsWith<EntityQueryInvalidException> {
-                service.graph(filterOf(query = "MATCH (s) WHERE s.note = 'none' RETURN s"), ReadWait(10_000))
+                service.graph(filterOf(query = "MATCH (s) WHERE 'none' IN s.dense RETURN s"), ReadWait(10_000))
             }
             assertEquals(QueryDiagnosticCodes.WORKSPACE_TOO_LARGE, refused.diagnostics.single().code)
             assertEquals(1L, ledger.refusals, "the unshared read's own verdict, once; the shared attempt's refusal is not counted")
@@ -1083,5 +1142,9 @@ class SharedWorkspaceReadTest {
             configureApp("entityRead.sharedWorkspace" to "TRUE")
             startApplication()
         }
+    }
+
+    private companion object {
+        const val DENSE_VALUES = 8_000
     }
 }

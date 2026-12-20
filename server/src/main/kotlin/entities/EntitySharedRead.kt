@@ -1,7 +1,6 @@
 package ch.nokillswit.entities
 
 import ch.nokillswit.entityquery.QueryConformance
-import ch.nokillswit.entityquery.resolve
 import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
 import ch.nokillswit.infra.concurrency.ReadLedger
 import ch.nokillswit.infra.concurrency.ReadWait
@@ -10,6 +9,7 @@ import ch.nokillswit.infra.db.currentOntologyRevision
 import ch.nokillswit.infra.db.ontologyReadTransaction
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toSet
+import kotlinx.serialization.json.JsonObject
 import org.jetbrains.exposed.v1.r2dbc.select
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
@@ -33,9 +33,9 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 internal class LeasedRow(
     private val row: SharedRow,
     override val shown: Boolean,
-    private val reservation: ReadLedger.Reservation?,
+    reservation: ReadLedger.Reservation?,
     override val findings: List<EntityFinding>? = null,
-) : WorkspaceRow {
+) : LazyWorkspaceRow(reservation) {
     override val id: UInt get() = row.id
     override val blueprintId: UInt get() = row.blueprintId
     override val blueprint: String get() = row.blueprint
@@ -47,27 +47,9 @@ internal class LeasedRow(
     override val sourceUrl: String? get() = row.sourceUrl
     override val documentLength: Int get() = row.documentLength
 
-    private var fullRow: IndexedRow? = null
-
     override fun skeleton(): IndexedRow = row.skeleton
 
-    override fun full(): IndexedRow {
-        fullRow?.let { return it }
-        val properties = row.decodeProperties()
-        reservation?.charge(estimatedHeapBytes(properties))
-        val base = row.skeleton
-        val full = base.copy(document = EntityDocument(properties, base.document.relations))
-        fullRow = full
-        return full
-    }
-
-    override fun peekFull(): IndexedRow {
-        fullRow?.let { return it }
-        val base = row.skeleton
-        return base.copy(document = EntityDocument(row.decodeProperties(), base.document.relations))
-    }
-
-    override val view: EntityRowView = WorkspaceRowView(this)
+    override fun decodeProperties(): JsonObject = row.decodeProperties()
 }
 
 /**
@@ -250,8 +232,9 @@ private suspend fun EntityService.sharedQueryMatches(
     parsed: ParsedQuery,
     reservation: ReadLedger.Reservation,
 ): Set<Pair<String, String>> {
-    reservation.reserve(generation.queryRoom(parsed.propertyReads.resolve(generation.blueprintsByIdentifier.keys), peek = false))
-    reservation.charge(generation.rows.size * SHARED_QUERY_ROW_BYTES)
+    val room = generation.queryRoom(parsed.keeps(generation.blueprintsByIdentifier.keys))
+    reservation.reserve(room.total)
+    reservation.charge(room.transient)
     val rows = generation.rows.map { LeasedRow(it, shown = false, reservation) }
     // T3: read-committed against the workspace, the tolerance `.claude/docs/entity-query-language.md` documents for the facts.
     val conformance = if (parsed.conformanceReads.isEmpty || conformanceFacts == null) {

@@ -50,6 +50,15 @@ interface EntityRowView {
     val relations: JsonObject
     val team: JsonElement?
     val properties: JsonObject
+
+    /**
+     * The entries of [properties] named by [keys] (and possibly others this row already keeps): what a query reads (2.81.0). A lazily
+     * decoded row keeps, and is charged for, only those values, taken from [document] (its [peekProperties], perhaps decoded already).
+     */
+    fun keptProperties(keys: Set<String>, document: () -> JsonObject = ::peekProperties): JsonObject = properties
+
+    /** [properties] decoded in passing: a lazily decoded row keeps nothing of them and is not charged, so the caller must not either. */
+    fun peekProperties(): JsonObject = properties
 }
 
 /**

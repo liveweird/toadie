@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.81.0",
+    date: "2026-12-20",
+    en: `**Queries that check a property now work on large workspaces.** With thousands of entities that hold long texts, a query such as the sample "Banking-outsourcing scope" was refused because the workspace was too large, even when it read a single yes/no property. Toadie now keeps only the properties a query names while it runs, so such queries answer. The same goes for queries on the fill tier, saved checks on the Port Errors report, conformance scopes and the export to Backstage. A query that would keep too much text is still refused, and answers to other queries stay the same.`,
+    pl: `**Zapytania, które sprawdzają właściwość, działają teraz w dużych przestrzeniach roboczych.** Przy tysiącach encji z długimi tekstami zapytanie takie jak przykładowe „Banking-outsourcing scope” było odrzucane z powodu zbyt dużej przestrzeni roboczej, nawet gdy czytało jedną właściwość typu tak/nie. Teraz Toadie na czas zapytania zachowuje tylko te właściwości, które zapytanie wymienia, więc takie zapytania zwracają wynik. Dotyczy to także zapytań o poziom wypełnienia, sprawdzeń w Raporcie błędów w świecie Port, zakresów zgodności i eksportu do Backstage. Zapytanie, które zachowałoby zbyt dużo tekstu, nadal jest odrzucane, a wyniki pozostałych zapytań się nie zmieniają.`,
+  },
+  {
     version: "2.80.0",
     date: "2026-12-20",
     en: `**The Entity graph and the Port Errors report open faster after a change.** Until now, the first person to open them after any entity was saved waited while Toadie loaded the whole workspace again. Now it loads only the entities that changed. With 10,000 entities, the server answers the first graph more than three times faster and the first Errors report about eight times faster. What they show stays the same and is always up to date.`,

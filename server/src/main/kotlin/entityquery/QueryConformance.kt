@@ -24,12 +24,18 @@ data class QueryConformanceReads(val rules: Boolean, val violations: Boolean) {
  * carrying either meta is refused by the validator before anything is evaluated.
  */
 fun Query.conformanceReads(): QueryConformanceReads {
+    val keys = namedKeys()
+    return QueryConformanceReads(rules = RULES_META in keys, violations = VIOLATIONS_META in keys)
+}
+
+/** Every key, property id or meta, [this] names after a variable or in an inline map, `EXISTS` blocks included. */
+internal fun Query.namedKeys(): Set<String> {
     val keys = HashSet<String>()
     (matches + optionals).forEach { clause ->
         clause.allPatterns().forEach { pattern -> pattern.nodes.forEach { node -> keys += node.properties.keys } }
         clause.where?.operandKeys(keys)
     }
-    return QueryConformanceReads(rules = RULES_META in keys, violations = VIOLATIONS_META in keys)
+    return keys
 }
 
 private fun Expr.operandKeys(into: MutableSet<String>) {

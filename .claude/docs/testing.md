@@ -779,10 +779,13 @@ fixtures (`server/src/test/resources/read-budget/{lean,typical,rich}.json`, ~200
 `generateOrg` in `EntityRequest` shape) decode within `ENTITY_FULL_ROW_RATIO` and `ENTITY_SKELETON_ROW_RATIO` (workspace-level
 sums; the ESTIMATOR's figures, not a heap measurement). `QueryReadsTest` pins `Query.propertyReads()` (none / named blueprints /
 all, `OPTIONAL MATCH`, `EXISTS`, inline maps and `$fillTier` counted, the metas not; a later clause's label never
-narrows an earlier clause's `WHERE` read). `EntityReadLineTest` pins the line itself on a
+narrows an earlier clause's `WHERE` read) and `Query.propertyKeys()`. `QueryKeptPropertiesTest` (2.81.0) answers every query shape of
+the language, the sample queries included, from rows holding every property and from rows keeping the named ones: equal answers, and
+no read of a property the list does not name. A new way to read a property in the language gets its shape there. `EntityReadLineTest` pins the line itself on a
 workspace between capacity / 8 and capacity / 3: the graph, a property-free query (also by `$identifier`) and the Errors report
-answer, and so does the conversion export's read (2.75.0), while a query that reads a property is refused as too large at a
-private ledger sized for the others, from the graph and from the export (service level); over HTTP that query is the ordinary
+answer, and so do the conversion export's read (2.75.0) and a query that reads a property (2.81.0), while a query whose own values
+outgrow a private ledger sized for the others (an array of small numbers) is refused as too large, from the graph and from the export
+(service level); over HTTP that query is the ordinary
 429 beside a sibling that leaves exactly the others' room. It also pins that a UTF-16 document is admitted at
 twice its characters (the same shape in ASCII and with one emoji differ by about their character count).
 `ReadLedgerTest` is the pure ledger suite
