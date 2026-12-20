@@ -511,10 +511,11 @@ write rules, plus the drift guard that `specOf`/`specStrings`/`specLists` cover 
 catalog's own `SPEC_SHAPES` declares), `BackstageExportTest` (the whole pure pipeline over the
 `ExportFixtures` world: identities, target-namespace references, rule-order unions, the derive pass
 over a filtered snapshot, `OWNER_TRUNCATED`/`TARGET_*` findings, the footprint merge preserving
-unowned labels/tags/links/foreign `dependsOn` entries, `INVALID` rows kept out of `files`),
+unowned labels/tags/links/foreign `dependsOn` entries, `INVALID` rows kept out of `files`, an entity's properties decoded
+once and only when its turn comes),
 `ConversionRoutesTest` (the endpoint over a throwaway mapping: filters, `entityId`, `merge`, the 400
 ordering (including 400 before 404), `404`, the `409` for a stale mapping, no audit, the ledger `400`/`429`
-at the service seam, the proof that ONE reservation spans both reads — `peak(merge) == peak(no merge) +
+and the wait for room at the service seam, the proof that ONE reservation spans both reads — `peak(merge) == peak(no merge) +
 the catalog read's own cost` — and that a narrow export reserves only the files it can merge over, no
 `null` member on the wire) and
 `SampleConversionTest` — **flagship test A**: the Port sample, loaded through the real APIs and
@@ -780,9 +781,9 @@ sums; the ESTIMATOR's figures, not a heap measurement). `QueryReadsTest` pins `Q
 all, `OPTIONAL MATCH`, `EXISTS`, inline maps and `$fillTier` counted, the metas not; a later clause's label never
 narrows an earlier clause's `WHERE` read). `EntityReadLineTest` pins the line itself on a
 workspace between capacity / 8 and capacity / 3: the graph, a property-free query (also by `$identifier`) and the Errors report
-answer, the conversion export and a query that reads a property refuse with the named 400 at a private ledger sized for
-the others (service level), and over HTTP the property-reading query is the ordinary 429 beside a sibling that leaves
-exactly the others' room (the export's 429 is not pinned there). It also pins that a UTF-16 document is admitted at
+answer, and so does the conversion export's read (2.75.0), while a query that reads a property is refused as too large at a
+private ledger sized for the others, from the graph and from the export (service level); over HTTP that query is the ordinary
+429 beside a sibling that leaves exactly the others' room. It also pins that a UTF-16 document is admitted at
 twice its characters (the same shape in ASCII and with one emoji differ by about their character count).
 `ReadLedgerTest` is the pure ledger suite
 (`infra/concurrency/ReadLedger.kt`): `reserve` admits its whole estimate at once and releases it

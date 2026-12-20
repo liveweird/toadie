@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.75.0",
+    date: "2026-12-20",
+    en: `**Export to Backstage works on large workspaces.** Converting entities to Backstage files was refused when the workspace held a lot of text: with 10,000 entities and long descriptions it never worked. Toadie now converts one entity at a time, so the same export needs far less memory. If others are reading a lot at that moment, the export waits a few seconds for its turn instead of failing at once.`,
+    pl: `**Eksport do Backstage działa w dużych przestrzeniach roboczych.** Zamiana encji na pliki Backstage była odrzucana, gdy przestrzeń robocza zawierała dużo tekstu: przy 10 000 encji z długimi opisami nie udawała się nigdy. Teraz Toadie zamienia encje po jednej, więc ten sam eksport potrzebuje znacznie mniej pamięci. Jeśli w tej chwili trwa wiele innych odczytów, eksport czeka kilka sekund na swoją kolej, zamiast od razu zgłaszać błąd.`,
+  },
+  {
     version: "2.74.5",
     date: "2026-12-20",
     en: `**More room for large workspaces.** Toadie’s memory limit is now 640 MB instead of 512 MB. A load test with 10,000 entities came close to the old limit, without any errors. Nothing changes on the pages themselves.`,

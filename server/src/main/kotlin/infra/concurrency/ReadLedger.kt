@@ -416,6 +416,14 @@ class ReadLedger(private val capacity: Long = READ_BUDGET_BYTES) {
         }
 
         /**
+         * Makes sure the next [bytes] of [charge]s are paid for, booking only what the prepaid pool lacks: for a reader that learns the
+         * size of its next stage midway (the conversion export's response), so it is refused BEFORE doing that work, not inside it.
+         */
+        fun prepay(bytes: Long) {
+            reserve(bytes - prepaid)
+        }
+
+        /**
          * Queues this EMPTY reservation for [bytes] of room (2.48.0) — the total a refused attempt asked for — for at most
          * [timeoutMillis]: true once the room is booked on its behalf (held as credit the next [reserve]s draw on, released by [close]
          * like any other booking), false when the time runs out or the queue is full ([MAX_READ_WAITERS] in all, [ReadWaitLane.maxWaiters]

@@ -150,6 +150,24 @@ class ReadLedgerTest {
     }
 
     @Test
+    fun `prepay books only what the prepaid pool lacks, and refuses before anything is charged`() {
+        val ledger = ReadLedger(capacity = 1000)
+        ledger.open().use { r ->
+            r.reserve(300)
+            r.charge(200)
+            r.prepay(80)
+            assertEquals(300L, ledger.inFlightBytes, "100 of the estimate are still unused")
+            r.prepay(150)
+            assertEquals(350L, ledger.inFlightBytes)
+            r.charge(150)
+            assertEquals(0L, r.overflow)
+            assertFailsWith<ReadBudgetExceeded> { r.prepay(651) }
+            assertEquals(350L, ledger.inFlightBytes)
+        }
+        assertEquals(0L, ledger.inFlightBytes)
+    }
+
+    @Test
     fun `after recycle a charge reuses what is held and moves the shared total only past it`() {
         val ledger = ReadLedger(capacity = 1000)
         ledger.open().use { reservation ->

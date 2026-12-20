@@ -1,28 +1,26 @@
 package ch.nokillswit.entities
 
+import ch.nokillswit.entityquery.resolve
 import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
+import ch.nokillswit.infra.concurrency.CHARGED_BODY_CHUNK_BYTES
 import ch.nokillswit.infra.concurrency.ReadLedger
-import ch.nokillswit.infra.concurrency.throwReadBudgetHttp
+import ch.nokillswit.infra.concurrency.ReadWait
+import ch.nokillswit.infra.concurrency.withWaitingReservation
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.toList
-import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
-import org.jetbrains.exposed.v1.core.inList
-import org.jetbrains.exposed.v1.core.or
-import org.jetbrains.exposed.v1.r2dbc.select
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
 /**
  * One stored entity as the Port -> Backstage conversion reads it (`conversion/BackstageExport.kt`):
- * the stored `properties`/`relations` (computed values are never mapped, so none are merged), the
+ * the stored properties/[relations] (computed values are never mapped, so none are merged), the
  * EFFECTIVE [team] (Inherited ownership resolved, exactly as the Entity graph shows it) and [shown]
  * — whether the caller's filter selected the row, as opposed to it being loaded only as CONTEXT
  * (a reference target or the far end of a reverse/derive rule, whose converted identity the shown
- * documents need). [properties] is complete for a shown row of a mapped blueprint, holds only the
- * properties the pair's namespace rules read for a context row, and is empty for a row of an unmapped
- * blueprint (nothing is converted from it).
+ * documents need). [identityProperties] holds only the properties the pair's namespace rules read (empty for
+ * almost every mapping) — all an identity needs. The complete properties are NOT kept: [decodeProperties] decodes them afresh on every
+ * call ([WorkspaceRow.peekFull]), so the conversion asks once, for the one entity it is converting, and lets them go.
  */
 internal data class ExportEntity(
     val id: UInt,
@@ -31,9 +29,12 @@ internal data class ExportEntity(
     val title: String,
     val icon: String?,
     val team: List<String>,
-    val properties: JsonObject,
+    val identityProperties: JsonObject,
     val relations: JsonObject,
     val shown: Boolean,
+    /** Length of the stored document's text: what the answer's size is estimated by. */
+    val documentLength: Int,
+    val decodeProperties: () -> JsonObject,
 )
 
 /**
@@ -47,29 +48,65 @@ internal data class ExportScope(val contextBlueprints: Set<String>, val identity
  * The conversion export's entity read (`GET …/conversion-mappings/{id}/catalog-documents`): the
  * Entity graph's read path (`EntityGraphRead.kt`) with a different payload. The SHOWN set is the
  * graph's own filter set — `blueprint` IN, `q`, `team` ([shownScope], one filter parser), the
- * optional [entityId], and the optional entity `query` ([withParsedQuery]: parsed/validated before any
+ * optional [entityId], and the optional entity `query` ([parseQuery]: parsed/validated before any
  * row is read, one `entity-query` permit, evaluated OUTSIDE the transaction over the whole workspace and
  * narrowing the shown rows only) — and the CONTEXT set is every active entity of [ExportScope.contextBlueprints]
  * regardless of the filter (a document's references and the derive pass must see the whole workspace of the
  * mapped blueprints, or filtering would silently drop edges).
  *
- * The read is charged to the CALLER's [reservation], which the caller keeps open for as long as the
- * returned entities are alive (`ConversionExportService`): the decoded snapshot outlives this function, so
- * releasing the reservation here would let concurrent exports hold far more heap than the ledger sees.
- * Admission follows [loadReadSet]: shown rows (and the context rows of a blueprint whose namespace rule
- * reads a property, which are decoded for it) at the shown ratio, other context rows at the target ratio.
- * Only a shown row of a mapped blueprint is decoded in full; every other row is decoded to its relations
- * and team (plus the identity properties above), and a shown row of an unmapped blueprint — a SKIPPED
- * row — never has its properties decoded. No write lock, no audit; rows come back in id order.
+ * The read is charged to ONE reservation on [ledger], open for as long as [block] runs over the returned entities
+ * (`ConversionExportService` converts and encodes inside it): their raw rows outlive the transaction, so
+ * releasing the reservation earlier would let concurrent exports hold far more heap than the ledger sees.
+ * Every row is admitted at the SKELETON ratio: it keeps its raw string, relations and team, while a shown row's properties are decoded
+ * one entity at a time during the conversion (since 2.75.0; before that every shown row kept them, at the full ratio). Only a query
+ * that reads properties keeps those of the blueprints it reads, exactly as the graph does. A refusal for contention waits within [wait]
+ * ([withWaitingReservation]) and then runs the read again from the start. The room of the answer [block] builds is claimed before
+ * [block] runs ([exportResponseBytes]), so two exports that cannot both finish are told apart before either converts anything; an
+ * answer that outgrows its estimate is still charged chunk by chunk, and a refusal there repeats the whole attempt within the same
+ * deadline. The `entity-query` permit covers the read and the evaluation only, not the conversion. [ReadBudgetExceeded] propagates:
+ * the caller names the refusal.
+ * No write lock, no audit; rows come back in id order.
  */
-internal suspend fun EntityService.exportEntities(
+internal suspend fun <T> EntityService.withExportEntities(
+    ledger: ReadLedger,
     filter: EntityGraphFilter,
     entityId: UInt?,
     scope: ExportScope,
-    reservation: ReadLedger.Reservation,
-): List<ExportEntity> = withParsedQuery(filter.query) { parsed ->
-    exportWithPlan(filter, entityId, scope, parsed, reservation)
+    wait: ReadWait,
+    block: suspend (List<ExportEntity>, ReadLedger.Reservation) -> T,
+): T {
+    val parsed = parseQuery(filter.query)
+    var permitWait = wait
+    return ledger.withWaitingReservation(wait) { reservation ->
+        val entities = withQueryPermit(parsed, permitWait) {
+            // From here on a retry holds the room it was granted: it never waits for a permit on top of it.
+            permitWait = ReadWait.NONE
+            exportWithPlan(filter, entityId, scope, parsed, reservation)
+        }
+        reservation.prepay(exportResponseBytes(entities))
+        block(entities, reservation)
+    }
 }
+
+private val NO_PROPERTIES = JsonObject(emptyMap())
+
+// What the conversion keeps per entity beside the row (object shapes, not heap measurements): its identity with the rendered reference
+// and three map entries (about 400 B), and per relation value one reverse-index key, entry and list (about 160 B).
+private const val EXPORT_ENTITY_BYTES = 512L
+private const val EXPORT_RELATION_VALUE_BYTES = 160L
+
+/** What the conversion's identity map and reverse-relation index hold for one entity with [relations]. */
+private fun exportEntityBytes(relations: JsonObject): Long =
+    EXPORT_ENTITY_BYTES + EXPORT_RELATION_VALUE_BYTES * relations.values.sumOf { if (it is JsonArray) it.size else 1 }
+
+// The answer (`ChargedJsonBody.TwoArrays`): a document is about as long as the stored one it comes from, and a report row is about 260
+// bytes (measured at 9,941 generated entities, 2026-12-20), held twice while the second array is copied in; plus three open chunks.
+private const val EXPORT_REPORT_ROW_BYTES = 768L
+private const val EXPORT_OPEN_CHUNKS = 3L
+
+/** What the answer over the selected [entities] is expected to take while it is being written. */
+private fun exportResponseBytes(entities: List<ExportEntity>): Long =
+    EXPORT_OPEN_CHUNKS * CHARGED_BODY_CHUNK_BYTES + entities.sumOf { if (it.shown) it.documentLength + EXPORT_REPORT_ROW_BYTES else 0L }
 
 private class ExportLoad(val entities: List<ExportEntity>, val plan: GraphQueryPlan?)
 
@@ -80,15 +117,11 @@ private suspend fun EntityService.exportWithPlan(
     parsed: ParsedQuery?,
     reservation: ReadLedger.Reservation,
 ): List<ExportEntity> {
-    try {
-        val loaded = suspendTransaction(database) { materializeExport(filter, entityId, scope, parsed, reservation) }
-            ?: return emptyList()
-        val matched = loaded.plan?.let { plan -> evaluateEntityQuery(plan).rows.map { it.key }.toSet() }
-            ?: return loaded.entities
-        return loaded.entities.map { it.copy(shown = it.shown && (it.blueprint to it.identifier) in matched) }
-    } catch (cause: ReadBudgetExceeded) {
-        throwReadBudgetHttp(cause, "entity")
-    }
+    val loaded = suspendTransaction(database) { materializeExport(filter, entityId, scope, parsed, reservation) }
+        ?: return emptyList()
+    val matched = loaded.plan?.let { plan -> evaluateEntityQuery(plan).rows.map { it.key }.toSet() }
+        ?: return loaded.entities
+    return loaded.entities.map { it.copy(shown = it.shown && (it.blueprint to it.identifier) in matched) }
 }
 
 private suspend fun EntityService.materializeExport(
@@ -114,34 +147,25 @@ private suspend fun EntityService.materializeExport(
     } else {
         context + context.flatMap { ownershipPathBlueprints(definitionsByIdentifier.getValue(it), definitionsByIdentifier) }
     }
-    // Context rows whose namespace rule reads a property are decoded, so they are admitted like shown rows.
-    val needsProperties = context.filter { scope.identityProperties[it].orEmpty().isNotEmpty() }
-    val widened: Op<Boolean> = if (needsProperties.isEmpty()) {
-        shownPredicate
-    } else {
-        shownPredicate or (EntityService.Entities.blueprintId inList needsProperties.map { blueprintsByIdentifier.getValue(it).id })
-    }
-    // The export keeps every shown row's decoded properties until its answer is encoded, so shown rows are admitted FULL.
-    val readSet = loadReadSet(widened, targets, blueprintsByIdentifier, reservation, ReadAdmission(shownRatio = ENTITY_FULL_ROW_RATIO))
-    val shownIds: Set<UInt> = if (needsProperties.isEmpty()) {
-        readSet.rows.filter { it.shown }.map { it.id }.toSet()
-    } else {
-        val id = EntityService.Entities.id
-        EntityService.Entities.select(id).where { shownPredicate }.map { it[id].value }.toList().toSet()
-    }
+    val admission = ReadAdmission(
+        shownRatio = ENTITY_SKELETON_ROW_RATIO,
+        targetRatio = ENTITY_SKELETON_ROW_RATIO,
+        fullRowBlueprints = parsed?.propertyReads?.resolve(blueprintsByIdentifier.keys).orEmpty(),
+        peeks = PeekedRows.ALL,
+    )
+    val readSet = loadReadSet(shownPredicate, targets, blueprintsByIdentifier, reservation, admission)
+    reservation.charge(readSet.pinnedBytes)
 
-    val entities = readSet.rows.filter { it.id in shownIds || it.blueprint in context }.map { row ->
+    val entities = readSet.rows.filter { it.shown || it.blueprint in context }.map { row ->
         val definition = blueprintsById.getValue(row.blueprintId).definition
-        val shown = row.id in shownIds
         val skeleton = row.skeleton()
-        val properties = when {
-            shown && row.blueprint in context -> row.full().document.properties
-            row.blueprint in context && scope.identityProperties[row.blueprint].orEmpty().isNotEmpty() -> {
-                val needed = scope.identityProperties.getValue(row.blueprint)
-                JsonObject(row.full().document.properties.filterKeys { it in needed })
-            }
-            else -> JsonObject(emptyMap())
+        val identityKeys = scope.identityProperties[row.blueprint].orEmpty()
+        val identityProperties = if (identityKeys.isEmpty()) {
+            NO_PROPERTIES
+        } else {
+            JsonObject(row.peekFull().document.properties.filterKeys { it in identityKeys })
         }
+        reservation.charge(exportEntityBytes(skeleton.document.relations) + estimatedHeapBytes(identityProperties))
         ExportEntity(
             id = row.id,
             blueprint = row.blueprint,
@@ -151,9 +175,11 @@ private suspend fun EntityService.materializeExport(
             team = teamValues(
                 effectiveTeam(skeleton.team, skeleton.document, definition, definitionsByIdentifier, readSet.snapshot.rowLookup),
             ),
-            properties = properties,
+            identityProperties = identityProperties,
             relations = skeleton.document.relations,
-            shown = shown,
+            shown = row.shown,
+            documentLength = row.documentLength,
+            decodeProperties = { row.peekFull().document.properties },
         )
     }
     val plan = parsed?.let {

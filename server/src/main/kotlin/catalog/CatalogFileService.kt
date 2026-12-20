@@ -577,21 +577,19 @@ class CatalogFileService(
      * The active files holding one of [identities] (lowercased `(kind, namespace, name)`), WITH their ids —
      * the conversion export's footprint-merge read. It is charged to the CALLER's [reservation] (the
      * caller keeps it open while the sources are alive, so a narrow export reads and reserves only the
-     * files it can merge over): the matching rows' `content` bytes x the export footprint ratio are
-     * reserved BEFORE any content crosses the wire, exactly as [export] does for the whole workspace. The SQL
+     * files it can merge over): the matching rows' `content` bytes x [CATALOG_READ_FOOTPRINT_RATIO] are
+     * reserved BEFORE any content crosses the wire and charged at once, because the sources stay alive while the caller builds its
+     * answer on the same reservation (which pays for the answer itself, unlike [export]). A refusal propagates as
+     * [ReadBudgetExceeded], so the caller may wait for room. The SQL
      * predicate is a superset narrowing (kind, namespace and — up to [IDENTITY_NAME_NARROWING_LIMIT]
      * identities — name each `IN` their identities' values); the exact identity match is made in memory.
      */
     suspend fun readActiveSources(reservation: ReadLedger.Reservation, identities: Set<EntityIdentity>): List<CatalogSource> {
         if (identities.isEmpty()) return emptyList()
         val narrowed = narrowedTo(identities)
-        try {
-            return suspendTransaction(database) {
-                reserveContent(reservation, narrowed, CATALOG_EXPORT_FOOTPRINT_RATIO)
-                activeSources(narrowed).filter { identityOf(it.file) in identities }
-            }
-        } catch (cause: ReadBudgetExceeded) {
-            throwReadBudgetHttp(cause, "catalog")
+        return suspendTransaction(database) {
+            reservation.charge(reserveContent(reservation, narrowed, CATALOG_READ_FOOTPRINT_RATIO))
+            activeSources(narrowed).filter { identityOf(it.file) in identities }
         }
     }
 
@@ -635,12 +633,14 @@ class CatalogFileService(
         }
     }
 
-    /** Reserves [ratio] x the stored `content` bytes of the rows [predicate] matches on [reservation], before they are read. */
-    private suspend fun reserveContent(reservation: ReadLedger.Reservation, predicate: Op<Boolean>, ratio: Long) {
+    /** Reserves [ratio] x the stored `content` bytes of the rows [predicate] matches, before they are read, and answers that figure. */
+    private suspend fun reserveContent(reservation: ReadLedger.Reservation, predicate: Op<Boolean>, ratio: Long): Long {
         val contentSum = Sum(octetLength(CatalogFiles.content), LongColumnType())
         val row = CatalogFiles.select(contentSum).where { predicate }.singleOrNull()
             ?: error("an aggregate SELECT without GROUP BY must always answer exactly one row")
-        reservation.reserve((row.getOrNull(contentSum) ?: 0L) * ratio)
+        val estimate = (row.getOrNull(contentSum) ?: 0L) * ratio
+        reservation.reserve(estimate)
+        return estimate
     }
 
     /**

@@ -1,5 +1,12 @@
 package ch.nokillswit
 
+import ch.nokillswit.entities.ExportEntity
+import ch.nokillswit.conversion.StoredCounterparts
+import ch.nokillswit.conversion.ExportRun
+import ch.nokillswit.conversion.BackstageAddress
+import ch.nokillswit.conversion.MetadataField
+import ch.nokillswit.conversion.exportScopeOf
+import ch.nokillswit.conversion.ExportInput
 import ch.nokillswit.ExportFixtures.convert
 import ch.nokillswit.ExportFixtures.entity
 import ch.nokillswit.ExportFixtures.json
@@ -516,5 +523,41 @@ class BackstageExportTest {
     fun `the export is a pure function - running it twice gives the same answer`() {
         val entities = listOf(squad, db, service("web", relations = json("uses" to listOf("db"))))
         assertEquals(convert(entities), convert(entities))
+    }
+
+    @Test
+    fun `an entity's properties are decoded once, when it is converted, and never for a context row or an unmapped one`() {
+        val decoded = mutableListOf<String>()
+        fun counted(entity: ExportEntity) = entity.copy(
+            decodeProperties = { decoded += entity.identifier; entity.decodeProperties() },
+        )
+        val entities = listOf(
+            squad, service("web", relations = json("uses" to listOf("db"))), db.copy(shown = false), service("api"),
+            ExportFixtures.entity("unmapped-blueprint", "stray"),
+        ).map(::counted)
+        val seen = mutableListOf<Pair<String, List<String>>>()
+        ExportRun(ExportInput(ExportFixtures.mapping, ExportFixtures.blueprints, ExportFixtures.registry, "default", entities))
+            .convertEach(StoredCounterparts(existing = null, revisions = emptyMap())) { seen += it.row.identifier to decoded.toList() }
+        assertEquals(
+            listOf(
+                "squad" to listOf("squad"),
+                "web" to listOf("squad", "web"),
+                "api" to listOf("squad", "web", "api"),
+                "stray" to listOf("squad", "web", "api"),
+            ),
+            seen,
+            "each entity is handed over before the next one's properties are decoded",
+        )
+    }
+
+    @Test
+    fun `the read scope names every mapped blueprint and only the properties its namespace rules read`() {
+        val scope = exportScopeOf(ExportFixtures.mapping)
+        assertEquals(ExportFixtures.mapping.pairs.map { it.blueprint }.toSet(), scope.contextBlueprints)
+        val reading = ExportFixtures.mapping.pairs
+            .filter { pair -> pair.rules.any { it.backstage == BackstageAddress.Metadata(MetadataField.NAMESPACE) } }
+            .associate { it.blueprint to setOf("ext") }
+        assertTrue(reading.isNotEmpty(), "premise: some fixture pair has a namespace rule")
+        assertEquals(reading, scope.identityProperties.filterValues { it.isNotEmpty() })
     }
 }

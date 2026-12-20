@@ -187,8 +187,10 @@ follows the identity", `port-data-model.md` "Bulk change", `integration-api.md`)
 Since 2.47.0 whole-workspace reads that keep no properties (the Entity graph, the Errors report, property-free queries,
 scope reads) are admitted at 3x raw instead of 8x — properties are decoded in passing and the graph/Errors response is
 built inside the reservation — so the read line (about 18 MiB at 10,000 entities, about 13.5 MiB for a predominantly
-non-Latin-1 workspace) is above the 16 MiB write cap for ASCII data; the conversion export, bulk change, import merge
-and queries reading properties keep 8x (`.claude/docs/security.md` "Entity read memory budget").
+non-Latin-1 workspace) is above the 16 MiB write cap for ASCII data; the bulk change, import merge and queries reading
+properties keep 8x (`.claude/docs/security.md` "Entity read memory budget"). Since 2.75.0 the conversion export is
+admitted at 3x as well: it converts and encodes one entity at a time inside its reservation, and it waits for room like
+the Entity graph instead of refusing at once.
 
 Since 2.48.0 a whole-workspace read refused for contention (no free query permit, or no ledger room) WAITS, queued,
 before its `429`: `ENTITY_READ_WAIT_MILLIS` (3000, 0..10000, 0 = refuse at once) for the Entity graph, Errors, list and
