@@ -200,6 +200,11 @@ trail; callers pass values as they are. Emitted today:
   `POST /api/v1/entities/{id}/versions/{version}/restore`: a stored version was made current again; `version` is the one
   restored, `newVersion` the one it was stored as; emitted after success only, INSTEAD of an `entity.updated` line, ids
   and numbers, never content; a refusal, a restore that had nothing to change and the GET dry run emit nothing),
+- `entity_event.redacted` (byUserId/entityId/eventId/includeRelated/redactedEvents/redactedAt — 2.79.0,
+  `POST /api/v1/entities/{id}/events/{eventId}/redact`: an ADMIN removed the recorded values of History entries;
+  `redactedEvents` is how many, and `redactedAt` equals the `redactedAt` param of each of them, so the line names them
+  all; NEVER a value nor the entity's identifier, which can be the value; a refusal, a repeat that found nothing and the
+  GET count emit nothing),
 - `entity_source.remote_checked` (byUserId/scheme/host/provider/project/status/calls plus, since 2.66.0, `authenticated`
   — 2.64.0, emitted ONLY when a provider call was
   actually made: `GET /api/v1/entity-sources/{key}/remote-state` answered by a provider rather than the cache or the address alone, and

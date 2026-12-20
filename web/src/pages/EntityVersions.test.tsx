@@ -422,7 +422,7 @@ describe("EntityVersions page", () => {
       const remains = within(dialog).getAllByRole("listitem").map((item) => item.textContent);
       expect(remains).toEqual([
         "Every other stored version that holds the value still has it.",
-        "History keeps short values (up to 200 characters, list members included) in the entries that set and removed it. Every signed-in user and every integration key can read them.",
+        "History keeps short values (up to 200 characters, list members included) in the entries that set and removed it. Every signed-in user and every integration key can read them until you pick “Remove recorded values…” on those entries.",
         "A password or token must be changed where it comes from.",
       ]);
       expect(dialog).not.toHaveTextContent("last sync");

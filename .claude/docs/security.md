@@ -1190,11 +1190,12 @@ more than the heap can actually hold.
   in the JVM; a failed insert's PostgreSQL message can quote the row, which the existing `Throwable.safeForLog()` rule — class and SQLSTATE only —
   already covers; a stored version that no longer decodes fails that ONE read with a `500` whose message and log carry the entity id, the version
   and the exception class only, because the serialization failure's own message quotes the document). **A value pasted into an entity by
-  mistake:** (1) remove it from the entity, (2) delete every older version that holds it, one by one. State the residuals plainly, in the dialog
+  mistake:** (1) remove it from the entity, (2) delete every older version that holds it, one by one, (3) remove the recorded values of the
+  History entries of the paste and of its removal. State the residuals plainly, in the dialog
   and the API description too: every OTHER stored version that holds the value still has it; the History entries of the paste and of its removal
   keep any SHORT value (up to 200 characters, the members of a list of scalars included; never yaml/markdown/proto) in their
   `<path>.from`/`.to`/`.added`/`.removed` params, readable by every signed-in user and by integration keys through MCP (`get_entity_history`),
-  and History is immutable (a `[new]` BACKLOG item); for an entity LINKED TO A SOURCE the copy from its last sync (`entities.synced_content`,
+  until those entries are redacted too (2.79.0, "Redacting a History entry"); for an entity LINKED TO A SOURCE the copy from its last sync (`entities.synced_content`,
   shown by `GET /api/v1/entities/{id}/sync`) keeps the value until the entity is synced from a cleaned source or its source link is removed (an
   entity with no source link has no such copy); PostgreSQL keeps dead rows until vacuum and earlier backups still hold them. So a password or
   token must be changed at its origin: rotating the secret remains the real fix.
@@ -1206,6 +1207,28 @@ more than the heap can actually hold.
   restore brings back whatever the version holds, a pasted secret included, so step (2) above stays necessary after step (1).
 - **Reference:** `entities/EntityRoutes.kt`, `entities/EntityVersionService.kt`, `entities/EntityRestoreRoutes.kt`, "Entity versions" in `persistence.md`.
 - **Enforcement:** `EntityRestoreTest`, `EntityVersionRoutesTest` (the 403-first matrix, the audit line without content, 204 then 404, the 409, the 429 under a full ledger).
+- **Exception:** none.
+
+#### Redacting a History entry (2.79.0)
+
+- **Applies when:** changing `GET`/`POST /api/v1/entities/{id}/events/{eventId}/redact`, adding a param to an entity history event, or adding
+  any other code that updates `entity_events`.
+- **Requirement:** History is immutable with this ONE exception: an ADMIN (`requireAdmin` is the handler's FIRST statement, 403 before
+  400/404; the GET count included) permanently removes the recorded VALUES of an entry. The row, its time, actor, type and changed field names
+  stay, and `redactedAt` marks it, so a removal is always visible to every reader (History, MCP). What stays is an ALLOWLIST
+  (`KEPT_PARAMS`): a new param is removed until it is added there, and it may be added only if it can never hold typed text. Identifiers
+  count as typed text (`causeFrom`/`causeTo`, `identifier.from`/`.to`). `includeRelated` blanks, in the same transaction, the SAME entity's
+  other entries holding a value for a field this entry names; it never crosses to another entity. A repeat changes nothing and keeps the
+  first moment. An entry of another entity, or of a deleted one, is a `404`. The audit line carries ids, the count and the moment, never a
+  value NOR the entity's identifier (it can be the value); the moment is on every blanked entry, so the line identifies them all. The entity
+  row is locked first, so redactions of one entity run one at a time. `GET …/events` is `no-store`. No machine API can redact.
+  **Order matters:** clean the entity FIRST (while it still holds the value, the next change of the field records it again in a new,
+  unmarked entry), and redact BEFORE deleting an entity (a deleted entity's entries are unreachable but stay in the table, and no route
+  blanks them). An entry that EMPTIED a field reads "cleared" yet holds the old value in `<path>.from`; the dialog says so. **Residuals, stated in the dialog and the API description:** stored versions, the entries other entities minted for a
+  rename, the source's last synced copy, PostgreSQL's dead rows until vacuum, and backups. Audit lines written before the removal carry the
+  identifier where they always did. Rotating a leaked secret remains the real fix. Catalog file history (`catalog_file_events`) has no such action.
+- **Reference:** `entities/EntityEventRedaction.kt`, `entities/EntityEventRedactionRoutes.kt`, `entities/EntityEventService.kt` (`redact`).
+- **Enforcement:** `EntityEventRedactionTest`, `IntegrationMcpTest` (the cleaned entry through MCP), `EntityHistory.test.tsx` (the dialog).
 - **Exception:** none.
 
 #### Field history: one projected field, bound ids, no ledger reservation (2.71.0)

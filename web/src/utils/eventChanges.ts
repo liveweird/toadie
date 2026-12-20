@@ -32,3 +32,11 @@ export function changeLine(
   if (from) return t("common.history.change.cleared", { label });
   return null;
 }
+
+/** Whether an entry still records any value an administrator could remove (a rename's identifiers included). */
+export function recordsValues(params: EventParams): boolean {
+  if (params.causeFrom || params.causeTo) return true;
+  return changedPaths(params).some((path) =>
+    ["from", "to", "added", "removed"].some((side) => params[`${path}.${side}`] !== undefined),
+  );
+}

@@ -320,7 +320,10 @@ input) and the graph, hierarchy and Errors pages offer the Review status filter 
 review". Since 2.78.0 an old version can be made current again (`GET`/`POST
 /api/v1/entities/{id}/versions/{version}/restore`, dry run and restore): an ordinary strict replace that keeps the
 identifier and the source link and stores a new version with the origin `RESTORE`; a version that no longer fits is
-refused with its findings and opens in the editor instead — `.claude/docs/persistence.md` "Entity versions". Imports retain one transaction per document. Fault-injection tests must prove
+refused with its findings and opens in the editor instead — `.claude/docs/persistence.md` "Entity versions". Since
+2.79.0 an ADMIN can permanently remove the values a History entry recorded, and those of the entity's other entries for
+the same fields (`GET`/`POST /api/v1/entities/{id}/events/{eventId}/redact`); the entry stays and says so —
+`.claude/docs/security.md` "Redacting a History entry". Imports retain one transaction per document. Fault-injection tests must prove
 history failures roll back the full file state and leave adjacent successful import rows intact.
 Preserve no-op PUT suppression, always-recorded syncs, redaction, and truthful concurrent diffs.
 

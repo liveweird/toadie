@@ -7,7 +7,7 @@ import kotlinx.serialization.json.JsonObject
 
 /**
  * Entity versions (2.70.0, V64; `.claude/docs/persistence.md` "Entity versions"): the whole stored state of an entity as it stood after
- * each write that changed it, kept so two recent states can be compared field by field. History ([EntityEventType]) stays the immutable
+ * each write that changed it, kept so two recent states can be compared field by field. History ([EntityEventType]) stays the
  * structural record of WHAT changed; a version is the full copy, bounded to the newest [EntityVersionService.kept] per entity.
  */
 

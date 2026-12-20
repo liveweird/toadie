@@ -913,7 +913,8 @@ the same commit** — this list is the coverage map, the scenario file is the de
   editor (2.37.0, the Port twin of `history.spec.ts`): the creation entry, then an edit whose
   sentence names the changed envelope field and both properties by their blueprint titles
   while only the valued ones (title, enum) get a from → to line — the markdown property is
-  recorded by name only and its text never reaches the section.
+  recorded by name only and its text never reaches the section; and an administrator removing a
+  pasted value from both entries that recorded it (2.79.0).
 - [`entity-links.spec.ts`](scenarios/entity-links.md) — entity pages and shareable links
   (2.44.0): an API-seeded self-related blueprint with a main entity and a target whose identifier
   is deliberately hostile → Copy link in the Entities row menu puts the absolute address on the

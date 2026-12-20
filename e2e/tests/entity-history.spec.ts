@@ -110,3 +110,81 @@ test("an entity's history records its creation and each later edit, field by fie
     }
   }
 });
+
+// 2.79.0: a value pasted by mistake leaves the history too. The admin removes it from the entry
+// that added it and, with one tick box, from the entry that removed it.
+test("an administrator removes a pasted value from an entity's history, from both entries that recorded it", async ({
+  page,
+}) => {
+  await login(page);
+  const adminToken = await page.evaluate(() => localStorage.getItem("toadie.auth.token"));
+  expect(adminToken !== null, "the admin login must provide setup/cleanup authorization").toBe(true);
+  const authHeaders = { Authorization: `Bearer ${adminToken}` };
+
+  const blueprintIdentifier = uniqueText("e2e-ehist");
+  const entityIdentifier = `${blueprintIdentifier}-1`;
+  const pasted = "pasted-by-mistake";
+  const entityBody = (owner: string) => ({
+    blueprint: blueprintIdentifier,
+    identifier: entityIdentifier,
+    title: "History Redaction",
+    properties: { contact: owner },
+    relations: {},
+  });
+
+  let blueprintId: number | undefined;
+  let entityId: number | undefined;
+
+  try {
+    const blueprintResp = await page.request.post("/api/v1/blueprints", {
+      headers: authHeaders,
+      data: {
+        identifier: blueprintIdentifier,
+        title: "E2E Entity History",
+        schema: { properties: { contact: { type: "string", title: "Contact" } }, required: [] },
+      },
+    });
+    expect(blueprintResp.status()).toBe(201);
+    blueprintId = (await blueprintResp.json()).id;
+    const entityResp = await page.request.post("/api/v1/entities", { headers: authHeaders, data: entityBody("before") });
+    expect(entityResp.status()).toBe(201);
+    entityId = (await entityResp.json()).id;
+    for (const value of [pasted, "after"]) {
+      const saved = await page.request.put(`/api/v1/entities/${entityId}`, { headers: authHeaders, data: entityBody(value) });
+      expect(saved.status()).toBe(204);
+    }
+
+    // 1. Both entries show the pasted value.
+    await page.goto(`/entities/${blueprintIdentifier}/${entityIdentifier}`);
+    const history = page.getByRole("group", { name: "History" });
+    await expect(history.getByText(`Contact: before → ${pasted}`)).toBeVisible();
+    await expect(history.getByText(`Contact: ${pasted} → after`)).toBeVisible();
+
+    // 2. The dialog on the older entry knows about the other one.
+    await history.getByRole("button", { name: /^Remove the values recorded on .*: Contact$/ }).last().click();
+    const dialog = page.getByRole("dialog", { name: "Remove the recorded values?" });
+    await dialog.getByRole("checkbox", { name: "Also remove all values from 1 other entry that records these fields" }).check();
+    const [removed] = await Promise.all([
+      page.waitForResponse((r) => r.url().endsWith("/redact") && r.request().method() === "POST"),
+      dialog.getByRole("button", { name: "Remove values" }).click(),
+    ]);
+    expect(removed.status()).toBe(200);
+
+    // 3. The entries stay, without the value, and say so; a reload reads the same.
+    await page.reload();
+    await expect(history.getByText("Entity updated: Contact.")).toHaveCount(2);
+    await expect(history.getByText(/^Values removed by an administrator on /)).toHaveCount(2);
+    await expect(history.getByText("Entity created.")).toBeVisible();
+    await expect(page.getByText(pasted)).toHaveCount(0);
+    await expect(history.getByRole("button", { name: /^Remove the values/ })).toHaveCount(0);
+  } finally {
+    if (entityId) {
+      const deletedEntity = await page.request.delete(`/api/v1/entities/${entityId}`, { headers: authHeaders });
+      expect(deletedEntity.status()).toBe(204);
+    }
+    if (blueprintId) {
+      const deletedBlueprint = await page.request.delete(`/api/v1/blueprints/${blueprintId}`, { headers: authHeaders });
+      expect(deletedBlueprint.status()).toBe(204);
+    }
+  }
+});

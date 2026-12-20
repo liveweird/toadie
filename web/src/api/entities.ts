@@ -354,3 +354,25 @@ export type EntityEvent = EntityEventPage["items"][number];
 export async function listEntityEvents(id: number, page: number, pageSize: number): Promise<EntityEventPage> {
   return jsonRequest<EntityEventPage>(`/api/v1/entities/${id}/events?${buildQuery({ page, pageSize })}`);
 }
+
+type EventRedactionCheck =
+  paths["/api/v1/entities/{id}/events/{eventId}/redact"]["get"]["responses"]["200"]["content"]["application/json"];
+type EventRedactionRequest =
+  paths["/api/v1/entities/{id}/events/{eventId}/redact"]["post"]["requestBody"]["content"]["application/json"];
+type EventRedactionResult =
+  paths["/api/v1/entities/{id}/events/{eventId}/redact"]["post"]["responses"]["200"]["content"]["application/json"];
+
+/** ADMIN: how many OTHER history entries of the entity hold values for the fields this one names. */
+export async function countRelatedEvents(id: number, eventId: number): Promise<number> {
+  return (await jsonRequest<EventRedactionCheck>(`/api/v1/entities/${id}/events/${eventId}/redact`)).relatedEvents;
+}
+
+/** ADMIN: permanently removes the values the entry recorded (and its related entries'); answers how many entries lost theirs. */
+export async function redactEntityEvent(id: number, eventId: number, includeRelated: boolean): Promise<number> {
+  const body: EventRedactionRequest = { includeRelated };
+  const result = await jsonRequest<EventRedactionResult>(`/api/v1/entities/${id}/events/${eventId}/redact`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+  return result.redactedEvents;
+}

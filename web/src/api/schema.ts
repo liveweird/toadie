@@ -3249,7 +3249,7 @@ export interface paths {
         };
         /**
          * List an entity's change history
-         * @description The entity's immutable audit trail — one entry per creation (the import loop and MCP
+         * @description The entity's audit trail — one entry per creation (the import loop and MCP
          *     writes included), edit, HTTP re-sync, rename-cascade rewrite of a reference, and
          *     deletion — newest first (`timestamp` descending, `id` descending as the same-instant
          *     tiebreaker).
@@ -3264,7 +3264,9 @@ export interface paths {
          *     no audit event.
          *
          *     Events are server-generated as a side-effect of the mutations; there is no create,
-         *     update or delete operation. A save that changed nothing records nothing; a sync is
+         *     update or delete operation. The one exception (2.79.0): an administrator can remove the
+         *     recorded VALUES of an entry (`POST …/events/{eventId}/redact`); the entry stays. A save that
+         *     changed nothing records nothing; a sync is
          *     recorded even when the remote copy matched. Entities that predate change history
          *     simply have no `CREATED` entry. There is no retention: the history is never pruned.
          *
@@ -3274,6 +3276,56 @@ export interface paths {
         get: operations["listEntityEvents"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/entities/{id}/events/{eventId}/redact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+                /** @description The history entry's id (`EntityEventResponse.id`). */
+                eventId: number;
+            };
+            cookie?: never;
+        };
+        /**
+         * Count the other history entries that hold values for the same fields
+         * @description 2.79.0. ADMIN only. A value pasted into an entity by mistake is usually recorded twice: by the entry
+         *     that set it and by the one that removed it (an entry that EMPTIED a field holds its old value in
+         *     `<path>.from`). This counts the entity's OTHER entries that still hold a
+         *     value for a field the named entry lists in `changed`, the ones `includeRelated` would blank too. A
+         *     pure read: no audit event.
+         */
+        get: operations["checkEntityEventRedaction"];
+        put?: never;
+        /**
+         * Permanently remove the values a history entry recorded
+         * @description 2.79.0. ADMIN only, and it cannot be undone. The entry stays, with its time, its actor and the names of
+         *     the changed fields; every recorded value is removed (`<path>.from`, `.to`, `.added`, `.removed`, a
+         *     rename cascade's `causeFrom` and `causeTo`, and anything else) except `blueprint`, `origin`, `bulkId`, `restoredVersion`,
+         *     `cascaded`, `causeEntityId`, `causeBlueprint`, `changed` and `more`, and
+         *     `params.redactedAt` marks it. With `includeRelated` the entity's other entries that hold a value for
+         *     one of the same fields are blanked whole, in the same transaction. Entries that hold no value are left
+         *     alone, so a repeat answers `redactedEvents: 0`.
+         *
+         *     Remove the value from the entity FIRST: while the entity still holds it, the next change of that field
+         *     records it again in a new entry. Redact before deleting an entity: the history of a deleted entity is
+         *     unreachable (`404`) but stays in the database.
+         *
+         *     Not reached: the entity itself and its stored versions (`DELETE
+         *     /api/v1/entities/{id}/versions/{version}`), the copy from the last source sync, the entries of OTHER
+         *     entities (a rename is also recorded by every entity that referred to the renamed one), the database's dead rows until
+         *     it reclaims them, and database
+         *     backups. A password or token must still be changed where it comes from.
+         *
+         *     Audited as `entity_event.redacted` with ids and a count, never a value.
+         */
+        post: operations["redactEntityEvent"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3384,14 +3436,16 @@ export interface paths {
          *     one OLD version, for the case of a value that was saved by mistake and must not stay readable. It is a
          *     hard delete with no undo, and leaves a gap in the version numbers. It does not touch the entity, its
          *     newer versions or its History: History entries record short scalar values (up to 200 characters) of
-         *     the changes that were made, and those stay.
+         *     the changes that were made, and those stay until an administrator removes them (`POST
+         *     /api/v1/entities/{id}/events/{eventId}/redact`, 2.79.0).
          *
          *     The newest version cannot be deleted (`409`): it equals the stored entity, so deleting it would remove
          *     nothing and let its number be handed out again. To remove a value from the current state, change the
          *     entity first, then delete the older versions that hold it. Deleting a version removes THAT copy only,
          *     and the value may still be readable elsewhere: every other stored version that holds it still has it;
          *     History keeps short values (up to 200 characters, members of scalar lists included) in the entries that
-         *     set and removed it, readable by every signed-in user and by integration keys through MCP; and for an
+         *     set and removed it, readable by every signed-in user and by integration keys through MCP, until those
+         *     entries are redacted (2.79.0); and for an
          *     entity linked to a source, the copy from its last sync (`synced_content`, shown by
          *     `GET /api/v1/entities/{id}/sync`) keeps it until the entity is synced from a cleaned source or its
          *     source link is removed. A password or token must therefore be changed at its origin. A missing or soft-deleted entity, or a
@@ -5684,10 +5738,35 @@ export interface components {
              *     that one row of a bulk mark carries `origin: bulk` and the run's `bulkId`. Creations, changes
              *     and a kept-local sync are reviews too, but they are recorded as the `CREATED`, `UPDATED` and
              *     `SYNCED` entries they already are — the entry's actor is the reviewer.
+             *
+             *     `redactedAt` (2.79.0, epoch milliseconds as text) marks an entry whose recorded values an administrator
+             *     removed: `changed` still names the fields, but no path has companion keys and a cascade has no
+             *     `causeFrom`/`causeTo`.
              */
             params: {
                 [key: string]: string;
             };
+        };
+        EntityEventRedactionCheck: {
+            /**
+             * Format: int32
+             * @description The entity's other history entries that hold a value for a field this entry names.
+             */
+            relatedEvents: number;
+        };
+        EntityEventRedactionRequest: {
+            /**
+             * @description Also blank the entity's other entries that hold a value for a field this entry names.
+             * @default false
+             */
+            includeRelated: boolean;
+        };
+        EntityEventRedactionResult: {
+            /**
+             * Format: int32
+             * @description The entries this call blanked; 0 when none held a value any more.
+             */
+            redactedEvents: number;
         };
         EntityEventPage: {
             items: components["schemas"]["EntityEventResponse"][];
@@ -11294,6 +11373,68 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    checkEntityEventRedaction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+                /** @description The history entry's id (`EntityEventResponse.id`). */
+                eventId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The number of related entries */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntityEventRedactionCheck"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    redactEntityEvent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+                /** @description The history entry's id (`EntityEventResponse.id`). */
+                eventId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EntityEventRedactionRequest"];
+            };
+        };
+        responses: {
+            /** @description The number of entries blanked */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntityEventRedactionResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             500: components["responses"]["InternalServerError"];
         };

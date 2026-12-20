@@ -175,5 +175,32 @@
     "preHistory": "Created by {{name}} on {{date}}, before change history was recorded. Earlier changes are not shown.",
     "viewChanges": "View changes",
     "viewChangesAria": "View changes made in version {{version}}"
+  },
+  "redact": {
+    "action": "Remove recorded values…",
+    "actionAria": "Remove the values recorded on {{date}}: {{fields}}",
+    "note": "Values removed by an administrator on {{date}}.",
+    "title": "Remove the recorded values?",
+    "lead": "The values of these fields will be removed from this History entry for good: {{fields}}. The entry itself stays, with its date, author and field names.",
+    "entry": "{{who}} · {{date}}",
+    "related_one": "Also remove all values from {{count}} other entry that records these fields",
+    "related_other": "Also remove all values from {{count}} other entries that record these fields",
+    "relatedHint": "A value pasted by mistake is usually in two entries: the one that added it and the one that removed it. An entry that says a field was cleared still holds the old value.",
+    "noRelated": "No other entry of this entity records values for these fields.",
+    "countFailed": "Could not check which other entries record these fields. You can still remove the values from this entry.",
+    "elsewhere": "The value may still be readable elsewhere:",
+    "entity": "The entity itself is not changed. If it still holds the value, correct it first: otherwise the next change records the value in History again.",
+    "versions": "Every stored version that holds it keeps it. Delete those on the Versions page.",
+    "others": "History entries of other entities are not changed.",
+    "source": "The copy from the last sync of this entity's source keeps it until the entity is synced from a cleaned source or its source link is removed.",
+    "backups": "Database backups made earlier still hold it.",
+    "origin": "A password or token must be changed where it comes from.",
+    "confirm": "Remove values",
+    "errorTitle": "Could not remove the values",
+    "forbidden": "Only an administrator can remove recorded values.",
+    "notFound": "This History entry is no longer available.",
+    "removed_one": "Values removed from {{count}} entry",
+    "removed_other": "Values removed from {{count}} entries",
+    "nothing": "There were no recorded values left to remove"
   }
 }

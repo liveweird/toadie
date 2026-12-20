@@ -340,6 +340,9 @@ ch.nokillswit
 │                       constant one-field projection statement and the event-to-version pairs) + EntityRestore.kt +
 │                       EntityRestoreRoutes.kt (2.78.0: a stored version made current again, and its dry run) —
 │                       `persistence.md` "Entity versions".
+│                       EntityEventRedaction.kt + EntityEventRedactionRoutes.kt (2.79.0: an ADMIN removes a
+│                       History entry's recorded values; the allowlist of params that stay) —
+│                       `security.md` "Redacting a History entry".
 │                       EntityImport.kt (phase 6, v1.28.0) — `POST …/entities/import` +
 │                       `/import/check`, any authenticated (no admin gate): the pure planner
 │                       (`planEntityImport`, ordering over relation/`team`/format-property

@@ -63,6 +63,7 @@ ktor:
       # Entity review (2.72.0): the thresholds, the due/overdue overlay and "mark as reviewed".
       - ch.nokillswit.entities.EntityReviewRoutesKt.configureEntityReviewRoutes
       - ch.nokillswit.entities.EntityRestoreRoutesKt.configureEntityRestoreRoutes
+      - ch.nokillswit.entities.EntityEventRedactionRoutesKt.configureEntityEventRedactionRoutes
       - ch.nokillswit.entityquery.SavedEntityQueryRoutesKt.configureSavedEntityQueryRoutes
       - ch.nokillswit.conversion.ConversionMappingRoutesKt.configureConversionMappingRoutes
       - ch.nokillswit.auth.AuthRoutesKt.configureAuthRoutes
