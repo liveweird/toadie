@@ -45,7 +45,7 @@ const SINGLE_PARENT_PRIORITY = [
  * Whether a drawn graph edge's `field` is one of the containment relations the forest nests by —
  * the five single-parent fields plus the parent/children and memberOf/members pairs (either
  * orientation). The Graph page's tree-only "Show everything" layout (`toContainmentTreeLayoutRequest`)
- * sends dagre exactly these edges.
+ * lays out by exactly these edges.
  */
 export function isContainmentField(field: string): boolean {
   return (

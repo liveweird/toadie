@@ -355,6 +355,9 @@ describe("toTreeLayoutRequest", () => {
       { sourceId: b.id, targetId: a.id },
     ]);
     expect(request.options).toEqual({ ranker: "tight-tree" });
+    // The compact placement (2.84.0), with each node's blueprint as its grid.
+    expect(request.compact).toBe(true);
+    expect(request.nodes.map((n) => n.band)).toEqual(["team", "service", "service"]);
   });
 
   test("another hierarchy, or none, leaves no layout edge at all", () => {
@@ -379,6 +382,12 @@ describe("toTreeLayoutRequest", () => {
     expect(options.disableOptimalOrderHeuristic).toBe(true);
     const positions = layoutPositions(toTreeLayoutRequest(toFoldable(big), hierarchyEdgeKeys(big, "composition"), options));
     expect(Object.keys(positions)).toHaveLength(3000);
+    // Compact, not the pre-2.84.0 column: near square.
+    const xs = Object.values(positions).map((p) => p.x);
+    const ys = Object.values(positions).map((p) => p.y);
+    const ratio = (Math.max(...ys) - Math.min(...ys) + 64) / (Math.max(...xs) - Math.min(...xs) + 200);
+    expect(ratio).toBeGreaterThan(0.2);
+    expect(ratio).toBeLessThan(3);
   });
 });
 

@@ -125,7 +125,3 @@ phase, conformance off): no server error. The limit is 640 MiB since 2.74.5.
   exceeded the paint observation window. Profile frame separation and off-screen frame mounting,
   then repeat F13 and F14 before enabling frames above the current 300-node gate.
 
-- [new] **A workspace with no `hierarchyRelations` lays "Show everything" out as one column.** The
-  tree-only layout (2.51.0) sends dagre only the selected hierarchy's edges; with none, every entity
-  is a root and the canvas is a single tall column. Fall back to a cheap grid/blueprint-banded
-  placement, or to a bounded subset of relation edges.

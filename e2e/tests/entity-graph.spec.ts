@@ -642,7 +642,7 @@ test("a large entity graph opens folded to its top level and shows everything on
 // the plain top level would still draw all 320 and the canvas used to open on the "Large graph"
 // panel. It must now open on the top-level view showing ONE group node for the blueprint, with no
 // panel; the group is not a link, expanding it re-gates (321 nodes), Show top level returns, and
-// Show everything lays the 320 out as the hierarchy tree (no edges, one column) instead of failing.
+// Show everything lays the 320 out as the hierarchy tree (no edges, one near-square grid since 2.84.0) instead of failing.
 // The seed admin's own layout document is only READ: a PUT of it fails the journey. Owns only its
 // `e2e-eg-*` blueprint and entities.
 test("a flat entity graph opens folded under one group per blueprint", async ({ page }) => {

@@ -2,6 +2,7 @@ import dagre from "@dagrejs/dagre";
 import type { CSSProperties } from "react";
 import type { Edge, Node } from "@xyflow/react";
 import type { CatalogGraph, GraphNode } from "../api/catalogFiles";
+import { compactTreePositions } from "./compactTreeLayout";
 import { isContainmentField } from "./hierarchy";
 
 /**
@@ -199,10 +200,13 @@ export function layoutOptions(drawnNodes: number, showAll: boolean): LayoutOptio
  * and cluster keys only, never the page's node payloads.
  */
 export interface LayoutRequest {
-  nodes: { id: string; cluster?: string }[];
+  /** `band`: the grid a node joins in a [compact] layout when no layout edge touches it (2.84.0). */
+  nodes: { id: string; cluster?: string; band?: string }[];
   edges: { sourceId: string; targetId: string }[];
   clusters?: { key: string; parent?: string }[];
   options?: LayoutOptions;
+  /** The tree-only layout's compact placement (`utils/compactTreeLayout.ts`, 2.84.0) instead of one dagre run. */
+  compact?: true;
 }
 
 /**
@@ -303,14 +307,21 @@ const LAYOUT_RETRIES: readonly ((request: LayoutRequest) => LayoutRequest)[] = [
 const LAYOUT_RETRY_BUDGET_MS = 8_000;
 
 /**
- * The dagre left-to-right layout alone: [LayoutRequest] → each node's TOP-LEFT position by id.
- * Pure and synchronous — the worker, the no-Worker fallback and [layoutGraph] all run exactly
- * this. A run that throws is retried through [LAYOUT_RETRIES]; a graph that lays out the first
+ * The layout alone: [LayoutRequest] → each node's TOP-LEFT position by id — the compact tree-only
+ * placement (`utils/compactTreeLayout.ts`) for a [LayoutRequest.compact] request, the dagre
+ * left-to-right layout for every other. Pure and synchronous — the worker, the no-Worker fallback
+ * and [layoutGraph] all run exactly this. A dagre run that throws is retried through [LAYOUT_RETRIES]; a graph that lays out the first
  * time is never touched by them. A request that already skips crossing reduction ("Show
  * everything" above the large-graph gate) is not retried: the known crash cannot happen there,
  * and `network-simplex` on a graph that size takes minutes.
  */
 export function layoutPositions(request: LayoutRequest): GraphPositions {
+  if (request.compact) {
+    return compactTreePositions(
+      { nodes: request.nodes, edges: request.edges },
+      { nodeWidth: GRAPH_NODE_WIDTH, nodeHeight: GRAPH_NODE_HEIGHT },
+    );
+  }
   const started = performance.now();
   try {
     return runDagre(request);
@@ -350,19 +361,26 @@ const TREE_CLUSTER = "";
 
 /**
  * The pure request of a tree-only layout ("Show everything" above the large-graph gate, both
- * pages): every node in ONE cluster (a flat, unframed, non-compound dagre graph) and only the
- * edges [keep] accepts, in the orientation they are drawn in. Edges left out are still DRAWN by
- * `materializeLayout`; they merely take no part in the layout.
+ * pages): every node in ONE cluster (unframed) and only the edges [keep] accepts, in the
+ * orientation they are drawn in, laid out COMPACTLY since 2.84.0 (`utils/compactTreeLayout.ts`:
+ * each subtree nested beside its parent, one grid per [bandOf] for the nodes no kept edge touches,
+ * all packed near square) instead of by dagre. Edges left out are still DRAWN by `materializeLayout`; they merely take no
+ * part in the layout.
  */
-export function toTreeRequest<E extends { sourceId: string; targetId: string }>(
-  graph: { nodes: readonly { id: string }[]; edges: readonly E[] },
+export function toTreeRequest<N extends { id: string }, E extends { sourceId: string; targetId: string }>(
+  graph: { nodes: readonly N[]; edges: readonly E[] },
   keep: (edge: E) => boolean,
   options?: LayoutOptions,
+  bandOf?: (node: N) => string | undefined,
 ): LayoutRequest {
   return {
-    nodes: graph.nodes.map((n) => ({ id: n.id, cluster: TREE_CLUSTER })),
+    nodes: graph.nodes.map((n) => {
+      const band = bandOf?.(n);
+      return band === undefined ? { id: n.id, cluster: TREE_CLUSTER } : { id: n.id, cluster: TREE_CLUSTER, band };
+    }),
     edges: graph.edges.filter(keep).map((e) => ({ sourceId: e.sourceId, targetId: e.targetId })),
     ...(options ? { options } : {}),
+    compact: true,
   };
 }
 
@@ -379,7 +397,7 @@ const PARENT_DECLARED_FIELDS: ReadonlySet<string> = new Set(["spec.children", "s
  * `utils/entityGraph.ts#toTreeLayoutRequest`.
  */
 export function toContainmentTreeLayoutRequest(
-  graph: { nodes: readonly { id: string }[]; edges: readonly { sourceId: string; targetId: string; field: string }[] },
+  graph: { nodes: readonly { id: string; kind?: string }[]; edges: readonly { sourceId: string; targetId: string; field: string }[] },
   options?: LayoutOptions,
 ): LayoutRequest {
   const seen = new Set<string>();
@@ -394,7 +412,7 @@ export function toContainmentTreeLayoutRequest(
     seen.add(key);
     edges.push({ sourceId, targetId });
   }
-  return toTreeRequest({ nodes: graph.nodes, edges }, () => true, options);
+  return toTreeRequest({ nodes: graph.nodes, edges }, () => true, options, (node) => node.kind);
 }
 
 /**

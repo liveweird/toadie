@@ -155,7 +155,7 @@ export default function Graph() {
   }, [updateLayout, overlayActive, toggleOverlay]);
 
   // STRUCTURAL inputs only: the graph, the relation chips, the containment forest and the fold.
-  // dagre runs on exactly this memo's `request` — decoration (fold toggles, disabled state)
+  // the layout runs on exactly this memo's `request` — decoration (fold toggles, disabled state)
   // below can change without a re-layout.
   const structural = useMemo(() => {
     if (!gate.folded) return null;
@@ -172,7 +172,7 @@ export default function Graph() {
         : toLayoutRequest(gate.folded, NAMESPACE_CLUSTER, options),
     };
   }, [gate.folded, gate.showAll]);
-  // dagre runs in a worker; the previous result stays on screen while a newer layout computes.
+  // the layout runs in a worker; the previous result stays on screen while a newer layout computes.
   // A graph held back by the gate is not laid out at all.
   const autoLayout = useGraphLayoutWorker(gate.gate === "layout" ? structural : null);
   const laid = autoLayout.result;
