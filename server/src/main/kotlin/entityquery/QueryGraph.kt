@@ -17,7 +17,7 @@ import kotlinx.serialization.json.JsonObject
 /**
  * The in-memory graph `QueryEvaluator.kt` walks — one snapshot per query, built from the SAME
  * `EntityRowView`/`GraphBlueprint` shapes `entities/EntityComputed.kt` and `entities/EntityGraph.kt`
- * already use, so the service (PR2) can hand the evaluator the workspace snapshot it already
+ * already use, so the entity service can hand the evaluator the workspace snapshot it already
  * loads for computed properties. Pure, DB-free: every lookup here is a map read over indexes
  * built once at construction (or lazily, on first use).
  */

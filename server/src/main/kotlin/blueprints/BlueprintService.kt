@@ -254,9 +254,8 @@ class BlueprintService(
      * ([Dictionary.HIERARCHY]) — a sanctioned cross-feature table read of
      * [DictionaryService.Entries] (`.claude/docs/persistence.md`), run inside the SAME
      * [writeTransaction] as the rest of create/update so a concurrent dictionary replace that
-     * removes a value in flight is serialized against this check the instant it, too, takes the
-     * `blueprints` lock (a follow-up — today the dictionary write takes no such lock, so this is
-     * a plain committed read, the same posture as [requireTargetsExist]'s `known` snapshot).
+     * removes a value in flight is serialized against this check: a `HIERARCHY` dictionary replace
+     * takes the same `blueprints` lock ([DictionaryService.replace]).
      */
     private fun hierarchyDictionaryPredicate(): Op<Boolean> =
         (DictionaryService.Entries.dictionary eq Dictionary.HIERARCHY.name) and (DictionaryService.Entries.markedAsDeleted eq false)

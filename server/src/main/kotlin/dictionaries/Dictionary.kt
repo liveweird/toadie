@@ -28,8 +28,8 @@ enum class Dictionary(val slug: String, val usesDefault: Boolean) {
 
     // The identifiers of the PARALLEL entity hierarchies (composition, ownership,
     // cost-center…) a blueprint may point one of its single relations at (the
-    // `hierarchyRelations` map, next release — this dictionary is purely additive today,
-    // nothing consumes it yet). Payload order is the order the hierarchy pickers list them
+    // `hierarchyRelations` map, checked by `BlueprintService.requireKnownHierarchies`).
+    // Payload order is the order the hierarchy pickers list them
     // in; the FIRST entry is what the Entity hierarchy/graph pages open on. No default —
     // there is no blank-hierarchy resolution concept, the LIFECYCLE posture.
     HIERARCHY("hierarchies", usesDefault = false);

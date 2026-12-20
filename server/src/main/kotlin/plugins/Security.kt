@@ -5,6 +5,7 @@ import ch.nokillswit.auth.TokenBlocklistServiceKey
 import ch.nokillswit.auth.AuthSessionServiceKey
 import ch.nokillswit.auth.sessionUserId
 import ch.nokillswit.infra.catchingFailures
+import ch.nokillswit.infra.validation.longProperty
 import com.auth0.jwt.JWT
 import com.auth0.jwt.algorithms.Algorithm
 import io.ktor.http.HttpStatusCode
@@ -55,8 +56,8 @@ fun Application.configureSecurity() {
         issuer = environment.config.property("jwt.issuer").getString(),
         audience = environment.config.property("jwt.audience").getString(),
         realm = environment.config.property("jwt.realm").getString(),
-        accessExpiresInSeconds = environment.config.property("jwt.accessExpiresInSeconds").getString().toLong(),
-        refreshExpiresInSeconds = environment.config.property("jwt.refreshExpiresInSeconds").getString().toLong(),
+        accessExpiresInSeconds = environment.config.longProperty("jwt.accessExpiresInSeconds"),
+        refreshExpiresInSeconds = environment.config.longProperty("jwt.refreshExpiresInSeconds"),
     )
     // Fail closed: a blank secret, the placeholder "secret", or the repo-committed demo key lets
     // anyone forge tokens for any user/role. Allowed (with a loud warning) only in development;

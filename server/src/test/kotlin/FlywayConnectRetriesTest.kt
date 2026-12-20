@@ -45,7 +45,8 @@ class FlywayConnectRetriesTest {
             assertTrue("postgres.connectRetries" in failure.message.orEmpty(), failure.message)
         }
         listOf("abc", "").forEach { bad ->
-            assertFailsWith<NumberFormatException>("value \"$bad\"") { readFlywayConnectRetries(config(bad)) }
+            val failure = assertFailsWith<NumberFormatException>("value \"$bad\"") { readFlywayConnectRetries(config(bad)) }
+            assertEquals("postgres.connectRetries must be a whole number", failure.message)
         }
     }
 

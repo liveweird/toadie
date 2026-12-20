@@ -5,7 +5,7 @@ import kotlinx.serialization.json.JsonElement
 /**
  * The entity query language's abstract syntax — what `parseEntityQuery` (`QueryParser.kt`)
  * produces, `validateEntityQuery` (`QueryValidator.kt`) annotates with diagnostics, and the
- * `QueryExecutor` (`QueryEvaluator.kt`) evaluates. Grammar and semantics:
+ * `InMemoryQueryExecutor` (`QueryEvaluator.kt`) evaluates. Grammar and semantics:
  * `.claude/docs/entity-query-language.md`.
  *
  * Every node carries a [Span] into the source text so a diagnostic can point at it. Names are

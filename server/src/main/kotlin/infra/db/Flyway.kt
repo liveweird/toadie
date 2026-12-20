@@ -3,6 +3,7 @@ package ch.nokillswit.infra.db
 import io.ktor.server.application.*
 import io.ktor.server.config.ApplicationConfig
 import org.flywaydb.core.Flyway
+import ch.nokillswit.infra.validation.intProperty
 
 private const val JDBC_PLACEHOLDER = "<unparseable jdbc url>"
 
@@ -62,7 +63,7 @@ internal const val CONNECT_RETRY_MAX_INTERVAL_SECONDS = 8
  * `.claude/docs/persistence.md` "Cold start: Flyway waits for PostgreSQL".
  */
 internal fun readFlywayConnectRetries(config: ApplicationConfig): Int =
-    config.property("postgres.connectRetries").getString().toInt()
+    config.intProperty("postgres.connectRetries")
         .also { require(it in 0..15) { "postgres.connectRetries must be between 0 and 15" } }
 
 internal fun buildFlyway(url: String, user: String, password: String, connectRetries: Int): Flyway = Flyway.configure()

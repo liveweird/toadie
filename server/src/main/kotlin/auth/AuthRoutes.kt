@@ -6,6 +6,10 @@ import ch.nokillswit.authz.UnauthorizedException
 import ch.nokillswit.conformance.ConformanceConfigKey
 import ch.nokillswit.infra.mail.mailAppUrl
 import ch.nokillswit.infra.mail.mailer
+import ch.nokillswit.infra.validation.intProperty
+import ch.nokillswit.infra.validation.intPropertyOrNull
+import ch.nokillswit.infra.validation.longProperty
+import ch.nokillswit.infra.validation.wholeInt
 import ch.nokillswit.plugins.JwtConfig
 import ch.nokillswit.plugins.JwtConfigKey
 import ch.nokillswit.plugins.normalizedPath
@@ -170,8 +174,8 @@ fun Application.configureAuthRoutes() {
     // Per-account lockout, complementing the per-IP RateLimit below (which rotating hosts
     // sidestep): N consecutive failures for one email → locked for the configured window.
     val loginThrottle = LoginThrottle(
-        threshold = environment.config.property("security.lockout.threshold").getString().toInt(),
-        lockoutMillis = environment.config.property("security.lockout.durationSeconds").getString().toLong() * 1000,
+        threshold = environment.config.intProperty("security.lockout.threshold"),
+        lockoutMillis = environment.config.longProperty("security.lockout.durationSeconds") * 1000,
     )
 
     val mailer = mailer()
@@ -180,10 +184,10 @@ fun Application.configureAuthRoutes() {
     // Email MFA: pending challenges for MFA-enabled accounts mid-login. In-memory,
     // per-instance, like the throttles above. The issuance worker itself lives beside the
     // email content (auth/MfaEmail.kt — route files stay declarative registrars).
-    val mfaTtlSeconds = environment.config.property("security.mfa.codeTtlSeconds").getString().toLong()
+    val mfaTtlSeconds = environment.config.longProperty("security.mfa.codeTtlSeconds")
     val mfaChallenges = MfaChallenges(
         ttlMillis = mfaTtlSeconds * 1000,
-        maxAttempts = environment.config.property("security.mfa.maxAttempts").getString().toInt(),
+        maxAttempts = environment.config.intProperty("security.mfa.maxAttempts"),
     )
     val mfaTtlMinutes = (mfaTtlSeconds + 59) / 60
 
@@ -197,21 +201,18 @@ fun Application.configureAuthRoutes() {
     // Blank follows the mode (see application.yaml): production keeps the 10/min login bucket,
     // development lifts it so a single host driving many logins — the e2e suite — is not
     // throttled. The per-account lockout above is the brute-force defence in both modes.
-    val loginLimit = environment.config.propertyOrNull("security.rateLimit.loginPerMinute")
-        ?.getString()?.takeIf { it.isNotBlank() }?.toInt()
+    val loginLimit = environment.config.intPropertyOrNull("security.rateLimit.loginPerMinute", blankIsAbsent = true)
         ?: if (developmentMode) 1000 else 10
 
     // The refresh bucket blunts token abuse; blank keeps the default 30/min in both modes
     // (a healthy client refreshes about once per access-token TTL).
-    val refreshLimit = environment.config.propertyOrNull("security.rateLimit.refreshPerMinute")
-        ?.getString()?.takeIf { it.isNotBlank() }?.toInt()
+    val refreshLimit = environment.config.intPropertyOrNull("security.rateLimit.refreshPerMinute", blankIsAbsent = true)
         ?: DEFAULT_REFRESH_LIMIT_PER_MINUTE
 
     // The password-reset bucket follows the mode like the login bucket (5/min production,
     // lifted in development — the e2e suite fires several resets from one host in quick
     // succession); PasswordResetRoutes' per-email throttle remains identical in both modes.
-    val passwordResetLimit = environment.config.propertyOrNull("security.rateLimit.passwordResetPerMinute")
-        ?.getString()?.takeIf { it.isNotBlank() }?.toInt()
+    val passwordResetLimit = environment.config.intPropertyOrNull("security.rateLimit.passwordResetPerMinute", blankIsAbsent = true)
         ?: if (developmentMode) 100 else 5
 
     // The per-IP bucket on /integration/* follows the mode like the login bucket (300/min
@@ -507,4 +508,5 @@ fun Application.configureAuthRoutes() {
 
 // The per-IP integration limit: a configured number pins it; blank follows the mode.
 internal fun integrationRateLimit(configured: String?, developmentMode: Boolean): Int =
-    configured?.takeIf { it.isNotBlank() }?.toInt() ?: if (developmentMode) 3000 else 300
+    configured?.takeIf { it.isNotBlank() }?.let { wholeInt("security.rateLimit.integrationPerMinute", it) }
+        ?: if (developmentMode) 3000 else 300

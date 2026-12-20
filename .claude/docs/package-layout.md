@@ -54,7 +54,9 @@ ch.nokillswit
 ├── infra/validation/   cross-feature input helpers (JsonShapeScan — the streaming depth/value scanner over raw JSON
 │                       bytes shared by `plugins/JsonShapeLimit.kt`, the conformance readers and `integration/McpBodyScan.kt`,
 │                       2.42.2; BidiControls — the bidirectional and line-separator set the conformance texts refuse
-│                       and the audit emitter escapes, 2.74.2; sanitizeSingleLine — trim + control-char 400,
+│                       and the audit emitter escapes, 2.74.2; ConfigNumbers — the whole-number `application.yaml`
+│                       readers (`intProperty`/`longProperty`/…`OrNull`) whose failure names the key, never the
+│                       value; sanitizeSingleLine — trim + control-char 400,
 │                       requireNoDuplicates, requireNoDocumentSourceUrl — 2.13.1, the one guard
 │                       shared by `entities/Entity.kt` and `blueprints/Blueprint.kt`'s bulk-import/
 │                       sync bodies, replacing their two byte-identical copies) + InvalidPayloadException,
@@ -413,7 +415,7 @@ ch.nokillswit
 │                       work capped by the string-operand ceilings), QueryTiers.kt (2.18.0 — the
 │                       query-only `$tier`/`$fillTier`/`r.$tier` metas: filled tables, lazy
 │                       `computeFillTier`, `EdgeRef`, `nodeValue`), QueryEvaluator.kt (`InMemoryQueryExecutor`
-│                       behind the `QueryExecutor` interface — anchored joins, level-set BFS for
+│                       — anchored joins, level-set BFS for
 │                       `*n..m`, trailing OPTIONAL MATCH, RETURN as a node SET, LIMIT after dedupe; per-binding
 │                       correlated EXISTS blocks with AND/OR short-circuit, 2.36.0).
 │                       Pure — no database, no Ktor; consumed by entities/EntityGraphRead.kt (`EntityService.graph`)

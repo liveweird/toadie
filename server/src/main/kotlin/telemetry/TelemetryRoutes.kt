@@ -10,6 +10,7 @@ import ch.nokillswit.infra.db.DatabaseKey
 import ch.nokillswit.infra.fetch.UrlFetcher
 import ch.nokillswit.infra.fetch.UrlFetcherKey
 import ch.nokillswit.infra.paging.optionalString
+import ch.nokillswit.infra.validation.intProperty
 import ch.nokillswit.integration.IntegrationPressureKey
 import io.ktor.http.HttpStatusCode
 import io.ktor.resources.Resource
@@ -43,7 +44,7 @@ fun Application.configureTelemetryRoutes() {
     val config = readTelemetryConfig(environment.config)
     val store = TelemetryStore(attributes[DatabaseKey])
     val reads = TelemetryReads(store, config.sampleIntervalSeconds)
-    val poolMaxSize = environment.config.property("postgres.pool.maxSize").getString().toInt()
+    val poolMaxSize = environment.config.intProperty("postgres.pool.maxSize")
     // UrlFetcherKey is a test seam only (as for the sampler): production builds a fresh fetcher over the one shared pool.
     val fetcher by lazy { attributes.getOrNull(UrlFetcherKey) ?: UrlFetcher() }
     // Resolved per request: the integration API is configured AFTER the feature routes (and may be absent), and the other seams

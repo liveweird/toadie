@@ -59,3 +59,37 @@ to its key and default; a new variable gets its line here, and its rule in the d
   against), `CONFORMANCE_RESULT_ROWS_PER_MINUTE` (1200, 200..24000, per `report` key) and
   `CONFORMANCE_RESULT_ROWS_PER_DAY` (20000, 1000..1000000, never below the minute value) — bounds and behaviour:
   `.claude/docs/conformance.md` "Enabling it". The e2e workflow sets it on its stack.
+
+## Entity read switches and their exit rule
+
+- Two switches keep the earlier whole-workspace reads alive beside the newer ones; both default to `true`, anything but
+  true/false refuses to start: `ENTITY_SHARED_WORKSPACE` (`entityRead.sharedWorkspace`, 2.49.0) and `ENTITY_NARROW_READS`
+  (`entityRead.narrowReads`, 2.60.0, also an entity write's validation read since 2.69.0). What each does:
+  `.claude/docs/security.md` "A shared read holds only its own working set, beside the generation it leased" and "A page
+  or single read fetches only the rows its answer consults". Neither is meant to stay; the rule below says when each goes.
+- **`ENTITY_NARROW_READS`.** Applies when: someone proposes deleting the `false` branch. Requirement: it goes once the
+  narrowed list, read and write have been the only paths in use for a full release cycle (no stack sets it `false`; the
+  abandon counters, `NarrowReads.abandons`, show only the bound-driven fallbacks) and the seven test classes that use it
+  as the 2.59.0/2.68.0 comparison twin (`EntityNarrowReadParityTest`, `EntityNarrowReadBudgetTest`, `EntityWriteParityTest`,
+  `EntityWriteCapsTest`, `EntityWriteStatementsTest`, `EntitySourceListTest`, `SharedWorkspaceReadTest`'s boot case) are
+  re-pointed: the read twin becomes a `NarrowReadLimits` set so low that every read abandons to the whole path, and the
+  write twin, which has no other home, is retired with its test. What goes with it: `readNarrowReadsSwitch`, the key in
+  `application.yaml`, `EntityReadSettings.narrowReads`, `NarrowReads.enabled` and its branches (`createStored`'s import
+  create, `checkCaps`/`checkCapsOneByOne`, `judgeByIdentity`, `withNarrowFallback`'s first line; about 20 lines). What
+  stays: the whole-read path itself (`loadReadSet`), because `withNarrowFallback` abandons to it whenever a bound is
+  crossed, so it is the mandatory fallback and not removable with the switch. Reference: `entities/EntityNarrowRead.kt`.
+  Enforcement: manual review. Exception: none.
+- **`ENTITY_SHARED_WORKSPACE`.** Applies when: someone proposes deleting the `false` branch or flipping the test default.
+  Requirement: it stays the live path for a `team`-filtered graph and Errors read (their Inherited-ownership prologue is a
+  database read, `graphRead`/`errorsRead`) and for the GraphQL and MCP `errors` read (`readErrorReport`: a per-request
+  ontology budget and no caller), and `entityRead.sharedWorkspace=false` is the default of every test application
+  (`TestEnvironment.kt`; `EntityReadSettings.sharedWorkspace` defaults to `false`), the suites that need the shared
+  path opt in. It can go only after the `BACKLOG.md` items "Give team filters one effective-team map per revision",
+  "GraphQL and MCP `errors` read their own workspace" and "Entity findings are computed per read" have landed, and the
+  suites that rely on the unshared default (the 2.48.0 budget suites `EntityReadBudgetTest`, `EntityReadLineTest`,
+  `EntityResponseBodyTest`, `EntityReadWaitTest`, `QueryReadsTest`; `.claude/docs/testing.md`) are rewritten for the shared
+  path. What goes with it: `readSharedWorkspaceSwitch`, the key in
+  `application.yaml`, `EntityReadSettings.sharedWorkspace`, the nullable `EntityService.sharedWorkspace` with every
+  `sharedWorkspace ?:` fallback (`sharedOrUnshared`, `errorCheckOutcomes`, `EntityScopeRead.kt`) and the unshared
+  admission arithmetic `.claude/docs/security.md` pins. Reference: `entities/EntitySharedRead.kt`. Enforcement: manual
+  review. Exception: none.

@@ -1,5 +1,7 @@
 package ch.nokillswit.infra.db
 
+import ch.nokillswit.infra.validation.intProperty
+import ch.nokillswit.infra.validation.longProperty
 import ch.nokillswit.integration.IntegrationClientService
 import ch.nokillswit.integration.IntegrationClientServiceKey
 
@@ -128,33 +130,33 @@ private data class PoolBounds(
 )
 
 private fun readPoolBounds(config: ApplicationConfig): PoolBounds {
-    val maxSize = config.property("postgres.pool.maxSize").getString().toInt()
+    val maxSize = config.intProperty("postgres.pool.maxSize")
         .also { require(it in 1..1000) { "postgres.pool.maxSize must be between 1 and 1000" } }
-    val initialSize = config.property("postgres.pool.initialSize").getString().toInt()
+    val initialSize = config.intProperty("postgres.pool.initialSize")
         .also { require(it in 0..maxSize) { "postgres.pool.initialSize must be between 0 and postgres.pool.maxSize ($maxSize)" } }
-    val maxAcquireTimeSeconds = config.property("postgres.pool.maxAcquireTimeSeconds").getString().toLong()
+    val maxAcquireTimeSeconds = config.longProperty("postgres.pool.maxAcquireTimeSeconds")
         .also { require(it in 1..600) { "postgres.pool.maxAcquireTimeSeconds must be between 1 and 600" } }
-    val maxIdleTimeSeconds = config.property("postgres.pool.maxIdleTimeSeconds").getString().toLong()
+    val maxIdleTimeSeconds = config.longProperty("postgres.pool.maxIdleTimeSeconds")
         .also { require(it in 1..86400) { "postgres.pool.maxIdleTimeSeconds must be between 1 and 86400" } }
-    val maxLifeTimeSeconds = config.property("postgres.pool.maxLifeTimeSeconds").getString().toLong()
+    val maxLifeTimeSeconds = config.longProperty("postgres.pool.maxLifeTimeSeconds")
         .also { require(it in 1..86400) { "postgres.pool.maxLifeTimeSeconds must be between 1 and 86400" } }
     // 0 = off (PostgreSQL's own meaning); see DEFAULT_IDLE_IN_TRANSACTION_TIMEOUT for the default and why.
-    val idleInTransactionTimeoutSeconds = config.property("postgres.pool.idleInTransactionTimeoutSeconds").getString().toLong()
+    val idleInTransactionTimeoutSeconds = config.longProperty("postgres.pool.idleInTransactionTimeoutSeconds")
         .also { require(it in 0..86400) { "postgres.pool.idleInTransactionTimeoutSeconds must be between 0 and 86400" } }
     // The hung-database bounds (application.yaml explains each; persistence.md "A hung database is bounded").
-    val maxValidationTimeSeconds = config.property("postgres.pool.maxValidationTimeSeconds").getString().toLong()
+    val maxValidationTimeSeconds = config.longProperty("postgres.pool.maxValidationTimeSeconds")
         .also { require(it in 1..60) { "postgres.pool.maxValidationTimeSeconds must be between 1 and 60" } }
-    val maxCreateConnectionTimeSeconds = config.property("postgres.pool.maxCreateConnectionTimeSeconds").getString().toLong()
+    val maxCreateConnectionTimeSeconds = config.longProperty("postgres.pool.maxCreateConnectionTimeSeconds")
         .also { require(it in 1..600) { "postgres.pool.maxCreateConnectionTimeSeconds must be between 1 and 600" } }
-    val connectTimeoutSeconds = config.property("postgres.connectTimeoutSeconds").getString().toLong()
+    val connectTimeoutSeconds = config.longProperty("postgres.connectTimeoutSeconds")
         .also { require(it in 1..600) { "postgres.connectTimeoutSeconds must be between 1 and 600" } }
-    val statementTimeoutSeconds = config.property("postgres.statementTimeoutSeconds").getString().toLong()
+    val statementTimeoutSeconds = config.longProperty("postgres.statementTimeoutSeconds")
         .also { require(it in 0..3600) { "postgres.statementTimeoutSeconds must be between 0 and 3600" } }
     // The client-side response deadline (ResponseDeadline.kt); 0 = off. It must out-wait the server's own statement_timeout, or a
     // healthy long statement would be discarded as a hung one before the server cancels it; and with statement_timeout off a LIVE
     // lock wait longer than the deadline would be discarded while its backend keeps waiting, the freed slot opening another
     // backend (a lock convoy past maxSize), so a non-zero deadline requires a non-zero statement timeout.
-    val responseTimeoutSeconds = config.property("postgres.responseTimeoutSeconds").getString().toLong()
+    val responseTimeoutSeconds = config.longProperty("postgres.responseTimeoutSeconds")
         .also { require(it in 0..3600) { "postgres.responseTimeoutSeconds must be between 0 and 3600" } }
         .also {
             require(it == 0L || (statementTimeoutSeconds > 0L && it > statementTimeoutSeconds)) {
@@ -164,7 +166,7 @@ private fun readPoolBounds(config: ApplicationConfig): PoolBounds {
         }
     // The driver's per-connection prepared-statement cache bound (persistence.md "Prepared statements"); 0 = no cache. The driver's own
     // -1 (unbounded, its default) is deliberately not offered: that is the state this bound exists to leave.
-    val preparedStatementCacheQueries = config.property("postgres.preparedStatementCacheQueries").getString().toInt()
+    val preparedStatementCacheQueries = config.intProperty("postgres.preparedStatementCacheQueries")
         .also {
             require(it in 0..MAX_PREPARED_STATEMENT_CACHE_QUERIES) {
                 "postgres.preparedStatementCacheQueries must be between 0 and $MAX_PREPARED_STATEMENT_CACHE_QUERIES"
@@ -388,9 +390,9 @@ suspend fun Application.configureDatabase() {
     attributes.put(BlueprintServiceKey, blueprintService)
     val conversionMappingService = ConversionMappingService(database, blueprintService)
     attributes.put(ConversionMappingServiceKey, conversionMappingService)
-    val jqDeadlineMillis = environment.config.property("computed.jq.deadlineMillis").getString().toLong()
+    val jqDeadlineMillis = environment.config.longProperty("computed.jq.deadlineMillis")
         .also { require(it in 1..MAX_JQ_DEADLINE_MILLIS) { "computed.jq.deadlineMillis must be between 1 and $MAX_JQ_DEADLINE_MILLIS" } }
-    val entityQueryDeadlineMillis = environment.config.property("entityQuery.deadlineMillis").getString().toLong()
+    val entityQueryDeadlineMillis = environment.config.longProperty("entityQuery.deadlineMillis")
         .also {
             require(it in 1..MAX_ENTITY_QUERY_DEADLINE_MILLIS) {
                 "entityQuery.deadlineMillis must be between 1 and $MAX_ENTITY_QUERY_DEADLINE_MILLIS"
@@ -443,7 +445,7 @@ suspend fun Application.configureDatabase() {
     attributes.put(AuthSessionServiceKey, AuthSessionService(database))
     attributes.put(PasswordResetServiceKey, PasswordResetService(
         database,
-        ttlMillis = environment.config.property("security.passwordReset.tokenTtlSeconds").getString().toLong()
+        ttlMillis = environment.config.longProperty("security.passwordReset.tokenTtlSeconds")
             .also { require(it in 1..3600) { "Password reset TTL must be between 1 and 3600 seconds" } } * 1000,
     ))
 }
@@ -468,8 +470,8 @@ internal fun readEntityVersionsKept(config: ApplicationConfig): Int {
  */
 private fun entityReadSettings(config: ApplicationConfig) = EntityReadSettings(
     ReadWaitSettings(
-        config.property("entityRead.waitMillis").getString().toLong(),
-        config.property("entityRead.integrationWaitMillis").getString().toLong(),
+        config.longProperty("entityRead.waitMillis"),
+        config.longProperty("entityRead.integrationWaitMillis"),
     ),
     sharedWorkspace = readSharedWorkspaceSwitch(config),
     narrowReads = readNarrowReadsSwitch(config),
@@ -501,4 +503,4 @@ internal fun readNarrowReadsSwitch(config: ApplicationConfig): Boolean {
 }
 
 /** The catalog twin of the 2.48.0 user read wait (`catalogRead.waitMillis` in application.yaml, boot-checked by `CatalogFileService`). */
-private fun readCatalogWaitMillis(config: ApplicationConfig): Long = config.property("catalogRead.waitMillis").getString().toLong()
+private fun readCatalogWaitMillis(config: ApplicationConfig): Long = config.longProperty("catalogRead.waitMillis")
