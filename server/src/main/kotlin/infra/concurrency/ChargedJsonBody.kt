@@ -148,6 +148,45 @@ class ChargedJsonBody private constructor(private val bytes: ChunkedBytes) {
         }
     }
 
+    /**
+     * Builds `{"<first>":[…],"<second>":[…]}` ONE ELEMENT AT A TIME (the conversion export): each element is encoded and charged as it is
+     * added, so the caller keeps no element alive beyond its own turn, and the finished bytes are exactly what [encode] answers for the
+     * same object. The second array is buffered beside the body and copied in by [finish], so keep the larger array first.
+     */
+    class TwoArrays(reservation: ReadLedger.Reservation, private val json: Json, first: String, private val second: String) {
+        private val body = ChargingChunkStream(reservation)
+        private val tail = ChargingChunkStream(reservation)
+        private var firstEmpty = true
+        private var secondEmpty = true
+
+        init {
+            body.writeText("{\"$first\":[")
+        }
+
+        fun <T> addFirst(serializer: SerializationStrategy<T>, value: T) {
+            add(body, firstEmpty, serializer, value)
+            firstEmpty = false
+        }
+
+        fun <T> addSecond(serializer: SerializationStrategy<T>, value: T) {
+            add(tail, secondEmpty, serializer, value)
+            secondEmpty = false
+        }
+
+        fun finish(): ChargedJsonBody {
+            body.writeText("],\"$second\":[")
+            tail.finish().forEachChunk { chunk, length -> body.write(chunk, 0, length) }
+            body.writeText("]}")
+            return ChargedJsonBody(body.finish())
+        }
+
+        @OptIn(ExperimentalSerializationApi::class)
+        private fun <T> add(sink: ChargingChunkStream, empty: Boolean, serializer: SerializationStrategy<T>, value: T) {
+            if (!empty) sink.writeText(",")
+            json.encodeToStream(serializer, value, sink)
+        }
+    }
+
     private class ChargingChunkStream(private val reservation: ReadLedger.Reservation) : OutputStream() {
         private val chunks = ArrayList<ByteArray>()
         private var current = ByteArray(0)
@@ -168,6 +207,10 @@ class ChargedJsonBody private constructor(private val bytes: ChunkedBytes) {
                 offset += step
                 remaining -= step
             }
+        }
+
+        fun writeText(text: String) {
+            write(text.encodeToByteArray())
         }
 
         private fun writeByte(value: Byte) {

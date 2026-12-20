@@ -44,6 +44,7 @@ internal class LeasedRow(
     override val createdAt: Long get() = row.createdAt
     override val updatedAt: Long get() = row.updatedAt
     override val sourceUrl: String? get() = row.sourceUrl
+    override val documentLength: Int get() = row.documentLength
 
     private var fullRow: IndexedRow? = null
 

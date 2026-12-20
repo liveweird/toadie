@@ -149,12 +149,6 @@ phase, conformance off): no server error. The limit is 640 MiB since 2.74.5.
   their per-request document budget charges blueprint definitions and findings; move them onto the
   shared workspace with the same budget verdicts.
 
-- [new] **Stream the conversion export entity by entity.** Since 2.47.0 the Entity graph, the Errors
-  report and property-free queries are admitted at 3x the workspace, but the conversion export keeps
-  every exported row's properties and stays at 8x: it is refused above ~8 MiB of exported rows
-  (probe cell B13, rich payloads from ~7,300 entities). Encode and release one entity at a time. On 2.74.4 at 10,000
-  entities every rich export was refused, and with typical payloads 5 of 20 at 5 at once, after the retries.
-
 - [new] **A query that reads properties is refused on a large workspace with long texts.** The rows of every blueprint whose
   properties a query reads are admitted at 8x, so sample query 08 (banking outsourcing) answers `WORKSPACE_TOO_LARGE` at 10,000
   rich entities (2.74.4) while it takes 0.1 s with typical ones. Decode only the properties the query names, or one row at a time.

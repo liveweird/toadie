@@ -454,7 +454,7 @@ ch.nokillswit
 │                       response DTOs and finding codes), ConversionExportService.kt (the mapping
 │                       basis (a registry-sized read) and then the two ledger-admitted reads —
 │                       `entities/EntityExportRead.kt` and `CatalogFileService.readActiveSources` —
-│                       on ONE reservation held until the answer is encoded, then the pure engine); the route is
+│                       on ONE reservation, the pure engine run inside it one entity at a time); the route is
 │                       `GET /api/v1/conversion-mappings/{id}/catalog-documents` in
 │                       ConversionMappingRoutes.kt. The Backstage spec-field accessors the engine writes through
 │                       (`specOf`, `specStrings`, `specLists`) live in `catalog/EntitySpecAccess.kt`, beside the

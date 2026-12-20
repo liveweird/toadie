@@ -85,9 +85,9 @@ fun Application.configureConversionMappingRoutes() {
                 val merge = params.optionalBoolean("merge") ?: true
                 // Encoded with blueprintJson (explicitNulls = false, encodeDefaults = true) INSIDE the service, while its
                 // ledger reservation is still held: an absent value is an absent member, never an explicit null.
-                val body = exportService.catalogDocumentsJson(route.parent.id, filter, entityId, merge)
+                val body = exportService.catalogDocumentsBody(route.parent.id, filter, entityId, merge, exportService.userReadWait())
                     .orNotFound("Conversion mapping")
-                call.respond(TextContent(body, ContentType.Application.Json.withCharset(Charsets.UTF_8), HttpStatusCode.OK))
+                call.respond(body.toContent(HttpStatusCode.OK))
             }
             // Phase 4: the Backstage -> Port conversion. A pure computation behind POST only because the
             // input is a body of up to 200 documents — it stores, locks and audits nothing (the

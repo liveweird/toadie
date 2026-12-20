@@ -59,7 +59,13 @@ class CodecsTest {
     private fun run(rule: MappingRule, entity: ExportEntity, lookup: ExportLookup = StubLookup()): Run {
         val findings = mutableListOf<ConversionFinding>()
         val out = DocBuilder()
-        exportRule(rule, ExportContext(entity, ExportFixtures.blueprints[entity.blueprint], ExportFixtures.registry, lookup, findings), out)
+        exportRule(
+            rule,
+            ExportContext(
+                entity, entity.decodeProperties(), ExportFixtures.blueprints[entity.blueprint], ExportFixtures.registry, lookup, findings,
+            ),
+            out,
+        )
         return Run(out, findings)
     }
 

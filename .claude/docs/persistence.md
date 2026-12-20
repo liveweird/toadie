@@ -518,14 +518,14 @@ filter as `shownPredicate`, since a plain graph read genuinely IS this budget's 
 unpaged); (2) when `reservation` is non-null, RESERVES (all-or-nothing, 2.19.0) the whole
 admission estimate — per row of the COMBINED (shown ∪ targets) set, in PostgreSQL,
 `octet_length(document) + octet_length(team)` weighted by the reader's `ReadAdmission` (2.47.0: a shown row
-at `shownRatio` — a REQUIRED parameter: `ENTITY_SKELETON_ROW_RATIO` = 3 for the graph/Errors scans,
-`ENTITY_FULL_ROW_RATIO` = 8 for the conversion export — plus the
-largest peeked row (`ReadAdmission.peeks`: the shown rows of the graph and Errors, every row of the scope read) at 8 for
+at `shownRatio` — a REQUIRED parameter: `ENTITY_SKELETON_ROW_RATIO` = 3 for the graph/Errors scans
+and, since 2.75.0, the conversion export — plus the
+largest peeked row (`ReadAdmission.peeks`: the shown rows of the graph and Errors, every row of the scope read and the export) at 8 for
 the one row a scan decodes in passing; every row also carries its raw string at JVM heap (`2 x char_length` for a
 non-Latin-1 document) and a per-row object overhead, `security.md` "Entity read memory budget"; a row of a
 `fullRowBlueprints` blueprint, the blueprints a graph
 `query` reads properties of, at 8; a target-only row at `targetRatio`, `ENTITY_TARGET_ADMISSION_RATIO` = 1 by default and 3 for
-the scope read and a graph `query`) — before a single document crosses the wire; (3) selects
+the scope read, the conversion export and a graph `query`) — before a single document crosses the wire; (3) selects
 the combined row set into `WorkspaceRow`s — raw, undecoded, tagged `shown = id ∈ shownIds`. `EntitySnapshot` (also in
 `EntityWorkspaceRead.kt`) wraps the resulting rows exactly as before (`targetExists`,
 `rowLookup`, the lazily-built `inbound` index), but each row's `EntityRowView` (`entities/

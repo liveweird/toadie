@@ -86,6 +86,7 @@ internal class SharedRow(
     val createdAt: Long get() = raw.createdAt
     val updatedAt: Long get() = raw.updatedAt
     val sourceUrl: String? get() = raw.sourceUrl
+    val documentLength: Int get() = raw.documentRaw.length
 
     val owned: OwnedRow = OwnedRow(raw.blueprint, raw.identifier, skeleton.document, skeleton.team)
 

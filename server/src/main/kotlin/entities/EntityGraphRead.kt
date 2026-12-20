@@ -146,15 +146,27 @@ internal suspend fun <T> EntityService.withParsedQuery(
     wait: ReadWait = ReadWait.NONE,
     block: suspend (ParsedQuery?) -> T,
 ): T {
-    val text = query ?: return block(null)
+    val parsed = parseQuery(query)
+    return withQueryPermit(parsed, wait) { block(parsed) }
+}
+
+/** The first half of [withParsedQuery]: [query] parsed and validated outside any transaction, before any permit; null for none. */
+internal suspend fun EntityService.parseQuery(query: String?): ParsedQuery? {
+    val text = query ?: return null
     val schema = suspendTransaction(database) { loadQuerySchema() }
     val (parsed, slots) = requireValidEntityQuery(text, schema)
+    return ParsedQuery(parsed, slots, schema.hierarchies, text.length, parsed.conformanceReads(), parsed.propertyReads())
+}
+
+/** The second half: runs [block] under one `entity-query` permit, waited for within [wait] (`429` without one); no [parsed], no permit. */
+internal suspend fun <T> EntityService.withQueryPermit(parsed: ParsedQuery?, wait: ReadWait, block: suspend () -> T): T {
+    if (parsed == null) return block()
     if (!acquireQuerySlot(wait)) {
         queryRefusals.incrementAndGet()
         throw TooManyRequestsException("Too many entity queries are being evaluated — retry shortly", READ_RETRY_AFTER_SECONDS)
     }
     try {
-        return block(ParsedQuery(parsed, slots, schema.hierarchies, text.length, parsed.conformanceReads(), parsed.propertyReads()))
+        return block()
     } finally {
         querySlots.release()
     }

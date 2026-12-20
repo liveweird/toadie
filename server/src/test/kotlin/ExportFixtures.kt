@@ -13,7 +13,10 @@ import ch.nokillswit.catalog.identityOf
 import ch.nokillswit.conversion.CatalogDocumentsResponse
 import ch.nokillswit.conversion.ExportInput
 import ch.nokillswit.conversion.MappingDocument
-import ch.nokillswit.conversion.exportCatalogDocuments
+import ch.nokillswit.conversion.ConversionRow
+import ch.nokillswit.conversion.ExportRun
+import ch.nokillswit.conversion.exportScopeOf
+import ch.nokillswit.conversion.StoredCounterparts
 import ch.nokillswit.conversion.parseMappingDocument
 import ch.nokillswit.entities.ExportEntity
 import kotlinx.serialization.json.Json
@@ -214,7 +217,14 @@ internal object ExportFixtures {
         team: List<String> = emptyList(),
         shown: Boolean = true,
         icon: String? = null,
-    ) = ExportEntity(nextId++, blueprint, identifier, title, icon, team, properties, relations, shown)
+    ) = ExportEntity(
+        nextId++, blueprint, identifier, title, icon, team,
+        // Filtered as the real read filters them: an identity must need nothing else.
+        identityProperties = JsonObject(
+            properties.filterKeys { it in exportScopeOf(mapping).identityProperties[blueprint].orEmpty() },
+        ),
+        relations = relations, shown = shown, documentLength = properties.toString().length, decodeProperties = { properties },
+    )
 
     fun file(
         kind: String,
@@ -233,7 +243,14 @@ internal object ExportFixtures {
         /** The stored files' id + revision per identity; defaults to those of [existing] (a merge reads both). */
         revisions: Map<EntityIdentity, StoredRevision> =
             existing.orEmpty().associate { identityOf(it.file) to StoredRevision(it.id, it.revision) },
-    ): CatalogDocumentsResponse = exportCatalogDocuments(
-        ExportInput(mapping, blueprints, registry, defaultNamespace, entities, existing, revisions),
-    )
+    ): CatalogDocumentsResponse {
+        val files = mutableListOf<CatalogFile>()
+        val rows = mutableListOf<ConversionRow>()
+        ExportRun(ExportInput(mapping, blueprints, registry, defaultNamespace, entities))
+            .convertEach(StoredCounterparts(existing, revisions)) { converted ->
+                converted.file?.let { files += it }
+                rows += converted.row
+            }
+        return CatalogDocumentsResponse(files, rows)
+    }
 }

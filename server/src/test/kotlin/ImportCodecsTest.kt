@@ -326,7 +326,7 @@ class ImportCodecsTest {
 
         world.forEach { original ->
             val result = imported.document(original.blueprint, original.identifier)
-            val props = original.properties.filterKeys { it !in lossyProperties[original.blueprint].orEmpty() }
+            val props = original.decodeProperties().filterKeys { it !in lossyProperties[original.blueprint].orEmpty() }
             assertEquals(JsonObject(props), result.properties(), "${original.blueprint}/${original.identifier} properties")
             assertEquals(original.relations, result.relations(), "${original.blueprint}/${original.identifier} relations")
             val label = "${original.blueprint}/${original.identifier}"

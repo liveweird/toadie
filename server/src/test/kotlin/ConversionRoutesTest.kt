@@ -10,7 +10,10 @@ import ch.nokillswit.conversion.ConversionMapping
 import ch.nokillswit.conversion.ConversionMappingRequest
 import ch.nokillswit.conversion.ConversionRowStatus
 import ch.nokillswit.entities.EntityGraphFilter
+import ch.nokillswit.entities.ExportScope
+import ch.nokillswit.entities.withExportEntities
 import ch.nokillswit.infra.concurrency.ReadLedger
+import ch.nokillswit.infra.concurrency.ReadWait
 import ch.nokillswit.plugins.ProblemDetail
 import ch.nokillswit.users.UserRole
 import io.ktor.client.HttpClient
@@ -28,8 +31,14 @@ import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.testing.testApplication
 import java.net.URLEncoder
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
@@ -344,7 +353,7 @@ class ConversionRoutesTest {
                 ledger,
             )
             suspend fun ConversionExportService.documents(merge: Boolean, id: UInt = world.mappingId) =
-                catalogDocuments(id, filter, null, merge)
+                catalogDocumentsBody(id, filter, null, merge)
 
             // The peaks: the entity read alone (E), and with the merge on top (P). The catalog read's own cost (C), measured on a
             // reservation of its own, must be exactly the difference - the two reads ADD on one reservation.
@@ -369,6 +378,29 @@ class ConversionRoutesTest {
             assertEquals(0L, tight.inFlightBytes)
             assertNotNull(service(ReadLedger(capacity = withMerge.peak)).documents(merge = true))
 
+            // The answer's room is claimed before anything is converted: writing it never moved the ledger further.
+            val snug = ReadLedger(capacity = entityOnly.peak)
+            val scope = ExportScope(setOf(world.svc, world.db, "_team"), emptyMap())
+            val claimed = TestEntities.tunedService(readLedger = snug)
+                .withExportEntities(snug, filter, null, scope, ReadWait.NONE) { _, r -> r.reserved + r.overflow }
+            assertEquals(claimed, entityOnly.peak)
+            // One byte short of it beside a sibling is the 429, or is waited out with the read repeated, to the same bytes.
+            val expected = assertNotNull(service(snug).documents(merge = false)).toByteArray()
+            val oneByte = snug.open().apply { reserve(1) }
+            assertFailsWith<TooManyRequestsException> { service(snug).documents(merge = false) }
+            coroutineScope {
+                val retried = async(Dispatchers.IO) {
+                    service(snug).catalogDocumentsBody(world.mappingId, filter, null, merge = false, wait = ReadWait(10_000))
+                }
+                try {
+                    withTimeout(10_000) { while (!snug.hasWaiters) delay(5) }
+                } finally {
+                    oneByte.close()
+                }
+                assertContentEquals(expected, assertNotNull(retried.await()).toByteArray())
+            }
+            assertEquals(0L, snug.inFlightBytes)
+
             // An over-large entity read is the named 400 and a contended one the 429, nothing left reserved.
             val tiny = ReadLedger(capacity = 1)
             assertFailsWith<BadRequestException> { service(tiny).documents(merge = false) }
@@ -380,6 +412,20 @@ class ConversionRoutesTest {
                 assertFailsWith<TooManyRequestsException> { service(busy).documents(merge = false) }
             } finally {
                 other.close()
+            }
+            assertEquals(0L, busy.inFlightBytes)
+            // With a wait budget the same contention is waited out (2.75.0): the sibling ends, the export answers.
+            val sibling = busy.open().apply { reserve(capacity - 1) }
+            coroutineScope {
+                val waiting = async(Dispatchers.IO) {
+                    service(busy).catalogDocumentsBody(world.mappingId, filter, null, merge = false, wait = ReadWait(10_000))
+                }
+                try {
+                    withTimeout(10_000) { while (!busy.hasWaiters) delay(5) }
+                } finally {
+                    sibling.close()
+                }
+                assertNotNull(waiting.await())
             }
             assertEquals(0L, busy.inFlightBytes)
             assertNull(service(ReadLedger()).documents(merge = false, id = 4_000_000_000u))
