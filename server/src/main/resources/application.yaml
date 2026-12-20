@@ -38,9 +38,11 @@ ktor:
       # the database group; the pressure seams it samples are read at ApplicationStarted, after every module has published them.
       - ch.nokillswit.telemetry.TelemetryKt.configureTelemetry
       # ADR conformance (`.claude/docs/conformance.md`): validates conformance.* on every boot and publishes it for the integration module
-      # below, which registers the machine routes only when enabled, and for configureAuthRoutes, which reads ConformanceConfigKey for the
+      # below, which registers the machine routes only when enabled, and for configureRateLimits, which reads ConformanceConfigKey for the
       # attestation bucket's ceiling: so it must stay before both. It reads nothing else.
       - ch.nokillswit.conformance.ConformanceKt.configureConformance
+      # The RateLimit plugin and every bucket: a route can only mount a bucket that is already registered, so before every route module.
+      - ch.nokillswit.auth.RateLimitsKt.configureRateLimits
       # Health endpoints (/healthz liveness, /readyz readiness) — the readiness handler reads the
       # dictionary service from attributes, so after the infrastructure group; a real route, so
       # before the SPA catch-all below.
@@ -64,14 +66,14 @@ ktor:
       - ch.nokillswit.conversion.ConversionMappingRoutesKt.configureConversionMappingRoutes
       - ch.nokillswit.auth.AuthRoutesKt.configureAuthRoutes
       - ch.nokillswit.auth.PasswordResetRoutesKt.configurePasswordResetRoutes
-      # OIDC sign-in (`.claude/docs/security.md` "SSO login (OIDC)"): after configureAuthRoutes, which installs the RateLimit plugin and
-      # registers the `sso` bucket these routes mount. GET /login/options is always registered; the three flow routes only when sso.enabled.
+      # OIDC sign-in (`.claude/docs/security.md` "SSO login (OIDC)"), mounted on the `sso` bucket.
+      # GET /login/options is always registered; the three flow routes only when sso.enabled.
       - ch.nokillswit.auth.sso.SsoRoutesKt.configureSso
-      # The ADMIN telemetry reads (`.claude/docs/observability.md` "Telemetry"): after configureAuthRoutes, which installs the
-      # RateLimit plugin and registers the per-user `telemetry` bucket the routes mount; the pressure seams are read per request.
+      # The ADMIN telemetry reads (`.claude/docs/observability.md` "Telemetry"), mounted on the per-user
+      # `telemetry` bucket; the pressure seams are read per request.
       - ch.nokillswit.telemetry.TelemetryRoutesKt.configureTelemetryRoutes
-      # The conformance people's routes (`.claude/docs/conformance.md`): after configureAuthRoutes for the same reason — the attestation POST
-      # mounts the per-user `conformance-attest` bucket registered there.
+      # The conformance people's routes (`.claude/docs/conformance.md`); the attestation POST mounts the per-user
+      # `conformance-attest` bucket.
       - ch.nokillswit.conformance.ConformanceRoutesKt.configureConformanceRoutes
       # — catch-all router
       - ch.nokillswit.integration.IntegrationClientRoutesKt.configureIntegrationClientRoutes
@@ -103,6 +105,9 @@ security:
     # from one host); a number pins it. Sits above the 120/min per-key bucket, so several keys
     # behind one NAT can still collide — raise it in that deployment.
     integrationPerMinute: "$INTEGRATION_RATE_LIMIT_PER_MINUTE:"
+    # Per-USER bucket shared by the whole-workspace reads (graph, Errors, exports). Blank FOLLOWS THE MODE
+    # (120/min in production, lifted in development — the load probe reads as one account); a number pins it.
+    heavyReadsPerMinute: "$HEAVY_READ_RATE_LIMIT_PER_MINUTE:"
   # Self-service password reset: at most one request per submitted email per interval,
   # uniformly whether or not the account exists. In-memory, per-instance, like the lockout.
   passwordReset:
@@ -116,12 +121,6 @@ security:
   mfa:
     codeTtlSeconds: "$MFA_CODE_TTL_SECONDS:300"
     maxAttempts: "$MFA_MAX_ATTEMPTS:5"
-  csrf:
-    # TEMPLATE PLACEHOLDER — CSRF protection is off by default because this API
-    # authenticates via bearer JWT in the Authorization header, which browsers
-    # do not auto-attach to cross-origin requests. Enable only if you move to
-    # cookie-based session auth.
-    enabled: "$SECURITY_CSRF_ENABLED:false"
 
 # Computed-property evaluation (phase 5): admin-authored jq calculation expressions run on a
 # bounded daemon pool (4 workers, 64 queued — code constants in entities/JqCalculation.kt) under

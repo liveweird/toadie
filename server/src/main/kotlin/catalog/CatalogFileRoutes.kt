@@ -4,6 +4,7 @@ import ch.nokillswit.audit.AuditEvent
 import ch.nokillswit.audit.audit
 import ch.nokillswit.authz.orNotFound
 import ch.nokillswit.authz.caller
+import ch.nokillswit.infra.concurrency.heavyReads
 import ch.nokillswit.infra.db.EVENT_LOG_DEFAULT_SORT
 import ch.nokillswit.infra.db.EVENT_LOG_SORT_FIELDS
 import ch.nokillswit.infra.db.orVanished
@@ -209,14 +210,6 @@ fun Application.configureCatalogFileRoutes() {
                 call.response.header(HttpHeaders.Location, call.application.href(CatalogFiles.Id(id = saved.id)))
                 call.respond(HttpStatusCode.Created, created.toResponse())
             }
-            get<CatalogFiles.Errors> {
-                call.caller()
-                // The shared filter set narrows which files' errors are reported; references
-                // still resolve against the whole workspace, so narrowing the report never
-                // manufactures a MISSING finding (the graph, where the filter decides what is
-                // SHOWN, deliberately reads the same params differently).
-                call.respond(HttpStatusCode.OK, catalogFileService.errors(call.catalogFileFilter()))
-            }
             post<CatalogFiles.Check> {
                 call.caller()
                 // Sanitized but deliberately NOT validated: the editor checks in-progress
@@ -225,14 +218,24 @@ fun Application.configureCatalogFileRoutes() {
                 val file = sanitizedCatalogFile(call.receive())
                 call.respond(HttpStatusCode.OK, catalogFileService.check(file))
             }
-            get<CatalogFiles.Graph> {
-                call.caller()
-                call.respond(HttpStatusCode.OK, catalogFileService.graph(call.catalogFileFilter()))
-            }
-            get<CatalogFiles.Export> {
-                call.caller()
-                val namespace = call.request.queryParameters.optionalString("namespace")
-                call.respond(HttpStatusCode.OK, catalogFileService.export(namespace))
+            heavyReads {
+                get<CatalogFiles.Errors> {
+                    call.caller()
+                    // The shared filter set narrows which files' errors are reported; references
+                    // still resolve against the whole workspace, so narrowing the report never
+                    // manufactures a MISSING finding (the graph, where the filter decides what is
+                    // SHOWN, deliberately reads the same params differently).
+                    call.respond(HttpStatusCode.OK, catalogFileService.errors(call.catalogFileFilter()))
+                }
+                get<CatalogFiles.Graph> {
+                    call.caller()
+                    call.respond(HttpStatusCode.OK, catalogFileService.graph(call.catalogFileFilter()))
+                }
+                get<CatalogFiles.Export> {
+                    call.caller()
+                    val namespace = call.request.queryParameters.optionalString("namespace")
+                    call.respond(HttpStatusCode.OK, catalogFileService.export(namespace))
+                }
             }
             post<CatalogFiles.Import.Check> {
                 call.caller()

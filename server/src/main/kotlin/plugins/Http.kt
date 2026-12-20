@@ -51,6 +51,8 @@ fun Application.configureHttp() {
     val corsHosts = environment.config.propertyOrNull("http.corsHosts")?.getString()
         ?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }
         .orEmpty()
+    // Ktor reads `*` as any origin over any scheme, which no allow-list means.
+    require("*" !in corsHosts) { "http.corsHosts must name hosts; '*' is not allowed" }
     if (corsHosts.isNotEmpty()) {
         install(CORS) {
             allowMethod(HttpMethod.Options)
@@ -60,7 +62,8 @@ fun Application.configureHttp() {
             allowHeader(HttpHeaders.Authorization)
             allowHeader(HttpHeaders.ContentType)
             allowHeader("X-Expected-Revision")
-            corsHosts.forEach { allowHost(it, schemes = listOf("http", "https")) }
+            // https only: a page served over plain http can be rewritten on the way, so its origin proves nothing.
+            corsHosts.forEach { allowHost(it, schemes = listOf("https")) }
         }
     }
     // Behind a TLS-terminating reverse proxy / ingress, trust X-Forwarded-* so the client IP

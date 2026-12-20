@@ -12,6 +12,7 @@ import ch.nokillswit.conformance.ConformanceConfigKey
 import ch.nokillswit.entityquery.EntityQueryCheckRequest
 import ch.nokillswit.entityquery.EntityQueryCheckResponse
 import ch.nokillswit.entityquery.MAX_QUERY_LENGTH
+import ch.nokillswit.infra.concurrency.heavyReads
 import ch.nokillswit.infra.db.EVENT_LOG_DEFAULT_SORT
 import ch.nokillswit.infra.db.EVENT_LOG_SORT_FIELDS
 import ch.nokillswit.infra.fetch.FetchAuditEvents
@@ -192,29 +193,32 @@ fun Application.configureEntityRoutes() {
                 val entity = entityService.read(route.id, wait = entityService.userReadWait()).orNotFound("Entity")
                 call.respondEntity(HttpStatusCode.OK, entity)
             }
-            get<EntitiesRoute.Graph> {
-                call.caller()
-                val query = call.request.queryParameters.optionalString("query")
-                requireQueryLength(query)
-                // The body is built and encoded inside the read reservation (`graphBody`), the same bytes `respondEntity` would send.
-                // `gzip`: the Compression plugin would answer this request gzip, so a kept unfiltered body also keeps (and is answered
-                // as) its compressed variant instead of being compressed again on every response.
-                val gzip = call.picksGzip()
-                // 2.73.0: `reviewStatus` is resolved HERE, not inside [entityGraphFilter] — the conversion export's route reads that too.
-                val filter = call.entityGraphFilter(query).copy(review = call.reviewScope(reviewPolicy))
-                val body = entityService.graphBody(filter, entityService.userReadWait(), gzip)
-                call.respond(body.toContent(HttpStatusCode.OK, gzip))
-            }
-            // 2.5.0: the Port-world Errors report — a pure read, never audited (the
-            // `/check`/`/errors`/export rule, `.claude/docs/authorization.md`). The `query`
-            // filter is deliberately absent here (the report is a workspace sweep, not a
-            // traversal); [entityGraphFilter] simply reads `null` for it.
-            get<EntitiesRoute.Errors> {
-                val caller = call.caller()
-                val wait = entityService.userReadWait()
-                val filter = call.entityGraphFilter().copy(review = call.reviewScope(reviewPolicy))
-                val body = entityService.errorsBody(filter, caller.userId, errorConformance, wait)
-                call.respond(body.toContent(HttpStatusCode.OK))
+            heavyReads {
+                get<EntitiesRoute.Graph> {
+                    call.caller()
+                    val query = call.request.queryParameters.optionalString("query")
+                    requireQueryLength(query)
+                    // The body is built and encoded inside the read reservation (`graphBody`), the same bytes `respondEntity` would
+                    // send. `gzip`: the Compression plugin would answer this request gzip, so a kept unfiltered body also keeps (and
+                    // is answered as) its compressed variant instead of being compressed again on every response.
+                    val gzip = call.picksGzip()
+                    // 2.73.0: `reviewStatus` is resolved HERE, not inside [entityGraphFilter] — the conversion export's route reads
+                    // that too.
+                    val filter = call.entityGraphFilter(query).copy(review = call.reviewScope(reviewPolicy))
+                    val body = entityService.graphBody(filter, entityService.userReadWait(), gzip)
+                    call.respond(body.toContent(HttpStatusCode.OK, gzip))
+                }
+                // 2.5.0: the Port-world Errors report — a pure read, never audited (the
+                // `/check`/`/errors`/export rule, `.claude/docs/authorization.md`). The `query`
+                // filter is deliberately absent here (the report is a workspace sweep, not a
+                // traversal); [entityGraphFilter] simply reads `null` for it.
+                get<EntitiesRoute.Errors> {
+                    val caller = call.caller()
+                    val wait = entityService.userReadWait()
+                    val filter = call.entityGraphFilter().copy(review = call.reviewScope(reviewPolicy))
+                    val body = entityService.errorsBody(filter, caller.userId, errorConformance, wait)
+                    call.respond(body.toContent(HttpStatusCode.OK))
+                }
             }
             // 2.9.0: source references & HTTP re-sync — the SSRF-guarded fetch, verbatim from
             // `catalog/CatalogFileRoutes.kt` (`.claude/docs/security.md` "Outbound URL fetch").

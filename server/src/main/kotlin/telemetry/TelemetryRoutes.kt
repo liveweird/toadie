@@ -73,7 +73,7 @@ fun Application.configureTelemetryRoutes() {
 
     routing {
         authenticate {
-            // The per-user telemetry bucket (auth/AuthRoutes.kt), inside `authenticate` so its key is the verified caller.
+            // The per-user telemetry bucket (auth/RateLimits.kt), inside `authenticate` so its key is the verified caller.
             rateLimit(RateLimitName(TELEMETRY_RATE_LIMIT)) {
                 get<TelemetryCurrentRoute> {
                     requireAdmin(call.caller())

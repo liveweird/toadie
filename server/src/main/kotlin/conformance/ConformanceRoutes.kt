@@ -228,7 +228,7 @@ fun Application.configureConformanceRoutes() {
                 val paging = call.parsePaging(sortable = CONFORMANCE_RESULT_SORT_FIELDS, defaultSort = HISTORY_DEFAULT_SORT)
                 call.respond(HttpStatusCode.OK, service.runnerResults(route.parent.id, route.key, paging).orRefused())
             }
-            // The two writes, behind the per-user attestation bucket (auth/AuthRoutes.kt, `conformance.attestationsPerMinute`): the bucket
+            // The two writes, behind the per-user attestation bucket (auth/RateLimits.kt, `conformance.attestationsPerMinute`): the bucket
             // is a route interceptor, so it runs AFTER `authenticate` (a 401 still comes first) and BEFORE this handler — a throttled
             // caller gets the 429 before the disabled 404, the path or body 400s or any database read, and every POST counts, refused
             // ones too. Order of answers after it: the disabled 404, 400 (path, then body), 404 (entity, then rule), 409 (rule not

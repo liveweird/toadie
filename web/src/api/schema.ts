@@ -7468,10 +7468,10 @@ export interface components {
                 "application/problem+json": components["schemas"]["ProblemDetail"];
             };
         };
-        /** @description Throttled — either the per-IP rate-limit bucket is exhausted (generic detail), on /login the per-account lockout is active (account-specific detail), a whole-workspace read found no room in the read memory budget, or, on a telemetry read (`/api/v1/telemetry/**`), the per-USER telemetry bucket is exhausted. All carry a ProblemDetail body. */
+        /** @description Throttled — either the per-IP rate-limit bucket is exhausted (generic detail), on /login the per-account lockout is active (account-specific detail), a whole-workspace read found no room in the read memory budget, on a whole-workspace read (graph, Errors, exports) the per-USER bucket they share is exhausted, or, on a telemetry read (`/api/v1/telemetry/**`), the per-USER telemetry bucket is exhausted. All carry a ProblemDetail body. */
         TooManyRequests: {
             headers: {
-                /** @description Whole seconds to wait before retrying. Sent on a read-contention 429 (2.48.0: other reads hold the read budget or every entity-query permit); absent on other 429s. */
+                /** @description Whole seconds to wait before retrying. Sent on a read-contention 429 (2.48.0: other reads hold the read budget or every entity-query permit) and when a request bucket is exhausted; absent on other 429s. */
                 "Retry-After"?: number;
                 [name: string]: unknown;
             };

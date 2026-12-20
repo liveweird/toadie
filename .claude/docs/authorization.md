@@ -254,8 +254,9 @@ throttling, and delivery policy. This does not change the authenticated ADMIN pa
     `conversion_mapping.created`/`conversion_mapping.updated`/`conversion_mapping.deleted`.
     `GET /api/v1/conversion-mappings/{id}/catalog-documents` (phase 2, the Port -> Backstage export) is **any
     authenticated user** — it reads exactly what the Entities and Files pages show every user — and a pure computation:
-    no write, no lock, no audit. Order: the bare `call.caller()`, then malformed filter parameters (`400`), then the
-    mapping lookup (`404`), then the mapping's own health (`409` while it carries blocking findings), then the
+    no write, no lock, no audit. Order: the per-user heavy-read bucket (`429`; `security.md` "Per-user bucket on the heavy
+    reads", which fronts the graph, Errors and export reads of both worlds the same way, right after the `401`), the bare
+    `call.caller()`, then malformed filter parameters (`400`), then the mapping lookup (`404`), then the mapping's own health (`409` while it carries blocking findings), then the
     ledger-admitted reads (`400`/`429`). `POST /api/v1/conversion-mappings/{id}/entity-documents` (phase 4, the
     Backstage -> Port conversion) follows the same rules — **any authenticated user**, a pure computation (no write, no
     lock, no audit), order: the bare `call.caller()`, the body (`400` malformed), the batch cap (`400`,

@@ -66,6 +66,25 @@ class ServerTest {
     }
 
     @Test
+    fun `a configured cors host is allowed over https only`() = testApplication {
+        configureApp("http.corsHosts" to "app.example.com")
+        startApplication()
+        val response = client.options("/api/v1/login") {
+            header(HttpHeaders.Origin, "http://app.example.com")
+            header(HttpHeaders.AccessControlRequestMethod, "POST")
+        }
+        assertEquals(HttpStatusCode.Forbidden, response.status)
+        assertNull(response.headers[HttpHeaders.AccessControlAllowOrigin])
+    }
+
+    @Test
+    fun `a wildcard cors host refuses to start`() = testApplication {
+        configureApp("http.corsHosts" to "app.example.com, *")
+        val refusal = assertFails { startApplication() }
+        assertTrue(generateSequence(refusal) { it.cause }.any { "http.corsHosts must name hosts" in it.message.orEmpty() })
+    }
+
+    @Test
     fun `unknown route returns 404 when no SPA staticDir is configured`() = testApplication {
         usePostgresTestcontainer()
         val response = client.get("/definitely-not-a-route")

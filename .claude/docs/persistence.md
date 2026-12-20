@@ -2263,7 +2263,8 @@ blueprint only). Audit: `observability.md`. Enforcement: `EntitySourceSyncTest`,
   `expected`); `EntityImportTest` also pins the under-the-lock check (a trigger moving a guarded row's
   `updated_at` after the plan).
 - **Exception:** legacy clients, the sample `load.sh` scripts and the MCP import tools send no
-  `expected` and behave exactly as before; blueprint imports never carry it. Residuals: a write
+  `expected` and behave exactly as before; blueprint imports never carry it (their second pass does compare the stamp its own first pass left, since 2.76.1:
+  `BlueprintStaleException`, reported as `ERROR`; `BlueprintImportTest`). Residuals: a write
   landing between a conversion's snapshot and its merge read leaves the token older than the merged
   document (a spurious, safe `STALE`); the planner's snapshot can go stale before the lock (a
   predicted `UPDATED` becomes `STALE`); the write lock serialises writers but does not force distinct

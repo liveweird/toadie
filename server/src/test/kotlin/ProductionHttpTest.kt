@@ -34,7 +34,6 @@ class ProductionHttpTest {
                 "-P:postgres.r2dbcUrl=${PostgresTestSupport.r2dbcUrl}",
                 "-P:postgres.user=${PostgresTestSupport.user}",
                 "-P:postgres.password=${PostgresTestSupport.password}",
-                "-P:security.csrf.enabled=false",
                 "-P:bootstrap.adminInitialPassword=rotated-${UUID.randomUUID()}",
                 "-P:jwt.secret=strong-${UUID.randomUUID()}",
                 // The dev-default `log` mail transport is refused in production (see infra/mail).

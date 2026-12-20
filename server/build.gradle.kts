@@ -192,7 +192,6 @@ dependencies {
     implementation(ktorLibs.server.contentNegotiation)
     implementation(ktorLibs.server.core)
     implementation(ktorLibs.server.cors)
-    implementation(ktorLibs.server.csrf)
     implementation(ktorLibs.server.defaultHeaders)
     implementation(ktorLibs.server.forwardedHeader)
     implementation(ktorLibs.server.hsts)

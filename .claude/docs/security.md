@@ -226,7 +226,7 @@ entries are never evicted to make room).
 #### Per-IP login bucket
 
 **Per-IP login bucket** (`security.rateLimit.loginPerMinute`, `$LOGIN_RATE_LIMIT_PER_MINUTE`, registered in
-`configureAuthRoutes`): blank **follows the mode** — 10/min in production, 1000/min in development — and an explicit
+`configureRateLimits`): blank **follows the mode** — 10/min in production, 1000/min in development — and an explicit
 number pins it in either mode (the `http.exposeOpenApi` idiom). Development is lifted because the e2e suite drives its
 logins from one host and would otherwise sleep out the bucket; **the per-account lockout above is the actual brute-force
 defence and is identical in both modes**. The sibling `refresh` bucket defaults to 30/min in both modes and is pinnable
@@ -236,7 +236,7 @@ pin the value to `10` explicitly, since tests run in development mode.
 #### Per-IP integration bucket
 
 **Per-IP integration bucket** (`security.rateLimit.integrationPerMinute`, `$INTEGRATION_RATE_LIMIT_PER_MINUTE`,
-registered beside the login bucket in `configureAuthRoutes` — Ktor installs `RateLimit` once — and applied to every
+registered beside the login bucket in `configureRateLimits` — Ktor installs `RateLimit` once — and applied to every
 integration route (`/integration/graphql`, `/integration/graphql/schema`, `/integration/mcp` and, since 2.39.0, the
 eight `/integration/conformance/v1` routes — six rule routes (the waiver push since 2.42.0) and, since 2.41.0, `due` and
 `results`) in `integration/Integration.kt`): the same mode-following rule — blank is 300/min in production, 3000/min in
@@ -249,12 +249,30 @@ the bucket and the resolution rule (`integrationRateLimit`).
 #### Per-user conformance attestation bucket
 
 **Per-user conformance attestation bucket** (2.40.0, `conformance.attestationsPerMinute`,
-`$CONFORMANCE_ATTESTATIONS_PER_MINUTE`, 1..600, default 30): registered in `configureAuthRoutes` like the others,
+`$CONFORMANCE_ATTESTATIONS_PER_MINUTE`, 1..600, default 30): registered in `configureRateLimits` like the others,
 mounted on `POST …/conformance/{key}/attestations` AND on the re-check request (`POST …/conformance/{key}/recheck`; ONE
 bucket per user covers both, so they share the allowance) ONLY inside `authenticate` and keyed by the verified `userId`
 claim, never the address (the telemetry bucket's rule). It answers `429` + `Retry-After` right after the `401` — the
 order and the rest live in `.claude/docs/conformance.md` "The attestation write". `ConformanceAttestationRateLimitTest`
 pins it.
+
+#### Per-user bucket on the heavy reads
+
+- **Applies when:** adding or changing a route that reads the whole workspace for one answer (a graph, an Errors report, an
+  export), in either world.
+- **Requirement:** mount it with `heavyReads { … }` inside `authenticate`. The six reads (`GET …/entities/graph`,
+  `…/entities/errors`, `…/files/graph`, `…/files/errors`, `…/files/export` and
+  `…/conversion-mappings/{id}/catalog-documents`) share ONE bucket per verified user, so one account cannot keep the read
+  ledger's room and its waiting places from everybody else. `security.rateLimit.heavyReadsPerMinute`
+  (`$HEAVY_READ_RATE_LIMIT_PER_MINUTE`): blank follows the mode, 120 a minute in production and 100,000 in development (the
+  load probe reads as one account); a number pins it, and below 1 refuses to start. Over it: Ktor's `429` with
+  `Retry-After`, not audited, before the ledger is asked. It bounds how often, not how many at once: the ledger does that.
+- **Reference:** `infra/concurrency/HeavyReads.kt`, `auth/RateLimits.kt` (every bucket; the module runs before the route
+  modules, because a route can only mount a bucket that is already registered).
+- **Enforcement:** `RateLimitResponseTest` (all six share the bucket, per user and not per address, pages stay off it; the
+  limit's resolution); manual review for a new whole-workspace read.
+- **Exception:** the machine reads under `/integration/` (their own per-key and per-address buckets), and the paged reads,
+  writes and imports.
 
 #### Instance-local TTL stores
 
@@ -796,7 +814,8 @@ revocation (with the discount, when its results are suspect) of a leaked or reti
 #### CORS is off by default
 
 **CORS is off by default** (`plugins/Http.kt`): the plugin is installed only when `http.corsHosts`
-(`$CORS_ALLOWED_HOSTS`, comma-separated hosts) is non-empty. Production is single-origin (Ktor serves the SPA) and dev
+(`$CORS_ALLOWED_HOSTS`, comma-separated hosts) is non-empty, and it allows those hosts over `https` only (2.76.1; `ServerTest`):
+a page served over plain `http` can be rewritten on the way, so its origin proves nothing. A bare `*` refuses to start. Production is single-origin (Ktor serves the SPA) and dev
 goes through the Vite proxy, so no cross-origin caller exists by default — no `anyHost()`. **Reverse proxy**: set
 `HTTP_BEHIND_PROXY=true` (config `http.behindProxy`) when TLS terminates at an ingress/proxy — it installs
 `XForwardedHeaders` so rate-limit buckets key on the real client IP and the HTTPS redirect sees the real scheme and
@@ -820,12 +839,9 @@ pipeline phase so the production 301 carries them too (appending after `HttpsRed
 Netty). The Kubernetes probes send `X-Forwarded-Proto: https` for the same reason — without it production mode redirects
 the plain-HTTP probe and the pod crash-loops (see `k8s/app-deployment.yaml`).
 
-CSRF install is gated behind `security.csrf.enabled` (default **`false`** in `application.yaml`, env-overridable via
-`SECURITY_CSRF_ENABLED`); the configured `originMatchesHost()` + `allowOrigin("http://localhost:8081")` +
-`checkHeader("X-CSRF-Token")` combo is unsatisfiable from both the Ktor test client and the dev SPA on `:5174`, and CSRF
-protection is anyway moot for this app's bearer-JWT auth model — browsers do not auto-attach `Authorization` headers, so
-cross-site forms cannot forge an authenticated request. Re-enable only if you move to cookie-based session auth and fix
-the allow-list accordingly.
+There is no CSRF protection, on purpose: the API authenticates with a bearer JWT in the `Authorization` header, which
+browsers do not attach by themselves, so a cross-site form cannot forge an authenticated request. Moving to cookie-based
+sessions needs it built for that design (the unused switch was removed in 2.76.1).
 
 #### Default admin
 
@@ -1776,10 +1792,10 @@ The read API's throttle is its own rule:
   bucket INSIDE `authenticate`, so its key is the verified user id (`user:<id>` from the JWT's `userId` claim), never the client
   address: an administrator behind a shared proxy keeps their own allowance and cannot spend someone else's. The bucket is 30 requests
   a minute per user in every mode, shared by all telemetry reads (the panel polls `current` every 60 s and reads one history per
-  open section), is registered in `auth/AuthRoutes.kt`'s single `install(RateLimit)` (Ktor installs the plugin once) and answers the
+  open section), is registered in `auth/RateLimits.kt`'s single `install(RateLimit)` (Ktor installs the plugin once) and answers the
   generic `429` problem. It runs before the ADMIN guard, so a non-ADMIN's refused requests spend their own bucket too. The address
   fallback of the key is unreachable behind `authenticate` and only keeps a mis-mounted bucket from throwing.
-- **Reference:** `auth/AuthRoutes.kt` (`TELEMETRY_RATE_LIMIT`), `telemetry/TelemetryRoutes.kt`, `authorization.md` (the route bullet).
+- **Reference:** `auth/RateLimits.kt` (`TELEMETRY_RATE_LIMIT`), `telemetry/TelemetryRoutes.kt`, `authorization.md` (the route bullet).
 - **Enforcement:** `TelemetryRoutesTest` (both routes share one bucket of 30; the bucket is per user, not per address; a USER's 403s
   spend their own), `RateLimitResponseTest` (the exhausted bucket answers a problem+json `429`).
 - **Exception:** none.
@@ -1939,7 +1955,7 @@ Roles stay Toadie's (`authorization.md`).
   provider as a sign-out redirect URI; a mismatch is the provider's refusal page, never a Toadie error, and the local
   session is already gone.
 - **Rate limit:** the per-IP `sso` bucket (30/min in production, 1000/min in development), registered inside the single
-  `install(RateLimit)` in `AuthRoutes.kt`, fronts the three flow routes; `GET /login/options` stays outside it on
+  `install(RateLimit)` in `RateLimits.kt`, fronts the three flow routes; `GET /login/options` stays outside it on
   purpose (a constant answer, and people signing in behind one NAT must never lose the SSO button to a `429`). All four
   answer `Cache-Control: no-store`.
 - **Reference:** `auth/sso/` (`SsoConfig`, `SsoDiscovery`, `IdTokenVerifier`, `SsoStateCookie`, `SsoHandoffs`,

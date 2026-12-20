@@ -82,7 +82,8 @@ ch.nokillswit
 │                       `.claude/docs/security.md` "Entity read memory budget"; ChargedJsonBody.kt
 │                       (2.47.0) — a JSON response encoded into 64 KiB chunks charged to a read
 │                       reservation (`graphBody`/`errorsBody`), "The response of a whole-workspace
-│                       read is built inside its reservation";
+│                       read is built inside its reservation"; HeavyReads.kt (2.76.1) — `heavyReads {}`, the
+│                       mount of the per-user bucket on the whole-workspace reads;
 │                       BoundedTtlStore.kt — the one bounded, expiring, keyed in-memory store
 │                       (`BoundedTtlStore`/`WhenFull`: `admit`/`issue`/`update`/`remove`, each one
 │                       critical section under a single lock, expiry swept at admission, REFUSE or
@@ -118,7 +119,8 @@ ch.nokillswit
 │                       POST /api/v1/password-reset (uniform 202, async single-use link delivery)
 │                       + /password-reset/confirm (atomic password/grant consumption, V26)
 │                       + PasswordResetThrottle + token minting + password hashing
-│                       + LoginThrottle + the revoked-token blocklist
+│                       + LoginThrottle + the revoked-token blocklist + RateLimits.kt (every rate bucket; its
+│                       module runs before the route modules that mount them)
 ├── auth/sso/           OIDC sign-in behind `SSO_ENABLED` (2.32.0): `SsoConfig` (the `sso:` block + the boot
 │                       refusals), `SsoDiscovery` (lazy cached discovery over `OperatorHttp`), `IdTokenVerifier`
 │                       (RS256/JWKS), `SsoStateCookie` (the signed `toadie_sso` / `__Host-toadie_sso` attempt cookie), `SsoSeenStates` (single-use state), `StaleServingCache` (discovery/JWKS refresh), `SsoHandoffs`
@@ -551,7 +553,7 @@ ch.nokillswit
 │                       is the shared pool reading. The ADMIN read API is TelemetryRoutes.kt (the routes +
 │                       `limits` from those seams), TelemetryReads.kt (the SELECTs), TelemetryCurrent.kt,
 │                       TelemetryHistory.kt and TelemetryWire.kt (the wire shapes); its throttle bucket is
-│                       registered in `auth/AuthRoutes.kt`. See `.claude/docs/observability.md` "Telemetry" and
+│                       registered in `auth/RateLimits.kt`. See `.claude/docs/observability.md` "Telemetry" and
 │                       `.claude/docs/persistence.md` "Telemetry (V46)".
 └── catalog/            the catalog-file domain (THE feature reference implementation):
                         CatalogFile.kt (the wire DTOs: kind model + EntitySpec superset),

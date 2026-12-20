@@ -38,6 +38,11 @@ import io.ktor.utils.io.ClosedByteChannelException
 import io.ktor.utils.io.ClosedWriteChannelException
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondRedirect
+import io.ktor.server.netty.NettyApplicationCall
+import io.ktor.server.routing.RoutingCall
+import io.ktor.server.routing.RoutingPipelineCall
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import io.r2dbc.spi.R2dbcException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -207,11 +212,24 @@ private suspend fun ApplicationCall.respondDbFailure(cause: Throwable) = when {
 // see "An outage reads as 500, never 401" in .claude/docs/security.md).
 internal suspend fun ApplicationCall.respondInternalError(cause: Throwable) {
     application.log.error(
-        // The PATH only: the query string can carry user data (an entity query's text, filters). Neutralized, like an audit value.
-        "Unhandled exception while processing ${request.local.method.value} ${neutralized(request.path())}",
+        "Unhandled exception while processing ${describedForLog()}",
         cause.safeForLog(),
     )
     respondProblem(HttpStatusCode.InternalServerError, "An unexpected error occurred")
+}
+
+// The PATH only: the query string can carry user data (an entity query's text, filters). Neutralized, like an audit value.
+private fun ApplicationCall.describedForLog(): String = "${request.local.method.value} ${neutralized(request.path())}"
+
+/**
+ * True when [cause] is Ktor giving up on writing an answer (a cancellation, or the closed response channel) AND the connection is
+ * really gone: the browser left, which is no server fault. Both halves are needed. Any other exception, and either of these on a
+ * live connection, stays on the logged path; so does a timeout, which is a cancellation only by class.
+ */
+private fun ApplicationCall.clientLeft(cause: Throwable): Boolean {
+    val gaveUpWriting = cause is ClosedWriteChannelException || (cause is CancellationException && cause !is TimeoutCancellationException)
+    val engineCall = (this as? RoutingCall)?.pipelineCall?.engineCall ?: (this as? RoutingPipelineCall)?.engineCall ?: this
+    return gaveUpWriting && (engineCall as? NettyApplicationCall)?.context?.channel()?.isActive == false
 }
 
 // ContentNegotiation wraps every converter failure in BadRequestException("Failed to convert
@@ -418,7 +436,10 @@ fun Application.configureErrorHandling() {
             // The decoded-size cap (Compression's maxDecodedContentLength) closes the body channel with the PayloadTooLargeException; a
             // reader that was awaiting content (infra/validation/JsonShapeLimit.kt) sees it as the channel's own
             // ClosedByteChannelException, not wrapped by ContentNegotiation: still the 413.
-            if (cause.anyInChain { it is PayloadTooLargeException }) {
+            if (call.clientLeft(cause)) {
+                // Nobody is there to answer. The path only, like the ERROR line of [respondInternalError].
+                call.application.log.debug("The client left before its answer to ${call.describedForLog()}")
+            } else if (cause.anyInChain { it is PayloadTooLargeException }) {
                 call.respondProblem(HttpStatusCode.PayloadTooLarge, "Request body exceeds the size limit")
             } else if (cause.anyInChain { it is ClosedByteChannelException } && !cause.anyInChain { it is ClosedWriteChannelException }) {
                 // A REQUEST body channel that closed under its reader (an aborted upload, a broken Content-Encoding stream): the

@@ -300,7 +300,7 @@ counts.
 
 **The `TestEnvironment.kt` harness** — use it instead of hand-rolling setup:
 
-- `configureApp(vararg overrides)` points the app at the shared container (with CSRF off) WITHOUT starting it — tests
+- `configureApp(vararg overrides)` points the app at the shared container WITHOUT starting it — tests
   that assert startup behavior (the fail-closed checks) add their overrides and call `startApplication()` themselves;
   `usePostgresTestcontainer()` is the configure-and-start shorthand.
 - `jsonClient()` / `authedClient(email, password)` — the standard HTTP clients; both go through
