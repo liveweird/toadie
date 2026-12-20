@@ -352,7 +352,7 @@ measured. They list environment KEYS only, never values, tokens or passwords.
 Safety is the same as the first probe and stricter in the entry point: the run creates and removes
 only its own `toadie-cap-<time>-<random>` Compose project, image tag and volume (a name that does not
 match that pattern is refused before any docker command), publishes only a loopback port Docker
-chooses, takes no URL, project, namespace or volume option, keeps the compose file's 512 MiB limit
+chooses, takes no URL, project, namespace or volume option, keeps the compose file's 640 MiB limit
 (asserted at start and recorded), and prints/records the long-lived `toadie` and `toadie-sandbox`
 containers' start times before and after (read-only `docker inspect`) so an untouched stack is
 visible. `--cpus N` adds a CPU limit to the owned app only. `--use-image REF` tags an already built
@@ -714,7 +714,7 @@ the same commit** — this list is the coverage map, the scenario file is the de
   identifier `e2e-bpsync-source`.
 - [`telemetry.spec.ts`](scenarios/telemetry.md) — the ADMIN telemetry panel (Toadie's own vital signs): after the
   sampler's first sample and workspace measurement (awaited through the API) the admin opens it from the account menu
-  and reads Memory (the compose app's 512 MB container limit and the share of it), Workspace (database and table-group
+  and reads Memory (the compose app's 640 MB container limit and the share of it), Workspace (database and table-group
   sizes, row counts) and Pressure (the read memory budget "of 64 MB"); the open panel and its expanded sections survive
   a reload and close with their own button; a regular user has no menu item and a hand-stored open flag shows nothing;
   an axe scan of `<main>` and the panel's `<aside>` with every section open (read-only apart from its one throwaway user).

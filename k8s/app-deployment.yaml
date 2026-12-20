@@ -282,9 +282,9 @@ spec:
             - containerPort: 8081
               protocol: TCP
           # Sized for the tuned JVM baked into the image (SerialGC + -Xmx256m + C1): ~270 MiB RSS
-          # under light load (a near-empty workspace). Request covers steady state; the 512 MiB limit
-          # bounds it with headroom.
-          # The whole-workspace read peak against this limit (2026-10-24 capacity probe) is recorded
+          # under light load (a near-empty workspace), up to 481 MiB with 10,000 large entities. Request
+          # covers steady state; the 640 MiB limit (the compose file's mem_limit) bounds it with headroom.
+          # The measured peaks are recorded
           # in .claude/docs/security.md "Entity read memory budget" (Heap layout), together with the
           # native-memory bound the image sets (malloc arena cap, Dockerfile).
           # Re-examined in the 2026-09-20 checkup Tier 2 (2.13.1) and deliberately kept absent.
@@ -293,7 +293,7 @@ spec:
               cpu: "250m"
               memory: "320Mi"
             limits:
-              memory: "512Mi"
+              memory: "640Mi"
           # Dedicated health endpoints (plugins/Health.kt), both unauthenticated and outside /api/:
           #   /healthz — liveness: process-alive only, never touches the DB (so a DB outage does
           #              NOT restart-storm the pod).

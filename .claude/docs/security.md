@@ -1027,7 +1027,7 @@ answer consults, round by round — "A page or single read fetches only the rows
   own baseline (class metadata, thread stacks, the JIT, GC bookkeeping) is subtracted — measured
   at ~21 MiB idle. The 64 MiB ledger is well inside that remaining headroom, leaving slack for
   request-handling overhead outside the ledger's own accounting (HTTP buffers, JSON encoding of
-  the RESPONSE, computed-property evaluation's own working set). The 512 MiB container stays at
+  the RESPONSE, computed-property evaluation's own working set). The container stays at
   ~270 MiB RSS under light load (a near-empty workspace, not the 10k/10k probe below).
   **Probe numbers (the one canonical home; the Gradle, compose
   and k8s comments link here):** the 2026-10-24 probe (10k files/10k entities, 10 concurrent
@@ -1035,6 +1035,11 @@ answer consults, round by round — "A page or single read fetches only the rows
   read VmRSS 518624 kB (506 MiB) / VmHWM 532780 kB (520 MiB) from the app process against the
   512 MiB container limit — at the limit, not comfortably under it — and the heap OOMed because
   the catalog reads were unbudgeted. `infra/concurrency/ReadLedger.kt` bounds the heap side.
+  **Container limit (2.74.5: 640 MiB, 512 MiB before).** The 2026-12-19 probe of 2.74.4 (9,941 entities, REST reads, queries
+  and writes) peaked at VmHWM 473 MiB with typical and 481 MiB with rich payloads: 92% and 94% of the old limit, with no
+  kill and no `5xx`. The limit rose so that the process keeps about 160 MiB of room; `-Xmx256m` and `READ_BUDGET_BYTES` did
+  not change, so no read is admitted that was refused before. Compose and k8s carry the same number
+  (`web/src/test/infrastructure.test.js`).
 - **Native memory (measured 2026-10-25).** The remainder was NOT Netty/R2DBC direct
   buffers: `-XX:NativeMemoryTracking=summary` on the loaded process (10k/10k workspace, master
   2031e33) put the whole malloc side at ~39 MiB and `Other` (where `DirectByteBuffer`s are

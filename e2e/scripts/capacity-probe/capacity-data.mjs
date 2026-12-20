@@ -243,7 +243,7 @@ export function historyTotal(rung, group, prefix) {
   return matching.reduce((sum, [, entry]) => sum + (entry.total ?? 0), 0)
 }
 
-/** The memory limit of a run's app container in bytes (the manifest records it; 512 MiB otherwise). */
+/** The memory limit of a run's app container in bytes (the manifest records it; 512 MiB otherwise, the limit of the runs before 2.74.5). */
 export const memoryLimitBytes = (run) => run.manifest?.memoryLimitBytes ?? 512 * 1048576
 
 /** Highest VmHWM (kB) recorded anywhere in the rung: snapshots and every phase's end record. */
