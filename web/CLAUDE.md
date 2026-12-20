@@ -273,7 +273,8 @@ amber actions, teal confirmations, red inline errors, and EN/PL translations rem
   (the answer won't change; retrying only delays the error UI) EXCEPT a `429` — the server's read-memory-budget
   contention answer for a whole-workspace read, which clears as the sibling reads finish (`.claude/docs/security.md`
   "Entity read memory budget"; since 2.48.0 the server has already waited up to 3 s for room before it answers, and
-  sends `Retry-After: 1`, which the SPA does not read) — at most two retries for transient failures and 429s. Mutations
+  sends `Retry-After: 1`, which the SPA does not read); the per-user bucket on those reads answers `429` too, and can
+  outlast the retries — at most two retries for transient failures and 429s. Mutations
   and auth flows never retry.
 - **Messages**: never render `error.message` (it's the internal `API <status>` / the browser's "Failed to fetch") — map
   statuses to i18n keys via the shared mappers in `utils/saveError.ts`: `saveErrorMessage(err, t, keys)` for mutations

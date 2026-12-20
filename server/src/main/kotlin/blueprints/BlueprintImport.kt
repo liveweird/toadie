@@ -350,9 +350,12 @@ suspend fun BlueprintService.import(
     plan.verdicts.forEachIndexed { idx, verdict -> if (verdict is BlueprintPlanVerdict.Rejected) rows[idx] = verdict.row }
 
     val storedIds = mutableMapOf<Int, UInt>()
+    // The updated_at each pass-1 write left on its row: pass 2 expects exactly that, so an edit landing between the two passes is
+    // reported, never overwritten (the entity import's rule).
+    val stamps = mutableMapOf<Int, Long?>()
     for (idx in plan.order) {
         val verdict = plan.verdicts[idx] as? BlueprintPlanVerdict.Store ?: continue
-        val write = writeBlueprintRow(idx, verdict, callerId, storedIds, source)
+        val write = writeBlueprintRow(idx, verdict, callerId, storedIds, stamps, source)
         rows[idx] = write.row
         // Outside writeBlueprintRow's storage-failure classifier: audit/log failures and
         // cancellation are never mislabeled as a database ERROR after the mutation committed.
@@ -362,7 +365,8 @@ suspend fun BlueprintService.import(
         val verdict = plan.verdicts[idx] as? BlueprintPlanVerdict.Store ?: continue
         if (verdict.deferred.isEmpty()) continue
         val id = storedIds[idx] ?: continue
-        rows[idx] = pass2Blueprint(id, verdict, rows[idx] ?: error("blueprint import row $idx missing after pass 1"), source)
+        val previous = rows[idx] ?: error("blueprint import row $idx missing after pass 1")
+        rows[idx] = pass2Blueprint(id, verdict, previous, source, stamps[idx])
     }
     return rows.map { it ?: error("blueprint import row left unset") }
 }
@@ -376,6 +380,7 @@ private suspend fun BlueprintService.writeBlueprintRow(
     verdict: BlueprintPlanVerdict.Store,
     callerId: UInt,
     storedIds: MutableMap<Int, UInt>,
+    stamps: MutableMap<Int, Long?>,
     source: SourceWrite,
 ): BlueprintPass1Write {
     val identifier = verdict.request.identifier
@@ -383,6 +388,7 @@ private suspend fun BlueprintService.writeBlueprintRow(
         if (verdict.existingId == null) {
             val created = create(verdict.pass1, callerId, source)
             storedIds[index] = created.id
+            stamps[index] = created.updatedAt
             BlueprintPass1Write(
                 BlueprintImportRow(index, identifier, OntologyImportStatus.CREATED, id = created.id),
                 ImportMutation(ImportMutationKind.CREATED, created.id, identifier, system = created.system),
@@ -393,6 +399,7 @@ private suspend fun BlueprintService.writeBlueprintRow(
                 BlueprintPass1Write(BlueprintImportRow(index, identifier, OntologyImportStatus.ERROR, message = "Blueprint vanished"))
             } else {
                 storedIds[index] = verdict.existingId
+                stamps[index] = result.updatedAt
                 BlueprintPass1Write(
                     BlueprintImportRow(index, identifier, OntologyImportStatus.UPDATED, id = verdict.existingId),
                     ImportMutation(ImportMutationKind.UPDATED, verdict.existingId, identifier, system = result.system),
@@ -421,9 +428,10 @@ private suspend fun BlueprintService.pass2Blueprint(
     verdict: BlueprintPlanVerdict.Store,
     previousRow: BlueprintImportRow,
     source: SourceWrite,
+    pass1Stamp: Long?,
 ): BlueprintImportRow =
     try {
-        val result = update(id, verdict.request, source)
+        val result = update(id, verdict.request, source, pass1Stamp)
         if (result.affected == 0) {
             previousRow.copy(
                 status = OntologyImportStatus.ERROR,
@@ -435,6 +443,8 @@ private suspend fun BlueprintService.pass2Blueprint(
         }
     } catch (e: CancellationException) {
         throw e
+    } catch (e: BlueprintStaleException) {
+        previousRow.copy(status = OntologyImportStatus.ERROR, id = id, message = "Stored without its deferred targets: ${e.message}")
     } catch (e: BadRequestException) {
         previousRow.copy(status = OntologyImportStatus.ERROR, id = id, message = "Stored without its deferred targets: ${e.message}")
     } catch (e: Exception) {

@@ -401,6 +401,16 @@ helper in `TestEnvironment.kt`).
   present, the document text and the query-string value absent).
 - **Exception:** none.
 
+**A client that left is no server error.**
+
+- **Applies when:** changing the catch-all handler, or adding one for a write that failed.
+- **Requirement:** Ktor giving up on an answer (a `CancellationException` that is no timeout, or a `ClosedWriteChannelException`) is
+  logged at DEBUG and left unanswered, but only when the connection is really gone. Every other exception, and these two on a live
+  connection, stays an ERROR line and a `500`, so the ERROR lines keep meaning something to look at (2.76.1).
+- **Reference:** `plugins/ErrorHandling.kt` (`clientLeft`).
+- **Enforcement:** `ClientLeftTest` (the real Netty engine: an abandoned answer, a real failure after the client left, a cancellation on a live connection).
+- **Exception:** none.
+
 **A logged request location is its path, never its query string.**
 
 - **Applies when:** an audit event or a log line records which request it concerns.
@@ -494,9 +504,9 @@ cluster section is retried in the next bucket, not the same one), because its in
   query string; the double mark survives only on a selector-free route whose template equals its URI. Every `rateLimit {}` route of
   Toadie carries the `(RateLimit x)` selector (login, MFA, refresh, both password-reset routes, the three
   `/integration/` GraphQL and MCP routes plus, with `CONFORMANCE_ENABLED`, the eight `/integration/conformance/v1` ones,
-  and the two telemetry reads - which `isCounted` excludes, so they are never counted and a throttled telemetry read appears in
+  the six heavy reads (`heavyReads {}`), and the two telemetry reads - which `isCounted` excludes, so they are never counted and a throttled telemetry read appears in
   no request row), and `LatencyCollectorTest` drives EACH of the counted ones past its bucket - login, refresh and password-reset with a limiter
-  override, MFA and the reset confirmation at their fixed 10/min, `/integration/graphql`, `/schema` and `/mcp` through the shared
+  override, MFA and the reset confirmation at their fixed 10/min, the heavy reads through their shared per-user bucket, `/integration/graphql`, `/schema` and `/mcp` through the shared
   integration bucket - and asserts the `429` count equals the rejections and `http.count` the requests sent; every route except
   the integration ones (the three GraphQL/MCP routes and the eight conformance ones) is also hit with varying query
   strings (on the integration routes, only `/integration/graphql`

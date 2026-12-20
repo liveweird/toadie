@@ -241,7 +241,7 @@ key over its own bucket answers the per-client `429` + `integration.rate_limited
 set it in a deployment).
 
 **Per-IP bucket.** A Ktor `RateLimit` provider (`INTEGRATION_RATE_LIMIT`, registered in
-`configureAuthRoutes` because the plugin installs once) fronts every integration route (eleven since 2.42.0: three
+`configureRateLimits` because the plugin installs once) fronts every integration route (eleven since 2.42.0: three
 GraphQL and MCP, eight conformance), keyed by client
 address (`HTTP_BEHIND_PROXY` makes that the real client IP). `security.rateLimit.integrationPerMinute`
 (`$INTEGRATION_RATE_LIMIT_PER_MINUTE`): blank follows the mode — 300/min in production, 3000/min in

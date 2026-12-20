@@ -26,6 +26,12 @@ to its key and default; a new variable gets its line here, and its rule in the d
   version, in the same transaction; `ENTITY_VERSIONS_KEPT` (`entityVersions.kept`, default 50, 2..100, anything else
   refuses to start) is how many of an entity's newest versions stay — `.claude/docs/persistence.md` "Entity versions".
 
+## Limit on heavy reads
+
+- `HEAVY_READ_RATE_LIMIT_PER_MINUTE` (`security.rateLimit.heavyReadsPerMinute`): how many whole-workspace reads (graph,
+  Errors, exports) one user may start a minute; blank is 120 in production and 100,000 in development, below 1 refuses to
+  start — `.claude/docs/security.md` "Per-user bucket on the heavy reads".
+
 ## Telemetry
 
 - Telemetry environment: `TELEMETRY_ENABLED`, `TELEMETRY_SAMPLE_INTERVAL_SECONDS`, `TELEMETRY_STORAGE_INTERVAL_SECONDS`,

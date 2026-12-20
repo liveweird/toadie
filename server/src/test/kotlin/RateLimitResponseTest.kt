@@ -1,5 +1,6 @@
 package ch.nokillswit
 
+import ch.nokillswit.auth.heavyReadRateLimit
 import ch.nokillswit.auth.integrationRateLimit
 import io.ktor.client.request.get
 import io.ktor.client.request.post
@@ -9,10 +10,11 @@ import io.ktor.server.testing.testApplication
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
- * The per-IP login rate limit (Ktor RateLimit in auth/AuthRoutes.kt): exhausting the bucket
+ * The per-IP login rate limit (Ktor RateLimit in auth/RateLimits.kt): exhausting the bucket
  * answers 429 — and StatusPages dresses the plugin's bodiless rejection in the same RFC 7807
  * problem body every other error carries.
  */
@@ -74,6 +76,39 @@ class RateLimitResponseTest {
             "the RateLimit plugin's bodiless 429 must be dressed as problem+json",
         )
         assertContains(throttled.bodyAsText(), "Rate limit exceeded")
+    }
+
+    @Test
+    fun `the whole-workspace reads share one bucket per user, and the other reads stay off it`() = testApplication {
+        configureApp("security.rateLimit.heavyReadsPerMinute" to "6")
+        startApplication()
+        val reader = seededClient("heavy-429")
+        val other = seededClient("heavy-other")
+        val heavy = listOf(
+            "/api/v1/entities/graph", "/api/v1/entities/errors", "/api/v1/files/graph", "/api/v1/files/errors", "/api/v1/files/export",
+            "/api/v1/conversion-mappings/999999/catalog-documents",
+        )
+
+        heavy.dropLast(1).forEach { assertEquals(HttpStatusCode.OK, reader.get(it).status, it) }
+        assertEquals(HttpStatusCode.NotFound, reader.get(heavy.last()).status, "a refused read spends the bucket too")
+        heavy.forEach { path ->
+            val throttled = reader.get(path)
+            assertEquals(HttpStatusCode.TooManyRequests, throttled.status, path)
+            assertTrue(throttled.headers["Content-Type"]?.startsWith("application/problem+json") == true, path)
+        }
+
+        assertEquals(HttpStatusCode.OK, other.get(heavy.first()).status, "another user from the same address has their own bucket")
+        assertEquals(HttpStatusCode.OK, reader.get("/api/v1/entities").status, "a page is no whole-workspace read")
+        assertEquals(HttpStatusCode.Unauthorized, jsonClient().get(heavy.first()).status, "no session, no bucket")
+    }
+
+    @Test
+    fun `a blank heavy-read limit follows the mode, a number pins it, and zero refuses to start`() {
+        assertEquals(120, heavyReadRateLimit(null, developmentMode = false))
+        assertEquals(120, heavyReadRateLimit("", developmentMode = false))
+        assertEquals(100_000, heavyReadRateLimit("", developmentMode = true))
+        assertEquals(7, heavyReadRateLimit("7", developmentMode = false))
+        assertFailsWith<IllegalArgumentException> { heavyReadRateLimit("0", developmentMode = false) }
     }
 
     @Test

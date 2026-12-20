@@ -50,7 +50,7 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 import org.jetbrains.exposed.v1.r2dbc.update
 
 /**
- * Points the app at the shared Testcontainers Postgres (with CSRF off) WITHOUT starting it —
+ * Points the app at the shared Testcontainers Postgres WITHOUT starting it —
  * callers that assert startup behavior (fail-closed checks) add their own overrides and call
  * `startApplication()` themselves. Later duplicate keys win in [MapApplicationConfig], so
  * [overrides] may replace the defaults listed first.
@@ -63,7 +63,6 @@ fun ApplicationTestBuilder.configureApp(vararg overrides: Pair<String, String>) 
                 "postgres.r2dbcUrl" to PostgresTestSupport.r2dbcUrl,
                 "postgres.user" to PostgresTestSupport.user,
                 "postgres.password" to PostgresTestSupport.password,
-                "security.csrf.enabled" to "false",
                 "mail.appUrl" to "http://localhost:8081",
                 // The suite starts no telemetry sampler: every test app must not sample into the one shared container
                 // (.claude/docs/testing.md "Telemetry"); telemetry tests build the sampler directly or opt in with "true".

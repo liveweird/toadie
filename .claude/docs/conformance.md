@@ -476,12 +476,12 @@ Section 6.10's write half: a person's review of an entity against a MANUAL rule,
   8. `201` with `Location` = the attestations collection (there is no member read) and `{id, verdict, checkedAt, note, evidenceUrl, reporter}`.
 
   **The bucket** (H): `conformance.attestationsPerMinute` (1..600, default 30, `CONFORMANCE_ATTESTATIONS_PER_MINUTE`, validated on every boot) is a
-  Ktor `RateLimit` token bucket named `conformance-attest`, registered in `auth/AuthRoutes.kt` beside the others (the plugin installs once) and
+  Ktor `RateLimit` token bucket named `conformance-attest`, registered in `auth/RateLimits.kt` beside the others (the plugin installs once) and
   mounted on the POST ONLY, inside `authenticate`, keyed by the verified `userId` claim — never the address. A route interceptor runs before its
   handler, so the bucket answers right after the `401` and before the disabled `404` and the `400`s: every POST of the caller counts, a refused
   one included, which also bounds a flood of malformed requests, and a disabled deployment throttles too (harmless). Over the limit: `429`, a
-  `Retry-After` of 1..60 seconds and the repo's usual problem body. The module therefore runs after `configureAuthRoutes` (`application.yaml`, the
-  telemetry routes' precedent). The history GET is never limited.
+  `Retry-After` of 1..60 seconds and the repo's usual problem body. The module runs after `configureRateLimits`, as every route
+  module does (`application.yaml`). The history GET is never limited.
 
   The bounds are `sanitizeAttestation`, enforced by the route AND the service (`attest` re-runs it BEFORE taking the lock, so an invalid body never
   waits for it), and the evidence URL goes through the package's one `requireWebUrl` (also the rule `url`'s check). `checkedAt` is the feature clock at

@@ -47,7 +47,20 @@ private const val LOCK_BLUEPRINTS_SHARE_ROW_EXCLUSIVE = "LOCK TABLE blueprints I
 val BlueprintServiceKey = AttributeKey<BlueprintService>("BlueprintService")
 
 /** [BlueprintService.update]'s outcome: the affected-row count plus what the rename cascaded (for the audit). */
-data class BlueprintUpdateResult(val affected: Int, val cascaded: List<String>, val renamedFrom: String?, val system: Boolean)
+data class BlueprintUpdateResult(
+    val affected: Int,
+    val cascaded: List<String>,
+    val renamedFrom: String?,
+    val system: Boolean,
+    /** The `updated_at` this write left on the row; null when it wrote nothing. */
+    val updatedAt: Long? = null,
+)
+
+/**
+ * The row's `updated_at` is no longer the one the caller expects ([BlueprintService.update]'s `expectedUpdatedAt`). Internal to the
+ * import, whose second pass turns it into an ERROR row: it never reaches `plugins/ErrorHandling.kt` and has no problem type.
+ */
+internal class BlueprintStaleException : RuntimeException("The blueprint changed during the import")
 
 /** [BlueprintService.delete]'s outcome: the affected-row count plus the deleted identifier (for the audit). */
 data class BlueprintDeleteResult(val affected: Int, val identifier: String?)
@@ -224,6 +237,7 @@ class BlueprintService(
         val sourceUrl: String?,
         val lastSyncedAt: Long,
         val syncedContent: String?,
+        val updatedAt: Long,
     )
 
     internal suspend fun activeRows(): List<ActiveRow> = Blueprints.selectAll().where { active() }
@@ -238,6 +252,7 @@ class BlueprintService(
                 it[Blueprints.sourceUrl],
                 it[Blueprints.lastSyncedAt],
                 it[Blueprints.syncedContent],
+                it[Blueprints.updatedAt],
             )
         }
         .toList()
@@ -351,15 +366,19 @@ class BlueprintService(
      * caller need not update its own self-reference text to match a rename). Renaming
      * (byte-exact identifier change) cascades the same rewrite onto every OTHER active row's
      * targets in this same locked transaction.
+     * [expectedUpdatedAt] (the import's second pass) is compared under the write lock: a row that moved since throws
+     * [BlueprintStaleException] and nothing is written.
      */
     suspend fun update(
         id: UInt,
         request: BlueprintRequest,
         source: SourceWrite = SourceWrite.FromRequest,
+        expectedUpdatedAt: Long? = null,
     ): BlueprintUpdateResult = writeTransaction {
         val rows = activeRows()
         val current = rows.firstOrNull { it.id == id }
             ?: return@writeTransaction BlueprintUpdateResult(0, emptyList(), null, false)
+        if (expectedUpdatedAt != null && current.updatedAt != expectedUpdatedAt) throw BlueprintStaleException()
         applyUpdate(id, rows, current, request, source)
     }
 
@@ -402,7 +421,7 @@ class BlueprintService(
         bumpOntologyRevision()
 
         val cascaded = if (renamed) cascadeRename(others, current.identifier, request.identifier) else emptyList()
-        return BlueprintUpdateResult(affected, cascaded, if (renamed) current.identifier else null, current.isSystem)
+        return BlueprintUpdateResult(affected, cascaded, if (renamed) current.identifier else null, current.isSystem, updatedAt = now)
     }
 
     /** Rewrites every OTHER active row targeting [oldIdentifier], returning the rewritten identifiers. */

@@ -81,7 +81,6 @@ class NormalizedPathTest {
                 "-P:postgres.r2dbcUrl=${PostgresTestSupport.r2dbcUrl}",
                 "-P:postgres.user=${PostgresTestSupport.user}",
                 "-P:postgres.password=${PostgresTestSupport.password}",
-                "-P:security.csrf.enabled=false",
             ),
         )
         val capture = LogCapture(org.slf4j.Logger.ROOT_LOGGER_NAME)

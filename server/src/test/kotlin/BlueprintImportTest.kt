@@ -12,6 +12,7 @@ import ch.nokillswit.blueprints.PropertyDefinition
 import ch.nokillswit.blueprints.RelationDefinition
 import ch.nokillswit.blueprints.SYSTEM_TEAM_BLUEPRINT
 import ch.nokillswit.blueprints.blueprintJson
+import ch.nokillswit.blueprints.import
 import ch.nokillswit.infra.importing.OntologyImportStatus
 import ch.nokillswit.infra.importing.IMPORT_SCHEMA_MESSAGE
 import ch.nokillswit.users.UserRole
@@ -28,6 +29,7 @@ import java.util.UUID
 import java.sql.DriverManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -260,6 +262,44 @@ class BlueprintImportTest {
                 val stored: BlueprintResponse = admin.get("/api/v1/blueprints/${residual.id}").body()
                 assertTrue(stored.relations.isEmpty(), "pass 1 remains committed without the deferred relation")
             }
+        } finally {
+            TestBlueprints.remove(a, b)
+        }
+    }
+
+    @Test
+    fun `an edit landing between the two passes is reported, never overwritten`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = TestUsers.seed(uniqueEmail("bp-import-stale"), "pw", role = UserRole.ADMIN)
+        val a = identifier("bp-stale-a")
+        val b = identifier("bp-stale-b")
+        fun peerTo(target: String) = mapOf("peer" to RelationDefinition(title = "Peer", target = target, required = false, many = false))
+        val service = TestBlueprints.service
+        try {
+            val rows = service.import(
+                documents = listOf(
+                    doc(BlueprintRequest(identifier = a, title = "A", schema = BlueprintSchema(), relations = peerTo(b))),
+                    doc(BlueprintRequest(identifier = b, title = "B", schema = BlueprintSchema(), relations = peerTo(a))),
+                ),
+                callerId = admin,
+                replaceExisting = false,
+                onCommitted = { mutation ->
+                    // b is the last pass-1 write, so this edit of a lands exactly between the passes.
+                    if (mutation.identifier == b) {
+                        runBlocking {
+                            val stored = service.list().single { it.identifier == a }
+                            service.update(stored.id, BlueprintRequest(identifier = a, title = "Edited", schema = BlueprintSchema()))
+                        }
+                    }
+                },
+            )
+
+            assertEquals(listOf(OntologyImportStatus.ERROR, OntologyImportStatus.CREATED), rows.map { it.status })
+            assertEquals("Stored without its deferred targets: The blueprint changed during the import", rows[0].message)
+            assertNotNull(rows[0].id)
+            val stored = service.list().single { it.identifier == a }
+            assertEquals("Edited", stored.title)
+            assertTrue(stored.relations.isEmpty(), "the edit stands as it was made")
         } finally {
             TestBlueprints.remove(a, b)
         }

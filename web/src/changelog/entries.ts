@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.76.1",
+    date: "2026-12-20",
+    en: `**Small safeguards.** If someone edits a blueprint while an import is still finishing it, the edit now stays and the import reports that row as an error, instead of overwriting the edit. One person can open at most 120 graphs, Errors reports and exports a minute, so nobody can slow Toadie down for the others; ordinary work stays far below that. For administrators: a browser that closes a page early no longer leaves an error in the server log, and other sites that are allowed to call Toadie must use https.`,
+    pl: `**Drobne zabezpieczenia.** Gdy ktoś zmieni blueprint, zanim import zdąży go dokończyć, zmiana teraz zostaje, a import zgłasza ten wiersz jako błąd, zamiast ją nadpisać. Jedna osoba może otworzyć najwyżej 120 grafów, raportów błędów i eksportów na minutę, więc nikt nie spowolni Toadie innym; zwykła praca mieści się daleko poniżej tej granicy. Dla osób administrujących: przeglądarka, która zamknie stronę przed czasem, nie zostawia już błędu w dzienniku serwera, a inne witryny, którym wolno wywoływać Toadie, muszą używać https.`,
+  },
+  {
     version: "2.76.0",
     date: "2026-12-20",
     en: `**Filtering by team is faster.** The Entity graph, the Errors report and the entity list answer sooner when you pick a team, most of all in large workspaces and when several people do it at once. The results are the same as before: entities that get their team from another entity are still included.`,

@@ -199,6 +199,27 @@ class LatencyCollectorTest {
         }
     }
 
+    /** The whole-workspace reads, one bucket per user over all six: the first request is admitted, every later one rejected. */
+    @Test
+    fun `the heavy reads count each 429 once, a query string notwithstanding`() = withCollector(
+        "security.rateLimit.heavyReadsPerMinute" to "1",
+    ) { collector ->
+        val reader = seededClient("latency-heavy")
+        assertEquals(HttpStatusCode.OK, reader.get("/api/v1/files/export").status)
+        collector.take()
+        val paths = listOf(
+            "/api/v1/entities/graph", "/api/v1/entities/errors", "/api/v1/files/graph", "/api/v1/files/errors", "/api/v1/files/export",
+            "/api/v1/conversion-mappings/1/catalog-documents",
+        )
+        for (path in paths) {
+            val rejected = listOf(path, "$path?probe=a", "$path?probe=b").map { reader.get(it).status }
+            assertEquals(listOf(HttpStatusCode.TooManyRequests), rejected.distinct(), path)
+            val readings = collector.take()
+            assertEquals(3.0, readings.value(TelemetryMetrics.HTTP_429, "*"), "$path: three rejections, not six")
+            assertEquals(3.0, readings.value(TelemetryMetrics.HTTP_COUNT, "*"), path)
+        }
+    }
+
     @Test
     fun `the integration routes are labelled and each 429 counts once`() = withCollector(
         "integration.enabled" to "true",
@@ -236,7 +257,7 @@ class LatencyCollectorTest {
         val names = application.attributes[MetricRegistryKey].timers.keys
         // The raw names, with the whole selector chain: if Ktor stops writing them this way the normaliser's input has changed.
         val graph = names.single { it.contains("/entities/graph") }
-        assertEquals("ktor.calls./(authenticate \"default\")/api/v1/entities/graph/(method:GET).timer", graph)
+        assertEquals("ktor.calls./(authenticate \"default\")/(RateLimit heavy-read)/api/v1/entities/graph/(method:GET).timer", graph)
         assertEquals("/api/v1/entities/graph", normaliseRoute(graph.removePrefix(KTOR_CALLS_FAMILY).removeSuffix(".timer")))
         val byId = names.single { it.contains("/files/{id}") }
         val byIdRoute = normaliseRoute(byId.removePrefix(KTOR_CALLS_FAMILY).removeSuffix(".timer"))

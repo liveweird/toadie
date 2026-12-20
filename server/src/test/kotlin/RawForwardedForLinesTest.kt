@@ -40,7 +40,6 @@ class RawForwardedForLinesTest {
                 "-P:postgres.r2dbcUrl=${PostgresTestSupport.r2dbcUrl}",
                 "-P:postgres.user=${PostgresTestSupport.user}",
                 "-P:postgres.password=${PostgresTestSupport.password}",
-                "-P:security.csrf.enabled=false",
                 "-P:http.behindProxy=true",
                 "-P:security.rateLimit.loginPerMinute=10",
             ),

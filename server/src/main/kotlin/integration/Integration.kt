@@ -89,7 +89,7 @@ fun Application.configureIntegration() {
         ?: CONFORMANCE_REQUEST_TIMEOUT_MILLIS
 
     routing {
-        // The per-IP bucket (registered in configureAuthRoutes, where the plugin is installed)
+        // The per-IP bucket (registered in auth/RateLimits.kt, where the plugin is installed)
         // fronts every integration route; authentication then precedes admission on each of them.
         rateLimit(RateLimitName(INTEGRATION_RATE_LIMIT)) {
             get("/integration/graphql/schema") {

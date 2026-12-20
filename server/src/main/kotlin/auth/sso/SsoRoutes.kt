@@ -54,8 +54,8 @@ private class SeamClock(private val application: Application) : Clock() {
 }
 
 /**
- * OIDC sign-in (`.claude/docs/security.md` "SSO login (OIDC)"), registered after `configureAuthRoutes` (which owns the
- * `sso` rate-limit bucket). `GET /api/v1/login/options` is ALWAYS registered — the sign-in page asks it whether to show
+ * OIDC sign-in (`.claude/docs/security.md` "SSO login (OIDC)"), mounted on the `sso` rate-limit
+ * bucket (`auth/RateLimits.kt`). `GET /api/v1/login/options` is ALWAYS registered — the sign-in page asks it whether to show
  * the SSO button, so a flag-off deployment must answer `{"sso":null}` rather than 404. The three flow routes exist only
  * with `sso.enabled=true`; with it, a missing or unsafe configuration refuses to start (a [SsoConfigException]).
  */

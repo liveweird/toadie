@@ -48,8 +48,8 @@ promotes it. A finished item is removed, not ticked.
   is per-process: MFA challenges; login/reset throttles; the token-blocklist cache (it can delay
   cross-instance revocation); the `IntegrationLimits` admission semaphore, per-client buckets and
   the retained-value ledger (`integration/IntegrationLimits.kt`); the Ktor per-IP buckets
-  (login, refresh, password-reset, MFA, integration and SSO) and the per-user `telemetry` bucket
-  (`TELEMETRY_RATE_LIMIT`, `auth/AuthRoutes.kt`); the jq quarantine set and compile cache
+  (login, refresh, password-reset, MFA, integration and SSO) and the per-user `telemetry`,
+  `conformance-attest` and `heavy-read` buckets (`auth/RateLimits.kt`); the jq quarantine set and compile cache
   (`entities/JqCalculation.kt`); the entity-query admission semaphore `querySlots`
   (`entities/EntityService.kt`); the conformance result-row windows, minute AND day (`IntegrationLimits.resultRowWindows`/`resultRowDayWindows` — with N replicas a `report` key's allowance is N times its configured one); the read ledger (`infra/concurrency/ReadLedger.kt`); the conformance reconciler's loop, pending-key set, conflated
   wake-up channel and cycle mutex (`conformance/ConformanceReconciler.kt`, 2.39.0: with two replicas every instance would run its own cycle and
@@ -144,10 +144,6 @@ phase, conformance off): no server error. The limit is 640 MiB since 2.74.5.
 - [new] **A query that reads properties is refused on a large workspace with long texts.** The rows of every blueprint whose
   properties a query reads are admitted at 8x, so sample query 08 (banking outsourcing) answers `WORKSPACE_TOO_LARGE` at 10,000
   rich entities (2.74.4) while it takes 0.1 s with typical ones. Decode only the properties the query names, or one row at a time.
-
-- [new] **A browser that leaves before its answer is logged as a server error.** Ktor raises `CancellationException: Response was
-  cancelled` while writing to a closed connection, and the catch-all (`plugins/ErrorHandling.kt`, `respondInternalError`) logs it at ERROR as
-  an unhandled exception. Nobody sees a failure, but it hides real errors in the log. Log it at DEBUG, only when the connection is gone.
 
 - [new] **Aggregation pages still load their source blueprints whole.** Since 2.60.0 a list page or a
   GET fetches only the rows its answer consults, but an aggregation that can look inbound (no

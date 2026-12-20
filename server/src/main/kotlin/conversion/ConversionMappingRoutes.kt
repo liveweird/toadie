@@ -6,6 +6,7 @@ import ch.nokillswit.authz.orNotFound
 import ch.nokillswit.authz.requireAdmin
 import ch.nokillswit.entities.entityGraphFilter
 import ch.nokillswit.entities.requireQueryLength
+import ch.nokillswit.infra.concurrency.heavyReads
 import ch.nokillswit.infra.importing.requireBatchSize
 import ch.nokillswit.infra.paging.optionalBoolean
 import ch.nokillswit.infra.paging.optionalString
@@ -71,23 +72,26 @@ fun Application.configureConversionMappingRoutes() {
             }
             // Phase 2: the Port -> Backstage conversion. A pure read — no audit event (the
             // `/check`/`/errors`/export rule, `.claude/docs/authorization.md`), any authenticated
-            // user (it reads what the Entities and Files pages already show). Malformed filter params are a
-            // 400 before anything is read; then the mapping lookup (404) and the mapping's own health (409).
-            get<ConversionMappingsRoute.Id.CatalogDocuments> { route ->
-                call.caller()
-                val params = call.request.queryParameters
-                val query = params.optionalString("query")
-                requireQueryLength(query)
-                val filter = call.entityGraphFilter(query)
-                val entityId = params.optionalString("entityId")?.let {
-                    it.toUIntOrNull()?.takeIf { id -> id > 0u } ?: throw BadRequestException("entityId must be a positive integer")
+            // user (it reads what the Entities and Files pages already show). The per-user bucket answers first
+            // (429), then malformed filter params are a 400 before anything is read; then the mapping lookup (404) and the
+            // mapping's own health (409).
+            heavyReads {
+                get<ConversionMappingsRoute.Id.CatalogDocuments> { route ->
+                    call.caller()
+                    val params = call.request.queryParameters
+                    val query = params.optionalString("query")
+                    requireQueryLength(query)
+                    val filter = call.entityGraphFilter(query)
+                    val entityId = params.optionalString("entityId")?.let {
+                        it.toUIntOrNull()?.takeIf { id -> id > 0u } ?: throw BadRequestException("entityId must be a positive integer")
+                    }
+                    val merge = params.optionalBoolean("merge") ?: true
+                    // Encoded with blueprintJson (explicitNulls = false, encodeDefaults = true) INSIDE the service, while its
+                    // ledger reservation is still held: an absent value is an absent member, never an explicit null.
+                    val body = exportService.catalogDocumentsBody(route.parent.id, filter, entityId, merge, exportService.userReadWait())
+                        .orNotFound("Conversion mapping")
+                    call.respond(body.toContent(HttpStatusCode.OK))
                 }
-                val merge = params.optionalBoolean("merge") ?: true
-                // Encoded with blueprintJson (explicitNulls = false, encodeDefaults = true) INSIDE the service, while its
-                // ledger reservation is still held: an absent value is an absent member, never an explicit null.
-                val body = exportService.catalogDocumentsBody(route.parent.id, filter, entityId, merge, exportService.userReadWait())
-                    .orNotFound("Conversion mapping")
-                call.respond(body.toContent(HttpStatusCode.OK))
             }
             // Phase 4: the Backstage -> Port conversion. A pure computation behind POST only because the
             // input is a body of up to 200 documents — it stores, locks and audits nothing (the

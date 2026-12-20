@@ -12,7 +12,6 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.*
 import io.ktor.server.auth.*
 import io.ktor.server.auth.jwt.*
-import io.ktor.server.plugins.csrf.*
 import io.ktor.util.AttributeKey
 
 data class JwtConfig(
@@ -35,22 +34,6 @@ private val BlocklistFailureKey = AttributeKey<Throwable>("BlocklistFailure")
 val JwtConfigKey = AttributeKey<JwtConfig>("JwtConfig")
 
 fun Application.configureSecurity() {
-    // Fail closed like the sibling gates (http.exposeOpenApi, http.behindProxy): a missing or
-    // blank property means the documented default — OFF — never an accidental install.
-    val csrfEnabled = environment.config.propertyOrNull("security.csrf.enabled")?.getString()
-        ?.takeIf { it.isNotBlank() }?.toBoolean() ?: false
-    if (csrfEnabled) {
-        install(CSRF) {
-            allowOrigin("http://localhost:8081")
-            originMatchesHost()
-            checkHeader("X-CSRF-Token")
-            // The plugin's default rejection is a text/plain 400 and runs before StatusPages —
-            // emit the RFC 7807 body here so every error response stays problem+json.
-            onFailure { message ->
-                respondProblem(HttpStatusCode.BadRequest, "Cross-site request validation failed: $message")
-            }
-        }
-    }
     val jwtConfig = JwtConfig(
         secret = environment.config.property("jwt.secret").getString(),
         issuer = environment.config.property("jwt.issuer").getString(),
