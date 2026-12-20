@@ -370,7 +370,8 @@ ch.nokillswit
 │                       unresolved ownership, broken saved queries, computed-property health, source-less
 │                       entities (`SOURCE_MISSING`, 2.9.1) — as
 │                       report-only findings/diagnostics, no audit), SharedFindings.kt (2.77.0 — the entity
-│                       findings the shared workspace keeps), EntityErrorFindings.kt (its pure finding
+│                       findings the shared workspace keeps), SharedWorkspaceLoad.kt (2.80.0 — how a generation of it is read:
+│                       whole, or refreshed from the one before), EntityErrorFindings.kt (its pure finding
 │                       calculators: a blueprint's mirror/aggregation/calculation/ownership-path findings, an
 │                       entity's ownership finding and `sourceMissingFinding`), EntityErrorChecks.kt (2.46.0 —
 │                       the Errors report's check evaluation: `loadErrorChecks`/`evaluateErrorChecks`

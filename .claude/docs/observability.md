@@ -553,7 +553,7 @@ cluster section is retried in the next bucket, not the same one), because its in
   of cumulative counters. No limit and no behaviour changed: counters and snapshots only. Seam tests: `ReadLedgerTest`,
   `IntegrationLimitsTest`, `JqCalculationTest`, `UrlFetchTest`, `EntityQueryRouteTest`; `PressureCollectorTest`.
 - **Shared workspace log lines (2.49.0, `entities/SharedWorkspace.kt`, INFO, no content, no query text, no identifiers but the
-  revision):** `shared workspace built: revision=… rows=… bytes=… millis=…` when a generation is published, and `shared workspace
+  revision):** `shared workspace built: revision=… rows=… fetched=… bytes=… millis=…` when a generation is published (`fetched` below `rows`: refreshed from the one before, 2.80.0), and `shared workspace
   released: revision=… bytes=… reason=retired|evicted|too large` when one leaves — `retired` (the revision moved or it aged out, and
   nobody leased it; one still leased logs `shared workspace retired: revision=… bytes=… leases=…` instead, and its last lease frees it),
   `evicted` (the ledger reclaimed an idle generation under pressure; the ledger's callback runs under its lock, so the line is written at

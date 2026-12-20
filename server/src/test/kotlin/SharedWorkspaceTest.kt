@@ -35,6 +35,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -503,6 +504,177 @@ class SharedWorkspaceTest {
         queued.join()
         sibling.close()
         assertEquals(0L, ledger.inFlightBytes)
+    }
+
+    /** A refresher that answers [revision] after booking like [FakeLoad], or null while [usable] is false. */
+    private class FakeRefresh(var revision: Long = 2, var reserve: Long = 100, var takenOver: Long = 0) {
+        var usable = true
+        var gate: CompletableDeferred<Unit>? = null
+        val bases = mutableListOf<SharedGeneration>()
+
+        suspend fun invoke(reservation: ReadLedger.Reservation, ticket: () -> Long, base: SharedGeneration): LoadedWorkspace? {
+            val taken = ticket()
+            bases += base
+            if (!usable) return null
+            reservation.reserve(reserve)
+            gate?.await()
+            reservation.charge(reserve)
+            return LoadedWorkspace(revision, taken, base.rows, emptyList(), emptySet(), takenOver = takenOver)
+        }
+    }
+
+    private fun refreshing(ledger: ReadLedger, load: FakeLoad, refresh: FakeRefresh, clock: Clock = Clock()) = SharedWorkspace(
+        ledger, { clock.now }, { reservation, ticket -> load.invoke(reservation, ticket) },
+        refresh = { reservation, ticket, base -> refresh.invoke(reservation, ticket, base) },
+    )
+
+    @Test
+    fun `an outdated or aged generation is refreshed from itself, staying leasable until the next one is ready`() = runBlocking<Unit> {
+        val ledger = ReadLedger(capacity = 10_000)
+        val load = FakeLoad()
+        val refresh = FakeRefresh().apply { gate = CompletableDeferred() }
+        val clock = Clock()
+        val workspace = refreshing(ledger, load, refresh, clock)
+        val first = assertNotNull(workspace.leaseAt(1)).also { it.close() }.generation
+        assertTrue(refresh.bases.isEmpty(), "the first generation has nothing to be refreshed from")
+
+        val next = async { workspace.leaseAt(2, ReadWait(long)) }
+        until { refresh.bases.size == 1 }
+        assertSame(first, refresh.bases.single())
+        assertEquals(1, first.hold.leaseCount, "leased while it is read, so nothing evicts it")
+        assertNotNull(workspace.leaseAt(1), "a reader of its own revision is still served").close()
+        refresh.gate!!.complete(Unit)
+        val second = assertNotNull(next.await())
+        assertEquals(2L, second.generation.revision)
+        assertEquals(100L, ledger.inFlightBytes, "the old one was given up for it")
+        assertFalse(first.hold.isActive)
+        second.close()
+
+        clock.now += SHARED_WORKSPACE_MAX_AGE_NANOS
+        assertNotNull(workspace.leaseAt(2)).close()
+        assertSame(second.generation, refresh.bases.last())
+        assertEquals(1, load.started, "nothing was loaded whole again")
+        assertEquals(3L, workspace.builds.get())
+        assertEquals(2L, workspace.refreshes.get())
+        assertEquals(100L, ledger.inFlightBytes)
+    }
+
+    @Test
+    fun `a refresh that cannot use the old generation or does not fit beside it gives way to a whole load, never to a refusal`() =
+        runBlocking<Unit> {
+            val ledger = ReadLedger(capacity = 250)
+            val load = FakeLoad()
+            val refresh = FakeRefresh().apply { usable = false }
+            val workspace = refreshing(ledger, load, refresh)
+            val first = assertNotNull(workspace.leaseAt(1)).also { it.close() }.generation
+            load.revision = 2
+            assertNotNull(workspace.leaseAt(2)).close()
+            assertFalse(first.hold.isActive)
+            assertEquals(2, load.started)
+
+            refresh.usable = true
+            refresh.reserve = 151 // fetched beside the 100 of the old generation: over the 250 there are
+            load.revision = 3
+            assertEquals(3L, assertNotNull(workspace.leaseAt(3)).also { it.close() }.generation.revision)
+            assertEquals(2, refresh.bases.size)
+            assertEquals(3, load.started)
+            assertEquals(3L, workspace.builds.get(), "a build that fell back is one build")
+            assertEquals(0L, workspace.refreshes.get())
+            assertEquals(0L, ledger.refusals)
+            assertEquals(100L, ledger.inFlightBytes)
+        }
+
+    @Test
+    fun `a reader of the old generation keeps it while the next is refreshed from it`() = runBlocking<Unit> {
+        val ledger = ReadLedger(capacity = 10_000)
+        val workspace = refreshing(ledger, FakeLoad(), FakeRefresh())
+        val reading = assertNotNull(workspace.leaseAt(1))
+        val next = assertNotNull(workspace.leaseAt(2))
+        assertEquals(200L, ledger.sharedBytes, "both are alive: both booked")
+        assertEquals(1, reading.generation.hold.leaseCount, "the refresh gave its own lease back")
+        reading.close()
+        next.close()
+        assertEquals(100L, ledger.inFlightBytes)
+    }
+
+    @Test
+    fun `rows taken over are booked once, after the old generation is given up, and need no room for two`() = runBlocking<Unit> {
+        val ledger = ReadLedger(capacity = 150)
+        val load = FakeLoad()
+        val refresh = FakeRefresh(reserve = 10, takenOver = 90).apply { gate = CompletableDeferred() }
+        val workspace = refreshing(ledger, load, refresh)
+        assertNotNull(workspace.leaseAt(1)).close()
+        val next = async { workspace.leaseAt(2, ReadWait(long)) }
+        until { refresh.bases.size == 1 }
+        assertEquals(110L, ledger.inFlightBytes, "the old generation and what is fetched, nothing twice")
+        refresh.gate!!.complete(Unit)
+        assertNotNull(next.await()).close()
+        assertEquals(100L, ledger.inFlightBytes)
+        assertEquals(1L, workspace.refreshes.get())
+
+        // A reader that still holds the old generation keeps its bytes: both do not fit, so the next is built whole once it is done.
+        val reading = assertNotNull(workspace.leaseAt(2))
+        refresh.revision = 3
+        load.revision = 3
+        val third = async { workspace.leaseAt(3, ReadWait(long)) }
+        until { ledger.hasWaiters }
+        reading.close()
+        assertEquals(3L, assertNotNull(third.await()).also { it.close() }.generation.revision)
+        assertEquals(1L, workspace.refreshes.get())
+        assertEquals(3, load.started, "the first load, one that found no room, and the one that waited for it")
+        assertEquals(3L, workspace.builds.get())
+        assertEquals(0L, ledger.refusals)
+        assertEquals(100L, ledger.inFlightBytes)
+    }
+
+    @Test
+    fun `a cancelled refresh leaves nothing booked and the old generation to the next one`() = runBlocking<Unit> {
+        val ledger = ReadLedger(capacity = 10_000)
+        val load = FakeLoad()
+        val refresh = FakeRefresh().apply { gate = CompletableDeferred() }
+        val workspace = refreshing(ledger, load, refresh)
+        val first = assertNotNull(workspace.leaseAt(1)).also { it.close() }.generation
+        val builder = launch { workspace.leaseAt(2, ReadWait(long)) }
+        until { refresh.bases.size == 1 }
+        builder.cancelAndJoin()
+        assertEquals(0, first.hold.leaseCount)
+        assertEquals(100L, ledger.inFlightBytes)
+        assertEquals(1, load.started, "a cancelled reader loads nothing whole either")
+
+        refresh.gate = null
+        assertNotNull(workspace.leaseAt(2)).close()
+        assertSame(first, refresh.bases.last())
+        assertEquals(100L, ledger.inFlightBytes)
+    }
+
+    @Test
+    fun `a refresh that breaks is answered by a whole load`() = runBlocking<Unit> {
+        val ledger = ReadLedger(capacity = 10_000)
+        val load = FakeLoad()
+        val broken = CompletableDeferred<Unit>().apply { completeExceptionally(IllegalStateException("broken")) }
+        val workspace = refreshing(ledger, load, FakeRefresh().apply { gate = broken })
+        val first = assertNotNull(workspace.leaseAt(1)).also { it.close() }.generation
+        load.revision = 2
+        assertEquals(2L, assertNotNull(workspace.leaseAt(2)).also { it.close() }.generation.revision)
+        assertEquals(2, load.started)
+        assertFalse(first.hold.isActive)
+        assertEquals(0L, workspace.refreshes.get())
+        assertEquals(100L, ledger.inFlightBytes)
+    }
+
+    @Test
+    fun `a generation given up while the next is refreshed from it stays given up`() = runBlocking<Unit> {
+        val ledger = ReadLedger(capacity = 10_000)
+        val refresh = FakeRefresh().apply { gate = CompletableDeferred() }
+        val workspace = refreshing(ledger, FakeLoad(), refresh)
+        val first = assertNotNull(workspace.leaseAt(1)).also { it.close() }.generation
+        val next = async { workspace.leaseAt(2, ReadWait(long)) }
+        until { refresh.bases.size == 1 }
+        workspace.giveWay(first)
+        assertFalse(first.hold.isActive)
+        refresh.gate!!.complete(Unit)
+        assertEquals(2L, assertNotNull(next.await()).also { it.close() }.generation.revision)
+        assertEquals(100L, ledger.inFlightBytes)
     }
 
     @Test

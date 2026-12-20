@@ -46,17 +46,17 @@ class SharedFindingsTest {
     )
 
     /** A row with a note (clean), or without its required one (exactly one finding). */
-    private fun row(id: UInt, clean: Boolean): SharedRow {
+    private fun row(id: UInt, clean: Boolean, identifier: String = "e$id"): SharedRow {
         val document = if (clean) """{"properties":{"note":"n"},"relations":{}}""" else """{"properties":{},"relations":{}}"""
         val octets = document.length.toLong()
         return sharedRowOf(
-            RawEntityColumns(id, 1u, "bp", "e$id", "E$id", null, null, document, 0, 0, null), RowLength(id, 1u, octets, octets),
+            RawEntityColumns(id, 1u, "bp", identifier, "E$id", null, null, document, 0, 0, null), RowLength(id, 1u, octets, octets),
         )
     }
 
     private val rows = listOf(row(1u, clean = true), row(2u, clean = false), row(3u, clean = false))
 
-    private fun generation(ledger: ReadLedger): SharedGeneration {
+    private fun generation(ledger: ReadLedger, rows: List<SharedRow> = this.rows): SharedGeneration {
         val hold = ledger.open().also { it.reserve(HOLD) }.also { it.charge(HOLD) }.settleShared {}
         return SharedGeneration(LoadedWorkspace(1, 1, rows, listOf(blueprint), emptySet()), hold, 0)
     }
@@ -165,6 +165,69 @@ class SharedFindingsTest {
         assertEquals(0, generation.findings.judged.get())
         assertNotNull(generation.findings.of(rows, ledger, ReadWait.NONE))
     }
+
+    /** [generation], read whole, then retired with its lease released: what the next generation is refreshed from. */
+    private suspend fun judgedAndGone(ledger: ReadLedger): SharedGeneration = generation(ledger).also {
+        assertNotNull(it.findings.of(rows, ledger, ReadWait.NONE))
+        it.hold.retire()
+        it.hold.release()
+    }
+
+    @Test
+    fun `a refreshed generation takes the findings of its unchanged rows over and judges only the others`() = runBlocking<Unit> {
+        val ledger = ReadLedger()
+        val earlier = judgedAndGone(ledger)
+        val edited = listOf(rows[0], row(2u, clean = true), rows[2])
+        val next = generation(ledger, edited)
+        next.findings.carryFrom(earlier, ledger)
+        val size = estimatedFindingsBytes(next.expected(rows[2]))
+        assertEquals(HOLD + size, next.hold.bytes, "what is taken over rides the new hold")
+        assertEquals(next.hold.bytes, ledger.inFlightBytes)
+
+        val all = assertNotNull(next.findings.of(edited, ledger, ReadWait.NONE))
+        assertEquals(edited.map { next.expected(it) }, all)
+        assertEquals(1, next.findings.judged.get(), "the edited row only")
+        assertEquals(HOLD + size, next.hold.bytes)
+    }
+
+    @Test
+    fun `no finding is taken over once an entity was added, removed or renamed`() = runBlocking<Unit> {
+        val ledger = ReadLedger()
+        val earlier = judgedAndGone(ledger)
+        val renamed = row(2u, clean = false, identifier = "renamed")
+        for (changed in listOf(rows + row(4u, clean = true), rows.drop(1), listOf(rows[0], renamed, rows[2]))) {
+            val next = generation(ledger, changed)
+            next.findings.carryFrom(earlier, ledger)
+            assertEquals(HOLD, next.hold.bytes)
+            assertNotNull(next.findings.of(changed, ledger, ReadWait.NONE))
+            assertEquals(changed.size.toLong(), next.findings.judged.get())
+            next.hold.retire()
+            next.hold.release()
+        }
+    }
+
+    @Test
+    fun `findings that do not fit beside the refreshed generation are not taken over, and nothing is refused for it`() =
+        runBlocking<Unit> {
+            val earlier = judgedAndGone(ReadLedger())
+            val size = 2 * estimatedFindingsBytes(earlier.expected(rows[1]))
+            for ((room, carried) in listOf(3 * size to size, 3 * size - 1 to 0L)) {
+                val ledger = ReadLedger(HOLD + earlier.widestRoom + room)
+                val next = generation(ledger)
+                next.findings.carryFrom(earlier, ledger)
+                assertEquals(HOLD + carried, next.hold.bytes)
+                assertEquals(next.hold.bytes, ledger.inFlightBytes)
+            }
+            val busy = ReadLedger(HOLD + BUSY)
+            val next = generation(busy)
+            busy.open().use { other ->
+                other.reserve(BUSY)
+                next.findings.carryFrom(earlier, busy)
+            }
+            assertEquals(HOLD, next.hold.bytes)
+            assertEquals(0, busy.snapshot().refusals)
+            assertNotNull(next.findings.of(rows, busy, ReadWait.NONE), "a later read judges and keeps them")
+        }
 
     private companion object {
         const val HOLD = 10_000L

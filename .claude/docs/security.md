@@ -1712,7 +1712,11 @@ more than the heap can actually hold.
   (`Reservation.add`'s refusal path) or a waiting one (`grantLocked`, which covers a reader queueing, a close and the
   last lease released) — never for a background reservation, never when evicting it would still admit nobody; a
   reservation opened `beside` the hold it leases counts the hold in its own-request verdict (it can never fit beside it,
-  so it is a `400`, not a wait). A new generation retires the old one before it is built. Every hold state change runs
+  so it is a `400`, not a wait). A new generation retires the old one before it is
+  built whole; one refreshed from the old one (2.80.0, `.claude/docs/persistence.md` "The next generation is refreshed from the
+  one before it") leases it meanwhile and books only what it fetched; the rows taken over are booked once the old one is given
+  up, so the two are booked together in full only while readers still lease the old one. Without the room it is built whole
+  instead, on the terms above. Every hold state change runs
   under the ledger's wait lock and waiters are woken after leaving it; the eviction callback runs under that lock and
   only drops a reference. No second kind of holder, and no cache of workspace content outside the ledger.
 - **Reference:** `infra/concurrency/ReadLedger.kt` (`SharedHold`), `infra/concurrency/ReadWait.kt`
@@ -1776,7 +1780,8 @@ more than the heap can actually hold.
   beside it (`SharedGeneration.leavesRoom`, which the kept graph body and its gzip variant honour too, under one
   monitor: `adoptBeside`). Without the lock in time, or without room, the
   read judges its own rows and charges them as before; findings too large to keep are not tried again for that
-  generation. Findings the revision does not cover are never kept.
+  generation. A refreshed generation takes over the findings of the rows it took over, on the same terms, while no identity came or
+  went (2.80.0). Findings the revision does not cover are never kept.
 
   At typical 10k that is about 1.9 MiB plus findings not kept for an Errors read, about 14 MiB for a whole graph, about 9.7 MiB
   for a query or a scope read — beside a generation of about 15.8 MiB.

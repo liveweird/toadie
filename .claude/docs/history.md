@@ -203,7 +203,8 @@ Since 2.49.0 the Entity graph, the REST Errors report, entity queries and the co
 decoded workspace per V39 ontology revision, booked in the read ledger and evicted under pressure, each read holding
 only its own working set beside it (`ENTITY_SHARED_WORKSPACE`, default `true`; `false` = the 2.48.0 reads;
 `team`-filtered graph and Errors reads included since 2.76.0, when the team filter became one SQL predicate; since
-2.77.0 that copy also keeps each entity's findings, judged once per revision for the Errors report and the graph;
+2.77.0 that copy also keeps each entity's findings, judged once per revision for the Errors report and the graph; since
+2.80.0 the copy of a new revision takes over the unchanged rows, and their findings, from the copy before it;
 list/read, export, bulk change, import merge and the GraphQL/MCP reads stay unshared — `.claude/docs/security.md` "A
 shared read holds only its own working set, beside the generation it leased").
 

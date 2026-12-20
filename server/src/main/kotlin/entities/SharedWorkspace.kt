@@ -1,9 +1,9 @@
 package ch.nokillswit.entities
 
 import ch.nokillswit.blueprints.BlueprintDefinition
-import ch.nokillswit.blueprints.BlueprintService
 import ch.nokillswit.blueprints.blueprintJson
 import ch.nokillswit.entityquery.QuerySchema
+import ch.nokillswit.infra.catchingFailures
 import ch.nokillswit.infra.concurrency.ChargedJsonBody
 import ch.nokillswit.infra.concurrency.GzipVariant
 import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
@@ -11,8 +11,6 @@ import ch.nokillswit.infra.concurrency.ReadLedger
 import ch.nokillswit.infra.concurrency.ReadWait
 import ch.nokillswit.infra.concurrency.ReadWaitSettings
 import ch.nokillswit.infra.concurrency.withWaitingReservation
-import ch.nokillswit.infra.db.currentOntologyRevision
-import ch.nokillswit.infra.db.ontologyReadTransaction
 import ch.nokillswit.plugins.COMPRESSION_FLOOR_BYTES
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -20,8 +18,6 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -29,9 +25,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import org.jetbrains.exposed.v1.core.SortOrder
-import org.jetbrains.exposed.v1.core.eq
-import org.jetbrains.exposed.v1.r2dbc.select
 import org.slf4j.LoggerFactory
 
 /*
@@ -76,6 +69,8 @@ internal class SharedRow(
     val skeleton: IndexedRow,
     /** The bytes the build charged for this row: its raw string, its objects and strings, its decoded relations and team. */
     val retained: Long,
+    /** PostgreSQL's `xmin` of the stored row this was decoded from: an unchanged stamp is an unchanged row ([refreshSharedWorkspace]). */
+    val stamp: Long,
 ) {
     val id: UInt get() = raw.id
     val blueprintId: UInt get() = raw.blueprintId
@@ -112,8 +107,11 @@ private fun relationValueCount(relations: JsonObject): Int = relations.values.su
     }
 }
 
-/** Decodes one stored row into its [SharedRow]: relations and team once, `properties` never. [length] is its stored size. */
-internal fun sharedRowOf(columns: RawEntityColumns, length: RowLength): SharedRow {
+/**
+ * Decodes one stored row into its [SharedRow]: relations and team once, `properties` never. [length] is its stored size, [stamp] its
+ * `xmin` (0, which PostgreSQL never gives a row, matches no stored one).
+ */
+internal fun sharedRowOf(columns: RawEntityColumns, length: RowLength, stamp: Long = 0): SharedRow {
     val relations = partialDocumentJson.decodeFromString<DocumentRelationsOnly>(columns.documentRaw).relations
     val team = columns.teamRaw?.let { blueprintJson.decodeFromString<JsonElement>(it) }
     val skeleton = IndexedRow(
@@ -124,7 +122,7 @@ internal fun sharedRowOf(columns: RawEntityColumns, length: RowLength): SharedRo
         stringHeap(columns.identifier) + stringHeap(columns.title) + stringHeap(columns.icon) + stringHeap(columns.sourceUrl) +
         estimatedHeapBytes(relations) + (team?.let(::estimatedHeapBytes) ?: 0L)
     // The raw team is decoded into the skeleton and dropped; its octets stay in the raw heap figure (conservative).
-    return SharedRow(columns.copy(teamRaw = null), length.octets, relationValueCount(relations), skeleton, retained)
+    return SharedRow(columns.copy(teamRaw = null), length.octets, relationValueCount(relations), skeleton, retained, stamp)
 }
 
 /** What one build loaded: every active row in id order, the active blueprints and `HIERARCHY` values, all at [revision]'s snapshot. */
@@ -135,6 +133,12 @@ internal class LoadedWorkspace(
     val rows: List<SharedRow>,
     val blueprints: List<EntityService.ActiveBlueprint>,
     val hierarchies: Set<String>,
+    /** Which stored blueprints, in which run of the database, this was loaded from: only an equal one can be refreshed. */
+    val definitionsStamp: String = "",
+    /** How many of [rows] were fetched; the others are the earlier generation's. */
+    val fetched: Int = rows.size,
+    /** What those others retain: booked on the earlier generation while this was loaded, so charged here only once that one is given up. */
+    val takenOver: Long = 0,
 )
 
 /**
@@ -144,6 +148,7 @@ internal class LoadedWorkspace(
 internal class SharedGeneration(loaded: LoadedWorkspace, val hold: ReadLedger.SharedHold, val builtAtNanos: Long) : WorkspaceLookups {
     val revision: Long = loaded.revision
     val ticket: Long = loaded.ticket
+    val definitionsStamp: String = loaded.definitionsStamp
 
     /** Id ASC, the order `loadReadSet` answers. */
     val rows: List<SharedRow> = loaded.rows
@@ -363,12 +368,15 @@ internal class SharedLease(val generation: SharedGeneration) : AutoCloseable {
  * The one generation of this instance, built single-flight and replaced when the ontology revision moves (`.claude/docs/persistence.md`
  * "Ontology revision (V39)"). [load] reads and decodes a generation into the reservation it is given (`EntityService.loadSharedWorkspace`
  * in production, a fake in `SharedWorkspaceTest`), so this class touches no database. [clock] only ages a generation ([maxAgeNanos]).
+ * [refresh] (2.80.0, `EntityService.refreshSharedWorkspace`) loads the next generation from the outdated one, fetching only the rows
+ * that changed, or answers null when that one cannot serve as its base; without it every generation is loaded whole.
  */
 internal class SharedWorkspace(
     private val ledger: ReadLedger,
     private val clock: () -> Long,
     private val load: suspend (ReadLedger.Reservation, () -> Long) -> LoadedWorkspace,
     private val maxAgeNanos: Long = SHARED_WORKSPACE_MAX_AGE_NANOS,
+    private val refresh: (suspend (ReadLedger.Reservation, () -> Long, SharedGeneration) -> LoadedWorkspace?)? = null,
 ) {
     private val tickets = AtomicLong(0)
     private val current = AtomicReference<SharedGeneration?>(null)
@@ -387,6 +395,9 @@ internal class SharedWorkspace(
     /** Builds started so far (a test seam, the `ErrorChecksCache.evaluations` idiom). */
     internal val builds = AtomicLong(0)
 
+    /** The part of [builds] that took the unchanged rows over from the generation before (a test seam). */
+    internal val refreshes = AtomicLong(0)
+
     /** Readers waiting for the build lock now (a test seam), at most [SHARED_BUILD_MAX_WAITERS]. */
     internal val waitingForBuild: Int get() = buildWaiters.get()
 
@@ -397,12 +408,12 @@ internal class SharedWorkspace(
     fun ticket(): Long = tickets.incrementAndGet()
 
     /**
-     * A lease on a generation valid for a reader that read [revision] after taking [ticket], building one when none is (retiring the
-     * old one first). Null: use the unshared path (this revision is too large to share, or the build read an earlier one). Throws a
-     * contention [ReadBudgetExceeded] when the build lock did not come within [wait] (counted once for a user, never for a [background]
-     * reader, which never waits for it; it names no bytes, so a wait loop it ever reached would rethrow it as it is), or when the
-     * build's own reservation was refused for contention (counted by its wait loop). Never call it inside a `withWaitingReservation`
-     * lambda, and hold no database connection while calling it.
+     * A lease on a generation valid for a reader that read [revision] after taking [ticket], building one when none is: from the old one
+     * ([refreshed]), or whole after retiring it. Null: use the unshared path (this revision is too large to share, or the build read an
+     * earlier one). Throws a contention [ReadBudgetExceeded] when the build lock did not come within [wait] (counted once for a user,
+     * never for a [background] reader, which never waits for it; it names no bytes, so a wait loop it ever reached would rethrow it as
+     * it is), or when the build's own reservation was refused for contention (counted by its wait loop). Never call it inside a
+     * `withWaitingReservation` lambda, and hold no database connection while calling it.
      */
     suspend fun lease(revision: Long, ticket: Long, wait: ReadWait, background: Boolean = false): SharedLease? {
         logEviction()
@@ -415,6 +426,8 @@ internal class SharedWorkspace(
         try {
             leaseCurrent(revision, ticket)?.let { return it }
             if (isUnshareable(revision)) return null
+            builds.incrementAndGet()
+            refreshed(revision, background)?.let { return it.lease }
             current.getAndSet(null)?.let(::retire)
             return build(revision, wait, background)
         } finally {
@@ -483,18 +496,62 @@ internal class SharedWorkspace(
         }
     }
 
+    /** What a build came to: the reader's lease, or null for a reader that takes the unshared path. */
+    private class Built(val lease: SharedLease?)
+
+    /**
+     * The next generation made from the current one, which stays leased (so nothing evicts it) while [refresh] reads what changed. Null:
+     * build it whole — there is no current one, it cannot serve as a base, there is no room for what was fetched, or reading it failed
+     * (the whole load answers, or fails, on its own). None of these is the reader's refusal.
+     */
+    private suspend fun refreshed(revision: Long, background: Boolean): Built? {
+        if (refresh == null) return null
+        val base = current.get()?.takeIf { it.hold.lease() } ?: return null
+        return catchingFailures({
+            SharedLease(base).use { lease ->
+                ledger.open(countRefusals = false, background = background).use { refreshInto(it, refresh, lease, revision) }
+            }
+        }) { cause ->
+            // The refresh is only a faster way to the whole load's answer: whatever breaks it must not break every shared read.
+            if (cause !is ReadBudgetExceeded) {
+                log.warn("shared workspace not refreshed, loading it whole: revision={}", revision, cause)
+            }
+            null
+        }
+    }
+
+    /**
+     * Loads beside the generation [base] leases, then gives that one up and publishes the next in [reservation]. The rows taken over are
+     * the same objects in both, so they move from the old booking to the new one: the two are booked together only while readers still
+     * lease the old one.
+     */
+    private suspend fun refreshInto(
+        reservation: ReadLedger.Reservation,
+        loader: suspend (ReadLedger.Reservation, () -> Long, SharedGeneration) -> LoadedWorkspace?,
+        base: SharedLease,
+        revision: Long,
+    ): Built? {
+        val started = clock()
+        val loaded = loader(reservation, ::ticket, base.generation) ?: return null
+        base.close()
+        current.compareAndSet(base.generation, null)
+        retire(base.generation)
+        reservation.charge(loaded.takenOver)
+        refreshes.incrementAndGet()
+        return Built(publish(loaded, reservation, revision, started, base.generation))
+    }
+
     /**
      * Builds and publishes the next generation inside ONE reservation: a user's waits for room within [wait] and its own-request
      * refusal is left uncounted (the unshared read that follows counts its own verdict); the reconciler's is a background reservation.
      */
     private suspend fun build(revision: Long, wait: ReadWait, background: Boolean): SharedLease? {
-        builds.incrementAndGet()
         val started = clock()
         return try {
             if (background) {
-                ledger.open(countRefusals = false, background = true).use { publish(it, revision, started) }
+                ledger.open(countRefusals = false, background = true).use { publish(load(it, ::ticket), it, revision, started) }
             } else {
-                ledger.withWaitingReservation(wait, countOwnRequest = false) { publish(it, revision, started) }
+                ledger.withWaitingReservation(wait, countOwnRequest = false) { publish(load(it, ::ticket), it, revision, started) }
             }
         } catch (cause: ReadBudgetExceeded) {
             if (!cause.ownRequest) throw cause
@@ -505,13 +562,18 @@ internal class SharedWorkspace(
     }
 
     /**
-     * Loads into [reservation], settles it into the hold (with the builder's lease, in one step) and publishes the generation — unless a
-     * whole-workspace graph read or a scope read could never fit beside it ([SharedGeneration.widestRoom]), when the hold is released at
-     * once and the revisions marked unshareable.
+     * Settles [reservation], which [loaded] was charged to, into the hold (with the builder's lease, in one step) and publishes the
+     * generation, with the findings [base] kept for the rows it still has — unless a whole-workspace graph read or a scope read could
+     * never fit beside it ([SharedGeneration.widestRoom]), when the hold is released at once and the revisions marked unshareable.
      * A generation loaded at a revision EARLIER than [revision] is published but answered as null (the reader reads unshared).
      */
-    private suspend fun publish(reservation: ReadLedger.Reservation, revision: Long, started: Long): SharedLease? {
-        val loaded = load(reservation, ::ticket)
+    private fun publish(
+        loaded: LoadedWorkspace,
+        reservation: ReadLedger.Reservation,
+        revision: Long,
+        started: Long,
+        base: SharedGeneration? = null,
+    ): SharedLease? {
         val hold = reservation.settleShared(::forget)
         var published = false
         try {
@@ -521,11 +583,12 @@ internal class SharedWorkspace(
                 log.info("shared workspace released: revision={} bytes={} reason=too large", loaded.revision, hold.bytes)
                 return null
             }
+            base?.let { generation.findings.carryFrom(it, ledger) }
             current.set(generation)
             published = true
             log.info(
-                "shared workspace built: revision={} rows={} bytes={} millis={}",
-                loaded.revision, loaded.rows.size, hold.bytes, (clock() - started) / NANOS_PER_MILLI,
+                "shared workspace built: revision={} rows={} fetched={} bytes={} millis={}",
+                loaded.revision, loaded.rows.size, loaded.fetched, hold.bytes, (clock() - started) / NANOS_PER_MILLI,
             )
             val lease = SharedLease(generation)
             // The acceptance rule, applied to the build too: a generation read at an EARLIER revision than the reader's (the counter
@@ -552,7 +615,9 @@ internal class SharedWorkspace(
      */
     fun giveWay(generation: SharedGeneration) {
         markUnshareable(generation.revision, generation.revision)
-        if (current.compareAndSet(generation, null)) retire(generation)
+        // Retired before it is forgotten: a build that finds no current generation must never meet one still active on the ledger.
+        retire(generation)
+        current.compareAndSet(generation, null)
     }
 
     private fun markUnshareable(from: Long, to: Long) {
@@ -582,116 +647,3 @@ internal suspend fun Mutex.lockWithin(millis: Long): Boolean {
     }
     return acquired
 }
-
-/** The service's [SharedWorkspace] while `EntityReadSettings.sharedWorkspace` is on, loading through [loadSharedWorkspace]. */
-internal fun EntityService.newSharedWorkspace(): SharedWorkspace? =
-    if (readSettings.sharedWorkspace) {
-        SharedWorkspace(readLedger, queryClock, { reservation, ticket -> loadSharedWorkspace(reservation, ticket) })
-    } else {
-        null
-    }
-
-private typealias SharedEntities = EntityService.Entities
-
-/** What T2 reads: everything raw, decoded only after the transaction closed. */
-private class RawWorkspace(
-    val revision: Long,
-    val ticket: Long,
-    val blueprints: List<EntityService.ActiveBlueprint>,
-    val hierarchies: Set<String>,
-    val blueprintOctets: Long,
-    val lengths: List<RowLength>,
-    val columns: List<RawEntityColumns>,
-)
-
-/**
- * Reads one generation (T2): ONE read-only REPEATABLE READ snapshot whose FIRST statement is the ontology revision (the ticket taken
- * just before it), then the active blueprints, the `HIERARCHY` values, the blueprint and row lengths, the admission
- * ([sharedBuildEstimate], reserved before a single document crosses the wire) and the raw rows in id order. Decoding and charging what
- * is kept happen after the transaction closed. [afterRevisionRead] is a test seam (a write committing between the revision and the
- * rows must not be seen).
- */
-internal suspend fun EntityService.loadSharedWorkspace(
-    reservation: ReadLedger.Reservation,
-    ticket: () -> Long,
-    afterRevisionRead: suspend () -> Unit = {},
-): LoadedWorkspace {
-    val raw = ontologyReadTransaction(database) {
-        val taken = ticket()
-        val revision = currentOntologyRevision()
-        afterRevisionRead()
-        val blueprints = loadActiveBlueprints()
-        val hierarchies = loadActiveHierarchies()
-        val blueprintOctets = activeBlueprintOctets()
-        val lengths = activeRowLengths()
-        reservation.reserve(sharedBuildEstimate(lengths, blueprintOctets))
-        val columns = activeRowColumns(blueprints.associateBy { it.id })
-        RawWorkspace(revision, taken, blueprints, hierarchies, blueprintOctets, lengths, columns)
-    }
-    reservation.charge(SHARED_BLUEPRINT_RATIO * raw.blueprintOctets)
-    val lengthById = raw.lengths.associateBy { it.id }
-    val rows = raw.columns.map { columns ->
-        sharedRowOf(columns, lengthById.getValue(columns.id)).also { reservation.charge(it.retained) }
-    }
-    return LoadedWorkspace(raw.revision, raw.ticket, rows, raw.blueprints, raw.hierarchies)
-}
-
-/** A build's admission: every row at twice its octets plus its raw heap and [SHARED_ROW_PREPAY_BYTES], the blueprints at their ratio. */
-internal fun sharedBuildEstimate(lengths: List<RowLength>, blueprintOctets: Long): Long =
-    lengths.sumOf { 2 * it.octets + it.rawHeap + SHARED_ROW_PREPAY_BYTES } + SHARED_BLUEPRINT_RATIO * blueprintOctets
-
-private suspend fun activeBlueprintOctets(): Long {
-    val blueprints = BlueprintService.Blueprints
-    val length = octetLengthOf(blueprints.definition)
-    return blueprints.select(length).where { blueprints.markedAsDeleted eq false }.map { it[length] ?: 0L }.toList().sum()
-}
-
-/** The `loadReadSet` lengths SELECT over every active row. */
-private suspend fun activeRowLengths(): List<RowLength> {
-    val docLen = octetLengthOf(SharedEntities.document)
-    val teamLen = octetLengthOf(SharedEntities.team)
-    val docChars = charLengthOf(SharedEntities.document)
-    val teamChars = charLengthOf(SharedEntities.team)
-    return SharedEntities.select(SharedEntities.id, SharedEntities.blueprintId, docLen, teamLen, docChars, teamChars)
-        .where { SharedEntities.markedAsDeleted eq false }
-        .map { row ->
-            RowLength(
-                row[SharedEntities.id].value,
-                row[SharedEntities.blueprintId].value,
-                octets = (row[docLen] ?: 0L) + (row[teamLen] ?: 0L),
-                chars = (row[docChars] ?: 0L) + (row[teamChars] ?: 0L),
-            )
-        }
-        .toList()
-}
-
-/**
- * Every active row, raw, id ASC; a row whose blueprint is not active (never expected: a blueprint with active entities cannot be
- * deleted) is skipped.
- */
-private suspend fun activeRowColumns(blueprintsById: Map<UInt, EntityService.ActiveBlueprint>): List<RawEntityColumns> =
-    SharedEntities.select(
-        SharedEntities.id, SharedEntities.blueprintId, SharedEntities.identifier, SharedEntities.title, SharedEntities.icon,
-        SharedEntities.team, SharedEntities.document, SharedEntities.createdAt, SharedEntities.updatedAt, SharedEntities.sourceUrl,
-    )
-        .where { SharedEntities.markedAsDeleted eq false }
-        .orderBy(SharedEntities.id, SortOrder.ASC)
-        .map { row ->
-            blueprintsById[row[SharedEntities.blueprintId].value]?.let { blueprint ->
-                RawEntityColumns(
-                    id = row[SharedEntities.id].value,
-                    blueprintId = blueprint.id,
-                    blueprint = blueprint.identifier,
-                    identifier = row[SharedEntities.identifier],
-                    title = row[SharedEntities.title],
-                    icon = row[SharedEntities.icon],
-                    teamRaw = row[SharedEntities.team],
-                    documentRaw = row[SharedEntities.document],
-                    createdAt = row[SharedEntities.createdAt],
-                    updatedAt = row[SharedEntities.updatedAt],
-                    sourceUrl = row[SharedEntities.sourceUrl],
-                )
-            }
-        }
-        .toList()
-        .filterNotNull()

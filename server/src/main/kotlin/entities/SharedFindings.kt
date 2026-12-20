@@ -51,6 +51,30 @@ internal class SharedFindings(private val generation: SharedGeneration) {
         return keptAt(positions)
     }
 
+    /**
+     * Takes over what [earlier] kept for the rows this generation still has, before anyone reads it (2.80.0): only when both hold the same
+     * identities in the same places, because a finding depends on which entities exist; the blueprints are the same, or this generation
+     * would not have been refreshed from [earlier]. All of it or none, on the hold's usual terms: without it every row is judged anew.
+     */
+    fun carryFrom(earlier: SharedGeneration, ledger: ReadLedger) {
+        val rows = generation.rows
+        if (rows.size != earlier.rows.size) return
+        val unchanged = BooleanArray(rows.size) { rows[it] === earlier.rows[it] }
+        if (rows.indices.any { !unchanged[it] && !rows[it].sameIdentityAs(earlier.rows[it]) }) return
+        val carried = rows.indices.map { if (unchanged[it]) earlier.findings.kept.get(it) else null }
+        val bytes = carried.sumOf { if (it.isNullOrEmpty()) 0L else estimatedFindingsBytes(it) }
+        try {
+            ledger.open(countRefusals = false, beside = generation.hold).use { own ->
+                own.charge(bytes)
+                if (generation.adoptBeside(ledger, own, bytes, findings = bytes)) carried.forEachIndexed(kept::set)
+            }
+        } catch (_: ReadBudgetExceeded) {
+            // Contention for the room: nothing was taken over.
+        }
+    }
+
+    private fun SharedRow.sameIdentityAs(other: SharedRow) = blueprint == other.blueprint && identifier == other.identifier
+
     private fun keptAt(positions: IntArray): List<List<EntityFinding>>? {
         val found = ArrayList<List<EntityFinding>>(positions.size)
         for (position in positions) found.add(kept.get(position) ?: return null)
