@@ -198,7 +198,7 @@ class EntityNarrowReadBudgetTest {
     }
 
     @Test
-    fun `an aggregation page's peak follows its source blueprint only`() = testApplication {
+    fun `an aggregation page's peak follows the rows naming its entities, not the source blueprint`() = testApplication {
         usePostgresTestcontainer()
         val net = Net(tag(), TestUsers.seed(uniqueEmail("nb-agg"), "pw"))
         val owner = "${net.tag}a"
@@ -224,16 +224,19 @@ class EntityNarrowReadBudgetTest {
                 net.creator,
             )
             val before = peakOf(owner, narrow = true)
-            assertTrue(before > 0, "the aggregation loads its source blueprint whole")
+            assertTrue(before > 0, "the aggregation loads the rows that point at the page")
             TestEntities.plant(net.targetRows(50, 100, filler = 4000), net.creator)
             assertEquals(before, peakOf(owner, narrow = true), "an unrelated blueprint's rows are not read")
+            val elsewhere = document(relations = mapOf("owner" to "elsewhere"))
+            TestEntities.plant((41..80).map { planted(source, "s$it", elsewhere) }, net.creator)
+            assertEquals(before, peakOf(owner, narrow = true), "nor the source rows that name no entity of the page (2.82.0)")
             TestEntities.plant((11..40).map { planted(source, "s$it", document(relations = mapOf("owner" to "a1"))) }, net.creator)
-            assertTrue(peakOf(owner, narrow = true) > before, "the source blueprint's rows are")
+            assertTrue(peakOf(owner, narrow = true) > before, "the rows naming one of them are")
             val counts = TestEntities.service.list(EntityFilter(owner, null), page20).items.map { it.properties["n"] }
             val wholeCounts = TestEntities.tunedService(narrowReads = false).pageOf(owner).items.map { it.properties["n"] }
             assertEquals(counts, wholeCounts)
         } finally {
-            net.cleanUp(extra = (1..40).map { "s$it" } + (1..10).map { "a$it" })
+            net.cleanUp(extra = (1..80).map { "s$it" } + (1..10).map { "a$it" })
             TestBlueprints.removeInBulk(owner, source)
         }
     }
@@ -268,8 +271,8 @@ class EntityNarrowReadBudgetTest {
                 itemsSerializer,
                 TestEntities.tunedService(readLedger = wholeLedger, narrowReads = false).pageOf(owner).items,
             )
-            // Ten owners, each asking its inbound candidates: 10 questions + 60 candidates are 70 lookups, all of them over a whole
-            // blueprint (nothing is fetched by identity). A cap of 40 refuses the discovery; the default cap does not.
+            // Ten owners, each asking its inbound candidates: 10 questions + 60 candidates are 70 lookups once loaded. A cap of 40
+            // refuses the discovery; the default cap does not.
             val ledger = ReadLedger(64L * 1024 * 1024)
             val capped = TestEntities.tunedService(readLedger = ledger, narrowLimits = NarrowReadLimits(maxLookups = 40))
             assertEquals(expected, blueprintJson.encodeToString(itemsSerializer, capped.pageOf(owner).items))

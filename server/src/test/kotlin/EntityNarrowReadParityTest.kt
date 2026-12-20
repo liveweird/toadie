@@ -433,4 +433,42 @@ class EntityNarrowReadParityTest {
             TestBlueprints.removeInBulk(*definitions.keys.toTypedArray())
         }
     }
+
+    @Test
+    fun `more entities pointing at one than an aggregation counts are cut at the same ones, without a fallback`() = testApplication {
+        usePostgresTestcontainer()
+        val creator = TestUsers.seed(uniqueEmail("np-fan"), "pw")
+        val hub = "np${run}hub"
+        val spoke = "np${run}spoke"
+        val sum = AggregationPropertyDefinition("S", spoke, AggregationCalculationSpec("property", "sum", "n"))
+        val count = AggregationPropertyDefinition("C", spoke, AggregationCalculationSpec("entities", "count"))
+        val definitions = mapOf(
+            hub to BlueprintDefinition(aggregationProperties = mapOf("sum" to sum, "count" to count)),
+            spoke to BlueprintDefinition(
+                schema = BlueprintSchema(properties = mapOf("n" to PropertyDefinition(type = "number"))),
+                relations = mapOf("r1" to relation(hub, many = false), "r2" to relation(hub, many = true)),
+            ),
+        )
+        // Every third names h1 twice in one list: the repeats take places under the fan-out bound, in the order the rows are stored.
+        val spokes = (1..1_100).map { n ->
+            val relations = if (n % 3 == 0) """{"r2":["h1","h2","h1"]}""" else """{"r1":"h1"}"""
+            TestEntities.Planted(spoke, "s$n", """{"properties":{"n":$n},"relations":$relations}""")
+        }
+        val hubs = listOf("h1", "h2", "h3").map { TestEntities.Planted(hub, it) }
+        try {
+            val encoded = definitions.mapValues { blueprintJson.encodeToString(BlueprintDefinition.serializer(), it.value) }
+            TestBlueprints.plant(encoded, creator)
+            TestEntities.plant(hubs + spokes, creator)
+            val rows = allPages(EntityFilter(hub, null), 20, "fan-out").associateBy { it.identifier }
+            rows.values.forEach { readParity(it.id, "fan-out ${it.identifier}") }
+            val counted = rows.getValue("h1").properties["count"].toString().toInt()
+            assertTrue(counted in 500..999, "the bound cut the 1,100 entities ($counted counted)")
+            assertEquals("366", rows.getValue("h2").properties["count"].toString())
+            assertEquals("0", rows.getValue("h3").properties["count"].toString())
+            assertNoAbandons("fan-out")
+        } finally {
+            TestEntities.removeInBulk(*(hubs + spokes).map { it.identifier }.toTypedArray())
+            TestBlueprints.removeInBulk(hub, spoke)
+        }
+    }
 }

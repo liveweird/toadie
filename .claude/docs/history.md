@@ -221,14 +221,15 @@ Since 2.60.0 an entity list page and a single read fetch (and reserve) only the 
 findings' existence checks, the effective team's ownership hops, mirror landings and forward aggregation candidates,
 found by running the response's own functions against a recording index and resolved by identity
 (`entities/EntityNarrowRead.kt`, `ENTITY_NARROW_READS` default `true`, `false` = the 2.59.0 read; responses
-byte-identical, inbound aggregations keep their source blueprints whole, any cap falls back to the whole path) — see
-`.claude/docs/security.md` "A page or single read fetches only the rows its answer consults".
+byte-identical, any cap falls back to the whole path) — see `.claude/docs/security.md` "A page or single read fetches
+only the rows its answer consults". Since 2.82.0 that includes the entities an aggregation counts because they point at the
+one shown (before, their whole blueprints were loaded): an index names them (`.claude/docs/persistence.md` "V66: entity
+relation targets"), for a page, a single read and a create's response.
 
 Since 2.69.0 a write judges its document the same way — create, update, sync, bulk and source-sync rows and both import
 passes probe exactly the (blueprint, identifier) pairs `entityFindings` named by identity inside their V28-locked
 transaction instead of loading every row of every related blueprint, the import's create keeps only the id and stamp (no
-read-back, no response), and the create caps are one aggregate statement (a public create on a blueprint with an inbound
-aggregation still loads its source rows whole); a bound or `ENTITY_NARROW_READS=false` is 2.68.0's whole write — see
+read-back, no response), and the create caps are one aggregate statement; a bound or `ENTITY_NARROW_READS=false` is 2.68.0's whole write — see
 `.claude/docs/security.md` "A write judges a document against the rows it names, not the rows it might name".
 
 Since 2.52.0 a runner may report the verdict `NOT_APPLICABLE` (its check does not apply to the asset; contract change

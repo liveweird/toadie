@@ -4,8 +4,9 @@ import ch.nokillswit.blueprints.BlueprintDefinition
 import ch.nokillswit.blueprints.BlueprintTiers
 import ch.nokillswit.blueprints.RelationDefinition
 import ch.nokillswit.entities.EntityService
-import ch.nokillswit.entities.EntitySnapshot
 import ch.nokillswit.entities.ENTITY_IDENTITY_PROBE_SQL
+import ch.nokillswit.entities.ENTITY_INBOUND_PROBE_SQL
+import ch.nokillswit.entities.InboundKey
 import ch.nokillswit.entities.LoadedRow
 import ch.nokillswit.entities.MAX_ENTITY_IDENTIFIER_LENGTH
 import ch.nokillswit.entities.NarrowAbandon
@@ -17,6 +18,7 @@ import ch.nokillswit.entities.Probed
 import ch.nokillswit.entities.RawEntityColumns
 import ch.nokillswit.entities.RowLength
 import ch.nokillswit.entities.identityProbeStatement
+import ch.nokillswit.entities.inboundProbeStatement
 import ch.nokillswit.entities.storable
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -45,7 +47,6 @@ class NarrowEntityIndexTest {
     private val outside = blueprint(4u, "outside")
     private val all = listOf(team, service, dependency, outside)
     private val byIdentifier = all.associateBy { it.identifier }
-    private val byId = all.associateBy { it.id }
 
     private fun loaded(id: UInt, blueprint: EntityService.ActiveBlueprint, identifier: String, relations: String = "{}") = LoadedRow(
         RawEntityColumns(
@@ -55,11 +56,9 @@ class NarrowEntityIndexTest {
         shown = false, reservation = null,
     )
 
-    /** `allowed` = service, _team, dependency (never `outside`); `dependency` whole, holding `d1`. */
-    private fun index(limits: NarrowReadLimits = NarrowReadLimits()): NarrowEntityIndex {
-        val wholeRows = EntitySnapshot(listOf(loaded(30u, dependency, "d1")), byIdentifier, byId)
-        return NarrowEntityIndex(byIdentifier, setOf("service", "_team", "dependency"), setOf("dependency"), wholeRows, limits)
-    }
+    /** `allowed` = service, _team, dependency (never `outside`); inbound questions may be asked about `service`. */
+    private fun index(limits: NarrowReadLimits = NarrowReadLimits()) =
+        NarrowEntityIndex(byIdentifier, setOf("service", "_team", "dependency"), setOf("service"), limits)
 
     private fun abandonReason(block: () -> Unit): String = assertFailsWith<RuntimeException> { block() }.message.orEmpty()
 
@@ -115,17 +114,13 @@ class NarrowEntityIndexTest {
     }
 
     @Test
-    fun `a whole blueprint answers from its rows and a blueprint outside the allowed set has none, neither records anything`() {
+    fun `a blueprint outside the allowed set has no rows and records nothing`() {
         val index = index()
         index.beginPass()
-        assertTrue(index.targetExists("dependency", "d1"))
-        assertFalse(index.targetExists("dependency", "D1"), "byte-exact")
-        assertNotNull(index.row("dependency", "d1"))
-        assertNull(index.row("dependency", "d2"))
         assertFalse(index.targetExists("outside", "o1"))
         assertNull(index.row("outside", "o1"))
         assertNull(index.row("no-such-blueprint", "x"))
-        assertTrue(index.pendingDemands().isEmpty())
+        assertTrue(index.settled)
     }
 
     @Test
@@ -152,25 +147,51 @@ class NarrowEntityIndexTest {
     }
 
     @Test
-    fun `an inbound question abandons unless its source blueprint was loaded whole`() {
+    fun `an inbound question abandons about a blueprint that is no source, and unfiltered`() {
         val index = index()
-        assertTrue(index.inboundFrom("service", "s1", "dependency").isEmpty())
-        assertEquals("INBOUND_SOURCE", abandonReason { index.inboundFrom("service", "s1", "outside") })
-        assertEquals("INBOUND_SOURCE", abandonReason { index.inbound("service", "s1") })
+        assertEquals("INBOUND_SOURCE", abandonReason { index.inboundFrom("_team", "t1", "dependency") })
+        assertEquals("INBOUND_SOURCE", abandonReason { index.inboundFrom("_team", "t1", "outside") })
+        assertEquals("INBOUND_SOURCE", abandonReason { index.inbound("_team", "t1") })
     }
 
     @Test
-    fun `an inbound question about a non-whole target blueprint is answered from the whole source rows only`() {
-        val withReference = NarrowEntityIndex(
-            byIdentifier, setOf("service", "_team", "dependency"), setOf("service"),
-            EntitySnapshot(
-                listOf(loaded(40u, service, "s1", """{"owner":"t1"}"""), loaded(41u, service, "s2", """{"owner":"t2"}""")),
-                byIdentifier, byId,
+    fun `an inbound question is a demand once, then answered exactly from the loaded rows in id order`() {
+        val index = index()
+        val key = InboundKey(2u, "t1")
+        index.beginPass()
+        assertTrue(index.inboundFrom("_team", "t1", "service").isEmpty())
+        assertEquals(setOf(key), index.pendingInbound())
+        assertFalse(index.settled)
+        // The probe answers a superset, in any order: s3 names the identifier in another case, s2 another team.
+        index.addLoaded(
+            listOf(
+                loaded(43u, service, "s4", """{"owner":"t1"}"""), loaded(42u, service, "s3", """{"owner":"T1"}"""),
+                loaded(41u, service, "s2", """{"owner":"t2"}"""), loaded(40u, service, "s1", """{"owner":"t1"}"""),
             ),
-            NarrowReadLimits(),
         )
-        assertEquals(listOf("s1"), withReference.inboundFrom("_team", "t1", "service", "owner").map { it.source.identifier })
-        assertTrue(withReference.inboundFrom("_team", "t1", "service", "other").isEmpty())
+        index.recordInbound(setOf(key))
+        index.beginPass()
+        assertEquals(listOf("s1", "s4"), index.inboundFrom("_team", "t1", "service", "owner").map { it.source.identifier })
+        assertTrue(index.inboundFrom("_team", "t1", "service", "other").isEmpty())
+        assertTrue(index.inboundFrom("dependency", "t1", "service").isEmpty(), "no relation of service targets a dependency")
+        assertTrue(index.settled)
+        assertNotNull(index.row("service", "s1"), "a row loaded for an inbound question answers by identity too")
+        assertTrue(index.targetExists("service", "s2"))
+        assertTrue(index.settled)
+        index.inboundFrom("_team", "t2", "service")
+        assertEquals(setOf(InboundKey(2u, "t2")), index.pendingInbound(), "s2 is loaded, but whether it is the only one was never asked")
+        index.seal()
+        assertEquals(2, index.inboundFrom("_team", "t1", "service").size)
+        assertEquals("UNDEMANDED_LOOKUP", abandonReason { index.inboundFrom("_team", "t2", "service") })
+    }
+
+    @Test
+    fun `an inbound question about an identifier no entity can have is answered at once`() {
+        val index = index()
+        index.beginPass()
+        assertTrue(index.inboundFrom("_team", "", "service").isEmpty())
+        assertTrue(index.inboundFrom("_team", "\ud800", "service").isEmpty())
+        assertTrue(index.settled)
     }
 
     @Test
@@ -185,25 +206,19 @@ class NarrowEntityIndexTest {
         lookups.targetExists("_team", "a")
         lookups.targetExists("_team", "b")
         assertEquals("LOOKUPS", abandonReason { lookups.targetExists("_team", "c") })
-        // Every answer counts, a whole blueprint's and each inbound candidate included: discovery runs inside the read transaction.
-        val whole = NarrowEntityIndex(
-            byIdentifier, setOf("service", "_team", "dependency"), setOf("service"),
-            EntitySnapshot(
-                listOf(loaded(40u, service, "s1", """{"owner":"t1"}"""), loaded(41u, service, "s2", """{"owner":"t1"}""")),
-                byIdentifier, byId,
-            ),
-            NarrowReadLimits(maxLookups = 3),
+        val inbound = index(NarrowReadLimits(maxIdentities = 2))
+        assertEquals(
+            "IDENTITIES",
+            abandonReason { inbound.meterProbes(three.take(1), setOf(InboundKey(2u, "t1"), InboundKey(2u, "t2"))) },
+            "the inbound questions count as identities",
         )
-        whole.beginPass()
-        assertEquals(2, whole.inboundFrom("_team", "t1", "service", "owner").size, "a question and its two candidates are three lookups")
-        assertEquals("LOOKUPS", abandonReason { whole.row("service", "s1") })
-        val wholeExists = NarrowEntityIndex(
-            byIdentifier, setOf("service"), setOf("service"),
-            EntitySnapshot(emptyList(), byIdentifier, byId),
-            NarrowReadLimits(maxLookups = 1),
-        )
-        wholeExists.targetExists("service", "s1")
-        assertEquals("LOOKUPS", abandonReason { wholeExists.targetExists("service", "s2") })
+        // Every answer counts, each inbound candidate included: discovery runs inside the read transaction.
+        val fan = index(NarrowReadLimits(maxLookups = 3))
+        fan.addLoaded(listOf(loaded(40u, service, "s1", """{"owner":"t1"}"""), loaded(41u, service, "s2", """{"owner":"t1"}""")))
+        fan.recordInbound(setOf(InboundKey(2u, "t1")))
+        fan.beginPass()
+        assertEquals(2, fan.inboundFrom("_team", "t1", "service", "owner").size, "a question and its two candidates are three lookups")
+        assertEquals("LOOKUPS", abandonReason { fan.row("service", "s1") })
         assertEquals("ROUNDS", abandonReason { index().exhaustedRounds() })
     }
 
@@ -232,6 +247,16 @@ class NarrowEntityIndexTest {
         assertFalse(storable("a\ud800b"))
         assertFalse(storable("a\udc00b"))
         assertFalse(storable("a\ud800"))
+    }
+
+    @Test
+    fun `the inbound probe statement text never depends on the questions`() {
+        val one = inboundProbeStatement(setOf(InboundKey(1u, "a")))
+        val many = inboundProbeStatement((1..200).map { InboundKey((it % 3).toUInt(), "quote\" $it") }.toSet())
+        assertEquals(one.first, many.first)
+        assertEquals(2, ENTITY_INBOUND_PROBE_SQL.count { it == '?' })
+        assertEquals(listOf<Any?>("""["a"]""", "[1]"), one.second.map { it.second })
+        assertEquals("[1,2,0]", many.second.last().second)
     }
 
     @Test

@@ -41,10 +41,7 @@ internal suspend fun <T> NarrowReads.judgeByIdentity(
 ): T? {
     if (!enabled) return null
     val blueprintsByIdentifier = activeBlueprints.associateBy { it.identifier }
-    val blueprintsById = activeBlueprints.associateBy { it.id }
-    val index = NarrowEntityIndex(
-        blueprintsByIdentifier, allowed, emptySet(), EntitySnapshot(emptyList(), blueprintsByIdentifier, blueprintsById), limits,
-    )
+    val index = NarrowEntityIndex(blueprintsByIdentifier, allowed, inboundSources = emptySet(), limits)
     return try {
         settle(index, blueprintsByIdentifier, limits.maxRounds, judge)
     } catch (abandon: NarrowReadAbandoned) {

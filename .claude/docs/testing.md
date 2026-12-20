@@ -840,13 +840,14 @@ reads the clock), and a fixed hostile-reference fixture. `EntityNarrowReadBudget
 `ReadLedger.peak`: a reference-free page answers on a one-byte ledger, the peak does not grow when unreferenced rows are
 added to a target blueprint, the exact peak admits and one byte less is the own-request `400` with nothing in flight, a
 sibling holding capacity minus one is a `429` and the read answers once it lets go, an aggregation page's peak follows
-its source blueprint only, each cap (injected `NarrowReadLimits`) returns the whole path's response, counts once and
+the source rows that name its entities only, each cap (injected `NarrowReadLimits`) returns the whole path's response, counts once and
 never double-books, and a service page of 20 on the sample ontology prints its before/after peak.
-`NarrowEntityIndexTest` (pure) pins demand recording, known absence, a whole blueprint, a blueprint outside the allowed
-set, a sealed miss, an inbound question over a non-whole source, the caps and `storable`; `EntityProbeCompletenessTest`
+`NarrowEntityIndexTest` (pure) pins demand recording, known absence, a blueprint outside the allowed set, a sealed miss,
+an inbound question (a demand once, then exact, in id order; refused about a blueprint that is no source), the caps and `storable`; `EntityProbeCompletenessTest`
 (pure, randomized) pins that every lookup `computedProperties`, the effective team and `entityFindings` make is one
-`probeComputedLookups` makes or concerns an `inboundAggregationBlueprints` blueprint; `EntityIdentityProbeSqlPlanTest`
-pins the shipped probe's plan. A test that relied on list/read reserving whole target blueprints is updated by giving it
+`probeComputedLookups` makes, and asks inbound only about an `inboundAggregationBlueprints` blueprint;
+`EntityIdentityProbeSqlPlanTest` and `EntityInboundProbeSqlPlanTest` pin the shipped probes' plans, and
+`EntityRelationTargetsTest` that the V66 function names every identifier Kotlin reads from a stored document. A test that relied on list/read reserving whole target blueprints is updated by giving it
 a real content demand (a mirror through the relation), never by weakening its assertion.
 
 #### Narrow writes (2.69.0)
@@ -1499,7 +1500,7 @@ HTTP for the row cap (`conformance.maxRules` = rows held + 1) and at service lev
 - **Applies when:** adding or changing a test that asserts a PostgreSQL `EXPLAIN` plan (the `Conformance*SqlPlanTest`
   classes: `ConformanceDueSqlPlanTest`, `ConformanceLatestHeadSqlPlanTest`, `ConformanceQueryFactsSqlPlanTest`,
   `ConformanceHistorySqlPlanTest`, `ConformanceReopenSqlPlanTest`, and the entity read's
-  `EntityIdentityProbeSqlPlanTest`). The pure planners (`EntityBulkPlanTest`, `EntityImportPlanTest`,
+  `EntityIdentityProbeSqlPlanTest` and `EntityInboundProbeSqlPlanTest`). The pure planners (`EntityBulkPlanTest`, `EntityImportPlanTest`,
   `BlueprintImportPlanTest`) are not SQL plans and keep their names.
 - **Requirement:** read the plan through `explainOverSeededData` (`PlanTestSupport.kt`): ONE transaction, rolled back at
   the end, that seeds rows the test created itself (never `SELECT ... FROM entities LIMIT n` over other tests' rows; the

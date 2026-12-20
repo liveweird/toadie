@@ -74,10 +74,8 @@ internal suspend fun EntityService.createRow(
 
 /**
  * The index the response of a created entity is built from, loaded inside the write transaction before the insert: the narrowed discovery
- * of a read ([loadResponseIndex] — the rows the response consults, found by identity) from the row about to be stored, or the whole
- * `narrowTargets` load of 2.68.0 when a bound is crossed — or when the blueprint has an INBOUND aggregation: its discovery would rehearse
- * (and evaluate) the inbound lookups over the whole source blueprints under the V28 lock, work 2.68.0 did after the commit, so those
- * creates load the rows and nothing more under the lock, as before. No reservation: writers are exempt.
+ * of a read ([loadResponseIndex] — the rows the response consults, those that already point at the new identifier included) from the row
+ * about to be stored, or the whole `narrowTargets` load of 2.68.0 when a bound is crossed. No reservation: writers are exempt.
  */
 private suspend fun EntityService.loadCreateResponseIndex(
     request: EntityRequest,
@@ -92,10 +90,6 @@ private suspend fun EntityService.loadCreateResponseIndex(
         document = document, storedTeam = request.team, createdBy = callerId, creatorName = "", creatorDeleted = false,
         createdAt = now, updatedAt = now, sourceUrl = null, lastSyncedAt = 0L,
     )
-    val definitionsByIdentifier = activeBlueprints.associate { it.identifier to it.definition }
-    val inbound = inboundAggregationBlueprints(blueprint.definition, definitionsByIdentifier)
-        .intersect(narrowTargets(listOf(blueprint.definition), definitionsByIdentifier, computed = true))
-    if (inbound.isNotEmpty()) return loadResponseIndex(listOf(aboutToBeStored), activeBlueprints, null, null)
     return try {
         loadResponseIndex(listOf(aboutToBeStored), activeBlueprints, null, narrowReads.limitsIf(narrowReads.enabled))
     } catch (abandon: NarrowReadAbandoned) {

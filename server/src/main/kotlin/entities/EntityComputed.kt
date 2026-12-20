@@ -364,8 +364,8 @@ internal fun probeComputedLookups(
 }
 
 /**
- * The blueprints an aggregation of [definition] may ask [EntityIndex.inboundFrom] about — whole-blueprint sources, because "who points
- * at this entity" cannot be answered by identity: [computedPathBlueprints] of a copy holding no mirrors and only the aggregations that
+ * The blueprints an aggregation of [definition] may ask [EntityIndex.inboundFrom] about — the sources a narrowed read probes for "who
+ * points at this entity" ([ENTITY_INBOUND_PROBE_SQL]): [computedPathBlueprints] of a copy holding no mirrors and only the aggregations that
  * can look inbound (no `pathFilter`, or an entry starting at the aggregation's own target). A forward-only aggregation is not here: its
  * candidates are found by landing hops, one row at a time.
  */
