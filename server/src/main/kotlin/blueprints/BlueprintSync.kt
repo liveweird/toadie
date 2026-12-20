@@ -16,7 +16,7 @@ import org.jetbrains.exposed.v1.r2dbc.update
 /**
  * Source references & HTTP re-sync (2.10.0, V38) — the `entities/EntitySync.kt` twin, one level
  * up. Declared as `BlueprintService` EXTENSION functions (the `entities/EntityFilter.kt`
- * `inheritedTeamMatches` idiom) purely to keep `BlueprintService.kt` under the repo's
+ * `entityPageRowsWithRevision` idiom) purely to keep `BlueprintService.kt` under the repo's
  * `LargeClass` threshold (`config/detekt/detekt.yml`); `writeTransaction`/`applyUpdate`/
  * `activeRows`/`active` widened to `internal` so this file can reach them.
  */

@@ -115,6 +115,32 @@ private fun ownershipPathStep(
     return relation.target to next
 }
 
+/** One hop of an ownership walk: the single relation it follows and the blueprint that relation targets. */
+internal data class OwnershipHop(val relation: String, val target: String)
+
+/**
+ * The hops [inheritedTeam] takes from a row of [definition] to the row whose STORED team is the effective one, decided by the
+ * definitions alone: the walk never looks at a row to choose its way, only to find the next one. Null when no row of [definition] can
+ * have an inherited team — the definition is not Inherited, or the walk gives up on every row for one of the static reasons
+ * [inheritedTeam] lists (a blank path, an unknown or `many` relation, an unknown target, the hop budget, a path that ends while the
+ * landed blueprint is still Inherited).
+ */
+internal fun ownershipHops(
+    definition: BlueprintDefinition,
+    blueprintsByIdentifier: Map<String, BlueprintDefinition>,
+): List<OwnershipHop>? {
+    if (!isInherited(definition)) return null
+    val hops = mutableListOf<OwnershipHop>()
+    var current = definition
+    for (segment in definition.ownership?.path?.split('.')?.filter { it.isNotBlank() }.orEmpty().take(MAX_OWNERSHIP_HOPS)) {
+        val relation = current.relations[segment]?.takeIf { !it.many } ?: return null
+        hops += OwnershipHop(segment, relation.target)
+        current = blueprintsByIdentifier[relation.target] ?: return null
+        if (!isInherited(current)) return hops
+    }
+    return null
+}
+
 /**
  * The blueprint identifiers [EntityService]'s snapshot must include active entities for, so
  * [inheritedTeam]'s walk never queries the database mid-transaction: every relation TARGET named

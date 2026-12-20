@@ -268,15 +268,15 @@ ch.nokillswit
 │                       EntityOwnership.kt (v1.26.0, phase 4 — ownership rules: Direct/absent
 │                       blueprints validate stored `team` against `_team` entities; Inherited
 │                       blueprints compute team at read time via path-walking; `format: team|user`
-│                       properties validated similarly; + `teamValueMatches`, the in-memory twin
-│                       of `jsonStringOrArrayContainsFolded` behind the team filter's Inherited
-│                       half), EntityReferences.kt (pure
+│                       properties validated similarly; + `ownershipHops`, the
+│                       hops a walk takes, behind the team filter's Inherited half),
+│                       EntityReferences.kt (pure
 │                       `entityTargets`/`withEntityTargetRenamed`), EntityFilter.kt (the shared
 │                       list/graph filter set — the `catalog/CatalogFileFilter.kt` shape, one
 │                       level down: `EntityFilter`/`EntityGraphFilter`, the `q`/blueprint-lookup
-│                       helpers, and the team-match predicate + `inheritedTeamMatches`, the
-│                       v1.30.0 in-memory Inherited-ownership resolver behind the `team` filter's
-│                       SQL `id IN (…)` disjunct), EntityReadBudget.kt (2.4.0 — the measured
+│                       helpers, and the team-match predicate `teamPredicate`, whose Inherited
+│                       half is SQL since 2.76.0), EntityRelationSql.kt (2.76.0 — an entity's
+│                       stored relation value as `jsonb`, for that half), EntityReadBudget.kt (2.4.0 — the measured
 │                       decoded-heap estimator `estimatedHeapBytes`; `EntityWorkspaceRead.kt`'s
 │                       `WorkspaceRow`/`EntitySnapshot`/`loadReadSet` charge the `ReadLedger` with
 │                       it — see `.claude/docs/security.md` "Entity read memory budget"), EntityService.kt

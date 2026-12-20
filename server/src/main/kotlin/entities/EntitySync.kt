@@ -23,7 +23,7 @@ import org.jetbrains.exposed.v1.r2dbc.update
 /**
  * Source references & HTTP re-sync (2.9.0, V37) — the `catalog/CatalogFileService.kt`
  * `syncFromRepo`/`syncState` twin, one level down. Declared as `EntityService` EXTENSION
- * functions (the `entities/EntityFilter.kt` `inheritedTeamMatches` idiom) purely to keep
+ * functions (the `entities/EntityFilter.kt` `entityPageRowsWithRevision` idiom) purely to keep
  * `EntityService.kt` under the repo's `LargeClass` threshold (`config/detekt/detekt.yml`);
  * `writeTransaction`/`applyUpdate` widened to `internal` so this file can reach them.
  */

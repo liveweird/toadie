@@ -15,9 +15,11 @@ import ch.nokillswit.entities.EntityRequest
 import ch.nokillswit.entities.EntityResponse
 import ch.nokillswit.entities.MAX_OWNERSHIP_HOPS
 import ch.nokillswit.entities.OwnedRow
+import ch.nokillswit.entities.OwnershipHop
 import ch.nokillswit.entities.effectiveTeam
 import ch.nokillswit.entities.inheritedTeam
 import ch.nokillswit.entities.isInherited
+import ch.nokillswit.entities.ownershipHops
 import ch.nokillswit.entities.ownershipPathBlueprints
 import ch.nokillswit.users.UserRole
 import io.ktor.client.HttpClient
@@ -180,6 +182,43 @@ class EntityOwnershipTest {
         val lookup = { bp: String, id: String -> rowsByKey[bp to id] }
         val document = doc(mapOf("r1" to JsonPrimitive("e1")))
         assertNull(inheritedTeam(document, def, defsByIdentifier, lookup))
+    }
+
+    @Test
+    fun `ownershipHops names the hops the walk takes, and none when no row can inherit a team`() {
+        val direct = BlueprintDefinition(ownership = OwnershipDefinition(type = "Direct"))
+        fun inherited(path: String?, vararg relations: Pair<String, RelationDefinition>) =
+            BlueprintDefinition(relations = mapOf(*relations), ownership = OwnershipDefinition(type = "Inherited", path = path))
+
+        val service = inherited("domain", "domain" to relation("domain"))
+        val known = mapOf("service" to service, "domain" to direct)
+        val oneHop = inherited("domain.ignored", "domain" to relation("domain"))
+        assertEquals(listOf(OwnershipHop("domain", "domain")), ownershipHops(oneHop, known), "it stops at the first Direct blueprint")
+        val twoHops = inherited("service.domain", "service" to relation("service"))
+        assertEquals(listOf(OwnershipHop("service", "service"), OwnershipHop("domain", "domain")), ownershipHops(twoHops, known))
+
+        assertNull(ownershipHops(direct, known), "not Inherited")
+        assertNull(ownershipHops(inherited(null), known), "no path")
+        assertNull(ownershipHops(inherited(" . "), known), "a blank path")
+        assertNull(ownershipHops(inherited("nope"), known), "an unknown relation")
+        assertNull(ownershipHops(inherited("domain", "domain" to relation("domain", many = true)), known), "a many relation")
+        assertNull(ownershipHops(inherited("domain", "domain" to relation("gone")), known), "an unknown target")
+        assertNull(ownershipHops(inherited("service", "service" to relation("service")), known), "still Inherited where the path ends")
+    }
+
+    @Test
+    fun `ownershipHops gives up past the hop budget, and not at it`() {
+        // `self` targets its own Inherited blueprint, so every segment but the last stays Inherited.
+        fun path(hops: Int) = (List(hops - 1) { "self" } + "domain").joinToString(".")
+        fun looping(hops: Int) = BlueprintDefinition(
+            relations = mapOf("self" to relation("loop"), "domain" to relation("domain")),
+            ownership = OwnershipDefinition(type = "Inherited", path = path(hops)),
+        )
+        fun known(loop: BlueprintDefinition) = mapOf("loop" to loop, "domain" to BlueprintDefinition())
+        val atBudget = looping(MAX_OWNERSHIP_HOPS)
+        assertEquals(MAX_OWNERSHIP_HOPS, ownershipHops(atBudget, known(atBudget))?.size)
+        val pastBudget = looping(MAX_OWNERSHIP_HOPS + 1)
+        assertNull(ownershipHops(pastBudget, known(pastBudget)))
     }
 
     @Test

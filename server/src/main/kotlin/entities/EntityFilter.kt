@@ -1,27 +1,23 @@
 package ch.nokillswit.entities
 
 import ch.nokillswit.blueprints.SYSTEM_TEAM_BLUEPRINT
-import ch.nokillswit.blueprints.blueprintJson
-import ch.nokillswit.infra.concurrency.ReadLedger
 import ch.nokillswit.infra.db.containsNormalized
 import ch.nokillswit.infra.db.currentOntologyRevision
 import ch.nokillswit.infra.db.jsonStringOrArrayContainsFolded
-import ch.nokillswit.infra.db.lowerByDatabase
 import ch.nokillswit.infra.db.ontologyRevisionExpression
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.applyPaging
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
-import kotlinx.serialization.json.JsonElement
+import org.jetbrains.exposed.v1.core.Expression
 import org.jetbrains.exposed.v1.core.LowerCase
 import org.jetbrains.exposed.v1.core.Op
+import org.jetbrains.exposed.v1.core.alias
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
-import org.jetbrains.exposed.v1.core.inList
+import org.jetbrains.exposed.v1.core.inSubQuery
 import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.core.stringParam
 import org.jetbrains.exposed.v1.r2dbc.select
-import org.jetbrains.exposed.v1.r2dbc.selectAll
 
 // The entity list/graph filter set, shared by `EntityService.list`/`EntityService.graph` — the
 // `catalog/CatalogFileFilter.kt` shape, one level down: SQL predicates (this file) and the
@@ -106,71 +102,56 @@ private fun teamSelfMatch(value: String, blueprintsByIdentifierFolded: Map<Strin
     }
 
 /**
- * ONE SQL predicate covering all three ways a row matches `team`: the STORED
- * `Entities.team` column (Direct/absent ownership), the `_team` self-match, and —
- * v1.30.0 — an explicit `id IN (…)` disjunct for Inherited rows whose EFFECTIVE team was
- * resolved in memory by [inheritedTeamMatches] over the same committed read. The `IN`
- * disjunct is added only when [inheritedIds] is non-empty, so an entirely Direct/absent
- * scope never renders `id IN ()`. `count()`/paging/sort stay pure SQL either way.
+ * ONE SQL predicate covering all three ways a row matches `team`: the STORED `Entities.team` column (Direct/absent ownership), the
+ * `_team` self-match, and — v1.30.0 — the EFFECTIVE team of the rows of an Inherited blueprint among [candidates]
+ * ([inheritedTeamMatch]; an Inherited blueprint stores no `team`, so the first half can never see them). Since 2.76.0 the whole filter is
+ * this predicate: no row is read into memory to answer it, so it costs a read no ledger room and every reader — the list, the graph and
+ * the Errors report on both their paths, the conversion export — matches the same rows by the same PostgreSQL `lower()`.
  */
 internal fun teamPredicate(
     team: String,
+    candidates: List<ActiveBlueprint>,
+    blueprintsByIdentifier: Map<String, ActiveBlueprint>,
     blueprintsByIdentifierFolded: Map<String, ActiveBlueprint>,
-    inheritedIds: List<UInt>,
 ): Op<Boolean> {
-    val membership = Entities.team.jsonStringOrArrayContainsFolded(team)
-    val selfMatch = teamSelfMatch(team, blueprintsByIdentifierFolded)
-    var predicate = if (selfMatch == null) membership else membership or selfMatch
-    if (inheritedIds.isNotEmpty()) {
-        predicate = predicate or (Entities.id inList inheritedIds)
+    val definitionsByIdentifier = blueprintsByIdentifier.mapValues { it.value.definition }
+    val inherited = candidates.mapNotNull { candidate ->
+        ownershipHops(candidate.definition, definitionsByIdentifier)
+            ?.let { hops -> inheritedTeamMatch(team, candidate, hops, blueprintsByIdentifier) }
     }
-    return predicate
+    val selfMatch = teamSelfMatch(team, blueprintsByIdentifierFolded)
+    return (listOfNotNull(Entities.team.jsonStringOrArrayContainsFolded(team), selfMatch) + inherited).reduce { a, b -> a or b }
 }
 
 /**
- * Resolves which of [candidates]' active entities have an EFFECTIVE team ([effectiveTeam])
- * matching [team] — the read-side counterpart of the Inherited ownership rule
- * (`entities/EntityOwnership.kt`): Inherited blueprints store no `team` column at all, so
- * the SQL predicate above can never see them. Runs INSIDE the caller's existing plain read
- * transaction (no extra lock), over the SAME snapshot every other read builds — via
- * [EntityService.rowLookupFor], the one narrow accessor into `EntityService`'s otherwise-private
- * snapshot machinery — so a multi-hop Inherited chain resolves without querying the database
- * mid-walk. Returns `emptyList()` — with NO query issued — when no candidate blueprint is
- * Inherited, so an all-Direct/absent scope pays nothing extra. Declared as an extension on
- * [EntityService] (rather than a free function) purely to reach [EntityService.rowLookupFor];
- * `Entities`/`ActiveBlueprint` are ordinary parameters/globals like every other helper here.
+ * The rows of the Inherited blueprint [candidate] whose effective team ([effectiveTeam]) contains [team]: [inheritedTeam]'s walk over
+ * [hops] run backwards in SQL, as nested uncorrelated subqueries PostgreSQL evaluates once each. The innermost selects the active rows
+ * of the last hop's blueprint whose STORED team contains [team]; every level above it, the rows whose relation value is the identifier
+ * of one of those. The comparison is `jsonb` against `jsonb`, so it is exact in value and type, as the walk's: only a single JSON STRING
+ * equal byte for byte to an active row's identifier resolves.
  */
-internal suspend fun EntityService.inheritedTeamMatches(
+private fun inheritedTeamMatch(
     team: String,
-    candidates: List<ActiveBlueprint>,
+    candidate: ActiveBlueprint,
+    hops: List<OwnershipHop>,
     blueprintsByIdentifier: Map<String, ActiveBlueprint>,
-    reservation: ReadLedger.Reservation? = null,
-): List<UInt> {
-    val inherited = candidates.filter { isInherited(it.definition) }
-    if (inherited.isEmpty() || NUL in team) return emptyList()
-    val inheritedById = inherited.associateBy { it.id }
-    val definitionsByIdentifier = blueprintsByIdentifier.mapValues { it.value.definition }
-    val rowLookup = rowLookupFor(inherited.map { it.definition }, blueprintsByIdentifier, reservation)
-    val effectiveTeams = Entities.selectAll()
-        .where { (Entities.blueprintId inList inherited.map { it.id }) and (Entities.markedAsDeleted eq false) }
-        .map { row ->
-            val definition = inheritedById.getValue(row[Entities.blueprintId].value).definition
-            val document = blueprintJson.decodeFromString<EntityDocument>(row[Entities.document])
-            val storedTeam = row[Entities.team]?.let { blueprintJson.decodeFromString<JsonElement>(it) }
-            val effective = effectiveTeam(storedTeam, document, definition, definitionsByIdentifier, rowLookup)
-            row[Entities.id].value to teamValues(effective).filter { NUL !in it }
+): Op<Boolean> {
+    fun ownedThrough(depth: Int, document: Expression<String>): Op<Boolean> {
+        val hop = hops[depth]
+        val owner = Entities.alias("owner_$depth")
+        val matches = if (depth == hops.lastIndex) {
+            owner[Entities.team].jsonStringOrArrayContainsFolded(team)
+        } else {
+            ownedThrough(depth + 1, owner[Entities.document])
         }
-        .toList()
-    // The comparison is the DATABASE's lower() (the stored half's own fold), never Kotlin's: ONE statement folds the filter and every
-    // distinct effective value, in this same transaction. A filter or value holding U+0000 matches nothing and is never sent.
-    val distinct = effectiveTeams.flatMap { it.second }.distinct()
-    val folded = lowerByDatabase(listOf(team) + distinct)
-    val filterKey = folded.first()
-    val keyByValue = distinct.zip(folded.drop(1)).toMap()
-    return effectiveTeams.filter { (_, values) -> values.any { keyByValue[it] == filterKey } }.map { it.first }
+        val owners = owner.select(ToJsonb(owner[Entities.identifier])).where {
+            (owner[Entities.blueprintId] eq blueprintsByIdentifier.getValue(hop.target).id) and
+                (owner[Entities.markedAsDeleted] eq false) and matches
+        }
+        return RelationValue(document, hop.relation) inSubQuery owners
+    }
+    return (Entities.blueprintId eq candidate.id) and ownedThrough(0, Entities.document)
 }
-
-private const val NUL = '\u0000'
 
 /**
  * [EntityService.list]'s row+revision read, extracted purely to keep `EntityService.kt` under

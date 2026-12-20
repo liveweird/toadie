@@ -131,14 +131,6 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
 Measured again on 2026-12-19 with 2.74.4 (typical and rich, reads, queries and writes; no browser
 phase, conformance off): no server error. The limit is 640 MiB since 2.74.5.
 
-- [new] **Give team filters one effective-team map per revision.** Since 2.49.0 the Entity graph, Errors report, queries and
-  scope reads share one decoded workspace per ontology revision, but a `team` filter (graph and Errors) still takes the
-  2.48.0 path, because its Inherited-ownership prologue is a database read with database-side case folding; and on the
-  entity list the same prologue (`inheritedTeamMatches`) makes the filter cost up to 6x a plain list (B4 workload-by-squad
-  against B1 workload at the same rung). Keep a folded effective-team map with the shared generation, parity-tested against
-  the SQL predicate, and match in memory. With an inbound index beside it, it would also serve the narrowed list's
-  inbound-aggregation source blueprints (2.60.0). On 2.74.4 at 10,000 entities the graph of one org unit took 3.9 s (p95) with 20
-  requests at once, and with rich payloads 7 of 26 were still refused after the retries.
 - [new] **Entity findings are computed per read.** The shared workspace keeps relations and team
   decoded, but every Errors read and graph read still decodes each entity's properties to count its
   findings (about 17.7 MiB of short-lived garbage per typical 10,000-entity Errors read). Compute

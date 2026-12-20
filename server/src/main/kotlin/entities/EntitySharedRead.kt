@@ -15,12 +15,12 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
 /*
  * The readers of the shared workspace (2.49.0, `.claude/docs/security.md` "A shared read holds only its own working set, beside the
- * generation it leased"): the Entity graph (unless `team`-filtered), the REST Errors report (unless `team`-filtered) and the
- * conformance scope reads take the ontology revision as the first statement of their own short snapshot (T1, closed before anything
- * else), lease the generation of that revision, and compute over it inside a reservation opened BESIDE its hold, admitted at their
- * kind's figure (`SharedGeneration.scanRoom`/`graphRoom`/`queryRoom`) and charged with it at once ([occupy]), so whatever is charged
- * later — findings, decoded `properties`, the ids a `q` matches — is the read's overflow, never a draw on room booked for something
- * else. Both paths feed the same pure builders ([graphSources], [materializeEntityErrorSubjects], [entityErrorsReport],
+ * generation it leased"): the Entity graph, the REST Errors report and the conformance scope reads take the ontology revision as the
+ * first statement of their own short snapshot (T1, closed before anything else), lease the generation of that revision, and compute
+ * over it inside a reservation opened BESIDE its hold, admitted at their kind's figure
+ * (`SharedGeneration.scanRoom`/`graphRoom`/`queryRoom`) and charged with it at once ([occupy]), so whatever is charged later —
+ * findings, decoded `properties`, the ids a `q`, `team` or review filter matches — is the read's overflow, never a draw on room booked
+ * for something else. Both paths feed the same pure builders ([graphSources], [materializeEntityErrorSubjects], [entityErrorsReport],
  * [evaluateOnQueryPool]) with rows in id order. A read the generation leaves no room for falls back to its 2.48.0 path; contention is
  * never a fallback.
  */
@@ -122,8 +122,9 @@ internal fun SharedGeneration.candidates(filter: EntityGraphFilter): List<Entity
     }
 
 /**
- * The rows [filter] shows, id ASC: those of its candidate blueprints ([candidates], folded like the unshared `shownScope`) that the `q`
- * filter matched ([matchIds], null = no `q`). Null when the filter names only unknown blueprints (an empty graph and report).
+ * The rows [filter] shows, id ASC: those of its candidate blueprints ([candidates], folded like the unshared `shownScope`) that the
+ * `q`, `team` and review filters matched ([matchIds], null = none of them). Null when the filter names only unknown blueprints (an
+ * empty graph and report).
  */
 internal fun SharedGeneration.shownRows(filter: EntityGraphFilter, matchIds: Set<UInt>?): List<SharedRow>? {
     val candidates = candidates(filter) ?: return null
@@ -133,8 +134,8 @@ internal fun SharedGeneration.shownRows(filter: EntityGraphFilter, matchIds: Set
 }
 
 /**
- * [shownRows] of a shared read: the ids the `q` filter matches are read by [sharedQMatches] inside [reservation] and dropped when this
- * returns — only the rows are kept.
+ * [shownRows] of a shared read: the ids the `q`, `team` and review filters match are read by [sharedMatches] inside [reservation] and
+ * dropped when this returns — only the rows are kept.
  */
 internal suspend fun EntityService.sharedShownRows(
     generation: SharedGeneration,
@@ -142,24 +143,24 @@ internal suspend fun EntityService.sharedShownRows(
     reservation: ReadLedger.Reservation,
 ): List<SharedRow>? {
     if (generation.candidates(filter) == null) return null
-    return generation.shownRows(filter, sharedQMatches(generation, filter, reservation))
+    return generation.shownRows(filter, sharedMatches(generation, filter, reservation))
 }
 
 /**
- * The ids the `q` and review filters match (null when the filter has neither; 2.73.0: the review status is read here, from the
- * database, and never from the generation — a mark bumps no revision), read AFTER the lease, inside the read's [reservation], in their own
- * short transaction (T3), by the unshared read's own SQL predicate ([shownScope] over the generation's blueprints: the `blueprint`
- * narrowing and [qPredicate], whose PostgreSQL `unaccent` and `lower()` fold Kotlin cannot reproduce) — every id charged
- * [SHARED_MATCH_ID_BYTES] as it arrives, so the set is never held outside the ledger, and never across a wait. Read-committed against the
- * generation: a write committed after the generation's revision may move a row in or out of the match, the tolerance the conformance
- * facts have (`.claude/docs/persistence.md` "Ontology revision (V39)"). Only a filter without `team` gets here.
+ * The ids the `q`, `team` (2.76.0) and review filters match (null when the filter has none of them; 2.73.0: the review status is read
+ * here, from the database, and never from the generation — a mark bumps no revision), read AFTER the lease, inside the read's
+ * [reservation], in their own short transaction (T3), by the unshared read's own SQL predicate ([shownScope] over the generation's
+ * blueprints: the `blueprint` narrowing, [qPredicate] and [teamPredicate], whose PostgreSQL `unaccent` and `lower()` fold Kotlin cannot
+ * reproduce) — every id charged [SHARED_MATCH_ID_BYTES] as it arrives, so the set is never held outside the ledger, and never across a
+ * wait. Read-committed against the generation: a write committed after the generation's revision may move a row in or out of the match,
+ * the tolerance the conformance facts have (`.claude/docs/persistence.md` "Ontology revision (V39)").
  */
-private suspend fun EntityService.sharedQMatches(
+private suspend fun EntityService.sharedMatches(
     generation: SharedGeneration,
     filter: EntityGraphFilter,
     reservation: ReadLedger.Reservation,
 ): Set<UInt>? {
-    if (filter.q == null && filter.review == null) return null
+    if (filter.q == null && filter.team == null && filter.review == null) return null
     val scope = shownScope(filter, generation.blueprints) ?: return emptySet()
     val entities = EntityService.Entities
     return suspendTransaction(database) {

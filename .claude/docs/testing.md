@@ -663,13 +663,13 @@ and format validation: Direct and Inherited team rules on write and read, string
 `_team` rename cascade observed on GET (including `format: team` properties), delete `409` then
 `204`, `format: user` validation, Inherited computation (following paths, absent on `many: true`,
 beyond `MAX_OWNERSHIP_HOPS`), the stale `TEAM_NOT_ALLOWED` after switching blueprints, the `400`
-response body's `findings` array, and `teamValueMatches` (the in-memory twin of the SQL
-`jsonStringOrArrayContainsFolded` team predicate); `EntityTest` drives the routes end to end — a
+response body's `findings` array, and `ownershipHops` (the static walk the `team` filter's SQL follows); `EntityTest` drives the routes end to end — a
 USER (no admin needed) creates/reads/updates/deletes, list filter/`q`/sort/paging including an
 unknown `blueprint` answering an empty page, **team filter** matching Direct stored values,
 `_team` identifiers, AND — v1.30.0 — the effective team of Inherited entities through a two-hop
 path, on list and graph, with `total`/paging agreeing and the match following a parent's team
-change, unknown-property/
+change (`EntityTeamFilterTest`, 2.76.0: the SQL predicate against the in-memory walk on every read, documents `jsonb`
+refuses included), unknown-property/
 required-missing/relation-target-missing/`TEAM_TARGET_MISSING`/`USER_TARGET_MISSING` `400`s,
 the per-blueprint identifier `409` (case-insensitive, but the same identifier is reusable
 across different blueprints), PUT changing `blueprint` `400`, delete-with-referrer `409`
@@ -923,7 +923,7 @@ and `q` graphs, a property-free and a property-reading query, a `$rules` query o
 saved queries and a scope with undetermined rows; unknown-blueprint filters; one build for several reads (concurrent readers wait
 for the build in flight); read-after-write for entity, blueprint and HIERARCHY writes; `q` parity for mixed case, `%`, `_`, a
 backslash and diacritics (graph, Errors, and `q` with a `query`), and the filtered graph and Errors bodies byte for byte; the `team`
-filter and the GraphQL/MCP `errors` building nothing; the own-request fallback (over a fake-loader generation: the lease is released
+filter over the shared generation, alone and with `blueprint`, `q` and a query (2.76.0); the GraphQL/MCP `errors` building nothing; the own-request fallback (over a fake-loader generation: the lease is released
 first and the unshared read evicts it, no refusal counted; through `graph()` and `errors()` beside a hold grown with `adopt`; and a
 property-reading query at the least capacity that still publishes the generation, whose unshared `400` alone is counted); a scope
 read giving a generation it cannot fit beside up (`giveWay`) and reading unshared, the reconciler's background read included; a
@@ -1353,7 +1353,7 @@ ledger of the conformance-off peak refusing the read and one of the conformance-
 estimate covering every finding and structured member built, holders outside the named four sharing one message and one
 member instance, the member's ids, order and `more` for two, three and five holders, absent while conformance is off and
 in the ontology-only shape (the GraphQL schema carries neither name), the response estimate counting it row by row, a
-`team`-filtered read (the unshared branch of a shared-workspace service) answering the same, the order within a row (own
+`team`-filtered read answering the same, the order within a row (own
 findings, `SOURCE_MISSING`, `REPOSITORY_SHARED`, `CHECK_MATCHED`) and the pure message builder. No `*SqlPlanTest` and no
 query-count test was added: the statement is one scan of a table capped at the entity cap joined by primary key, and no
 neighbouring Errors read has either.

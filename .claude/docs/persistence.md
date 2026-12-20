@@ -136,7 +136,7 @@ The `org.postgresql:postgresql` JDBC driver is on the classpath solely for Flywa
   connection in production sees a subset, so 1024 (about 1.5x the union) is expected not to evict in normal traffic. The
   census is a test suite's, not a production workload's, and
   it cannot show the lists sized by WORKSPACE data rather than by the request, which are NOT padded and so can mint many texts in a large
-  workspace: `entities/EntityFilter.kt` (`inheritedIds`, the team filter's Inherited half), `entities/EntityService.kt` (~857 and ~897, the
+  workspace: `entities/EntityService.kt` (~857 and ~897, the
   blueprint-id lists), `entities/EntityMergeRead.kt` (~64), `entities/EntityErrors.kt` (~340) and `catalog/CatalogFileService.kt` (~582-585, the
   identity lists). Under the bound they can churn the LRU, each miss costing about 0.3 ms (benign: a re-prepare, never an error); padding them
   is a possible follow-up. The bound is a ceiling on server memory (`maxSize x 1024` statements at the very most; not
@@ -639,7 +639,7 @@ transaction alone, validation after it, no entity rows at all.
 `EntityService.errors` (`.claude/docs/port-data-model.md`
 "Computed-property health") runs ONE read transaction: active blueprints plus the active
 `HIERARCHY` dictionary values (the sanctioned `DictionaryService.Entries` read, the query-reads
-precedent above), `shownScope` (the `blueprint`/`q`/`team` filter prologue extracted out of
+precedent above), `shownScope` (the `blueprint`/`q`/`team` filter predicate extracted out of
 `materializeGraph` and shared with it), `narrowTargets(computed = false)`, then `loadReadSet`
 with the ledger reservation open — the same up-front `octet_length` admission charge as the
 plain graph. Each SHOWN row is decoded once via `full()` for `entityFindings` and its effective
@@ -768,12 +768,23 @@ An entity's `entities.team` column is NULL when
 the blueprint has `ownership: { type: Inherited }` (the computed `team` is never stored) and
 MUST carry a value when Direct/absent (the stored `team` field). The rule is enforced during
 entity write validation. This storage rule is unchanged by the v1.30.0 read-side `team` filter:
-`entities/EntityFilter.kt`'s `inheritedTeamMatches` (an extension on `EntityService`) resolves
-Inherited teams in memory over the SAME snapshot machinery every other read builds, reached
-through `EntityService.rowLookupFor` — the one narrow internal accessor into the otherwise-private
-read set (`loadReadSet`/`EntitySnapshot`, 2.4.0) — costing one extra bounded query per team-filtered request over
-the in-scope Inherited blueprints' entities, and none at all when no Inherited blueprint is in
-scope.
+`entities/EntityFilter.kt`'s `teamPredicate` resolves Inherited teams in SQL since 2.76.0 (the rule below).
+
+**The team filter is one SQL predicate** (2.76.0).
+- **Applies when:** changing how `team` narrows entities, or adding a reader that takes the entity filter set.
+- **Requirement:** every reader (list, graph and Errors on both their paths, conversion export, GraphQL and MCP) uses
+  `teamPredicate`: the stored column, the `_team` self-match, and per Inherited candidate blueprint the ownership walk run
+  backwards as nested uncorrelated subqueries, one per hop. The hops come from the definitions alone (`ownershipHops`, the
+  static twin of `inheritedTeam`; null when no row can inherit a team, and then nothing is added). No entity row is read
+  into memory to answer the filter, so it needs no ledger room. A relation value is compared as `jsonb`
+  (`entities/EntityRelationSql.kt`), exact in type and bytes. A document holding an escape `jsonb` refuses (a NUL or an unpaired
+  surrogate in a property value, which any user can save) is cast with that escape replaced by a space, so it neither fails
+  the read nor drops out of it.
+- **Reference:** `entities/EntityFilter.kt`, `entities/EntityOwnership.kt`, `entities/EntityRelationSql.kt`. At 9,941 entities
+  the predicate over the whole workspace takes about 19 ms in PostgreSQL 18, and about 7 ms over 1,987 `workload` rows.
+- **Enforcement:** `EntityTeamFilterTest` (the rows kept are exactly those whose answered `team` contains the value, on every
+  read; every short sequence of escapes is castable after the repair, judged by `pg_input_is_valid`), `EntityOwnershipTest` (`ownershipHops`), `EntityTest` (the fold), `OntologyIntegrationFilterBudgetTest` (no room).
+- **Exception:** a stale `team` still stored on a blueprint that became Inherited matches by the stored half, as it always has.
 
 **Computed-property evaluation and the widened target set (phase 5, v1.27.0; read-set model
 since 2.4.0).** `narrowTargets(definitions, definitionsByIdentifier, computed)` — the pure set
@@ -1795,8 +1806,8 @@ URL fetching stays outside them.
   (`EntityService.importSnapshot(requestIdentifiers)`, with the stored side selected as `lower(identifier)` in the same
   read) and `EntityImportSnapshot` resolves an identifier in this order: byte-exact against a stored one; the pre-folded
   key; for an ASCII-only string an ASCII fold (identical in every locale). A non-ASCII string nobody pre-folded matches
-  only byte-exactly; no `lowercase()` remains in that class. The team filter's Inherited half folds the filter and every
-  distinct effective value with one `lowerByDatabase` call in the same read transaction. Conformance identity keys keep
+  only byte-exactly; no `lowercase()` remains in that class. The team filter folds in SQL on all its halves
+  (`teamPredicate`). Conformance identity keys keep
   their own earlier twin (`foldIdentities`, `ConformanceEnforcement.kt`).
 - **Reference:** `entities/EntityFilter.kt`, `entities/EntityImport.kt` (`EntityImportSnapshot`),
   `entities/EntityService.kt` (`importSnapshot`), `infra/db/Sql.kt`, `conformance/ConformanceRecords.kt`
@@ -2051,7 +2062,7 @@ including V42, are pinned in `MigrationChecksumTest`.
   a mark never bumps), so a bulk page mark is unguarded. A bulk MARK is a review; a bulk CHANGE is not.
 - **Status filter on the graph and Errors reads (2.73.0):** `reviewStatus` (repeatable, the list's values) narrows the SHOWN rows in SQL by
   the same `ReviewScope.predicate` the list uses (`shownScope`), so the unshared and the shared-workspace reads answer alike: the shared
-  read asks the database for the matching ids the way it does for `q` (`sharedQMatches`, charged per id), and never reads status from the
+  read asks the database for the matching ids the way it does for `q` (`sharedMatches`, charged per id), and never reads status from the
   generation, which holds no review data. The graph and Errors ROUTES attach the resolved scope to `EntityGraphFilter.review`
   (`entityGraphFilter()` itself never parses it, because the conversion export's route reads that too, so the export is never narrowed and
   never refuses an unknown value). A review-filtered graph is not the unfiltered one: it is neither served from nor written to the kept

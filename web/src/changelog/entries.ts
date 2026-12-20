@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.76.0",
+    date: "2026-12-20",
+    en: `**Filtering by team is faster.** The Entity graph, the Errors report and the entity list answer sooner when you pick a team, most of all in large workspaces and when several people do it at once. The results are the same as before: entities that get their team from another entity are still included.`,
+    pl: `**Filtrowanie po zespole działa szybciej.** Graf encji, raport błędów i lista encji odpowiadają szybciej po wybraniu zespołu, zwłaszcza w dużych przestrzeniach roboczych i gdy kilka osób robi to jednocześnie. Wyniki są takie same jak dotąd: encje, które dziedziczą zespół po innej encji, nadal są uwzględniane.`,
+  },
+  {
     version: "2.75.1",
     date: "2026-12-20",
     en: `**Tidying under the hood.** This version reorganizes code after the latest quality check and changes nothing you do in Toadie. One small help for administrators who run it: if a number in the settings is wrong, the startup error now names the setting.`,
