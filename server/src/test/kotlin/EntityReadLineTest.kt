@@ -8,19 +8,20 @@ import ch.nokillswit.entities.EntityRequest
 import ch.nokillswit.entities.EntityService
 import ch.nokillswit.entities.ExportScope
 import ch.nokillswit.entities.errors
-import ch.nokillswit.entities.exportEntities
 import ch.nokillswit.entities.graph
+import ch.nokillswit.entities.withExportEntities
 import ch.nokillswit.entityquery.EntityQueryInvalidException
 import ch.nokillswit.entityquery.QueryDiagnosticCodes
 import ch.nokillswit.infra.concurrency.READ_BUDGET_BYTES
+import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
 import ch.nokillswit.infra.concurrency.ReadLedger
+import ch.nokillswit.infra.concurrency.ReadWait
 import ch.nokillswit.infra.concurrency.ReadLedgerKey
 import ch.nokillswit.users.UserRole
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
-import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import java.net.URLEncoder
@@ -35,10 +36,10 @@ import kotlinx.serialization.json.buildJsonObject
 /**
  * The read line (2.47.0, `.claude/docs/security.md` "Entity read memory budget"): a workspace whose stored bytes are ABOVE the ledger
  * capacity / ENTITY_FULL_ROW_RATIO and under capacity / ENTITY_SKELETON_ROW_RATIO is still answered by the Entity graph, a traversal
- * query that reads no property, and the Errors report — they keep only relations/team and decode properties in passing — while the
- * readers that RETAIN properties (the conversion export, a query that reads a property) are admitted at the full ratio and refuse with
- * the named 400. The capacity is MEASURED, not assumed: each read's roomy-ledger peak is its admission estimate, and the HTTP cases
- * leave the app's own ledger exactly that much room beside a sibling reservation.
+ * query that reads no property, the Errors report and (since 2.75.0) the conversion export — they keep only relations/team and decode
+ * properties in passing — while a query that reads a property RETAINS them, is admitted at the full ratio and is refused. The
+ * capacity is MEASURED, not assumed: each read's roomy-ledger peak is its admission estimate, and the HTTP cases leave the app's own
+ * ledger exactly that much room beside a sibling reservation.
  */
 class EntityReadLineTest {
 
@@ -93,7 +94,7 @@ class EntityReadLineTest {
     private fun encoded(query: String) = URLEncoder.encode(query, "UTF-8")
 
     @Test
-    fun `a workspace between capacity over 8 and capacity over 3 is read by the graph, a property-free query and Errors, not the export`() =
+    fun `a workspace between capacity over 8 and capacity over 3 is read by the graph, a property-free query, Errors and the export`() =
         testApplication {
             startApp()
             val client = seededClient("ent-rl-line", UserRole.ADMIN)
@@ -126,16 +127,20 @@ class EntityReadLineTest {
                 assertEquals(1, tuned().graph(byMeta).nodes.size)
                 assertTrue(tuned().errors(unfiltered, 1u).entities.size >= ENTITY_COUNT)
 
-                // ... the readers that keep properties do not: the export (shown rows at the full ratio) ...
+                // ... and so does the conversion export's read, which decodes one entity's properties at a time (2.75.0) ...
                 val exportLedger = ReadLedger(capacity = capacity)
-                assertFailsWith<BadRequestException> {
-                    exportLedger.open().use { reservation ->
-                        val scope = ExportScope(setOf(bp), emptyMap())
-                        TestEntities.tunedService(readLedger = exportLedger).exportEntities(unfiltered, null, scope, reservation)
+                val scope = ExportScope(setOf(bp), emptyMap())
+                suspend fun export(filter: EntityGraphFilter) = TestEntities.tunedService(readLedger = exportLedger)
+                    .withExportEntities(exportLedger, filter, null, scope, ReadWait.NONE) { entities, _ ->
+                        entities.filter { it.shown && it.blueprint == bp }.sumOf { it.decodeProperties().toString().length }
                     }
-                }
+                assertTrue(export(unfiltered) >= ENTITY_COUNT * NOTES_BYTES, "every entity's properties were readable")
                 assertEquals(0L, exportLedger.inFlightBytes)
-                // ... and neither does a query that reads a property of the blueprint (its rows are admitted at the full ratio).
+                // ... but not a query that reads a property of the blueprint (it keeps them: its rows are admitted at the full ratio),
+                // whether the graph or the export runs it.
+                val refusedExport = assertFailsWith<ReadBudgetExceeded> { export(readsNotes) }
+                assertTrue(refusedExport.ownRequest)
+                assertEquals(0L, exportLedger.inFlightBytes)
                 val refused = assertFailsWith<EntityQueryInvalidException> { tuned().graph(readsNotes) }
                 assertEquals(QueryDiagnosticCodes.WORKSPACE_TOO_LARGE, refused.diagnostics.single().code)
 
@@ -154,6 +159,33 @@ class EntityReadLineTest {
                 } finally {
                     sibling.close()
                 }
+                assertEquals(0L, ledger.inFlightBytes)
+            } finally {
+                TestEntities.remove(*ids.toTypedArray())
+                TestBlueprints.remove(bp)
+            }
+        }
+
+    @Test
+    fun `the export's read gives a context row only its identity properties and lets the query permit go before the conversion`() =
+        testApplication {
+            startApp()
+            val client = seededClient("rl-export", UserRole.ADMIN)
+            val bp = unique("bp-rl-export")
+            val ids = mutableListOf<String>()
+            try {
+                ids += client.seed(bp, notes = "short", count = 3)
+                val ledger = ReadLedger()
+                val service = TestEntities.tunedService(readLedger = ledger, queryPermits = 1)
+                val one = EntityGraphFilter(listOf(bp), q = null, query = "MATCH (a:`$bp` {\$identifier: '${ids.first()}'}) RETURN a")
+                suspend fun read(identity: Set<String>) =
+                    service.withExportEntities(ledger, one, null, ExportScope(setOf(bp), mapOf(bp to identity)), ReadWait.NONE) { rows, _ ->
+                        // The one permit is free again: another query answers while this block still converts.
+                        assertEquals(1, service.graph(one).nodes.size)
+                        rows.filter { it.blueprint == bp }.associate { it.identifier to (it.shown to it.identityProperties.keys) }
+                    }
+                assertEquals(ids.associateWith { (it == ids.first()) to setOf("notes") }, read(setOf("notes")))
+                assertEquals(ids.associateWith { (it == ids.first()) to emptySet() }, read(emptySet()))
                 assertEquals(0L, ledger.inFlightBytes)
             } finally {
                 TestEntities.remove(*ids.toTypedArray())

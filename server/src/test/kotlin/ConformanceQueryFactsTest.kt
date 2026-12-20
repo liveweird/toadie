@@ -18,13 +18,14 @@ import ch.nokillswit.entities.EntityGraph
 import ch.nokillswit.entities.EntityGraphFilter
 import ch.nokillswit.entities.EntityResponse
 import ch.nokillswit.entities.ExportScope
-import ch.nokillswit.entities.exportEntities
+import ch.nokillswit.entities.withExportEntities
 import ch.nokillswit.entities.graph
 import ch.nokillswit.entityquery.QueryConformanceReads
 import ch.nokillswit.entityquery.EntityQueryInvalidException
 import ch.nokillswit.entityquery.MAX_QUERY_CONFORMANCE_RECORDS
 import ch.nokillswit.entityquery.QueryDiagnosticCodes
 import ch.nokillswit.infra.concurrency.ReadLedger
+import ch.nokillswit.infra.concurrency.ReadWait
 import ch.nokillswit.integration.IntegrationScope
 import ch.nokillswit.users.UserRole
 import io.ktor.client.HttpClient
@@ -263,14 +264,13 @@ class ConformanceQueryFactsTest {
             runner.cycle(key)
             TestConformance.result(TestConformance.openRecordId(key, ids[0]), by, "FAIL", runner.now.get())
             val service = TestEntities.tunedService(conformanceFacts = facts())
-            val shown = ReadLedger().open().use { reservation ->
-                service.exportEntities(
-                    EntityGraphFilter(listOf(bp), q = null, query = q("MATCH (s:`$bp`) WHERE '$key' IN s.#violations RETURN s")),
-                    entityId = null,
-                    scope = ExportScope(setOf(bp), emptyMap()),
-                    reservation = reservation,
-                ).filter { it.shown }.map { it.identifier }
-            }
+            val shown = service.withExportEntities(
+                ReadLedger(),
+                EntityGraphFilter(listOf(bp), q = null, query = q("MATCH (s:`$bp`) WHERE '$key' IN s.#violations RETURN s")),
+                entityId = null,
+                scope = ExportScope(setOf(bp), emptyMap()),
+                wait = ReadWait.NONE,
+            ) { entities, _ -> entities.filter { it.shown }.map { it.identifier } }
             assertEquals(listOf(names[0]), shown)
         } finally {
             TestConformance.purge(key)
@@ -310,12 +310,11 @@ class ConformanceQueryFactsTest {
                 // The same cap through the service: the export refuses identically, and a cap that fits (the whole table) answers.
                 val tight = TestEntities.tunedService(conformanceFacts = facts(cap = 1))
                 val refusedExport = assertFailsWith<EntityQueryInvalidException> {
-                    ReadLedger().open().use {
-                        tight.exportEntities(
-                            EntityGraphFilter(listOf(bp), q = null, query = q("MATCH (s:`$bp`) WHERE s.#rules = [] RETURN s")),
-                            null, ExportScope(setOf(bp), emptyMap()), it,
-                        )
-                    }
+                    tight.withExportEntities(
+                        ReadLedger(),
+                        EntityGraphFilter(listOf(bp), q = null, query = q("MATCH (s:`$bp`) WHERE s.#rules = [] RETURN s")),
+                        null, ExportScope(setOf(bp), emptyMap()), ReadWait.NONE,
+                    ) { entities, _ -> entities }
                 }
                 assertEquals(QueryDiagnosticCodes.WORKSPACE_TOO_LARGE, refusedExport.diagnostics.single().code)
                 // A refusal in the middle of the facts read gives back everything it booked: the ledger is at zero afterwards.

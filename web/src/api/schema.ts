@@ -1887,7 +1887,8 @@ export interface paths {
          *     edit) answers `409` — fix the mapping first. The entity read and the catalog
          *     content read (only when merging, narrowed to the files the export can write to) are admitted as ONE
          *     reservation against the process-wide read memory budget, held until the answer is built —
-         *     their costs add (too large on its own `400`, contention `429`; `.claude/docs/security.md` "Entity read memory budget"), with the
+         *     their costs add (too large on its own `400`; contention waits briefly for room, then `429`;
+         *     `.claude/docs/security.md` "Entity read memory budget"), with the
          *     entity query's rules (`EntityQueryInvalid` `400`, at most four concurrent evaluations)
          *     when `query` is given. Unpaged by design — a report-style computation, NOT a standard
          *     list endpoint.

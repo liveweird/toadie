@@ -16,6 +16,7 @@ import ch.nokillswit.entities.ExportEntity
 import io.ktor.server.plugins.BadRequestException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 
 /**
  * The Port -> Backstage export, PURE: a function of the mapping, the blueprints, the registries and
@@ -44,16 +45,18 @@ internal data class ExportInput(
     val defaultNamespace: String,
     /** Every entity the conversion may look at: the selected ones (`shown`) and the context rows. Id order. */
     val entities: List<ExportEntity>,
+)
+
+/** The stored catalog files an export writes over, both read for [ExportRun.shownIdentities]. */
+internal class StoredCounterparts(
     /** The stored catalog files to merge over; null = do not merge. */
     val existing: List<CatalogSource>?,
     /** The active stored file (id + revision) of each identity the export can write to — read with or without a merge. */
-    val revisions: Map<EntityIdentity, StoredRevision> = emptyMap(),
+    val revisions: Map<EntityIdentity, StoredRevision>,
 )
 
-internal fun exportCatalogDocuments(input: ExportInput): CatalogDocumentsResponse = ExportRun(input).run()
-
-/** The Backstage identities the selected entities would be written to — what a merge needs to read from the stored catalog. */
-internal fun exportedIdentities(input: ExportInput): Set<EntityIdentity> = ExportRun(input).shownIdentities()
+/** One selected entity converted: its report [row], and its [file] unless the entity was skipped or the document is invalid. */
+internal class ExportedEntity(val row: ConversionRow, val file: CatalogFile?)
 
 /** A converted entity's Backstage identity; [reference] is how another document names it. */
 private data class ConvertedIdentity(val kind: String, val namespace: String, val name: String) {
@@ -72,7 +75,8 @@ private data class EntityKey(val blueprint: String, val identifier: String)
 /** Index key of the reverse-relation lookup: entities of [sourceBlueprint] whose [relation] names [targetIdentifier]. */
 private data class Referrers(val sourceBlueprint: String, val relation: String, val targetIdentifier: String)
 
-private class ExportRun(private val input: ExportInput) : ExportLookup {
+/** The conversion of one [input]: the workspace-wide indexes are built once, then [convertEach] converts one entity at a time. */
+internal class ExportRun(private val input: ExportInput) : ExportLookup {
     private val pairs: Map<String, MappingPair> = input.mapping.pairs.associateBy { it.blueprint }
 
     /** Identity of every entity of a mapped blueprint, shown or not, with collisions marked across the whole snapshot. */
@@ -93,9 +97,6 @@ private class ExportRun(private val input: ExportInput) : ExportLookup {
             }
         }
     }
-
-    private val existingByIdentity: Map<EntityIdentity, CatalogSource> =
-        input.existing.orEmpty().associateBy { identityOf(it.file) }
 
     override fun reference(blueprint: String, identifier: String): RefOutcome {
         if (blueprint !in pairs) return RefOutcome.Unmapped
@@ -125,7 +126,7 @@ private class ExportRun(private val input: ExportInput) : ExportLookup {
     private fun identityEntry(entity: ExportEntity, pair: MappingPair): IdentityEntry {
         val scratch = DocBuilder()
         val findings = mutableListOf<ConversionFinding>()
-        val ctx = contextOf(entity, findings)
+        val ctx = contextOf(entity, entity.identityProperties, findings)
         pair.rules.filter { it.writesOnExport && it.isNamespaceRule() }.forEach { exportRule(it, ctx, scratch) }
         val converted = ConvertedIdentity(pair.kind, (scratch.namespace ?: input.defaultNamespace).lowercase(), entity.identifier)
         return IdentityEntry(converted, findings, identityProblem(converted))
@@ -146,14 +147,20 @@ private class ExportRun(private val input: ExportInput) : ExportLookup {
         return message?.let { ConversionFinding(ConversionFindingCode.DOCUMENT_INVALID, "", it) }
     }
 
-    private fun contextOf(entity: ExportEntity, findings: MutableList<ConversionFinding>, pair: MappingPair? = null) =
+    private fun contextOf(
+        entity: ExportEntity,
+        properties: JsonObject,
+        findings: MutableList<ConversionFinding>,
+        pair: MappingPair? = null,
+    ) =
         ExportContext(
-            entity, input.blueprints[entity.blueprint], input.registry, this, findings,
+            entity, properties, input.blueprints[entity.blueprint], input.registry, this, findings,
             pair?.rules?.mapNotNull { (it.backstage as? BackstageAddress.Link)?.title }?.toSet().orEmpty(),
         )
 
     private fun MappingRule.isNamespaceRule() = backstage == BackstageAddress.Metadata(MetadataField.NAMESPACE)
 
+    /** The Backstage identities the selected entities would be written to — what a merge needs to read from the stored catalog. */
     fun shownIdentities(): Set<EntityIdentity> = input.entities
         .filter { it.shown }
         .mapNotNull { identities[EntityKey(it.blueprint, it.identifier)] }
@@ -161,21 +168,24 @@ private class ExportRun(private val input: ExportInput) : ExportLookup {
         .map { it.converted.key }
         .toSet()
 
-    fun run(): CatalogDocumentsResponse {
-        val files = mutableListOf<CatalogFile>()
-        val rows = mutableListOf<ConversionRow>()
-        input.entities.filter { it.shown }.forEach { entity ->
+    /**
+     * Converts the selected entities in id order and hands each result to [emit] at once. Nothing of a converted entity — its decoded
+     * properties, its document, its row — is kept here, so a caller that encodes and drops it holds one entity at a time.
+     */
+    fun convertEach(stored: StoredCounterparts, emit: (ExportedEntity) -> Unit) {
+        val existingByIdentity = stored.existing.orEmpty().associateBy { identityOf(it.file) }
+        input.entities.asSequence().filter { it.shown }.forEachIndexed { index, entity ->
             val pair = pairs[entity.blueprint]
-            val converted = if (pair == null) skipped(entity, rows.size) else convert(entity, pair, rows.size)
-            converted.file?.let { files += it }
-            rows += converted.row
+            val converted = if (pair == null) {
+                skipped(entity, index)
+            } else {
+                convert(entity, pair, index, stored.revisions) { existingByIdentity[it]?.file }
+            }
+            emit(converted)
         }
-        return CatalogDocumentsResponse(files, rows)
     }
 
-    private class Converted(val row: ConversionRow, val file: CatalogFile?)
-
-    private fun skipped(entity: ExportEntity, index: Int) = Converted(
+    private fun skipped(entity: ExportEntity, index: Int) = ExportedEntity(
         ConversionRow(
             index = index,
             status = ConversionRowStatus.SKIPPED,
@@ -194,7 +204,14 @@ private class ExportRun(private val input: ExportInput) : ExportLookup {
         null,
     )
 
-    private fun convert(entity: ExportEntity, pair: MappingPair, index: Int): Converted {
+    private fun convert(
+        entity: ExportEntity,
+        pair: MappingPair,
+        index: Int,
+        revisions: Map<EntityIdentity, StoredRevision>,
+        existing: (EntityIdentity) -> CatalogFile?,
+    ): ExportedEntity {
+        val properties = entity.decodeProperties()
         val entry = identities.getValue(EntityKey(entity.blueprint, entity.identifier))
         val identity = entry.converted
         val findings = entry.findings.toMutableList()
@@ -204,11 +221,11 @@ private class ExportRun(private val input: ExportInput) : ExportLookup {
             findings += entry.problem
         } else {
             val builder = DocBuilder()
-            val ctx = contextOf(entity, findings, pair)
+            val ctx = contextOf(entity, properties, findings, pair)
             pair.rules.filter { it.writesOnExport && !it.isNamespaceRule() }.forEach { exportRule(it, ctx, builder) }
             val generated = builder.toFile(pair.kind, entity.identifier, identity.namespace)
-            stored = input.revisions[identity.key]
-            val merged = existingByIdentity[identity.key]?.let { merge(pair, entity, generated, it.file) } ?: generated
+            stored = revisions[identity.key]
+            val merged = existing(identity.key)?.let { merge(pair, entity, generated, it) } ?: generated
             document = sanitizedCatalogFile(merged)
             try {
                 validateCatalogFile(document)
@@ -233,9 +250,9 @@ private class ExportRun(private val input: ExportInput) : ExportLookup {
             existingId = stored?.id,
             existingRevision = stored?.revision,
             findings = findings,
-            unmapped = unmappedFields(entity, pair),
+            unmapped = unmappedFields(entity, properties, pair),
         )
-        return Converted(row, document)
+        return ExportedEntity(row, document)
     }
 
     private fun merge(pair: MappingPair, entity: ExportEntity, generated: CatalogFile, stored: CatalogFile): CatalogFile =
@@ -251,12 +268,12 @@ private class ExportRun(private val input: ExportInput) : ExportLookup {
     }
 
     /** Port-side fields the entity carries that no export-writing rule of its pair reads. */
-    private fun unmappedFields(entity: ExportEntity, pair: MappingPair): List<String> {
+    private fun unmappedFields(entity: ExportEntity, properties: JsonObject, pair: MappingPair): List<String> {
         val rules = pair.rules.filter { it.writesOnExport }
-        val properties = rules.mapNotNull { (it.port as? PortAddress.Property)?.id }.toSet()
+        val mappedProperties = rules.mapNotNull { (it.port as? PortAddress.Property)?.id }.toSet()
         val relations = rules.mapNotNull { (it.port as? PortAddress.Relation)?.id }.toSet()
         val teamMapped = rules.any { (it.port as? PortAddress.Meta)?.field == PortMeta.TEAM }
-        return entity.properties.filter { (key, value) -> key !in properties && value !is JsonNull }.keys.map { "properties.$it" } +
+        return properties.filter { (key, value) -> key !in mappedProperties && value !is JsonNull }.keys.map { "properties.$it" } +
             entity.relations.filter { (key, value) -> key !in relations && value !is JsonNull && !(value is JsonArray && value.isEmpty()) }
                 .keys.map { "relations.$it" } +
             listOfNotNull("team".takeIf { entity.team.isNotEmpty() && !teamMapped })

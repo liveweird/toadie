@@ -168,9 +168,9 @@ snapshot, optionally the stored catalog files):
 - **Reads** go through the read ledger (`.claude/docs/security.md`) on ONE reservation held until the
   answer is encoded: the entity workspace through the Entity graph's `shownScope` + `loadReadSet`
   (`entities/EntityExportRead.kt`; the selected rows plus every entity of the mapped blueprints as context —
-  a context row is decoded to its skeleton (relations and team) and charged as overflow, except for a blueprint whose
-  namespace rule reads a property, whose rows are decoded in full, filtered to those properties and prepaid at the
-  shown ratio — and a SKIPPED row's properties are never decoded), then, only when merging, the stored catalog files the export
+  every row is admitted at the skeleton ratio and keeps its raw string, relations and team; since 2.75.0 a selected row's
+  properties are decoded only while that one entity is converted, its document is encoded at once and both are let go; of a
+  context row only the properties its blueprint's namespace rule reads are decoded and kept, and a SKIPPED row's never), then, only when merging, the stored catalog files the export
   can write to (`CatalogFileService.readActiveSources`, narrowed to the emitted identities). Before that content read,
   whether or not it merges, one identity-only read names each emitted identity's stored file
   (`CatalogFileService.readStoredRevisions`: id + `revision`, no content — outside the ledger by its documented

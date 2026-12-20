@@ -7,8 +7,8 @@ import { basename, join, resolve } from 'node:path'
 
 export const LEDGER_BYTES = 64 * 1048576
 // Since 2.47.0 an unshared whole-workspace graph/Errors read (ENTITY_SHARED_WORKSPACE=false, or a team filter, since 2.49.0) reserves 3 x W (the skeleton ratio, ENTITY_SKELETON_ROW_RATIO; plus 8 x its largest row),
-// so a single read is refused above this W: the ledger / 3, above the 16 MiB write cap. The conversion export and a query that reads
-// properties still reserve 8 x W.
+// so a single read is refused above this W: the ledger / 3, above the 16 MiB write cap. The conversion export does too since 2.75.0; a query
+// that reads properties still reserves 8 x W.
 // 2.47.0: rows are admitted at 3x their document plus a fixed 1 KiB each (ROW_OVERHEAD_BYTES), so the line is quoted at the
 // 10,000-entity cap (an ASCII workspace; a predominantly non-Latin-1 one reads about 13.5 MiB, `.claude/docs/security.md`).
 export const READ_LINE_BYTES = Math.floor((LEDGER_BYTES - 10000 * 1024) / 3)

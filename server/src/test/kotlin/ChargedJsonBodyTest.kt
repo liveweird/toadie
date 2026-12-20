@@ -193,4 +193,29 @@ class ChargedJsonBodyTest {
         }
         assertEquals(0L, tiny.inFlightBytes)
     }
+
+    private fun arrays(value: EntityGraph, ledger: ReadLedger = ReadLedger()): ByteArray = ledger.open().use { reservation ->
+        val body = ChargedJsonBody.TwoArrays(reservation, blueprintJson, first = "nodes", second = "edges")
+        // Interleaved, as the conversion export adds them: an element of each array in turn.
+        for (index in 0 until maxOf(value.nodes.size, value.edges.size)) {
+            value.nodes.getOrNull(index)?.let { body.addFirst(EntityGraphNode.serializer(), it) }
+            value.edges.getOrNull(index)?.let { body.addSecond(EntityGraphEdge.serializer(), it) }
+        }
+        body.finish().toByteArray()
+    }
+
+    @Test
+    fun `two arrays written one element at a time are byte-identical to the whole object - empty, small and over many chunks`() {
+        val empty = EntityGraph(emptyList(), emptyList())
+        for (value in listOf(empty, graph(1) { "a" }, graph(3) { "Łódź 😀 $it" }, graph(4_000) { "Żółw $it" })) {
+            assertContentEquals(encoded(value), arrays(value))
+        }
+    }
+
+    @Test
+    fun `two arrays are refused in the middle by a full ledger, with nothing left held`() {
+        val ledger = ReadLedger(capacity = 3L * CHARGED_BODY_CHUNK_BYTES)
+        assertFailsWith<ReadBudgetExceeded> { arrays(graph(4_000) { "Payment gateway $it" }, ledger) }
+        assertEquals(0L, ledger.inFlightBytes)
+    }
 }

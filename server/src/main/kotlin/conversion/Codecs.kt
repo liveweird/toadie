@@ -45,6 +45,8 @@ internal interface ExportLookup {
 /** Everything a rule's export half may read; [findings] is where it reports what it dropped. */
 internal class ExportContext(
     val entity: ExportEntity,
+    /** The entity's decoded properties: all of them for its document, only the namespace rules' ones for its identity. */
+    val properties: JsonObject,
     val definition: BlueprintDefinition?,
     val registry: RegistrySnapshot,
     val lookup: ExportLookup,
@@ -72,7 +74,7 @@ internal fun exportRule(rule: MappingRule, ctx: ExportContext, out: DocBuilder) 
 private fun scalarText(value: JsonElement?): String? =
     (value as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content?.takeIf { it.isNotEmpty() }
 
-private fun propertyValue(ctx: ExportContext, id: String): JsonElement? = ctx.entity.properties[id]?.takeIf { it !is JsonNull }
+private fun propertyValue(ctx: ExportContext, id: String): JsonElement? = ctx.properties[id]?.takeIf { it !is JsonNull }
 
 /** The identifiers a relation value names: a string, or an array of strings; null/absent names none. */
 internal fun relationTargets(value: JsonElement?): List<String> = when (value) {

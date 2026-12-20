@@ -104,6 +104,9 @@ internal sealed interface WorkspaceRow {
     /** The `source_url` column, for [SOURCE_MISSING] (`EntityErrors.kt`) — a bare column read, no sync/baseline state. */
     val sourceUrl: String?
 
+    /** Length of the stored `document` text: what a reader sizes a response made of the rows' own content by. */
+    val documentLength: Int
+
     /** Whether this row matched the CALLER's own predicate (as opposed to being loaded only as a validation/lookup target). */
     val shown: Boolean
 
@@ -156,6 +159,7 @@ internal class LoadedRow(
     override val createdAt: Long get() = raw.createdAt
     override val updatedAt: Long get() = raw.updatedAt
     override val sourceUrl: String? get() = raw.sourceUrl
+    override val documentLength: Int get() = raw.documentRaw.length
 
     private var skeletonRow: IndexedRow? = null
     private var fullRow: IndexedRow? = null
@@ -362,23 +366,32 @@ internal fun ReadAdmission.estimate(
 ): Long {
     val fullBlueprintIds = fullRowBlueprints.mapNotNull { blueprintsByIdentifier[it]?.id }.toSet()
     var estimate = 0L
-    var largestPeeked = 0L
     for (row in lengths) {
         val shown = row.id in shownIds
         val base = if (shown) shownRatio else targetRatio
         estimate += row.admitted(if (row.blueprintId in fullBlueprintIds) maxOf(base, ENTITY_FULL_ROW_RATIO) else base)
-        val peeked = when (peeks) {
-            PeekedRows.NONE -> false
-            PeekedRows.SHOWN -> shown
-            PeekedRows.ALL -> true
-        }
-        // The one row a scan decodes in passing (`peekFull`) is garbage once counted, but it is alive while counted.
-        if (peeked) largestPeeked = maxOf(largestPeeked, (ENTITY_FULL_ROW_RATIO - 1) * row.octets + row.rawHeap)
     }
-    return estimate + largestPeeked
+    return estimate + largestPeek(lengths, shownIds)
 }
 
-internal class ReadSet(val rows: List<WorkspaceRow>, val snapshot: EntitySnapshot)
+/** The largest row a scan decodes in passing ([WorkspaceRow.peekFull]): garbage once read, but alive while it is being read. */
+private fun ReadAdmission.largestPeek(lengths: List<RowLength>, shownIds: Set<UInt>): Long = lengths
+    .filter {
+        when (peeks) {
+            PeekedRows.NONE -> false
+            PeekedRows.SHOWN -> it.id in shownIds
+            PeekedRows.ALL -> true
+        }
+    }
+    .maxOfOrNull { (ENTITY_FULL_ROW_RATIO - 1) * it.octets + it.rawHeap } ?: 0L
+
+/**
+ * What [loadReadSet] answers. [pinnedBytes] is the part of the prepaid estimate no decode ever charges — every row's raw string and its
+ * per-row objects, and the one row decoded in passing: a reader that keeps the rows alive while it builds its response charges it
+ * first (the conversion export), so the response never draws on room the rows still occupy. Every row is counted as a decoded one, so it
+ * fits an admission of at least the skeleton ratio. Zero without a reservation.
+ */
+internal class ReadSet(val rows: List<WorkspaceRow>, val snapshot: EntitySnapshot, val pinnedBytes: Long = 0)
 
 /**
  * ONE consolidated entity read (2.4.0 — `.claude/docs/persistence.md` "Entity read memory
@@ -416,6 +429,7 @@ internal suspend fun loadReadSet(
     val shownIds = ReadEntities.select(ReadEntities.id).where { active() and shownPredicate }
         .map { it[ReadEntities.id].value }.toList().toSet()
 
+    var pinnedBytes = 0L
     reservation?.let {
         val docLen = octetLengthOf(ReadEntities.document)
         val teamLen = octetLengthOf(ReadEntities.team)
@@ -433,6 +447,7 @@ internal suspend fun loadReadSet(
             }
             .toList()
         it.reserve(admission.estimate(lengths, shownIds, blueprintsByIdentifier))
+        pinnedBytes = lengths.sumOf { length -> length.rawHeap + ROW_OVERHEAD_BYTES } + admission.largestPeek(lengths, shownIds)
     }
 
     val rows = ReadEntities.selectAll().where { combinedPredicate }
@@ -440,7 +455,7 @@ internal suspend fun loadReadSet(
         .map { it.toWorkspaceRow(blueprintsById, shownIds, reservation) }
         .toList()
 
-    return ReadSet(rows, EntitySnapshot(rows, blueprintsByIdentifier, blueprintsById))
+    return ReadSet(rows, EntitySnapshot(rows, blueprintsByIdentifier, blueprintsById), pinnedBytes)
 }
 
 /**

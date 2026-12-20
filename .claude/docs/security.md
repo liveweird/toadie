@@ -1080,9 +1080,10 @@ answer consults, round by round — "A page or single read fetches only the rows
   largest row of ALL for the scope read, which has none shown) at 8 for the one row decoded in passing, because the scan
   keeps only relations/team and its properties are garbage as soon as the findings are counted; a target-only row is admitted at
   raw x 1 (most targets are never decoded; the ones that are decoded are charged as overflow, at up to the skeleton ratio), or at 3 for a
-  reader that decodes every skeleton (the conformance scope read, a graph with a `query`). The readers that RETAIN
-  properties stay at 8: the conversion export (shown rows at 8 — a streamed export that would lower this is a backlog item,
-  the user's decision D1), the bulk change and the merge read, and a graph `query` that reads a property: its rows of the
+  reader that decodes every skeleton (the conformance scope read, a graph with a `query`). The conversion export is
+  a skeleton reader too since 2.75.0 (every row at 3, the largest row of ALL at 8 once): it decodes one entity's properties when
+  it converts that entity, encodes the document at once and lets both go. The readers that RETAIN
+  properties stay at 8: the bulk change and the merge read, and a graph or export `query` that reads a property: its rows of the
   blueprints it reads (`Query.propertyReads()`, a pure AST walk over every clause — `OPTIONAL MATCH` and `EXISTS` included —
   counting a non-meta property operand, a non-meta inline map key or `$fillTier`; a variable's blueprints are those of its
   INTRODUCING clause only, because each clause's `WHERE` runs before a later clause can narrow the variable and an `OPTIONAL MATCH`
@@ -1135,7 +1136,7 @@ answer consults, round by round — "A page or single read fetches only the rows
   `errors`, the Port-world Errors report — `.claude/docs/port-data-model.md` "Computed-property
   health") open a `readLedger.open()` reservation.
 - **Documented residuals.** (1) A `WorkspaceRow.full()` decode is charged and its memoized field lives for the
-  reservation's whole lifetime (the request) — the retaining readers (a query that reads properties, the export, the merge) keep
+  reservation's whole lifetime (the request) — the retaining readers (a query that reads properties, the merge) keep
   every such row's `properties`, which is exactly what the full ratio prepays; the scans (graph, Errors, scope) use `peekFull()`
   and keep none (2.47.0), prepaying only the largest row once. (2) A workspace whose rows are unusually
   DENSE JSON (deeply nested, many short keys — `estimatedHeapBytes`'s per-scalar/per-entry
@@ -1153,7 +1154,8 @@ answer consults, round by round — "A page or single read fetches only the rows
   (5) For the catalog reads and the machine surfaces the reservation closes when the service call
   returns; the RESPONSE is serialized by Ktor AFTER that, from the returned DTO, so a slow client keeps the response
   tree (the catalog `export` payload is the largest) alive on the heap beyond what the ledger counts — the Entity graph and Errors
-  REST responses are the exception since 2.47.0: they are built and encoded INSIDE the reservation ("The response of a
+  REST responses (since 2.47.0) and the conversion export (since 2.75.0, the largest of the three: about the size of the
+  converted workspace) are the exception: they are built and encoded INSIDE the reservation ("The response of a
   whole-workspace read is built inside its reservation"), and what outlives it is only the finished 64 KiB chunks of the
   `ChargedJsonBody` until Ktor has written them (one byte copy, never a String) —
   the response-encoding slack the "Heap layout" bullet leaves headroom for, not bounded by the
@@ -1256,13 +1258,20 @@ more than the heap can actually hold.
   ratios above. One ledger for the whole process: the composition root (`infra/db/Database.kt`) passes the SAME
   `ReadLedger` to both services. The conversion export (`conversion/ConversionExportService.kt`) opens ONE reservation
   and holds it across everything that keeps its decoded snapshot alive — the entity read
-  (`entities/EntityExportRead.kt`: the Entity graph's `shownScope` + `loadReadSet`, shown rows prepaid at the full ratio
-  (8) since 2.47.0 — D1: the export keeps every decoded document until the answer is encoded; a streamed export is a
-  backlog item — other context rows at the target ratio), the catalog read when merging
-  (`CatalogFileService.readActiveSources`, narrowed to the identities the export will emit, at the export footprint
-  ratio), the conversion and the response encoding — so the two reads' costs ADD on that reservation (a ledger that fits
-  the larger read but not their sum refuses the merge), and it is released only when the answer is built; it has no
-  ledger of its own. The conversion import (`conversion/ConversionImportService.kt`) reads only identities outside the
+  (`entities/EntityExportRead.kt`: the Entity graph's `shownScope` + `loadReadSet`, every row prepaid at the skeleton ratio
+  (3) since 2.75.0), the catalog read when merging
+  (`CatalogFileService.readActiveSources`, narrowed to the identities the export will emit, at
+  `CATALOG_READ_FOOTPRINT_RATIO` and charged at once, because the sources live as long as the answer is being built), the
+  conversion and the response, built one entity at a time (`ChargedJsonBody.TwoArrays`: an entity's decoded properties,
+  document and report row are garbage before the next one is decoded). What stays alive beside the decoded values — raw
+  rows, row objects, the identity map, the reverse-relation index — is charged before the first chunk is written
+  (`ReadSet.pinnedBytes`, `exportEntityBytes`), so the response never draws on room the rows still occupy. The two reads' costs ADD on that
+  reservation (a ledger that fits the larger read but not their sum refuses the merge), and it is released only when the
+  answer is built; it has no ledger of its own. The response's room is claimed as soon as the rows are
+  loaded and before anything is converted (`Reservation.prepay` with `exportResponseBytes`: the selected documents' length
+  plus 768 bytes a row, measured 2026-12-20), so two exports that cannot both finish are told apart before either converts
+  (without it both ran, and one was refused halfway and started again: 4 of 60 answered at 20 at once). The
+  `entity-query` permit covers the read and the evaluation, not the conversion. The conversion import (`conversion/ConversionImportService.kt`) reads only identities outside the
   ledger (`CatalogFileService.readIdentities`, `EntityService.importSnapshot`) and admits its merge read
   (`entities/EntityMergeRead.kt`, at most 200 rows at the full-row ratio from their known stored sizes) on its OWN
   single reservation, held until the response body is encoded.
@@ -1343,7 +1352,7 @@ more than the heap can actually hold.
   reserved nothing), reserves `RULE_READ_RATIO` (8, the entity read's shown-row ratio) times it in ONE step, reads the
   row, charges any growth since the size read, builds the response and ENCODES it (Ktor's `DefaultJson`, the bytes
   `respond` would send) INSIDE the reservation, and releases it when the text is returned; both routes answer that text
-  as JSON (`TextContent`, the conversion export's idiom). A refusal is `throwReadBudgetHttp`: the `429` of contention,
+  as JSON (`TextContent`, the conversion import's idiom). A refusal is `throwReadBudgetHttp`: the `429` of contention,
   or the `400` when the one document is larger than the whole budget (not reachable at the 4 MiB cap against the 64 MiB
   ledger). On the machine route the order is `401`, per-key `429`, `403` scope, admission `429`, then the ledger's own
   `429`/`404`/`408`. The SPA's Attest dialog no longer disables the query's retry (the shared `shouldRetryQuery` retries
@@ -1356,8 +1365,9 @@ more than the heap can actually hold.
   `ConformanceServiceTest` for the conformance scope preview (the diagnostic on an own-request miss, the `429` on
   contention, permits and reservation released) and `ConformanceReconcilerTest` for the reconciler's cycle (one permit
   and one reservation for three rules, the skip on no permit, the failure health on a tiny ledger), and
-  `ConversionRoutesTest` for the conversion export (400 own-request, 429 contention, and the two reads ADDING on one
-  reservation) and `ConversionImportRoutesTest` for the conversion import (its merge read, the conversion and the
+  `ConversionRoutesTest` for the conversion export (400 own-request, 429 contention, the wait for room, and the two reads
+  ADDING on one reservation), `BackstageExportTest` (properties decoded once, one entity at a time),
+  `EntityReadLineTest` (the export passes where a property-reading query is refused) and `ConversionImportRoutesTest` for the conversion import (its merge read, the conversion and the
   response encoding share one reservation), and `EntityBulkChangeTest` for the entity bulk change (400 own-request, 429
   contention on the check AND the real run, released once the response is built, and only the written rows' documents
   held while writing), `ConformanceRoutesTest` for the conformance rule document read (`429` on both surfaces while the
@@ -1579,9 +1589,10 @@ more than the heap can actually hold.
   byte copy of the response, never a String and never the decoded rows or the DTO) on the heap beyond what the ledger
   counts, the response-encoding slack residual 5 above leaves headroom for. The machine surfaces (`graph()`/`errors()`
   through GraphQL and MCP) are not built this way and keep their per-request document budgets.
-- **Exception:** the other whole-workspace readers keep their own shape: the conversion export, `readRuleBody` and the
-  bulk change already encode inside their reservation; the paged list/read responses are bounded by `pageSize`; the
-  machine surfaces (GraphQL, MCP) build their own bounded responses outside this path.
+- **Exception:** the other whole-workspace readers keep their own shape: the conversion export (element by
+  element, `ChargedJsonBody.TwoArrays`), `readRuleBody` and the bulk change already encode inside their reservation; the
+  paged list/read responses are bounded by `pageSize`; the machine surfaces (GraphQL, MCP) build their own bounded
+  responses outside this path.
 
 #### Heavy reads wait briefly before a 429
 
@@ -1591,7 +1602,9 @@ more than the heap can actually hold.
   report, the entity list and read on `/api/v1` (`entities/EntityRoutes.kt`); the GraphQL `entities`/`entity`/`errors`
   fields and the MCP `list_entities`/`get_entity`/`ontology_errors` tools; the conformance scope preview (`CONTRACT.md`
   6.3, T-CR-12); since 2.59.0 the Backstage catalog's `GET /api/v1/files/graph` and `/files/errors`
-  (`catalog/CatalogFileService.kt`'s `readWorkspace`; NOT its `/files/export`, see the Exception).
+  (`catalog/CatalogFileService.kt`'s `readWorkspace`; NOT its `/files/export`, see the Exception); since 2.75.0 the
+  conversion export (`conversion/ConversionExportService.kt`, on the Entity graph's own setting), whose catalog source read
+  (`readActiveSources`) is part of the same attempt.
 - **Requirement:** the read waits, queued, for at most ONE deadline per request (`infra/concurrency/ReadWait.kt`'s
   `ReadWait`): `entityRead.waitMillis` (`ENTITY_READ_WAIT_MILLIS`, default 3000, 0..10000, boot-checked; 0 restores the
   immediate answer) for a user's `/api/v1` read and `entityRead.integrationWaitMillis` (`INTEGRATION_READ_WAIT_MILLIS`,
@@ -1632,17 +1645,18 @@ more than the heap can actually hold.
   reader refused while a reader waits, `withWaitingReservation` retrying on the granted room / refusing once at the
   deadline / never waiting on an own-request miss), `EntityReadWaitTest` (graph and Errors answer once a sibling's room
   frees, a query answers once a permit frees, the route answers `200` after waiting and `429` + `Retry-After: 1` when
-  the wait runs out), `CatalogReadWaitTest` (the same for the catalog graph and Errors: the service answers once a
+  the wait runs out), `ConversionRoutesTest` (the conversion export waits for room at admission and for its
+  response, and then answers the same bytes), `CatalogReadWaitTest` (the same for the catalog graph and Errors: the service answers once a
   sibling's room frees without counting a refusal, a cancelled queued read leaves nothing booked and no waiter, a wait
   of 0 refuses at once with `retryAfterSeconds` 1 and never queues, the routes answer `200` after waiting and `429` +
   `Retry-After: 1` when it runs out, the export answers an immediate `429` and never queues even with a wait configured,
   the setting is boot-checked in the service and refuses the application's start).
-- **Exception:** these never wait and keep their immediate answer: the conversion export and import, the bulk change,
+- **Exception:** these never wait and keep their immediate answer: the conversion import, the bulk change,
   the catalog `/files/export` (its response is re-encoded AFTER the reservation closes, which is why it is admitted at
   ×6 — a ratio calibrated by the 2026-10-25 probe under refuse-at-once; a queue would hand the next export its room the
   moment the previous one closes, so one export's encode would overlap the next one's decode every time, and ×3 already
-  ran out of heap once; the entity export stays out of the wait for the same reason), the conversion export's catalog
-  source read (`readActiveSources`, under the caller's reservation), the conformance rule document read, the Errors
+  ran out of heap once; the entity export stays out of the wait for the same reason; the conversion export waits
+  since 2.75.0, because its answer is encoded and charged INSIDE its reservation), the conformance rule document read, the Errors
   report's check evaluation (since 2.49.0 it waits, within the request's deadline, only for a shared-workspace build in
   flight; its room never waits), the reconciler (it yields instead), `check_entities` and the conformance `rules/{key}`
   read. The suite runs with all three waits at 0 (`TestEnvironment.configureApp`: `entityRead.waitMillis`,
