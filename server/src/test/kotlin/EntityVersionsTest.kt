@@ -126,6 +126,7 @@ class EntityVersionsTest {
             EntityWriteKind.IMPORT_DEFERRED to EntityVersionOrigin.IMPORT_DEFERRED,
             EntityWriteKind.BULK to EntityVersionOrigin.BULK,
             EntityWriteKind.BULK_CLEAR_UNDECLARED to EntityVersionOrigin.BULK,
+            EntityWriteKind.RESTORE to EntityVersionOrigin.RESTORE,
         )
         assertEquals(expected, EntityWriteKind.entries.associateWith { it.versionOrigin() })
         assertTrue(expected.values.none { it == EntityVersionOrigin.CASCADE || it == EntityVersionOrigin.BASELINE })
@@ -134,7 +135,7 @@ class EntityVersionsTest {
     @Test
     fun `the wire names of the origin are the contract's`() {
         assertEquals(
-            listOf("EDIT", "IMPORT", "IMPORT_DEFERRED", "SYNC", "BULK", "CASCADE", "BASELINE"),
+            listOf("EDIT", "IMPORT", "IMPORT_DEFERRED", "SYNC", "BULK", "CASCADE", "BASELINE", "RESTORE"),
             EntityVersionOrigin.entries.map { it.name },
         )
         assertEquals("\"CASCADE\"", blueprintJson.encodeToString(EntityVersionOrigin.serializer(), EntityVersionOrigin.CASCADE))

@@ -71,6 +71,23 @@ delete. A deleted entity's versions are refused by the server (404), so the page
   `from`/`to` when it named the deleted version. A 404 (already gone) refreshes the list; a 409 (the newest version) is
   explained in the dialog. Strings: `entityVersions.*` (EN/PL, `locales/{en,pl}/entityVersions.json`); the telemetry
   panel names the new `entity_versions` table.
+- **Restore one version (2.78.0, `hooks/useRestoreVersion.ts` + `components/RestoreVersionModal.tsx`).** "Restore version
+  N…" in the timeline's row menu and, above the comparison, one button per compared version; never for the current one.
+  Opening the dialog asks the server (`GET …/restore`) and compares the CURRENT version with the content the server says
+  it would store, through the page's own `diffVersions`/`EntityVersionFieldDiff` (`columnLabels`: "Now: version N",
+  "After the restore: version M"). Two notes appear only when they apply: the version had another identifier (the entity
+  keeps its current one), the entity has a source link (a later sync may bring the file's values back). **Restore** is
+  offered only once the comparison is on screen, and sends the `updatedAt` the dialog compared. A version with findings,
+  from the check or from the restore itself, lists them instead of the notes and offers **Open in the editor**; a `409` offers
+  **Compare again** (which refreshes the whole entity, so a source link added meanwhile gets its note), never a retry;
+  nothing to change and a version no longer stored say so and only close, the latter refreshing the timeline. After
+  success, BEFORE the caches are refreshed: the toast names both numbers, the address drops `from`/`to`, focus lands on
+  the Timeline heading; a page the person left while the restore ran is never navigated back to.
+- **The editor on an old version**: `editEntityFromVersionPath` = `/entities/:id/edit?restore=<n>`, an optional query on
+  the unchanged route. `EditEntity` loads the same check and lays the version's values over the stored ones as an UNSAVED
+  edit (the form is dirty, so "Mark as reviewed" waits), under a banner and with the check's findings painted; identifier
+  and source link stay the entity's. Saving is an ordinary save (origin Edit). A malformed number is ignored, a version
+  that cannot be read opens the stored entity and says so, and a sync drops the draft with its banner.
 - **Tests:** `utils/entityVersionDiff.test.ts` (one case per rule above), `utils/entityVersions.test.ts`,
   `api/entityVersions.test.ts`, `components/EntityVersionFieldDiff.test.tsx`, `EntityVersionTimeline.test.tsx`,
   `EntityVersionComparison.test.tsx`, `pages/EntityVersions.test.tsx`, and the entry points in

@@ -1242,7 +1242,8 @@ REFERENCES users(id) ON DELETE RESTRICT`, epoch-millis `created_at BIGINT`, `eve
 CASCADE (entities soft-delete, so a DELETED event outlives its entity); **no retention or pruning** — the history is immutable and grows
 with use (a review of that is a BACKLOG item). No backfill: an entity that predates V51 simply has no CREATED event. The params vocabulary:
 `origin` (`import` for the import pipeline — REST import, the conversion import and every MCP write all go through `EntityImport.kt` —
-`import-deferred` for pass two's restoration of the references pass one withheld, `cascade` for a referrer rewritten by a rename), the
+`import-deferred` for pass two's restoration of the references pass one withheld, `restore` with
+`restoredVersion=<n>` for a restored version (2.78.0), `cascade` for a referrer rewritten by a rename), the
 cascade's `causeEntityId`/`causeBlueprint`/`causeFrom`/`causeTo`, the renamed entity's `cascaded=<n>`, CREATED's `blueprint`, and an
 UPDATED/SYNCED event's field diff (`changed` — at most 40 paths, the rest counted in `more=<n>` — plus `<path>.from`/`.to`/`.added`/
 `.removed`). The diff walks STORED fields only (`identifier`, `title`, `icon`, `team`, `properties.<id>`, `relations.<id>` and the
@@ -1984,7 +1985,7 @@ including V42, are pinned in `MigrationChecksumTest`.
   wire a second time; the newest version always EQUALS the stored row as JSON values) with `MAX(version) + 1`, plus the prune in the same
   statement as a second data-modifying CTE — a number window, `version <= newest - kept`, an index range on the primary key, never a scan of the
   table. The number is per entity, never renumbered, never reused (the newest version of an active entity is never removed; writers are
-  serialized by the V28 lock). Origins: `EDIT`, `IMPORT`, `IMPORT_DEFERRED` (pass two stores a SECOND version: it is its own transaction with
+  serialized by the V28 lock). Origins: `EDIT`, `RESTORE` (2.78.0), `IMPORT`, `IMPORT_DEFERRED` (pass two stores a SECOND version: it is its own transaction with
   its own event), `SYNC`, `BULK`, `CASCADE`, and `BASELINE` (V64 only).
 - **Retention:** `ENTITY_VERSIONS_KEPT` (`entityVersions.kept`, default 50, 2..100, boot-checked by `readEntityVersionsKept`, naming the key): the
   newest `kept` NUMBERS stay. A lowered limit applies per entity at its NEXT version-making write (nothing is swept at boot); a raised one
@@ -1992,6 +1993,21 @@ including V42, are pinned in `MigrationChecksumTest`.
   entity_versions GROUP BY entity_id) m WHERE v.entity_id = m.entity_id AND v.version <= m.newest - <kept>`. An ADMIN may permanently delete ONE
   old version (`DELETE /api/v1/entities/{id}/versions/{version}`, "Entity versions" in `security.md` for the pasted-secret procedure): a plain
   transaction, no table lock, no ontology-revision bump, no reconciler wake, the newest refused with `409`.
+- **Restoring a version (2.78.0):** `POST …/versions/{version}/restore` (`entities/EntityRestore.kt#restoreVersion`) is NOT a new write site:
+  in one `writeTransaction` it reads the stored version, builds an ordinary `EntityRequest` from its title, icon, team, properties and
+  relations, and calls `applyUpdate` under `EntityWriteIntent.RestoreVersion` (kind `RESTORE`). So the strict findings gate judges it as any
+  save (no waiver: an unresolved relation, also one whose target was only renamed since, an undeclared key, a value off its enum refuse it with
+  the typed `400`), it stores a NEW version on top (the state it replaces stays as the version before, so a restore is undone by a restore;
+  the prune runs as after any save and may take the oldest, the restored one included), mints one UPDATED event (`origin=restore`, `restoredVersion=<n>`) and counts
+  as a review (a restore that only reorders a scalar list stores its version and mints no entry, the ordinary rule). **Two things are not restored:** the identifier (the entity keeps its current one, so a restore never renames or cascades;
+  the version's references to the entity itself, under the identifier it had then, follow it through `withOwnIdentifierRenamed`, while its
+  references to ANOTHER entity whose identifier this one has taken since are findings, `RestorePlan.hijacked`, never a silent self-reference)
+  and the source
+  columns (a version holds none; `SourceWrite.Keep`). `expectedUpdatedAt` is compared under the lock before anything is judged: `404`, the
+  typed `409` `urn:toadie:entity-changed`, then "nothing differs" (a `200` without `version`; no row, version, event, revision bump or
+  audit line), then the findings. `GET` on the same path is the dry run: one read snapshot through the same `restorePlan` and `judgeReplace`,
+  so what it predicts is what the restore does, the workspace's byte limit excepted; being a read, it admits the whole target
+  snapshot of the judging fallback (`judgeTargets`' `reservation`) that a writer takes unbudgeted. Enforcement: `EntityRestoreTest`.
 - **Reads:** the timeline selects no `team` and no `document` column (no reservation); one version is admitted through the one read ledger
   (`ENTITY_VERSION_READ_RATIO` 8, the `readRuleBody` shape) and its response is encoded inside the reservation. Storage: about 550 bytes per
   version at a 400-byte document; the ceiling of normal use (10,000 entities each changed 50 times) is about 290 MB. Not bounded by the 16 MiB
@@ -2035,7 +2051,7 @@ including V42, are pinned in `MigrationChecksumTest`.
   entity it writes by the rule `EntityWriteKind.resetsReview(changed)` in `entities/EntityReview.kt` — one exhaustive `when`, so a new
   write kind does not compile until it is classified — fed whether HISTORY records a change of the entity itself (`entityChanges` with
   `sourceUrl` left out), NOT the version rule's count, so every review has a History entry naming the reviewer: a create
-  always; a PUT, an entity sync, an import row (pass one and pass two alike) and a
+  always; a PUT, a restored version (2.78.0), an entity sync, an import row (pass one and pass two alike) and a
   source-sync take only when it changed the entity; a kept-local sync (`SYNC_KEPT_LOCAL`) always. NOT reviews: a bulk change of any kind
   (`BULK`, `BULK_CLEAR_UNDECLARED`), an unlink, the rename cascade's rewrite of a referrer, a no-op PUT, a reorder (of
   object keys or of a list of scalars, which stores a version and no entry), a `sourceUrl`-only

@@ -29,6 +29,9 @@ sealed interface EntityWriteIntent {
     /** The key a bulk CLEAR of an undeclared field sheds: what confines the lenient findings gate under the write lock. */
     val clear: UndeclaredClear? get() = null
 
+    /** The stored version a restore puts back — rides the history event as a param and nowhere else. */
+    val restoredVersion: Int? get() = null
+
     /** The source location the entity must still be linked to (else `EntityStaleException`), or null = unguarded. */
     val expectedSourceUrl: String? get() = null
 
@@ -88,6 +91,16 @@ sealed interface EntityWriteIntent {
         override val kind = EntityWriteKind.UNLINK
         override val source: SourceWrite = SourceWrite.FromRequest
         override val expectedSourceUrl: String? get() = location
+    }
+
+    /**
+     * Restoring the stored version [version] (2.78.0): an ordinary strict replace whose content comes from the version store. A version
+     * never holds the source reference, so the source columns stay as stored: a linked entity then shows as changed locally.
+     */
+    data class RestoreVersion(val version: Int) : EntityWriteIntent {
+        override val kind = EntityWriteKind.RESTORE
+        override val source: SourceWrite = SourceWrite.Keep
+        override val restoredVersion: Int? get() = version
     }
 }
 

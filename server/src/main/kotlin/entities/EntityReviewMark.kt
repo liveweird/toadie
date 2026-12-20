@@ -20,13 +20,15 @@ private typealias ReviewMarkRows = EntityService.Entities
 data class EntityReviewMarkRequest(val expectedUpdatedAt: Long? = null)
 
 /**
- * The entity changed since the caller read it, so "mark as reviewed" is refused (`409`, `urn:toadie:entity-changed`). A
+ * The entity changed since the caller read it, so "mark as reviewed" — or, since 2.78.0, restoring a version — is refused (`409`,
+ * `urn:toadie:entity-changed`). A
  * [ConflictException] subclass, deliberately NOT [EntityStaleException], which never reaches a route.
  */
 class EntityChangedException(
     /** The stored write-version stamp the refusal found (2.73.0; a bulk row reports it so a retry is not stale forever). */
     val currentUpdatedAt: Long? = null,
-) : ConflictException("The entity changed since you opened it. Reload it before marking it as reviewed.")
+    message: String = "The entity changed since you opened it. Reload it before marking it as reviewed.",
+) : ConflictException(message)
 
 /**
  * [markReviewed]'s outcome: [affected] 0 = no such active entity (the route's 404); the identity names the audit. [title] and

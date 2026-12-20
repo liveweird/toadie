@@ -62,3 +62,22 @@ export async function getEntityVersion(id: number, version: number): Promise<Ent
 export async function deleteEntityVersion(id: number, version: number): Promise<void> {
   await voidRequest(`/api/v1/entities/${id}/versions/${version}`, { method: "DELETE" });
 }
+
+/** What restoring a version would do now (2.78.0): the content it would store and why it would be refused. Nothing is written. */
+export type EntityRestoreCheck = components["schemas"]["EntityRestoreCheckResponse"];
+
+export async function checkEntityRestore(id: number, version: number): Promise<EntityRestoreCheck> {
+  return jsonRequest<EntityRestoreCheck>(`/api/v1/entities/${id}/versions/${version}/restore`);
+}
+
+/**
+ * Makes an old version's content current again, as a NEW version on top. `expectedUpdatedAt` is the check's `updatedAt`: an entity
+ * changed since answers 409. Resolves to the new version's number, or undefined when the entity already held the content.
+ */
+export async function restoreEntityVersion(id: number, version: number, expectedUpdatedAt: number): Promise<number | undefined> {
+  const answer = await jsonRequest<components["schemas"]["EntityRestoreResponse"]>(
+    `/api/v1/entities/${id}/versions/${version}/restore`,
+    { method: "POST", body: JSON.stringify({ expectedUpdatedAt }) },
+  );
+  return answer.version;
+}

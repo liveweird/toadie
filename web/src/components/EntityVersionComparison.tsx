@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router-dom";
-import { Alert, Group, SegmentedControl, Select, Stack, Switch, Text, Title } from "@mantine/core";
+import { Alert, Button, Group, SegmentedControl, Select, Stack, Switch, Text, Title } from "@mantine/core";
+import { IconRestore } from "@tabler/icons-react";
 import type { Blueprint } from "../api/blueprints";
 import { ApiError } from "../api/http";
 import { useEntityVersion } from "../hooks/useEntityVersions";
@@ -36,6 +37,7 @@ export default function EntityVersionComparison({
   identifier,
   storedVersions,
   resolved,
+  onRestore,
 }: {
   entityId: number;
   blueprint: Blueprint;
@@ -43,6 +45,8 @@ export default function EntityVersionComparison({
   /** Every stored version number, any order. */
   storedVersions: number[];
   resolved: ResolvedComparison;
+  /** Opens the restore dialog (2.78.0): a button for each shown version that is not the current one. */
+  onRestore: (version: number) => void;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -217,6 +221,13 @@ export default function EntityVersionComparison({
               label={t("entityVersions.comparison.showUnchanged", { count: comparison.counts.unchanged })}
             />
           )}
+          {[older, newer]
+            .filter((version): version is number => version !== null && version !== current)
+            .map((version) => (
+              <Button key={version} variant="default" leftSection={<IconRestore size={14} />} onClick={() => onRestore(version)}>
+                {t("entityVersions.restore.action", { version })}
+              </Button>
+            ))}
         </Group>
       )}
       <Text size="sm" role="status" aria-live="polite" c="dimmed" mih="1.2em">

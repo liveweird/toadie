@@ -113,6 +113,7 @@ class EntityReviewResetTest {
             EntityWriteKind.BULK to Pair(false, false),
             EntityWriteKind.BULK_CLEAR_UNDECLARED to Pair(false, false),
             EntityWriteKind.UNLINK to Pair(false, false),
+            EntityWriteKind.RESTORE to Pair(false, true),
         )
         assertEquals(EntityWriteKind.entries.toSet(), counts.keys, "a new write kind must be classified here too")
         for ((kind, expected) in counts) {

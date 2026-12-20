@@ -60,7 +60,7 @@ internal fun ResultRow.reviewerOf(): EntityReviewer? {
  * and the rename cascade, which has its own write and is never routed here.
  */
 internal fun EntityWriteKind.resetsReview(changed: Boolean): Boolean = when (this) {
-    EntityWriteKind.EDIT, EntityWriteKind.SYNC, EntityWriteKind.IMPORT, EntityWriteKind.IMPORT_DEFERRED -> changed
+    EntityWriteKind.EDIT, EntityWriteKind.SYNC, EntityWriteKind.IMPORT, EntityWriteKind.IMPORT_DEFERRED, EntityWriteKind.RESTORE -> changed
     EntityWriteKind.SYNC_KEPT_LOCAL -> true
     EntityWriteKind.BULK, EntityWriteKind.BULK_CLEAR_UNDECLARED, EntityWriteKind.UNLINK -> false
 }

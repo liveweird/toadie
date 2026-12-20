@@ -24,6 +24,9 @@ function describeEvent(event: EntityEvent, fields: string, t: TFunction): string
       if (params.origin === "import") return t("entities.event.updatedImport", { fields });
       if (params.origin === "import-deferred") return t("entities.event.updatedImportDeferred", { fields });
       if (params.origin === "bulk") return t("entities.event.updatedBulk", { fields });
+      if (params.origin === "restore" && params.restoredVersion) {
+        return t("entities.event.updatedRestore", { version: params.restoredVersion, fields });
+      }
       if (params.origin === "cascade" && params.causeFrom && params.causeTo) {
         return t("entities.event.updatedCascade", {
           fields,

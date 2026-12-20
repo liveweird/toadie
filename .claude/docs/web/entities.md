@@ -295,7 +295,7 @@ vocabulary (`utils/eventChanges.ts`), own query, sentences and labels:
   `["entities"]` prefix, so the entity save (`useEntitySave`) and sync (`SyncEntityModal`) flows refresh it with no
   extra invalidation.
 - **Sentences** go through LITERAL keys (`entities.event.*`: created, createdImport, updated, updatedImport,
-  updatedImportDeferred, updatedCascade, synced, syncedChanges, deleted) selected by `type` and `params.origin`
+  updatedImportDeferred, updatedCascade, updatedRestore (2.78.0, names `restoredVersion`), synced, syncedChanges, deleted) selected by `type` and `params.origin`
   (`import`, `import-deferred`, `cascade` — the cascade sentence names `causeBlueprint`/`causeFrom`/`causeTo` and falls
   back to plain "updated" without them); an unknown origin or event type degrades to the plain sentence / the raw type,
   never blank. Extra lines: `more` ("…and N more fields") and `cascaded` ("N referring entities updated"), both

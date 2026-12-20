@@ -236,7 +236,18 @@ class EntityVersionService(
      * any growth over the reserved size is charged, and the response is ENCODED inside the reservation. A refusal is the ledger's
      * `429` (with `Retry-After`).
      */
-    suspend fun readBody(entityId: UInt, version: Int): String? {
+    suspend fun readBody(entityId: UInt, version: Int): String? = admitVersion(entityId, version) { reservation ->
+        val (response, readSize) = suspendTransaction(database) { readVersion(entityId, version) } ?: return@admitVersion null
+        // Drawn from what the reservation prepaid; only a row that grew since the size read reserves on top.
+        reservation.charge(readSize * ENTITY_VERSION_READ_RATIO)
+        blueprintJson.encodeToString(EntityVersionResponse.serializer(), response)
+    }
+
+    /**
+     * Runs [block] inside the reservation that admits ONE stored version's content (see [readBody]; 2.78.0 shares it with the restore):
+     * null, reserving nothing, when the entity or the version is not there; a refusal is the ledger's `429`.
+     */
+    internal suspend fun <T : Any> admitVersion(entityId: UInt, version: Int, block: suspend (ReadLedger.Reservation) -> T?): T? {
         val size = suspendTransaction(database) {
             val v = EntityVersions
             val entities = EntityService.Entities
@@ -247,16 +258,30 @@ class EntityVersionService(
                 .where { (v.entityId eq entityId) and (v.version eq version) and (entities.markedAsDeleted eq false) }.singleOrNull()
                 ?.let { (it.getOrNull(documentBytes) ?: 0L) + (it.getOrNull(teamBytes) ?: 0L) }
         } ?: return null
-        readLedger.open().use { reservation ->
+        return readLedger.open().use { reservation ->
             try {
                 reservation.reserve(size * ENTITY_VERSION_READ_RATIO)
-                val (response, readSize) = suspendTransaction(database) { readVersion(entityId, version) } ?: return null
-                // Drawn from what the reservation prepaid; only a row that grew since the size read reserves on top.
-                reservation.charge(readSize * ENTITY_VERSION_READ_RATIO)
-                return blueprintJson.encodeToString(EntityVersionResponse.serializer(), response)
+                block(reservation)
             } catch (cause: ReadBudgetExceeded) {
                 throwReadBudgetHttp(cause, "entity")
             }
+        }
+    }
+
+    /** One stored version's content, read in the CALLER's transaction under its [admitVersion] (the restore); null when not stored. */
+    internal suspend fun contentInTransaction(entityId: UInt, version: Int): EntityVersionContent? {
+        val v = EntityVersions
+        val row = v.select(v.identifier, v.title, v.icon, v.team, v.document)
+            .where { (v.entityId eq entityId) and (v.version eq version) }.singleOrNull() ?: return null
+        val (document, team) = decodeStored(row[v.document], row[v.team], entityId, version)
+        return EntityVersionContent(row[v.identifier], row[v.title], row[v.icon], team, document)
+    }
+
+    /** The number of the entity's newest version, in the caller's transaction: every active entity has one (V64). */
+    internal suspend fun newestInTransaction(entityId: UInt): Int {
+        val newest = EntityVersions.version.max()
+        return checkNotNull(EntityVersions.select(newest).where { EntityVersions.entityId eq entityId }.singleOrNull()?.get(newest)) {
+            "entity $entityId has no stored version"
         }
     }
 
@@ -340,6 +365,15 @@ class EntityVersionService(
             throw EntityVersionUnreadableException(entityId, version, ignored.javaClass.name)
         }
 }
+
+/** What a stored version holds of the entity: everything but its metadata and, by design, the source reference. */
+internal class EntityVersionContent(
+    val identifier: String,
+    val title: String,
+    val icon: String?,
+    val team: JsonElement?,
+    val document: EntityDocument,
+)
 
 /** A stored version that cannot be decoded: ids and the failure's class only, no cause attached (its message would quote the text). */
 internal class EntityVersionUnreadableException(entityId: UInt, version: Int, causeClass: String) :

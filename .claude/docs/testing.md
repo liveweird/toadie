@@ -1721,6 +1721,13 @@ statement from the classpath inside a rolled-back transaction (`EntityVersionBas
 `ConformanceEnforcementBackfillTest` idiom). `EntityVersionRecordSqlPlanTest` is a `*SqlPlanTest` (run it with
 `:server:planTest`).
 
+#### Restoring a version (2.78.0)
+
+`EntityRestoreTest` compares the dry run with the restore on the same entity (same changed-field count, content and
+findings), calls `assertInvariants` after every restore, and proves each refusal left the row, versions and History as
+they were. On the SPA side the restore cases of `EntityVersions.test.tsx` drive the dialog (preview, notes, refusal,
+conflict, nothing to restore) and `EditEntity.test.tsx` the editor opened with `?restore=`.
+
 #### Field history (2.71.0)
 
 `EntityVersionFieldHistoryTest` plants documents raw through `TestEntityVersions.plant`/`unstore` (a version row is

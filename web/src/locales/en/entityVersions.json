@@ -37,7 +37,8 @@
     "SYNC": "Sync from source",
     "BULK": "Bulk change",
     "CASCADE": "Rename of a referenced entity",
-    "BASELINE": "Start of version history"
+    "BASELINE": "Start of version history",
+    "RESTORE": "Restored version"
   },
   "comparison": {
     "title": "Comparison",
@@ -106,7 +107,9 @@
     "conflict": "The newest version cannot be deleted. Change the entity first, then delete the older versions that hold the value."
   },
   "toast": {
-    "deleted": "Version deleted"
+    "deleted": "Version deleted",
+    "restored": "Version {{version}} restored as version {{newVersion}}",
+    "unchanged": "The entity already matches version {{version}}"
   },
   "fieldHistory": {
     "title": "Field history",
@@ -135,5 +138,30 @@
     "cannotShow": "Cannot be shown here.",
     "notCompared": "Not compared",
     "note": "A change is a different stored value: 1 and 1.0 count as different here, although the comparison shows them alike."
+  },
+  "restore": {
+    "action": "Restore version {{version}}…",
+    "title": "Restore version {{version}}?",
+    "summary_one": "{{count}} field will change:",
+    "summary_other": "{{count}} fields will change:",
+    "columnNow": "Now: version {{version}}",
+    "columnAfter": "After the restore: version {{version}}",
+    "newVersion": "The restored content is saved as a new version and the current state stays in the list, so you can undo it the same way.",
+    "identifier": "In that version the identifier was {{old}}. The entity keeps its current identifier, {{current}}.",
+    "source": "The link to the source stays. A later sync may bring the source file's values back.",
+    "nothing": "The entity already matches version {{version}}, so there is nothing to restore.",
+    "confirm": "Restore",
+    "openEditor": "Open in the editor",
+    "compareAgain": "Compare again",
+    "changedTitle": "The entity has changed",
+    "changed": "Someone changed this entity after you opened the comparison. Nothing was restored. Compare again before you restore it.",
+    "refusedTitle": "Version {{version}} no longer fits",
+    "refusedBody": "It can't be restored as it is, and nothing was changed. Open it in the editor to fix these problems and save:",
+    "failedTitle": "Could not restore the version",
+    "invalid": "The server refused the restored content. Nothing was changed.",
+    "editorTitle": "You are editing the values of version {{version}}",
+    "editorBody": "Nothing is saved yet. Saving makes them the current content; the identifier and the source link stay as they are now.",
+    "editorFix": "Fix these problems, then save:",
+    "editorMissing": "Version {{version}} could not be loaded, so the editor shows the current content."
   }
 }

@@ -1,4 +1,4 @@
-# Entity versions (the stored states of an entity, their comparison and a field's history, 2.70.0 and 2.71.0)
+# Entity versions (the stored states of an entity, their comparison, a field's history and restoring one, 2.70.0 to 2.78.0)
 
 - **Spec**: [tests/entity-versions.spec.ts](../tests/entity-versions.spec.ts)
 - **Actors**: the seed administrator (`admin@toadie.local`) — an ordinary reader of versions
@@ -150,7 +150,39 @@
      entry stays, only its link goes — the version is no longer stored).
 4. The spec deletes the entity and the blueprint (in a `finally`).
 
+## Scenario: an old version is restored as a new one, and one that no longer fits goes to the editor
+
+1. The admin creates (API) a blueprint with one enum property **Stage** and a relation **Depends on**
+   to the blueprint itself, a target entity, and the main entity: version 1 (title E2E Restore One,
+   stage alpha, depends on the target), then version 2 (title E2E Restore Two, stage beta, no
+   relation). They open the Versions page and pick **"Restore version 1…"** in version 1's row menu.
+   - *Expected*: the dialog **"Restore version 1?"** says **"3 fields will change:"** and its
+     Properties table shows the Stage row with **beta** (now) and **alpha** (after the restore); the
+     page has no WCAG A/AA violations; nothing has been written.
+2. They press **Restore**.
+   - *Expected*: `POST …/versions/1/restore` answers `200`; the toast **"Version 1 restored as version
+     3"** shows; the timeline gains a row on top with the origin **Restored version** and
+     **Current**; keyboard
+     focus rests on the **Timeline** heading; the stored entity has version 1's title, stage and
+     relation under its own identifier.
+3. Through the API the entity goes back to the second content and the target entity is deleted. They
+   reload and ask to restore version 1 again.
+   - *Expected*: the dialog says **"Version 1 no longer fits"**, names `relations.depends_on`, and
+     offers **Open in the editor** but no **Restore** button.
+4. They follow **Open in the editor**, clear **Depends on** and save.
+   - *Expected*: the address is `/entities/<id>/edit?restore=1`; the banner **"You are editing the
+     values of version 1"** shows; the title field holds **E2E Restore One** although nothing is
+     stored yet; the save answers `204`.
+5. They open the entity's editor again.
+   - *Expected*: its History has an entry starting **"Version 1 restored:"**, and the title is **E2E
+     Restore One**.
+6. The spec deletes the entity and the blueprint (in a `finally`).
+
 ## Not covered here (and why)
+
+- **Restoring after a rename, a concurrent change (the 409 and "Compare again"), nothing to restore,
+  a deleted version, a linked entity's note and the Polish strings** — pinned by `EntityRestoreTest`
+  (server rules) and the restore cases of `EntityVersions.test.tsx` and `EditEntity.test.tsx`.
 
 - **Values over 2,000 characters (omitted, with a link to that version's comparison), a version the
   server could not project, ids with quotes/dots/braces, the 100-version paging of the pooled

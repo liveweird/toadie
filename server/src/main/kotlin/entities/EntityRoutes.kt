@@ -78,7 +78,12 @@ class EntitiesRoute {
         class Versions(val parent: Id) {
             @Serializable
             @Resource("{version}")
-            class Version(val parent: Versions, val version: Int)
+            class Version(val parent: Versions, val version: Int) {
+                // 2.78.0: restoring the version (GET = what it would do, the `…/sync` pair's idiom); handlers in `EntityRestoreRoutes.kt`.
+                @Serializable
+                @Resource("restore")
+                class Restore(val parent: Version)
+            }
         }
     }
 
@@ -145,7 +150,7 @@ class EntitiesRoute {
  * `respondBlueprint` precedent — so unset optional fields (`icon`, `team`) are ABSENT rather
  * than explicit `null`.
  */
-private suspend inline fun <reified T> ApplicationCall.respondEntity(status: HttpStatusCode, body: T) {
+internal suspend inline fun <reified T> ApplicationCall.respondEntity(status: HttpStatusCode, body: T) {
     respond(TextContent(blueprintJson.encodeToString(body), ContentType.Application.Json.withCharset(Charsets.UTF_8), status))
 }
 
@@ -510,7 +515,7 @@ internal fun requireSourceKeyFilter(sourceKey: String?) {
 }
 
 /** `version` is a positive number (API-RES-005): below 1 is a plain 400 before any lookup. */
-private fun requireVersionNumber(version: Int) {
+internal fun requireVersionNumber(version: Int) {
     if (version < 1) throw BadRequestException("version must be at least 1")
 }
 

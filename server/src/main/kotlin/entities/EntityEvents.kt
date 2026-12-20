@@ -106,7 +106,16 @@ enum class EntityWriteKind(internal val origin: String?, internal val leavesDocu
      * document, so the findings gate does not apply.
      */
     UNLINK(null, leavesDocumentUntouched = true),
+
+    /**
+     * Restoring a stored version (2.78.0, `entities/EntityRestore.kt`): an ordinary strict replace whose content the server read from the
+     * version store. Its event also names the restored version ([PARAM_RESTORED_VERSION]).
+     */
+    RESTORE("restore"),
 }
+
+/** The event param naming the version a [EntityWriteKind.RESTORE] write restored. */
+internal const val PARAM_RESTORED_VERSION = "restoredVersion"
 
 /** The `origin` of an event minted by the rename cascade's rewrite of a referrer. */
 internal const val ORIGIN_CASCADE = "cascade"
@@ -327,7 +336,8 @@ internal fun entityCreationEvent(blueprint: String, kind: EntityWriteKind = Enti
  * ([synced], a batch `sourceUrl`) is UPDATED when it changed something and SYNCED otherwise; any
  * other write is UPDATED only when something changed — a no-op PUT mints nothing (null).
  * [cascaded] is the count of referrers a rename rewrote; [bulkId] is the bulk change run the write belongs to
- * (only [EntityWriteKind.BULK] and [EntityWriteKind.BULK_CLEAR_UNDECLARED] pass one).
+ * (only [EntityWriteKind.BULK] and [EntityWriteKind.BULK_CLEAR_UNDECLARED] pass one); [restoredVersion] is the version a
+ * [EntityWriteKind.RESTORE] write restored.
  */
 internal fun replaceEvent(
     kind: EntityWriteKind,
@@ -335,6 +345,7 @@ internal fun replaceEvent(
     changes: EntityChangeSet,
     cascaded: Int,
     bulkId: String? = null,
+    restoredVersion: Int? = null,
 ): EntityEventDescriptor? {
     val type = when {
         kind == EntityWriteKind.SYNC || kind == EntityWriteKind.SYNC_KEPT_LOCAL -> EntityEventType.SYNCED
@@ -345,6 +356,7 @@ internal fun replaceEvent(
     val params = buildMap {
         kind.origin?.let { put("origin", it) }
         bulkId?.let { put("bulkId", it) }
+        restoredVersion?.let { put(PARAM_RESTORED_VERSION, it.toString()) }
         if (cascaded > 0) put("cascaded", cascaded.toString())
         putAll(changes.params())
     }

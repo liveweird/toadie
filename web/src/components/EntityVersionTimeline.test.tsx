@@ -12,7 +12,7 @@ const rowsOf = (versions: number[], overrides: Record<number, Parameters<typeof 
 function renderTimeline(versions: number[], onDelete?: (version: number) => void, overrides = {}) {
   const rows = rowsOf(versions, overrides);
   return renderWithProviders(
-    <EntityVersionTimeline blueprint="service" identifier="payments-api" rows={rows} current={Math.max(...versions)} onDelete={onDelete} />,
+    <EntityVersionTimeline onRestore={() => undefined} blueprint="service" identifier="payments-api" rows={rows} current={Math.max(...versions)} onDelete={onDelete} />,
   );
 }
 

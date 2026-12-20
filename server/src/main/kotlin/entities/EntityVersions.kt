@@ -26,7 +26,7 @@ internal const val ENTITY_VERSION_READ_RATIO = ENTITY_FULL_ROW_RATIO
  * is the whitelist for `entity_versions.origin` (no CHECK, the V51 idiom); [BASELINE] is written only by the V64 migration.
  */
 @Serializable
-enum class EntityVersionOrigin { EDIT, IMPORT, IMPORT_DEFERRED, SYNC, BULK, CASCADE, BASELINE }
+enum class EntityVersionOrigin { EDIT, IMPORT, IMPORT_DEFERRED, SYNC, BULK, CASCADE, BASELINE, RESTORE }
 
 /** The origin of the version a write of [this] kind stores. A kept-local review and an unlink change no document, so they store none. */
 internal fun EntityWriteKind.versionOrigin(): EntityVersionOrigin = when (this) {
@@ -35,6 +35,7 @@ internal fun EntityWriteKind.versionOrigin(): EntityVersionOrigin = when (this) 
     EntityWriteKind.IMPORT -> EntityVersionOrigin.IMPORT
     EntityWriteKind.IMPORT_DEFERRED -> EntityVersionOrigin.IMPORT_DEFERRED
     EntityWriteKind.BULK, EntityWriteKind.BULK_CLEAR_UNDECLARED -> EntityVersionOrigin.BULK
+    EntityWriteKind.RESTORE -> EntityVersionOrigin.RESTORE
 }
 
 /**

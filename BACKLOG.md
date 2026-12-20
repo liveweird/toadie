@@ -88,11 +88,6 @@ promotes it. A finished item is removed, not ticked.
   the recorded values of one entry (keeping the entry and the fact that the path changed), and say
   in `.claude/docs/security.md` "Entity versions" that the residual is closed.
 
-- [new] **Restore an old version.** 2.70.0 compares versions but cannot make an old one current
-  (the user's deferred decision). A restore would be its own release: an ordinary strict, stamp-guarded
-  PUT of the old content (so a registry or reference that moved since is refused or waived the usual
-  way), its own origin, and an answer for what a restore does to relations that now point nowhere.
-
 - [new] **Bulk change over more than 200 entities.** 2.38.0 caps one bulk change at 200
   entities in one request (the import's cap) and disables Confirm above it. Larger selections would
   need client-side chunking into 200-entity requests with progress and partial-failure reporting.

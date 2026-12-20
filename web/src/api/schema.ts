@@ -3404,6 +3404,61 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/entities/{id}/versions/{version}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+                /** @description An entity's version number (2.70.0): per entity, starting at 1, never renumbered and never reused. A value below 1 or not a 32-bit integer is a `400`. */
+                version: components["parameters"]["EntityVersionNumber"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Check what restoring a stored version would do
+         * @description 2.78.0. Any authenticated user. The dry run of the `POST` below: how many stored fields a restore would change now and
+         *     every reason it would be refused (`findings`, the same list a refused save answers), with the content it would store, without writing anything. Send the
+         *     answer's `updatedAt` back as the restore's `expectedUpdatedAt`, so that what was checked is what is replaced. The
+         *     workspace's limit on stored document bytes is judged by the restore only.
+         *
+         *     A missing or soft-deleted entity, and a version that is not (or no longer) stored, are `404`. The version is admitted
+         *     through the process-wide read ledger: `429` with `Retry-After: 1` means other reads hold the read budget at the moment.
+         *     A pure read: no audit event.
+         */
+        get: operations["checkEntityVersionRestore"];
+        put?: never;
+        /**
+         * Restore a stored version of an entity
+         * @description 2.78.0. Any authenticated user, the rule of the entity's own `PUT`. The version's title, icon, team, properties and
+         *     relations become the entity's content again, as an ordinary save of that content would make them: the server reads the
+         *     content from the stored version, and the result is stored as a NEW version on top (`origin` `RESTORE`), so a restore can
+         *     be undone by another one: the state it replaces stays as the version before (the usual limit on kept versions applies). It
+         *     lands in the entity's history as an `UPDATED` entry with `origin` `restore` and `restoredVersion`, and it counts as a
+         *     review, like an edit; a restore that only reorders a list of values stores the version but, like any such save, neither of
+         *     the two.
+         *
+         *     Two things stay as they are: the identifier (an entity renamed since keeps its current one, and the version's
+         *     references to itself follow it) and `sourceUrl` with the sync state, which no version holds. A restored entity that is
+         *     linked to a source therefore reads as changed locally.
+         *
+         *     The restore is strict: a version that no longer satisfies the blueprint, or names an entity that no longer exists
+         *     under that identifier, is refused with `400` and its `findings`, nothing written. `expectedUpdatedAt` is the `updatedAt` the caller compared the version
+         *     with; when the entity changed since, `409` with the ProblemDetail type `urn:toadie:entity-changed`. Omit it for an
+         *     unguarded restore.
+         *
+         *     When the entity already holds the version's content, nothing is written and the answer carries no `version`.
+         *
+         *     Order: `401`, `400` (the body, a version number of 0), `404` (the entity or the version), `409`, `400` (the findings).
+         *     Audited as `entity_version.restored` (ids and the version numbers only, never content).
+         */
+        post: operations["restoreEntityVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/entities/{id}/conformance": {
         parameters: {
             query?: never;
@@ -5475,6 +5530,54 @@ export interface components {
             /** @description Ids of the active entities that are OVERDUE. */
             overdue: number[];
         };
+        EntityRestoreRequest: {
+            /**
+             * Format: int64
+             * @description The `updatedAt` the caller compared the version with (the check's answer carries it); a different stored value is `409` (`urn:toadie:entity-changed`). Absent = unguarded.
+             */
+            expectedUpdatedAt?: number;
+        };
+        EntityRestoreResponse: {
+            /**
+             * Format: int32
+             * @description The version the restore stored. Absent when the entity already held the content, so nothing was written.
+             */
+            version?: number;
+        };
+        EntityRestoreCheckResponse: {
+            /**
+             * Format: int64
+             * @description The entity's write stamp this answer was computed for. Send it as the restore's `expectedUpdatedAt`.
+             */
+            updatedAt: number;
+            /**
+             * Format: int32
+             * @description The newest stored version, which equals the stored entity.
+             */
+            currentVersion: number;
+            /**
+             * Format: int32
+             * @description How many stored fields a restore would change. 0 = it would write nothing.
+             */
+            changedFields: number;
+            /** @description Why a restore would be refused, one entry per violated rule. Empty when it would be accepted. */
+            findings: components["schemas"]["EntityFinding"][];
+            content: components["schemas"]["EntityRestoreContent"];
+        };
+        /** @description What the entity would hold after the restore: the version's own content under the entity's CURRENT identifier (its references to itself follow it). Unset optional members are absent, never `null`. */
+        EntityRestoreContent: {
+            identifier: string;
+            title: string;
+            icon?: string;
+            /** @description The stored team name or array of team names, exactly as stored. */
+            team?: string | string[];
+            properties: {
+                [key: string]: unknown;
+            };
+            relations: {
+                [key: string]: unknown;
+            };
+        };
         EntityReviewMarkRequest: {
             /**
              * Format: int64
@@ -5558,7 +5661,8 @@ export interface components {
              *     `cascade` (a referrer rewritten because another entity was renamed; carries
              *     `causeEntityId`, `causeBlueprint`, `causeFrom` and `causeTo`) or `bulk` (one row of
              *     a bulk change of one field across several entities; carries `bulkId`, the run's
-             *     identifier, shared by every entity that run wrote). A renamed entity's
+             *     identifier, shared by every entity that run wrote) or `restore` (2.78.0: a stored version put
+             *     back; carries `restoredVersion`, its number). A renamed entity's
              *     own event carries `cascaded`, the number of referrers rewritten.
              *
              *     `UPDATED` and `SYNCED` carry the field-level diff: `changed` comma-joins the
@@ -5600,11 +5704,11 @@ export interface components {
          *     `IMPORT` the bulk import, the conversion import, an MCP upsert or a sync of a whole source location,
          *     `IMPORT_DEFERRED` the import's second pass restoring withheld references, `SYNC` a re-sync of one entity
          *     from its own source, `BULK` one row of a bulk change (from the SPA or from MCP), `CASCADE` a reference rewritten because another entity was renamed, `BASELINE` the entity's state
-         *     when versions were introduced. A client meeting a value it does not know should show it as it is. A version
+         *     when versions were introduced, `RESTORE` (2.78.0) an older version put back. A client meeting a value it does not know should show it as it is. A version
          *     a newer build stored with an origin this build does not know is reported as `EDIT`.
          * @enum {string}
          */
-        EntityVersionOrigin: "EDIT" | "IMPORT" | "IMPORT_DEFERRED" | "SYNC" | "BULK" | "CASCADE" | "BASELINE";
+        EntityVersionOrigin: "EDIT" | "IMPORT" | "IMPORT_DEFERRED" | "SYNC" | "BULK" | "CASCADE" | "BASELINE" | "RESTORE";
         /** @description One stored version without its content. */
         EntityVersionSummary: {
             /**
@@ -11318,6 +11422,69 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    checkEntityVersionRestore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+                /** @description An entity's version number (2.70.0): per entity, starting at 1, never renumbered and never reused. A value below 1 or not a 32-bit integer is a `400`. */
+                version: components["parameters"]["EntityVersionNumber"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What a restore would do */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntityRestoreCheckResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    restoreEntityVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+                /** @description An entity's version number (2.70.0): per entity, starting at 1, never renumbered and never reused. A value below 1 or not a 32-bit integer is a `400`. */
+                version: components["parameters"]["EntityVersionNumber"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EntityRestoreRequest"];
+            };
+        };
+        responses: {
+            /** @description Restored, or nothing to change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntityRestoreResponse"];
+                };
+            };
+            400: components["responses"]["EntityInvalid"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalServerError"];
         };
     };

@@ -317,7 +317,10 @@ SQL and never from the shared workspace or the cached graph body — `.claude/do
 reviewed". Since 2.74.0 the review marker sits beside the entity's name on the Entity graph, hierarchy, matrix, Errors,
 source-location, conformance-rule and Versions pages (one overlay request per page, never part of the graph's layout
 input) and the graph, hierarchy and Errors pages offer the Review status filter — `.claude/docs/web/entities.md` "Entity
-review". Imports retain one transaction per document. Fault-injection tests must prove
+review". Since 2.78.0 an old version can be made current again (`GET`/`POST
+/api/v1/entities/{id}/versions/{version}/restore`, dry run and restore): an ordinary strict replace that keeps the
+identifier and the source link and stores a new version with the origin `RESTORE`; a version that no longer fits is
+refused with its findings and opens in the editor instead — `.claude/docs/persistence.md` "Entity versions". Imports retain one transaction per document. Fault-injection tests must prove
 history failures roll back the full file state and leave adjacent successful import rows intact.
 Preserve no-op PUT suppression, always-recorded syncs, redaction, and truthful concurrent diffs.
 

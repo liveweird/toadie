@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link as RouterLink, Navigate, useParams } from "react-router-dom";
-import { Button, Paper, Stack, Tooltip } from "@mantine/core";
+import { Link as RouterLink, Navigate, useParams, useSearchParams } from "react-router-dom";
+import { Alert, Button, Paper, Stack, Tooltip } from "@mantine/core";
 import { IconClockCheck, IconHistory, IconRefresh } from "@tabler/icons-react";
 import { useForm } from "@mantine/form";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Blueprint } from "../api/blueprints";
 import { getEntity, updateEntity, type Entity } from "../api/entities";
+import type { EntityRestoreCheck } from "../api/entityVersions";
 import { ApiError } from "../api/http";
 import EditPageLoadState from "../components/EditPageLoadState";
 import EntityEditor from "../components/EntityEditor";
@@ -21,16 +22,32 @@ import { useBlueprints } from "../hooks/useBlueprints";
 import { useConformanceEnabled } from "../hooks/useConformanceEnabled";
 import { useEntityReviewStatus } from "../hooks/useEntityReviewStatus";
 import { useEntitySave } from "../hooks/useEntitySave";
+import { useEntityRestoreCheck } from "../hooks/useEntityVersions";
 import { useMarkReviewed } from "../hooks/useMarkReviewed";
 import { computedValuesOf } from "../utils/computedProperties";
 import { entityFormValidation, fromEntityResponse, teamValuesOf, type EntityFormValues } from "../utils/entityForm";
 import { toSyncTarget, type EntitySyncTarget } from "../utils/entitySync";
 import { entitiesPath, entityVersionsPath } from "../utils/entityLinks";
+import { restoredVersionOf } from "../utils/entityVersions";
 import { FORM_MAX_WIDTH } from "../utils/layout";
 import { loadErrorMessage } from "../utils/saveError";
 
-/** Mounted only once the entity AND its blueprint are both resolved — the CreateEntity split. */
-function EditEntityForm({ entity, blueprint }: { entity: Entity; blueprint: Blueprint }) {
+/** An old version to start editing from (2.78.0): its number, the content a restore would store and why it was refused. */
+type RestoreDraft = { version: number; check: EntityRestoreCheck };
+
+/** Mounted only once the entity AND its blueprint (and the version it starts from) are resolved — the CreateEntity split. */
+function EditEntityForm({
+  entity,
+  blueprint,
+  restore,
+  restoreMissing,
+}: {
+  entity: Entity;
+  blueprint: Blueprint;
+  restore: RestoreDraft | null;
+  /** The address names a version that cannot be read: the editor opens on the stored entity and says so. */
+  restoreMissing: number | null;
+}) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const form = useForm<EntityFormValues>({
@@ -38,6 +55,15 @@ function EditEntityForm({ entity, blueprint }: { entity: Entity; blueprint: Blue
     validate: entityFormValidation(t, blueprint),
     validateInputOnBlur: true,
   });
+  // 2.78.0: the old version's values go over the stored ones as an unsaved edit (so the form is dirty), once, before the first paint.
+  const [draft, setDraft] = useState<RestoreDraft | null>(null);
+  const [seeded, setSeeded] = useState(restore === null);
+  if (!seeded && restore !== null) {
+    setSeeded(true);
+    setDraft(restore);
+    const { title, icon, team, properties, relations } = restore.check.content;
+    form.setValues(fromEntityResponse({ ...entity, title, icon, team, properties, relations }, blueprint));
+  }
   const save = useEntitySave({
     blueprint,
     saveRequest: (body) => updateEntity(entity.id, body),
@@ -72,6 +98,7 @@ function EditEntityForm({ entity, blueprint }: { entity: Entity; blueprint: Blue
       });
       const values = fromEntityResponse(fresh, blueprint);
       setShownUpdatedAt(fresh.updatedAt);
+      setDraft(null);
       form.setInitialValues(values);
       form.setValues(values);
       form.resetDirty();
@@ -124,6 +151,16 @@ function EditEntityForm({ entity, blueprint }: { entity: Entity; blueprint: Blue
 
   return (
     <>
+      {draft && (
+        <Alert variant="light" color="gray" mb="md" title={t("entityVersions.restore.editorTitle", { version: draft.version })}>
+          {t("entityVersions.restore.editorBody")}
+        </Alert>
+      )}
+      {restoreMissing !== null && (
+        <Alert variant="light" color="orange" mb="md">
+          {t("entityVersions.restore.editorMissing", { version: restoreMissing })}
+        </Alert>
+      )}
       <EntityEditor
         title={t("entities.editEntity")}
         submitLabel={t("common.action.save")}
@@ -132,7 +169,8 @@ function EditEntityForm({ entity, blueprint }: { entity: Entity; blueprint: Blue
         onSubmit={save.onSubmit}
         error={save.error}
         submitting={save.submitting}
-        staleFindings={entity.findings}
+        staleFindings={draft ? draft.check.findings : entity.findings}
+        staleNotice={draft ? { title: t("entityVersions.restore.refusedTitle", { version: draft.version }), body: t("entityVersions.restore.editorFix") } : undefined}
         saveFindings={save.findings}
         computedTeam={teamValuesOf(entity.team)}
         computed={computedValuesOf(entity, blueprint)}
@@ -167,12 +205,16 @@ export default function EditEntity() {
     retry: false,
   });
   const { blueprints, loading: blueprintsLoading, error: blueprintsError } = useBlueprints();
+  // 2.78.0: `?restore=<version>` opens the editor on that version's values; a malformed number is ignored.
+  const [search] = useSearchParams();
+  const restoreVersion = idIsValid ? restoredVersionOf(search) : null;
+  const restoreQuery = useEntityRestoreCheck(id, restoreVersion);
 
   if (!idIsValid) return <Navigate to={entitiesPath()} replace />;
 
   const notFound = entityQuery.isError && entityQuery.error instanceof ApiError && entityQuery.error.status === 404;
   const blueprint = entityQuery.data ? blueprints.find((b) => b.id === entityQuery.data.blueprintId) : undefined;
-  const isLoading = entityQuery.isLoading || blueprintsLoading;
+  const isLoading = entityQuery.isLoading || blueprintsLoading || restoreQuery.isLoading;
   // The entity loaded fine and the blueprint registry loaded fine, but the entity's own
   // blueprint isn't among the results (deleted since) — a distinct case from a load failure.
   const blueprintMissing =
@@ -201,5 +243,12 @@ export default function EditEntity() {
     );
   }
 
-  return <EditEntityForm entity={entityQuery.data} blueprint={blueprint} />;
+  return (
+    <EditEntityForm
+      entity={entityQuery.data}
+      blueprint={blueprint}
+      restore={restoreVersion !== null && restoreQuery.data ? { version: restoreVersion, check: restoreQuery.data } : null}
+      restoreMissing={restoreQuery.isError ? restoreVersion : null}
+    />
+  );
 }
