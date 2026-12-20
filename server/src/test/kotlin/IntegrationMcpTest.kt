@@ -1074,6 +1074,15 @@ class IntegrationMcpTest {
             assertTrue(items.all { it.keys.all { member -> member in actorKeys } && "userId" !in it.keys })
             assertTrue(rest.items.all { event -> event.userId != 0u }, "the REST twin still carries the id the tool drops")
 
+            // 2.79.0: values an administrator removed are gone from the tool too, and the entry says so.
+            TestEntityEvents.service.redact(created.id, rest.items.first().id, includeRelated = true)
+            val cleaned = client.mcp(
+                key, "tools/call",
+                toolCallParams("get_entity_history", buildJsonObject { put("blueprint", bpId); put("identifier", entId) }),
+            ).rpc().toolContent()["items"]!!.jsonArray.map { it.jsonObject["params"]!!.jsonObject }
+            assertEquals(setOf("changed", "redactedAt"), cleaned.first().keys)
+            assertTrue(cleaned.none { params -> params.values.any { it.jsonPrimitive.content in setOf("v1", "v2") } })
+
             // paging: the second page of size one is the middle event
             val second = client.mcp(
                 key, "tools/call",

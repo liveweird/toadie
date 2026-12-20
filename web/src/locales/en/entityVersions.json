@@ -98,7 +98,7 @@
     "title": "Delete version {{version}}?",
     "lead": "This permanently removes the stored copy of version {{version}}. It cannot be undone, and the value may still be readable elsewhere:",
     "otherVersions": "Every other stored version that holds the value still has it.",
-    "history": "History keeps short values (up to 200 characters, list members included) in the entries that set and removed it. Every signed-in user and every integration key can read them.",
+    "history": "History keeps short values (up to 200 characters, list members included) in the entries that set and removed it. Every signed-in user and every integration key can read them until you pick “Remove recorded values…” on those entries.",
     "source": "The copy from the last sync of this entity's source keeps it until the entity is synced from a cleaned source or its source link is removed.",
     "origin": "A password or token must be changed where it comes from.",
     "errorTitle": "Could not delete the version",

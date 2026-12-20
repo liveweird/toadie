@@ -1239,8 +1239,9 @@ REFERENCES users(id) ON DELETE RESTRICT`, epoch-millis `created_at BIGINT`, `eve
 `EntityEventType` enum `CREATED`/`UPDATED`/`SYNCED`/`DELETED` is the whitelist), `params TEXT` (the structured JSON map) and
 `idx_entity_events_entity`. Declared as `object EntityEvents : EventLogTable("entity_events", "entity_id", EntityService.Entities)`
 (`entities/EntityEventService.kt`), minted through `entities/EntityEvents.kt`. A **hard-delete table** like V23's, with the same vestigial
-CASCADE (entities soft-delete, so a DELETED event outlives its entity); **no retention or pruning** — the history is immutable and grows
-with use (a review of that is a BACKLOG item). No backfill: an entity that predates V51 simply has no CREATED event. The params vocabulary:
+CASCADE (entities soft-delete, so a DELETED event outlives its entity); **no retention or pruning** — the history grows
+with use (a review of that is a BACKLOG item) and is immutable, except that an ADMIN can remove the recorded VALUES of an entry (2.79.0,
+`security.md` "Redacting a History entry"; `redactedAt=<epoch millis>` marks it, the row stays). No backfill: an entity that predates V51 simply has no CREATED event. The params vocabulary:
 `origin` (`import` for the import pipeline — REST import, the conversion import and every MCP write all go through `EntityImport.kt` —
 `import-deferred` for pass two's restoration of the references pass one withheld, `restore` with
 `restoredVersion=<n>` for a restored version (2.78.0), `cascade` for a referrer rewritten by a rename), the
@@ -1311,7 +1312,7 @@ VARCHAR(10)` (`PASS`/`FAIL`) — neither with a CHECK, the Kotlin constants are 
 swap — `checked_at BIGINT`, `evidence_url`/`note VARCHAR(2000) NULL`, `reporter_id BIGINT REFERENCES users(id) ON DELETE RESTRICT`,
 `reporter_name VARCHAR(100)` (a SNAPSHOT of `users.name` at write time) and `created_at`, with `idx_conformance_results_record (record_id,
 source, checked_at DESC, id DESC)` for the "newest result of a record from one source" read. **It is on the hard-delete exceptions list** with
-the `entity_events` justification: rows are never updated or deleted, it has no `marked_as_deleted` and no retention (a `BACKLOG.md` review
+the `entity_events` justification: rows are never updated (the redaction of 2.79.0 is `entity_events`' alone) or deleted, it has no `marked_as_deleted` and no retention (a `BACKLOG.md` review
 item), and a result stays with its record after the record closes — it IS the history. The runner-only members (`check_id`, `run_id`, the
 unique `(run_id, record_id)`) are deliberately NOT here: they arrive with the migration of the phase that exercises them. The same file adds
 `conformance_rules.cadence_days INTEGER NULL`, backfilled from `document` (`enforcement.manual.cadenceDays`, for MANUAL rows only — a
@@ -1683,11 +1684,11 @@ family also carries its raw ID token, which dies with the row), `revoked_tokens`
 `entity_graph_layouts`, both pure per-user settings rows whose PUT is a wholesale replace, `entity_sources` (V63), one
 latest-wins review record per source location, `entity_review_policy` (V65, the one-row settings table of the entity
 review thresholds, UPDATEd in place by an ADMIN like `ontology_revision`: not a business entity, nothing to
-soft-delete), `catalog_file_events` (V23) and its entity twin `entity_events` (V51), the immutable audit trails
-themselves, `entity_versions` (V64, bulky copies kept only to compare the recent states of an ACTIVE entity: they leave
+soft-delete), `catalog_file_events` (V23) and its entity twin `entity_events` (V51), the audit trails
+themselves (immutable but for the redaction of an entity entry's values, 2.79.0), `entity_versions` (V64, bulky copies kept only to compare the recent states of an ACTIVE entity: they leave
 in exactly three places, all by design — the retention window inside each version-making write, an ADMIN's permanent
 deletion of one old version, and the entity's own deletion; a soft-deleted copy would defeat the second, and the
-immutable record of a change stays `entity_events`, which is never pruned), `conformance_rules` (V52, the mirror of
+record of a change stays `entity_events`, which is never pruned), `conformance_rules` (V52, the mirror of
 Hammurabi's rules — its soft delete is the pushed `deleted` flag, the row is kept) and `conformance_records` (V52,
 membership history closed by `left_at`: a closed row holding results is never rewritten, but one holding NO evidence is
 REOPENED by a returning entity since 2.42.1, which rewrites its `left_at`/`entered_at`/`team` and enforcement columns,

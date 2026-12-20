@@ -65,7 +65,16 @@ class EntitiesRoute {
         // 2.37.0 (V51): the entity's change history — the `CatalogFiles.Id.Events` twin.
         @Serializable
         @Resource("events")
-        class Events(val parent: Id)
+        class Events(val parent: Id) {
+            // 2.79.0: blanking one entry's recorded values (GET = what else holds some); handlers in `EntityEventRedactionRoutes.kt`.
+            @Serializable
+            @Resource("{eventId}")
+            class Event(val parent: Events, val eventId: UInt) {
+                @Serializable
+                @Resource("redact")
+                class Redact(val parent: Event)
+            }
+        }
 
         // 2.72.0 (V65): "mark as reviewed" — the handler lives in `EntityReviewRoutes.kt`, the resource here beside its siblings.
         @Serializable
@@ -316,6 +325,8 @@ fun Application.configureEntityRoutes() {
                 // because the MCP history tool serializes the same DTO.
                 val versions = if (result.items.isEmpty()) emptyMap() else versionService.versionsByEvent(route.parent.id)
                 val items = result.items.map { event -> versions[event.id]?.let { event.copy(version = it) } ?: event }
+                // An entry can hold a value an administrator is about to remove (2.79.0): no cache keeps it (the version read's rule).
+                call.response.header(HttpHeaders.CacheControl, "no-store")
                 call.respondEntity(HttpStatusCode.OK, paging.toPage(items, result.total))
             }
             // 2.70.0: the entity's stored versions — the History rule (any authenticated user; a missing or soft-deleted entity is the

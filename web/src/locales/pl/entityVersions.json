@@ -104,7 +104,7 @@
     "title": "Usunąć wersję {{version}}?",
     "lead": "Zapisana kopia wersji {{version}} zostanie trwale usunięta i nie będzie można tego cofnąć. Wartość może nadal być czytelna w innych miejscach:",
     "otherVersions": "Każda inna zapisana wersja zawierająca tę wartość nadal ją ma.",
-    "history": "Historia zachowuje krótkie wartości (do 200 znaków, także elementy list) we wpisach, które je ustawiły i usunęły. Czytają je wszyscy zalogowani użytkownicy i klucze integracji.",
+    "history": "Historia zachowuje krótkie wartości (do 200 znaków, także elementy list) we wpisach, które je ustawiły i usunęły. Czytają je wszyscy zalogowani użytkownicy i klucze integracji, dopóki przy tych wpisach nie wybierzesz „Usuń zapisane wartości…”.",
     "source": "Kopia z ostatniej synchronizacji ze źródłem tej encji zachowuje ją, dopóki encja nie zostanie zsynchronizowana z oczyszczonego źródła albo nie usuniesz jej powiązania ze źródłem.",
     "origin": "Hasło lub token trzeba zmienić tam, gdzie powstały.",
     "errorTitle": "Nie udało się usunąć wersji",

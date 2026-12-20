@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { screen } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import EntityHistory from "./EntityHistory";
-import { jsonResponse } from "../test/http";
+import { jsonResponse, mockFetch as routedFetch, type MockRoute } from "../test/http";
 import { blueprintResponse, entityResponse, pageOf } from "../test/fixtures";
 import { renderWithProviders } from "../test/render";
+import { showSuccessToast } from "../utils/toast";
+
+vi.mock("../utils/toast", () => ({ showSuccessToast: vi.fn() }));
 
 const TOKEN_KEY = "toadie.auth.token";
 
@@ -136,6 +139,138 @@ describe("EntityHistory", () => {
     expect(links.map((link) => link.textContent)).toEqual(["View changes", "View changes"]);
     expect(links[0]).toHaveAccessibleName("View changes made in version 7");
     expect(screen.getAllByText(/Mona Maintainer ·/)).toHaveLength(4);
+  });
+
+  describe("removing recorded values (2.79.0)", () => {
+    const REDACT = "/api/v1/entities/5/events/1/redact";
+    const admin = () => localStorage.setItem("toadie.auth.roles", JSON.stringify(["ADMIN"]));
+    const paste = { changed: "properties.stage", "properties.stage.from": "a", "properties.stage.to": "PASTED" };
+
+    /** The history (its values gone after the POST), the count and the removal, each replaceable. */
+    function serve(related: MockRoute["respond"], removal: MockRoute["respond"]) {
+      let removed = false;
+      const pasted = event("UPDATED", paste, { version: 2 });
+      const fetch = routedFetch([
+        {
+          match: "/api/v1/entities/5/events",
+          respond: () =>
+            jsonResponse(
+              200,
+              pageOf(
+                [
+                  removed
+                    ? { ...pasted, params: { changed: "properties.stage", redactedAt: String(Date.UTC(2026, 11, 20, 9, 0)) } }
+                    : pasted,
+                  event("UPDATED", { changed: "properties.tier" }),
+                  event("CREATED"),
+                ],
+                { pageSize: 10, total: 3 },
+              ),
+            ),
+        },
+        { match: REDACT, respond: related },
+        {
+          method: "POST",
+          match: REDACT,
+          respond: (url, init) => {
+            removed = true;
+            return typeof removal === "function" ? removal(url, init) : jsonResponse((removal as { status: number }).status, (removal as { body: unknown }).body);
+          },
+        },
+      ]);
+      vi.stubGlobal("fetch", fetch);
+      return fetch;
+    }
+
+    const opener = () => screen.findByRole("button", { name: /^Remove the values recorded on .*: Stage$/ });
+
+    test("only an administrator sees it, and only on an entry that records a value", async () => {
+      serve({ status: 200, body: { relatedEvents: 0 } }, { status: 200, body: { redactedEvents: 1 } });
+      const { unmount } = renderHistory();
+      await screen.findByText("Stage: a → PASTED");
+      expect(screen.queryByRole("button", { name: /Remove the values/ })).toBeNull();
+      unmount();
+
+      admin();
+      renderHistory();
+      expect(await opener()).toHaveTextContent("Remove recorded values…");
+      expect(screen.getAllByRole("button", { name: /Remove the values/ })).toHaveLength(1);
+      expect(screen.getAllByRole("link", { name: /View changes/ })).toHaveLength(1);
+    });
+
+    test("removes the entry's values and, when ticked, the related entries'; the entry then says so", async () => {
+      admin();
+      const user = userEvent.setup();
+      const fetch = serve({ status: 200, body: { relatedEvents: 2 } }, { status: 200, body: { redactedEvents: 3 } });
+      renderHistory(entityResponse({ sourceUrl: "https://example.com/x.yaml" }));
+      await user.click(await opener());
+
+      const dialog = await screen.findByRole("dialog", { name: "Remove the recorded values?" });
+      const box = await within(dialog).findByRole("checkbox", {
+        name: "Also remove all values from 2 other entries that record these fields",
+      });
+      expect(box).not.toBeChecked();
+      expect(dialog).toHaveTextContent("will be removed from this History entry for good: Stage.");
+      expect(dialog).toHaveTextContent("The copy from the last sync of this entity's source keeps it");
+      expect(dialog).toHaveTextContent("A password or token must be changed where it comes from.");
+      expect(dialog).toHaveTextContent("If it still holds the value, correct it first");
+      expect(dialog).toHaveTextContent("An entry that says a field was cleared still holds the old value.");
+      expect(dialog).not.toHaveTextContent("PASTED");
+      await user.click(box);
+      await user.click(within(dialog).getByRole("button", { name: "Remove values" }));
+
+      await waitFor(() => expect(showSuccessToast).toHaveBeenCalledWith("Values removed from 3 entries"));
+      expect(await screen.findByText(/^Values removed by an administrator on /)).toBeInTheDocument();
+      expect(screen.getByText("Entity updated: Stage.")).toBeInTheDocument();
+      expect(screen.queryByText(/PASTED/)).toBeNull();
+      expect(screen.queryByRole("button", { name: /Remove the values/ })).toBeNull();
+      await waitFor(() => expect(screen.getByRole("group", { name: "History" })).toHaveFocus());
+      const post = fetch.mock.calls.find(([, init]) => init?.method === "POST");
+      expect(JSON.parse(String(post?.[1]?.body))).toEqual({ includeRelated: true });
+    });
+
+    test("with no related entry there is no tick box, and cancelling sends nothing", async () => {
+      admin();
+      const user = userEvent.setup();
+      const fetch = serve({ status: 200, body: { relatedEvents: 0 } }, { status: 200, body: { redactedEvents: 1 } });
+      renderHistory();
+      await user.click(await opener());
+      const dialog = await screen.findByRole("dialog");
+      expect(await within(dialog).findByText("No other entry of this entity records values for these fields.")).toBeInTheDocument();
+      expect(within(dialog).queryByRole("checkbox")).toBeNull();
+      expect(dialog).not.toHaveTextContent("The copy from the last sync");
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      const control = await opener();
+      await waitFor(() => expect(control).toHaveFocus());
+      expect(fetch.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+    });
+
+    test("a count that fails is said and still lets this entry be cleaned; a refusal keeps the dialog open and says why", async () => {
+      admin();
+      const user = userEvent.setup();
+      const problem = (status: number) => ({ status, body: { title: "x", status } });
+      const fetch = serve(problem(500), { status: 200, body: { redactedEvents: 1 } });
+      const { unmount } = renderHistory();
+      await user.click(await opener());
+      const dialog = await screen.findByRole("dialog");
+      expect(await within(dialog).findByText(/^Could not check which other entries record these fields\./)).toBeInTheDocument();
+      expect(within(dialog).queryByRole("checkbox")).toBeNull();
+      await user.click(within(dialog).getByRole("button", { name: "Remove values" }));
+      await waitFor(() => expect(showSuccessToast).toHaveBeenCalledWith("Values removed from 1 entry"));
+      const post = fetch.mock.calls.find(([, init]) => init?.method === "POST");
+      expect(JSON.parse(String(post?.[1]?.body))).toEqual({ includeRelated: false });
+      unmount();
+
+      nextId = 1;
+      serve({ status: 200, body: { relatedEvents: 0 } }, problem(403));
+      renderHistory();
+      await user.click(await opener());
+      const second = await screen.findByRole("dialog");
+      await within(second).findByText(/^No other entry/);
+      await user.click(within(second).getByRole("button", { name: "Remove values" }));
+      expect(await within(second).findByText("Only an administrator can remove recorded values.")).toBeInTheDocument();
+    });
   });
 
   test("an unknown origin falls back to the plain sentence; an incomplete cascade does too", async () => {

@@ -1728,6 +1728,12 @@ findings), calls `assertInvariants` after every restore, and proves each refusal
 they were. On the SPA side the restore cases of `EntityVersions.test.tsx` drive the dialog (preview, notes, refusal,
 conflict, nothing to restore) and `EditEntity.test.tsx` the editor opened with `?restore=`.
 
+#### Redacting a History entry (2.79.0)
+
+`EntityEventRedactionTest` compares the whole History before and after (every other entry equal, the blanked one equal but for its
+params) and pins the kept params against what `replaceEvent` mints, with an unknown param that must go: extend that test when an event
+gains a param. `TestEntityEvents.plant` appends events for a history longer than one batch.
+
 #### Field history (2.71.0)
 
 `EntityVersionFieldHistoryTest` plants documents raw through `TestEntityVersions.plant`/`unstore` (a version row is

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import i18n from "../i18n";
-import { changeLine, changedPaths } from "./eventChanges";
+import { changeLine, changedPaths, recordsValues } from "./eventChanges";
 
 const t = i18n.t.bind(i18n);
 
@@ -53,5 +53,21 @@ describe("changeLine precedence", () => {
     expect(changeLine({ "x.added": "a", "x.removed": "b", "x.to": "2" }, "x", "X", t)).toBe(
       t("common.history.change.addedRemoved", { label: "X", added: "a", removed: "b" }),
     );
+  });
+});
+
+describe("recordsValues", () => {
+  test("any value companion of a named field counts, a cleared or emptied one included", () => {
+    for (const side of ["from", "to", "added", "removed"]) {
+      expect(recordsValues({ changed: "title,properties.x", [`properties.x.${side}`]: "v" })).toBe(true);
+    }
+    expect(recordsValues({ changed: "title", "title.to": "" })).toBe(true);
+  });
+
+  test("a rename's identifiers count; names, counts and a cleaned entry do not", () => {
+    expect(recordsValues({ changed: "relations.x", causeFrom: "a", causeTo: "b" })).toBe(true);
+    expect(recordsValues({ changed: "title,relations.x", more: "3", origin: "cascade", causeEntityId: "7" })).toBe(false);
+    expect(recordsValues({ changed: "title", redactedAt: "1" })).toBe(false);
+    expect(recordsValues({})).toBe(false);
   });
 });

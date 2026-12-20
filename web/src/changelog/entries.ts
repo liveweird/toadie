@@ -17,6 +17,20 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.79.0",
+    date: "2026-12-20",
+    en: `**An administrator can remove values from an entity's History.** If someone pastes a password or other private text into an entity, first correct the entity, then pick "Remove recorded values…" on the History entry. The entry stays, with its date, author and the names of the changed fields, but its values are gone for good and the entry says so.
+
+- A pasted value is usually in two entries: the one that added it and the one that removed it. Toadie tells you how many other entries of the entity record the same fields, and one tick box clears them too.
+- Integrations that read History see the cleaned entry as well.
+- Old versions are separate: delete those on the Versions page. A leaked password must still be changed where it comes from.`,
+    pl: `**Administrator może usunąć wartości z Historii encji.** Gdy ktoś wklei do encji hasło albo inny prywatny tekst, najpierw popraw encję, a potem wybierz przy wpisie w Historii „Usuń zapisane wartości…”. Wpis zostaje, razem z datą, autorem/autorką i nazwami zmienionych pól, ale jego wartości znikają na stałe, a wpis o tym mówi.
+
+- Wklejona wartość jest zwykle w dwóch wpisach: w tym, który ją dodał, i w tym, który ją usunął. Toadie podaje, ile innych wpisów tej encji zapisuje te same pola, a jedno pole wyboru czyści także je.
+- Integracje, które czytają Historię, też widzą oczyszczony wpis.
+- Stare wersje to osobna sprawa: usuń je na stronie Wersje. Hasło, które wyciekło, i tak trzeba zmienić tam, gdzie powstało.`,
+  },
+  {
     version: "2.78.0",
     date: "2026-12-20",
     en: `**You can restore an old version of an entity.** On an entity's Versions page, pick "Restore version…" in a version's menu or above the comparison. Toadie first shows what would change. The restored content is saved as a new version on top and the current state stays in the list, so you can undo it the same way.

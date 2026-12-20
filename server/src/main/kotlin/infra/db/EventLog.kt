@@ -93,8 +93,9 @@ class EventLog(private val database: R2dbcDatabase, private val table: EventLogT
 
     /**
      * Inserts an event using the caller's current transaction. The timestamp is set here,
-     * never taken from a caller. Rows are immutable: there is no update or delete, and none
-     * is wanted — an event outlives its (soft-deleted) record.
+     * never taken from a caller. Rows are never deleted and an event outlives its (soft-deleted)
+     * record. They are immutable too, with ONE exception the entity log owns: an administrator's
+     * redaction of recorded values (`entities/EntityEventRedaction.kt`).
      */
     internal suspend fun createInTransaction(
         ownerId: UInt,

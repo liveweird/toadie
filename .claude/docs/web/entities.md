@@ -305,6 +305,15 @@ vocabulary (`utils/eventChanges.ts`), own query, sentences and labels:
   (the entity can outlive a property).
 - **Actor suffix** (`common.history.actor.*`): "(integration client)", "(revoked integration client)" for a deleted
   service account, "(deleted)" for a deleted person. Applied ONLY here — the catalog history stays byte-identical.
+- **Remove recorded values… (2.79.0, ADMIN; `hooks/useRedactEvent.ts` + `components/RedactEventModal.tsx`).** Shown on an
+  entry that still records a value (`utils/eventChanges.ts#recordsValues`), beside "View changes"; a non-admin renders no
+  control and no dialog. The dialog counts the entity's other entries with values for the same fields first (Confirm
+  waits for it; a count that FAILS is said and still lets this one entry be cleaned), offers them as a tick box that
+  starts unticked, and lists where the value may still be, the entity itself first: while it holds the value, the next
+  change records it again. Success
+  refreshes ONLY `["entities","events",id]` (the editor around it may hold unsaved input) and moves focus to the History
+  group, because the opener is gone. A blanked entry keeps its sentence (a rename cascade's, which named both identifiers, becomes the plain "updated" one) and adds "Values removed by an administrator on …"
+  from `params.redactedAt`; who did it is in the audit log only.
 - **Pre-history footer** (`EventTimeline`'s `footer` slot): entities that predate the history carry no CREATED event, so
   on the LAST page, when its oldest event is not CREATED (or there are no events), a note names
   `entity.creatorName`/`createdAt` ("…before change history was recorded. Earlier changes are not shown."). Never on

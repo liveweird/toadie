@@ -1426,6 +1426,12 @@ object TestEntityEvents {
         val t = ch.nokillswit.entities.EntityEventService.EntityEvents
         t.selectAll().where { t.ownerId eq entityId }.count()
     }
+
+    /** Appends UPDATED events with these params straight to the table, for a history longer than a test wants to write. */
+    suspend fun plant(entityId: UInt, byUserId: UInt, params: List<Map<String, String>>): Unit = suspendTransaction(sharedTestDatabase) {
+        val type = ch.nokillswit.entities.EntityEventType.UPDATED
+        params.forEach { service.recordInTransaction(entityId, byUserId, ch.nokillswit.entities.EntityEventDescriptor(type, it)) }
+    }
 }
 
 /**

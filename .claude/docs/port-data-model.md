@@ -721,8 +721,8 @@ changes or clears the reference before sync obtains its write lock, sync refuses
 does not authenticate the submitted document's provenance or prevent unrelated concurrent
 document edits.
 
-- **Entity change history (2.37.0, V51)** — every write to an entity appends an immutable, structural
-  event (`entity_events`: CREATED / UPDATED / SYNCED / DELETED, the catalog file history one level
+- **Entity change history (2.37.0, V51)** — every write to an entity appends a structural
+  event, immutable except that an ADMIN can remove its recorded values (2.79.0) (`entity_events`: CREATED / UPDATED / SYNCED / DELETED, the catalog file history one level
   up), served by the paged `GET /api/v1/entities/{id}/events` to any authenticated user. The diff
   covers STORED fields only — `identifier`, `title`, `icon`, `team`, `properties.<id>`,
   `relations.<id>` and the `sourceUrl` pseudo-field, never computed values — with document text
