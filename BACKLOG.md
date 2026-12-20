@@ -123,10 +123,6 @@ phase, conformance off): no server error. The limit is 640 MiB since 2.74.5.
   their per-request document budget charges blueprint definitions and findings; move them onto the
   shared workspace with the same budget verdicts.
 
-- [new] **A query that reads properties is refused on a large workspace with long texts.** The rows of every blueprint whose
-  properties a query reads are admitted at 8x, so sample query 08 (banking outsourcing) answers `WORKSPACE_TOO_LARGE` at 10,000
-  rich entities (2.74.4) while it takes 0.1 s with typical ones. Decode only the properties the query names, or one row at a time.
-
 - [new] **Aggregation pages still load their source blueprints whole.** Since 2.60.0 a list page or a
   GET fetches only the rows its answer consults, but an aggregation that can look inbound (no
   `pathFilter`, or an entry starting at its own target) asks "who points at this entity", which has no

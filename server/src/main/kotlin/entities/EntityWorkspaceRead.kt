@@ -88,7 +88,8 @@ internal data class RawEntityColumns(
  * One workspace row as every whole-workspace reader sees it (2.49.0: one surface for two implementations) — a [LoadedRow] read by
  * [loadReadSet] for this request alone, or a `LeasedRow` (`EntitySharedRead.kt`) wrapping a row of the shared generation. [skeleton]
  * is the relations + team decode, [full] additionally `properties` (charged to the reader's reservation and memoized on the reader's
- * own row object), [peekFull] a one-shot scan of `properties` that is neither charged nor kept. [view] is the [EntityRowView] every
+ * own row object), [keptProperties] only the named ones of them (2.81.0, what a query reads), [peekFull] a one-shot scan of
+ * `properties` that is neither charged nor kept. [view] is the [EntityRowView] every
  * computed-property/aggregation/query lookup touches.
  */
 internal sealed interface WorkspaceRow {
@@ -119,6 +120,12 @@ internal sealed interface WorkspaceRow {
 
     fun peekFull(): IndexedRow
 
+    /** At least the `properties` named by [keys], out of [document]: only the named ones are charged and memoized. */
+    fun keptProperties(keys: Set<String>, document: () -> JsonObject = { peekFull().document.properties }): JsonObject
+
+    /** At least the `properties` named by [keys]: what this row keeps when that covers them, otherwise a [peekFull]. Keeps nothing new. */
+    fun peekNamed(keys: Set<String>): JsonObject
+
     val view: EntityRowView
 }
 
@@ -138,13 +145,72 @@ internal interface WorkspaceLookups {
  */
 internal interface EntityLookupIndex : EntityIndex, WorkspaceLookups
 
+internal val NO_PROPERTIES = JsonObject(emptyMap())
+
+/**
+ * How both kinds of [WorkspaceRow] read `properties`: decoded from the raw document each time they are needed and charged to THIS
+ * read's [reservation] for exactly what stays on the row. One reader at a time (a read evaluates its queries one after another).
+ */
+internal abstract class LazyWorkspaceRow(private val reservation: ReadLedger.Reservation?) : WorkspaceRow {
+    private var fullRow: IndexedRow? = null
+    private var keptKeys: Set<String> = emptySet()
+    private var kept: JsonObject = NO_PROPERTIES
+
+    /** A FRESH decode of `properties`, never stored by the implementation. */
+    protected abstract fun decodeProperties(): JsonObject
+
+    override fun full(): IndexedRow {
+        fullRow?.let { return it }
+        val base = skeleton()
+        val properties = decodeProperties()
+        reservation?.charge(estimatedHeapBytes(properties))
+        val row = base.copy(document = EntityDocument(properties, base.document.relations))
+        fullRow = row
+        return row
+    }
+
+    /**
+     * The full row for a reader that only SCANS [properties][EntityDocument.properties] once and keeps nothing
+     * (the graph's and the Errors report's findings count, the scope read's undetermined count, a query's `$fillTier`): the memoized
+     * [full] row if something already paid for it, otherwise a FRESH decode that is neither
+     * stored on this row nor charged to the reservation — the decoded properties are garbage as soon as the caller
+     * has counted them, so a scan never grows the retained workspace. [skeleton] is still memoized and charged
+     * (relations and team are what every reader keeps).
+     */
+    override fun peekFull(): IndexedRow {
+        fullRow?.let { return it }
+        val base = skeleton()
+        return base.copy(document = EntityDocument(decodeProperties(), base.document.relations))
+    }
+
+    override fun keptProperties(keys: Set<String>, document: () -> JsonObject): JsonObject {
+        fullRow?.let { return it.document.properties }
+        if (keptKeys.containsAll(keys)) return kept
+        val wanted = keptKeys + keys
+        val properties = document()
+        val named = LinkedHashMap<String, JsonElement>()
+        for (key in wanted) properties[key]?.let { named[key] = it }
+        val next = if (named.isEmpty()) NO_PROPERTIES else JsonObject(named)
+        // A row that keeps nothing holds the shared empty object. The values kept before are replaced by equal ones: only growth is new.
+        reservation?.charge(keptBytes(next) - keptBytes(kept))
+        keptKeys = wanted
+        kept = next
+        return next
+    }
+
+    override fun peekNamed(keys: Set<String>): JsonObject =
+        if (fullRow == null && keptKeys.containsAll(keys)) kept else peekFull().document.properties
+
+    private fun keptBytes(properties: JsonObject): Long = if (properties.isEmpty()) 0L else estimatedHeapBytes(properties)
+
+    override val view: EntityRowView = WorkspaceRowView(this)
+}
+
 /**
  * One row loaded by [loadReadSet] — RAW only inside its own transaction, no decode
  * (`.claude/docs/persistence.md` "Entity read memory budget"). [skeleton] decodes `relations` +
- * `team` and charges [reservation] exactly once (memoized); [full] additionally decodes
- * `properties` and charges again, exactly once; [peekFull] decodes `properties` for a one-shot scan
- * WITHOUT charging or memoizing. [view] is the [EntityRowView] every
- * computed-property/aggregation/query lookup actually touches — its `properties` accessor is the
+ * `team` and charges [reservation] exactly once (memoized); `properties` are read as every [LazyWorkspaceRow] reads them. [view]
+ * is the [EntityRowView] every computed-property/aggregation/query lookup actually touches — its `properties` accessor is the
  * ONE thing in this whole read path that can still throw [ReadBudgetExceeded] after the
  * transaction that loaded the row has already closed (the query-evaluation path).
  */
@@ -152,7 +218,7 @@ internal class LoadedRow(
     private val raw: RawEntityColumns,
     override val shown: Boolean,
     private val reservation: ReadLedger.Reservation?,
-) : WorkspaceRow {
+) : LazyWorkspaceRow(reservation) {
     override val id: UInt get() = raw.id
     override val blueprintId: UInt get() = raw.blueprintId
     override val blueprint: String get() = raw.blueprint
@@ -165,7 +231,6 @@ internal class LoadedRow(
     override val documentLength: Int get() = raw.documentRaw.length
 
     private var skeletonRow: IndexedRow? = null
-    private var fullRow: IndexedRow? = null
 
     override fun skeleton(): IndexedRow {
         skeletonRow?.let { return it }
@@ -178,32 +243,8 @@ internal class LoadedRow(
         return row
     }
 
-    override fun full(): IndexedRow {
-        fullRow?.let { return it }
-        val base = skeleton()
-        val properties = partialDocumentJson.decodeFromString<DocumentPropertiesOnly>(raw.documentRaw).properties
-        reservation?.charge(estimatedHeapBytes(properties))
-        val row = base.copy(document = EntityDocument(properties, base.document.relations))
-        fullRow = row
-        return row
-    }
-
-    /**
-     * The full row for a reader that only SCANS [properties][EntityDocument.properties] once and keeps nothing
-     * (the graph's and the Errors report's findings count, the scope read's undetermined count): the memoized
-     * [full] row if something already paid for it (a query evaluation), otherwise a FRESH decode that is neither
-     * stored on this row nor charged to the reservation — the decoded properties are garbage as soon as the caller
-     * has counted them, so a scan never grows the retained workspace. [skeleton] is still memoized and charged
-     * (relations and team are what every reader keeps).
-     */
-    override fun peekFull(): IndexedRow {
-        fullRow?.let { return it }
-        val base = skeleton()
-        val properties = partialDocumentJson.decodeFromString<DocumentPropertiesOnly>(raw.documentRaw).properties
-        return base.copy(document = EntityDocument(properties, base.document.relations))
-    }
-
-    override val view: EntityRowView = WorkspaceRowView(this)
+    override fun decodeProperties(): JsonObject =
+        partialDocumentJson.decodeFromString<DocumentPropertiesOnly>(raw.documentRaw).properties
 }
 
 /** The [EntityRowView] of any [WorkspaceRow]: `properties` through [WorkspaceRow.full] (charged by the row's own reader). */
@@ -217,6 +258,8 @@ internal class WorkspaceRowView(private val owner: WorkspaceRow) : EntityRowView
     override val team get() = owner.skeleton().team
     override val relations get() = owner.skeleton().document.relations
     override val properties get() = owner.full().document.properties
+    override fun keptProperties(keys: Set<String>, document: () -> JsonObject) = owner.keptProperties(keys, document)
+    override fun peekProperties() = owner.peekFull().document.properties
 }
 
 private fun ResultRow.toWorkspaceRow(
@@ -333,14 +376,13 @@ internal enum class PeekedRows {
  * What [loadReadSet] prepays per row (`EntityReadBudget.kt` carries the calibration): a SHOWN row at [shownRatio] — REQUIRED, so a new
  * reader must choose (the SKELETON ratio for a scan that keeps relations and team only and decodes `properties` in passing, the FULL
  * ratio for one that retains them) —, a TARGET-only row at [targetRatio] (raw only by default; the scope read and a graph query, which
- * decode every row's skeleton, pass the skeleton ratio), any row, shown or target, of a blueprint named in [fullRowBlueprints] — one
- * whose decoded `properties` the reader RETAINS, as a query that reads them does — at [ENTITY_FULL_ROW_RATIO] at least, and, for the
- * rows named by [peeks], the one largest row decoded in passing at the full ratio on top.
+ * decode every row's skeleton, pass the skeleton ratio), what a query [keeps] of the `properties` of the rows it reads, shown or
+ * target ([KeptProperties.room]), and, for the rows named by [peeks], the one largest row decoded in passing at the full ratio on top.
  */
 internal data class ReadAdmission(
     val shownRatio: Long,
     val targetRatio: Long = ENTITY_TARGET_ADMISSION_RATIO,
-    val fullRowBlueprints: Set<String> = emptySet(),
+    val keeps: KeptProperties = KeptProperties.NONE,
     val peeks: PeekedRows = PeekedRows.NONE,
 )
 
@@ -361,20 +403,20 @@ internal class RowLength(val id: UInt, val blueprintId: UInt, val octets: Long, 
     fun admitted(ratio: Long): Long = (ratio - 1) * octets + rawHeap + rowOverheadBytes(ratio)
 }
 
-/** The up-front estimate for [lengths] (`loadReadSet`): every row at its ratio, plus the scan's one transient full decode. */
+/** The up-front estimate for [lengths] (`loadReadSet`): every row at its ratio, what a query keeps, the scan's one transient decode. */
 internal fun ReadAdmission.estimate(
     lengths: List<RowLength>,
     shownIds: Set<UInt>,
     blueprintsByIdentifier: Map<String, ReadActiveBlueprint>,
 ): Long {
-    val fullBlueprintIds = fullRowBlueprints.mapNotNull { blueprintsByIdentifier[it]?.id }.toSet()
-    var estimate = 0L
-    for (row in lengths) {
-        val shown = row.id in shownIds
-        val base = if (shown) shownRatio else targetRatio
-        estimate += row.admitted(if (row.blueprintId in fullBlueprintIds) maxOf(base, ENTITY_FULL_ROW_RATIO) else base)
-    }
-    return estimate + largestPeek(lengths, shownIds)
+    val rows = lengths.sumOf { row -> row.admitted(if (row.id in shownIds) shownRatio else targetRatio) }
+    return rows + keptRoom(lengths, blueprintsByIdentifier).total + largestPeek(lengths, shownIds)
+}
+
+/** The room of what a query [ReadAdmission.keeps] of the rows among [lengths] it reads the `properties` of. */
+private fun ReadAdmission.keptRoom(lengths: List<RowLength>, blueprintsByIdentifier: Map<String, ReadActiveBlueprint>): KeptRoom {
+    val read = keeps.blueprints.mapNotNull { blueprintsByIdentifier[it]?.id }.toSet()
+    return keeps.room(lengths.filter { it.blueprintId in read }.map { it.octets })
 }
 
 /** The largest row a scan decodes in passing ([WorkspaceRow.peekFull]): garbage once read, but alive while it is being read. */
@@ -404,9 +446,9 @@ internal class ReadSet(val rows: List<WorkspaceRow>, val snapshot: EntitySnapsho
  * `EntityService`, so it runs inside whatever `suspendTransaction`/`writeTransaction` the caller
  * already opened). BEFORE a single document/team value crosses the wire, [reservation] RESERVES
  * the whole estimate of the combined row set — per row `octet_length(document) +
- * octet_length(team)` weighted by [admission] (a shown row at [ReadAdmission.shownRatio], a row of a
- * [ReadAdmission.fullRowBlueprints] blueprint at the full ratio, a row loaded only as a target at [ReadAdmission.targetRatio], the few
- * decoded ones charged as overflow; the raw string counted at its JVM heap ([RowLength.rawHeap]), a per-row object overhead
+ * octet_length(team)` weighted by [admission] (a shown row at [ReadAdmission.shownRatio], a row loaded only as a target at
+ * [ReadAdmission.targetRatio], the few decoded ones charged as overflow, the properties a query names as [ReadAdmission.keeps] says;
+ * the raw string counted at its JVM heap ([RowLength.rawHeap]), a per-row object overhead
  * ([ROW_OVERHEAD_BYTES]) on top, and the largest row a scan decodes in passing, [WorkspaceRow.peekFull], at [ENTITY_FULL_ROW_RATIO] once
  * more) — in ONE all-or-nothing step: an
  * over-budget workspace is refused (`ReadBudgetExceeded`) before its bytes are ever fetched, and
@@ -450,6 +492,7 @@ internal suspend fun loadReadSet(
             }
             .toList()
         it.reserve(admission.estimate(lengths, shownIds, blueprintsByIdentifier))
+        it.charge(admission.keptRoom(lengths, blueprintsByIdentifier).transient)
         pinnedBytes = lengths.sumOf { length -> length.rawHeap + ROW_OVERHEAD_BYTES } + admission.largestPeek(lengths, shownIds)
     }
 

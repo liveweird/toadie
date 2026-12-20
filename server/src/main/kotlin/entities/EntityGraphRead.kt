@@ -23,6 +23,7 @@ import ch.nokillswit.entityquery.QueryUse
 import ch.nokillswit.entityquery.VariableSlots
 import ch.nokillswit.entityquery.PropertyReads
 import ch.nokillswit.entityquery.conformanceReads
+import ch.nokillswit.entityquery.propertyKeys
 import ch.nokillswit.entityquery.propertyReads
 import ch.nokillswit.entityquery.resolve
 import ch.nokillswit.entityquery.parseEntityQuery
@@ -77,9 +78,13 @@ internal data class ParsedQuery(
     val textLength: Int,
     /** Which conformance metas the query reads (a pure AST walk): decides whether any conformance fact is loaded. */
     val conformanceReads: QueryConformanceReads,
-    /** Whose decoded `properties` the query keeps alive (a pure AST walk): decides which rows the read admits at the full ratio. */
+    /** Whose `properties` the query decodes, and which of them it keeps (pure AST walks): decides what the read admits for them. */
     val propertyReads: PropertyReads,
-)
+    val propertyKeys: Set<String>,
+) {
+    /** What the query keeps of the rows of the active blueprints [identifiers]. */
+    fun keeps(identifiers: Set<String>) = KeptProperties(propertyReads.resolve(identifiers), propertyKeys.size)
+}
 
 /** [graph]'s query orchestration payload — non-null only when [EntityGraphFilter.query] is present. */
 internal data class GraphQueryPlan(
@@ -153,7 +158,9 @@ internal suspend fun EntityService.parseQuery(query: String?): ParsedQuery? {
     val text = query ?: return null
     val schema = suspendTransaction(database) { loadQuerySchema() }
     val (parsed, slots) = requireValidEntityQuery(text, schema)
-    return ParsedQuery(parsed, slots, schema.hierarchies, text.length, parsed.conformanceReads(), parsed.propertyReads())
+    return ParsedQuery(
+        parsed, slots, schema.hierarchies, text.length, parsed.conformanceReads(), parsed.propertyReads(), parsed.propertyKeys(),
+    )
 }
 
 /** The second half: runs [block] under one `entity-query` permit, waited for within [wait] (`429` without one); no [parsed], no permit. */
@@ -324,7 +331,7 @@ private suspend fun EntityService.materializeGraph(
     val admission = parsedQuery?.let {
         graphAdmission.copy(
             targetRatio = ENTITY_SKELETON_ROW_RATIO,
-            fullRowBlueprints = it.propertyReads.resolve(blueprintsByIdentifier.keys),
+            keeps = it.keeps(blueprintsByIdentifier.keys),
         )
     } ?: graphAdmission
     val readSet = loadReadSet(scope.predicate, targets, blueprintsByIdentifier, reservation, admission)
@@ -425,6 +432,7 @@ internal suspend fun EntityService.evaluateEntityQuery(plan: GraphQueryPlan): Qu
     try {
         return evaluateOnQueryPool(
             plan.workspaceRows, plan.blueprintsByIdentifier, plan.hierarchies, plan.query, plan.slots, budget, plan.conformance,
+            plan.query.propertyKeys(),
         ) { it }
     } catch (cause: QueryBudgetExceeded) {
         logQueryBudgetMiss(cause.code, plan.textLength)
@@ -438,7 +446,7 @@ internal suspend fun EntityService.evaluateEntityQuery(plan: GraphQueryPlan): Qu
  * The one evaluation body [evaluateEntityQuery] and the conformance scope reads (`EntityScopeRead.kt`)
  * share: on [QUERY_DISPATCHER], decode/charge relations+team for EVERY workspace row UNDER [budget] before
  * [InMemoryQueryGraph]'s own (unbudgeted) index-building loops touch them — `properties` stays untouched
- * (and uncharged) unless a WHERE/RETURN actually reads one (`QueryRow.candidate`'s `by lazy`,
+ * (and uncharged) unless a WHERE actually reads one, and then the row keeps the values of [propertyKeys] alone (`QueryRow.property`,
  * `.claude/docs/persistence.md`) — then runs the executor and hands its result to [collect], still on the
  * pool, so a caller's per-row follow-up work (effective teams, undetermined counts) never leaves it.
  * A [QueryBudgetExceeded] from the executor or from [collect] is the caller's to map.
@@ -451,13 +459,14 @@ internal suspend fun <R> evaluateOnQueryPool(
     slots: VariableSlots,
     budget: QueryBudget,
     conformance: QueryConformance,
+    propertyKeys: Set<String>,
     collect: suspend (QueryResult) -> R,
 ): R = withContext(QUERY_DISPATCHER) {
     for (row in rows) {
         budget.checkpoint()
         row.skeleton()
     }
-    val graph: QueryGraph = InMemoryQueryGraph(rows.map { it.view }, blueprintsByIdentifier, hierarchies, conformance)
+    val graph: QueryGraph = InMemoryQueryGraph(rows.map { it.view }, blueprintsByIdentifier, hierarchies, conformance, propertyKeys)
     collect(InMemoryQueryExecutor().execute(query, slots, graph, budget))
 }
 

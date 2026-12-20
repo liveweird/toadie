@@ -43,8 +43,8 @@ internal fun isFilledRelation(value: JsonElement?): Boolean = when (value) {
  * filled; `null` when [tiers] names no tiered property or relation (untiered is not complete).
  * Tiers that carry no field count as satisfied, so the answer is one below the lowest tier of an
  * unfilled field, or [MAX_TIER] when everything is filled. [properties] is called AT MOST once
- * and only when a property is tiered — a blueprint with only tiered relations never decodes (or
- * charges for) the row's document.
+ * and only when a property is tiered — a blueprint with only tiered relations never decodes the
+ * row's document.
  */
 internal fun computeFillTier(tiers: BlueprintTiers, relations: JsonObject, properties: () -> JsonObject): Int? {
     if (tiers.properties.isEmpty() && tiers.relations.isEmpty()) return null
@@ -71,12 +71,12 @@ internal data class EdgeRef(val source: QueryRow, val relationKey: String?) {
 
 /**
  * The one stage between a node variable's `.key` and its value: the two tier metas, the two conformance metas (2.42.0, always an
- * array, `[]` without facts), else [candidateValue].
+ * array, `[]` without facts), then the shared metas ([candidateValue]), else the row's own property.
  */
 internal fun nodeValue(key: String, row: QueryRow): JsonElement? = when (key) {
     TIER_META -> row.blueprint.tiers.blueprint?.let { JsonPrimitive(it) }
     FILL_TIER_META -> row.fillTier?.let { JsonPrimitive(it) }
     RULES_META -> row.rulesMeta
     VIOLATIONS_META -> row.violationsMeta
-    else -> candidateValue(key, if (key in QUERY_META_PROPERTIES) row.metaCandidate else row.candidate)
+    else -> if (key in QUERY_META_PROPERTIES) candidateValue(key, row.metaCandidate) else row.property(key)
 }

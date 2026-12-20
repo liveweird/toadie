@@ -6,6 +6,7 @@ import ch.nokillswit.entityquery.QueryBudgetExceeded
 import ch.nokillswit.entityquery.QueryConformance
 import ch.nokillswit.entityquery.QueryDiagnostic
 import ch.nokillswit.entityquery.conformanceReads
+import ch.nokillswit.entityquery.propertyKeys
 import ch.nokillswit.entityquery.subjectReads
 import ch.nokillswit.infra.concurrency.READ_RETRY_AFTER_SECONDS
 import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
@@ -37,6 +38,19 @@ import org.jetbrains.exposed.v1.core.Op
 internal class ScopeWorkspace(val rows: List<WorkspaceRow>, val schema: QuerySchema) {
     /** Rows by the evaluator's own identity — (blueprint identifier, entity identifier), byte-exact. */
     val rowsByKey: Map<Pair<String, String>, WorkspaceRow> by lazy { rows.associateBy { it.blueprint to it.identifier } }
+
+    private var sharedKeys: Set<String> = emptySet()
+
+    /**
+     * Names the properties the queries about to run over this workspace read (2.81.0), so a row several of them read is decoded once and
+     * keeps the values they all need. Optional: a query reads its own keys either way ([keysOf]).
+     */
+    fun keep(queries: List<Query>) {
+        sharedKeys = queries.flatMapTo(HashSet()) { it.propertyKeys() }
+    }
+
+    /** What a row read by [query] keeps. */
+    fun keysOf(query: Query): Set<String> = query.propertyKeys().let { own -> if (sharedKeys.containsAll(own)) sharedKeys else own }
 }
 
 /**
@@ -152,6 +166,7 @@ internal suspend fun EntityService.evaluateScope(
     val graphBlueprints = workspace.schema.blueprints
     return evaluateOnQueryPool(
         workspace.rows, graphBlueprints, workspace.schema.hierarchies, query, slots, budget, QueryConformance.NONE,
+        workspace.keysOf(query),
     ) { result ->
         val members = result.rows.map { matched ->
             budget.checkpoint()
@@ -179,7 +194,7 @@ private suspend fun countUndetermined(
         budget.checkpoint()
         val readable = readableByBlueprint[row.blueprint].orEmpty()
         if (readable.isEmpty()) continue
-        val properties = row.peekFull().document.properties
+        val properties = row.peekNamed(readable)
         if (readable.any { isNull(properties[it]) }) undetermined++
     }
     return undetermined

@@ -1,6 +1,5 @@
 package ch.nokillswit.entities
 
-import ch.nokillswit.entityquery.resolve
 import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
 import ch.nokillswit.infra.concurrency.CHARGED_BODY_CHUNK_BYTES
 import ch.nokillswit.infra.concurrency.ReadLedger
@@ -88,8 +87,6 @@ internal suspend fun <T> EntityService.withExportEntities(
     }
 }
 
-private val NO_PROPERTIES = JsonObject(emptyMap())
-
 // What the conversion keeps per entity beside the row (object shapes, not heap measurements): its identity with the rendered reference
 // and three map entries (about 400 B), and per relation value one reverse-index key, entry and list (about 160 B).
 private const val EXPORT_ENTITY_BYTES = 512L
@@ -150,7 +147,7 @@ private suspend fun EntityService.materializeExport(
     val admission = ReadAdmission(
         shownRatio = ENTITY_SKELETON_ROW_RATIO,
         targetRatio = ENTITY_SKELETON_ROW_RATIO,
-        fullRowBlueprints = parsed?.propertyReads?.resolve(blueprintsByIdentifier.keys).orEmpty(),
+        keeps = parsed?.keeps(blueprintsByIdentifier.keys) ?: KeptProperties.NONE,
         peeks = PeekedRows.ALL,
     )
     val readSet = loadReadSet(shownPredicate, targets, blueprintsByIdentifier, reservation, admission)

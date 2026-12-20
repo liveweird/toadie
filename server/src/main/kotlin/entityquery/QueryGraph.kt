@@ -12,6 +12,7 @@ import ch.nokillswit.entities.hopTargetIdentifiers
 import ch.nokillswit.entities.relationsOnlyDocument
 import ch.nokillswit.entities.teamValues
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
 /**
@@ -25,7 +26,7 @@ import kotlinx.serialization.json.JsonObject
 /**
  * One matched row: [row]'s content plus its owning [blueprint] definition. [key] is the
  * evaluator's join/dedupe identity — (blueprint identifier, entity identifier), both byte-exact.
- * [team]/[candidate] are lazy: most rows in a large graph are never bound to a variable whose
+ * [team]/[property] are lazy: most rows in a large graph are never bound to a variable whose
  * WHERE/RETURN actually needs them.
  */
 class QueryRow internal constructor(
@@ -34,6 +35,8 @@ class QueryRow internal constructor(
     private val definitionsByIdentifier: Map<String, BlueprintDefinition>,
     private val rowLookup: RowLookup,
     private val conformance: QueryConformance,
+    private val propertyKeys: Set<String>,
+    private val passing: PassingDocument,
 ) {
     /** (blueprint identifier, entity identifier) — byte-exact, never folded. */
     val key: Pair<String, String> = blueprint.identifier to row.identifier
@@ -43,37 +46,39 @@ class QueryRow internal constructor(
         teamValues(effectiveTeam(row.team, row.relationsOnlyDocument(), blueprint.definition, definitionsByIdentifier, rowLookup))
     }
 
-    /**
-     * The `QueryValues.kt`/`AggregationQuery.kt` meta+property resolution shape for this row —
-     * `by lazy` so a traversal-only query (a WHERE/RETURN that never reads `v.someProperty`)
-     * never triggers [EntityRowView.properties]' lazy decode/charge (2.4.0).
-     */
-    val candidate: QueryCandidate by lazy { candidateWith(row.properties) }
+    /** The values of the query's [propertyKeys] on this row — `by lazy`, so a traversal-only query never decodes the document. */
+    private val kept: JsonObject by lazy { row.keptProperties(propertyKeys) { passing.of(row) } }
 
     /**
-     * [candidate] without the row's `properties` (an empty object): what [nodeValue] resolves the seven shared metas
+     * The stored value of the property [key], null when the row has none. A key the query's own walk did not name (`propertyKeys()` in
+     * `QueryReads.kt`, which names every one the evaluator can ask for) is still answered from the whole document, never as absent.
+     */
+    fun property(key: String): JsonElement? = if (key in propertyKeys) kept[key] else passing.of(row)[key]
+
+    /**
+     * The row without its `properties` (an empty object): what [nodeValue] resolves the seven shared metas
      * (`$identifier`, `$title`, `$team`, …) against, so reading one never decodes (or charges for) the document (2.47.0 —
      * `QueryReads.kt`'s `propertyReads` is the static twin of this split).
      */
-    val metaCandidate: QueryCandidate by lazy { candidateWith(JsonObject(emptyMap())) }
-
-    private fun candidateWith(properties: JsonObject) = QueryCandidate(
-        identifier = row.identifier,
-        title = row.title,
-        blueprint = blueprint.identifier,
-        icon = row.icon,
-        team = team,
-        createdAt = row.createdAt,
-        updatedAt = row.updatedAt,
-        properties = properties,
-    )
+    val metaCandidate: QueryCandidate by lazy {
+        QueryCandidate(
+            identifier = row.identifier,
+            title = row.title,
+            blueprint = blueprint.identifier,
+            icon = row.icon,
+            team = team,
+            createdAt = row.createdAt,
+            updatedAt = row.updatedAt,
+            properties = JsonObject(emptyMap()),
+        )
+    }
 
     /**
-     * `n.$fillTier` (2.18.0, `QueryTiers.kt`): lazy and memoized. The row's `properties` are decoded
-     * (and charged under the read budget) only when the blueprint has a tiered property — a
-     * blueprint with only tiered relations, or none, never touches the document.
+     * `n.$fillTier` (2.18.0, `QueryTiers.kt`): lazy and memoized as the number alone (2.81.0). The row's `properties` are decoded, in
+     * passing, only when the blueprint has a tiered property — a blueprint with only tiered relations, or none, never touches the
+     * document.
      */
-    val fillTier: Int? by lazy { computeFillTier(blueprint.tiers, row.relations) { row.properties } }
+    val fillTier: Int? by lazy { computeFillTier(blueprint.tiers, row.relations) { passing.of(row) } }
 
     /** `n.$rules` (2.42.0, `QueryConformance.kt`): lazy and memoized, an array even for an entity in no scope. */
     val rulesMeta: JsonArray by lazy { conformance.rules(key) }
@@ -87,6 +92,23 @@ class QueryRow internal constructor(
     override fun hashCode(): Int = key.hashCode()
 
     override fun toString(): String = "QueryRow(${key.first}|${key.second})"
+}
+
+/**
+ * The one whole document an evaluation holds at a time (2.81.0): a condition that reads both `$fillTier` and a property of a row
+ * decodes it once. The room a read sets apart for the row decoded in passing pays for it.
+ */
+internal class PassingDocument {
+    private var owner: EntityRowView? = null
+    private var document: JsonObject? = null
+
+    fun of(row: EntityRowView): JsonObject {
+        document?.takeIf { owner === row }?.let { return it }
+        // Let go of the last one before the next is decoded: never two at once.
+        document = null
+        owner = row
+        return row.peekProperties().also { document = it }
+    }
 }
 
 /**
@@ -129,17 +151,20 @@ class InMemoryQueryGraph(
     override val blueprints: Map<String, GraphBlueprint>,
     override val hierarchies: Set<String>,
     private val conformance: QueryConformance = QueryConformance.NONE,
+    private val propertyKeys: Set<String> = emptySet(),
 ) : QueryGraph {
     // Every `lowercase()` below folds a BLUEPRINT identifier, a relation target or a hierarchy id (ASCII by their grammar). Entity
     // identifiers are keyed byte-exact here, never folded in Kotlin (`.claude/docs/persistence.md` "Identity folding").
     private val foldedBlueprints: Map<String, GraphBlueprint> = blueprints.values.associateBy { it.identifier.lowercase() }
     private val definitionsByIdentifier: Map<String, BlueprintDefinition> = blueprints.values.associate { it.identifier to it.definition }
 
+    private val passing = PassingDocument()
+
     private val rowLookup: RowLookup = { bp, id -> rowsByKey[bp to id]?.row?.asOwned() }
 
     private val rowsByKey: Map<Pair<String, String>, QueryRow> = rows.mapNotNull { r ->
         val bp = blueprints[r.blueprint] ?: return@mapNotNull null
-        (bp.identifier to r.identifier) to QueryRow(r, bp, definitionsByIdentifier, rowLookup, conformance)
+        (bp.identifier to r.identifier) to QueryRow(r, bp, definitionsByIdentifier, rowLookup, conformance, propertyKeys, passing)
     }.toMap()
 
     private val rowsByFoldedBlueprint: Map<String, List<QueryRow>> by lazy {

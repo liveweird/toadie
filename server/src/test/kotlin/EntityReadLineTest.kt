@@ -1,5 +1,6 @@
 package ch.nokillswit
 
+import ch.nokillswit.blueprints.ArrayItems
 import ch.nokillswit.blueprints.BlueprintRequest
 import ch.nokillswit.blueprints.BlueprintSchema
 import ch.nokillswit.blueprints.PropertyDefinition
@@ -30,14 +31,16 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 
 /**
  * The read line (2.47.0, `.claude/docs/security.md` "Entity read memory budget"): a workspace whose stored bytes are ABOVE the ledger
  * capacity / ENTITY_FULL_ROW_RATIO and under capacity / ENTITY_SKELETON_ROW_RATIO is still answered by the Entity graph, a traversal
- * query that reads no property, the Errors report and (since 2.75.0) the conversion export — they keep only relations/team and decode
- * properties in passing — while a query that reads a property RETAINS them, is admitted at the full ratio and is refused. The
+ * query that reads no property, the Errors report, (since 2.75.0) the conversion export — they keep only relations/team and decode
+ * properties in passing — and (since 2.81.0) a query that reads a property, which keeps the values it names alone. A query whose named
+ * values are themselves too much is still refused. The
  * capacity is MEASURED, not assumed: each read's roomy-ledger peak is its admission estimate, and the HTTP cases leave the app's own
  * ledger exactly that much room beside a sibling reservation.
  */
@@ -54,18 +57,24 @@ class EntityReadLineTest {
         TestRefTargets.ensure()
     }
 
-    /** Sixteen entities carrying 16 KiB of free text each: the workspace's bytes are overwhelmingly properties. */
+    /** Sixteen entities carrying 16 KiB of free text and [dense] small numbers each: the workspace's bytes are nearly all properties. */
     private suspend fun HttpClient.seed(
         blueprint: String,
         notes: String = "n".repeat(NOTES_BYTES),
         count: Int = ENTITY_COUNT,
+        dense: Int = 0,
     ): List<String> {
         postJson(
             "/api/v1/blueprints",
             BlueprintRequest(
                 identifier = blueprint,
                 title = "Notes",
-                schema = BlueprintSchema(properties = mapOf("notes" to PropertyDefinition(type = "string"))),
+                schema = BlueprintSchema(
+                    properties = mapOf(
+                        "notes" to PropertyDefinition(type = "string"),
+                        "dense" to PropertyDefinition(type = "array", items = ArrayItems(type = "number")),
+                    ),
+                ),
             ),
         )
         return List(count) { index ->
@@ -76,7 +85,10 @@ class EntityReadLineTest {
                     blueprint = blueprint,
                     identifier = identifier,
                     title = "Note $index",
-                    properties = buildJsonObject { put("notes", JsonPrimitive(notes)) },
+                    properties = buildJsonObject {
+                        put("notes", JsonPrimitive(notes))
+                        if (dense > 0) put("dense", JsonArray(List(dense) { JsonPrimitive(1) }))
+                    },
                 ),
             )
             identifier
@@ -101,18 +113,21 @@ class EntityReadLineTest {
             val bp = unique("bp-rl-line")
             val ids = mutableListOf<String>()
             try {
-                ids += client.seed(bp)
+                ids += client.seed(bp, dense = DENSE_VALUES)
                 val unfiltered = EntityGraphFilter(emptyList(), q = null)
                 val traversal = EntityGraphFilter(emptyList(), q = null, query = "MATCH (a:`$bp`) RETURN a")
                 val byMetaQuery = "MATCH (a:`$bp` {\$identifier: '${ids.first()}'}) RETURN a"
                 val byMeta = EntityGraphFilter(emptyList(), q = null, query = byMetaQuery)
                 val readsNotes = EntityGraphFilter(emptyList(), q = null, query = "MATCH (a:`$bp`) WHERE a.notes IS NOT NULL RETURN a")
+                val readsDenseQuery = "MATCH (a:`$bp`) WHERE a.dense IS NOT NULL RETURN a"
+                val readsDense = EntityGraphFilter(emptyList(), q = null, query = readsDenseQuery)
 
                 // The room each reader needs, then one capacity that fits them all with headroom for a response body.
                 val estimates = listOf(
                     peakOf { it.graph(unfiltered) },
                     peakOf { it.graph(traversal) },
                     peakOf { it.graph(byMeta) },
+                    peakOf { it.graph(readsNotes) },
                     peakOf { it.errors(unfiltered, 1u) },
                 )
                 val capacity = estimates.max() + RESPONSE_HEADROOM_BYTES
@@ -120,11 +135,12 @@ class EntityReadLineTest {
                 assertTrue(raw * 8 > capacity, "premise: the workspace ($raw raw bytes) is above capacity ($capacity) / 8")
                 assertTrue(raw * 3 <= capacity, "premise: the workspace is under capacity / 3")
 
-                // The service level: all four answer inside the capacity ...
+                // The service level: all five answer inside the capacity ...
                 val tuned = { TestEntities.tunedService(readLedger = ReadLedger(capacity = capacity)) }
                 assertTrue(tuned().graph(unfiltered).nodes.size >= ENTITY_COUNT)
                 assertEquals(ENTITY_COUNT, tuned().graph(traversal).nodes.size)
                 assertEquals(1, tuned().graph(byMeta).nodes.size)
+                assertEquals(ENTITY_COUNT, tuned().graph(readsNotes).nodes.size, "it keeps the notes, not the numbers beside them")
                 assertTrue(tuned().errors(unfiltered, 1u).entities.size >= ENTITY_COUNT)
 
                 // ... and so does the conversion export's read, which decodes one entity's properties at a time (2.75.0) ...
@@ -136,25 +152,29 @@ class EntityReadLineTest {
                     }
                 assertTrue(export(unfiltered) >= ENTITY_COUNT * NOTES_BYTES, "every entity's properties were readable")
                 assertEquals(0L, exportLedger.inFlightBytes)
-                // ... but not a query that reads a property of the blueprint (it keeps them: its rows are admitted at the full ratio),
-                // whether the graph or the export runs it.
-                val refusedExport = assertFailsWith<ReadBudgetExceeded> { export(readsNotes) }
+                assertTrue(export(readsNotes) >= ENTITY_COUNT * NOTES_BYTES)
+                // ... but not a query whose own values outgrow the capacity once decoded, whether the graph or the export runs it.
+                val refusedExport = assertFailsWith<ReadBudgetExceeded> { export(readsDense) }
                 assertTrue(refusedExport.ownRequest)
                 assertEquals(0L, exportLedger.inFlightBytes)
-                val refused = assertFailsWith<EntityQueryInvalidException> { tuned().graph(readsNotes) }
+                val refused = assertFailsWith<EntityQueryInvalidException> { tuned().graph(readsDense) }
                 assertEquals(QueryDiagnosticCodes.WORKSPACE_TOO_LARGE, refused.diagnostics.single().code)
 
-                // The HTTP level: the app's own ledger with exactly `capacity` free beside a sibling answers the three routes.
+                // The HTTP level: the app's own ledger with exactly `capacity` free beside a sibling answers the same reads.
                 val ledger = checkNotNull(app.attributes[ReadLedgerKey])
                 val sibling = ledger.open().apply { reserve(READ_BUDGET_BYTES - capacity - ledger.inFlightBytes) }
                 try {
                     assertEquals(HttpStatusCode.OK, client.status("/api/v1/entities/graph"))
                     assertEquals(HttpStatusCode.OK, client.status("/api/v1/entities/graph?query=${encoded("MATCH (a:`$bp`) RETURN a")}"))
                     assertEquals(HttpStatusCode.OK, client.status("/api/v1/entities/errors"))
-                    // Beside the sibling the property-reading query is contention, not "too large alone": the ordinary 429.
+                    assertEquals(
+                        HttpStatusCode.OK,
+                        client.status("/api/v1/entities/graph?query=${encoded(checkNotNull(readsNotes.query))}"),
+                    )
+                    // Beside the sibling the query that keeps too much is contention, not "too large alone": the ordinary 429.
                     assertEquals(
                         HttpStatusCode.TooManyRequests,
-                        client.status("/api/v1/entities/graph?query=${encoded("MATCH (a:`$bp`) WHERE a.notes IS NOT NULL RETURN a")}"),
+                        client.status("/api/v1/entities/graph?query=${encoded(readsDenseQuery)}"),
                     )
                 } finally {
                     sibling.close()
@@ -220,6 +240,7 @@ class EntityReadLineTest {
     private companion object {
         const val ENTITY_COUNT = 16
         const val NOTES_BYTES = 16 * 1024
+        const val DENSE_VALUES = 2_000
         const val RESPONSE_HEADROOM_BYTES = 256L * 1024
         const val WIDE_ENTITY_COUNT = 10
         const val WIDE_NOTES_CHARS = 2000

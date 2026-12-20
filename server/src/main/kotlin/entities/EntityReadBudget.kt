@@ -33,8 +33,8 @@ fun estimatedHeapBytes(element: JsonElement): Long = when (element) {
 //  - SKELETON (ENTITY_SKELETON_ROW_RATIO = 3): raw string 1 + relations/team 1.52 = 2.52 on the sample, rounded up to 3
 //    (probe shapes, estimator figures: 2.87 / 2.20 / 1.54). What a scan reader that decodes properties IN PASSING keeps
 //    (graph, Errors report: `WorkspaceRow.peekFull`), and the worst case a paged read pins against the write cap.
-// A SHOWN row is admitted at the reader's `ReadAdmission.shownRatio` (a row of a blueprint whose properties the reader RETAINS
-// — `ReadAdmission.fullRowBlueprints` — at the full ratio), plus the largest peeked row x FULL for the one row being decoded in
+// A SHOWN row is admitted at the reader's `ReadAdmission.shownRatio`, plus what a query keeps of the properties it names
+// (`ReadAdmission.keeps`, `KeptProperties.room`), plus the largest peeked row x FULL for the one row being decoded in
 // passing (`ReadAdmission.peeks`); a TARGET-only row (a lookup/validation target, mostly never decoded) at `ReadAdmission.targetRatio`, the
 // rows that ARE decoded being charged as overflow. A dense-JSON workspace can decode past its estimate; that overrun is charged on top
 // (the ledger's overflow) rather than admitted for free.
@@ -61,6 +61,38 @@ const val TARGET_ROW_OVERHEAD_BYTES = 256L
 
 internal fun rowOverheadBytes(ratio: Long): Long =
     if (ratio > ENTITY_TARGET_ADMISSION_RATIO) ROW_OVERHEAD_BYTES else TARGET_ROW_OVERHEAD_BYTES
+
+/** The object around the values a query keeps of one row (2.81.0). */
+private const val KEPT_ROW_BYTES = 64L
+
+/** One kept value's prepay: its map entry, key and literal (about 190 B) and a short text. A longer one is charged as overflow. */
+private const val KEPT_PROPERTY_BYTES = 256L
+
+/** Room for what a query keeps: [total], of which [transient] is the one row being decoded in passing (never drawn on by a charge). */
+internal class KeptRoom(val total: Long, val transient: Long)
+
+/**
+ * What a query keeps of the `properties` of the rows it reads (2.81.0): of every row of [blueprints] the values of at most [keys] named
+ * properties — none for `$fillTier`, which keeps its number alone. Everything else of the decoded document is garbage at once.
+ */
+internal data class KeptProperties(val blueprints: Set<String>, val keys: Int) {
+    /**
+     * The room for rows of [octets] stored bytes each: a prepay per row and key, and the largest row decoded in passing. The values' real
+     * size is charged as they are kept, past the prepay as overflow: long values meet contention while the query runs, not at admission.
+     * Never more than keeping every property would take (then nothing is set apart for the passing decode, as before 2.81.0).
+     */
+    fun room(octets: List<Long>): KeptRoom {
+        if (octets.isEmpty()) return KeptRoom(0, 0)
+        val everything = (ENTITY_FULL_ROW_RATIO - ENTITY_SKELETON_ROW_RATIO) * octets.sum()
+        val transient = ENTITY_FULL_ROW_RATIO * octets.max()
+        val named = octets.size * (KEPT_ROW_BYTES + keys * KEPT_PROPERTY_BYTES) + transient
+        return if (named < everything) KeptRoom(named, transient) else KeptRoom(everything, 0)
+    }
+
+    companion object {
+        val NONE = KeptProperties(emptySet(), 0)
+    }
+}
 
 /** A String outside Latin-1 is UTF-16 on the heap: the response estimates count every string's chars at this width (conservative). */
 internal const val UTF16_BYTES_PER_CHAR = 2L

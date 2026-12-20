@@ -10,6 +10,7 @@ import ch.nokillswit.entities.withScopeWorkspace
 import ch.nokillswit.entityquery.EntityQueryInvalidException
 import ch.nokillswit.entityquery.QueryBudgetExceeded
 import ch.nokillswit.entityquery.QueryUse
+import ch.nokillswit.entityquery.parseEntityQuery
 import ch.nokillswit.entityquery.subjectReads
 import ch.nokillswit.infra.catchingFailures
 import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
@@ -481,6 +482,8 @@ class ConformanceReconciler(
     private suspend fun reconcileWithinBudget(workspace: ScopeWorkspace, due: List<RuleHead>): Boolean {
         val startedAt = clock()
         var ok = true
+        // A text that no longer parses names nothing here; its own evaluation reports it.
+        workspace.keep(due.mapNotNull { head -> runCatching { parseEntityQuery(head.scopeQuery) }.getOrNull() })
         for ((index, head) in due.withIndex()) {
             if (index > 0 && clock() - startedAt >= cycleBudgetMillis) {
                 due.drop(index).forEach { carriedOver += it.key }

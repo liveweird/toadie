@@ -3,6 +3,7 @@ package ch.nokillswit
 import ch.nokillswit.entityquery.PropertyReads
 import ch.nokillswit.entityquery.SubjectReads
 import ch.nokillswit.entityquery.parseEntityQuery
+import ch.nokillswit.entityquery.propertyKeys
 import ch.nokillswit.entityquery.propertyReads
 import ch.nokillswit.entityquery.resolve
 import ch.nokillswit.entityquery.subjectReads
@@ -172,6 +173,19 @@ class QueryReadsTest {
         assertEquals(blueprints("service"), propertyReads("MATCH (s:service) WHERE s.\$fillTier >= 2 RETURN s"))
         assertEquals(PropertyReads.All, propertyReads("MATCH (s) WHERE s.\$fillTier >= 2 RETURN s"))
         assertEquals(blueprints("service"), propertyReads("MATCH (s:service {\$fillTier: 1}) RETURN s"))
+    }
+
+    @Test
+    fun `propertyKeys names every property of any variable, wherever it is read, and no meta`() {
+        fun keys(text: String) = parseEntityQuery(text).propertyKeys()
+        assertEquals(emptySet(), keys("MATCH (s:service {\$identifier: 'x'}) WHERE s.\$title = 'y' AND s.\$fillTier > 1 RETURN s"))
+        assertEquals(
+            setOf("a", "b", "c", "d", "e", "f", "g", "h", "i", "j"),
+            keys(
+                "MATCH (s:service {a: 1})-[r]->(t) WHERE NOT (s.b = t.c OR 'x' IN t.d) AND s.e CONTAINS 'y' AND s.f IS NULL " +
+                    "AND r.\$tier = 1 AND EXISTS { (s)-->(u {g: 1}) WHERE u.h } OPTIONAL MATCH (s)-->(v {i: 1}) WHERE v.j = 1 RETURN s",
+            ),
+        )
     }
 
     @Test
