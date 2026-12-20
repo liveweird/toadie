@@ -91,7 +91,10 @@ export function hierarchyEdgeKeys(graph: EntityGraph, hierarchyId: string): Read
  * blueprint clusters and `$team` edges); one cluster keeps the internal graph under twice the entities.
  */
 export function toTreeLayoutRequest(
-  graph: { nodes: readonly { id: string }[]; edges: readonly { sourceId: string; targetId: string; field: string }[] },
+  graph: {
+    nodes: readonly { id: string; blueprint?: string }[];
+    edges: readonly { sourceId: string; targetId: string; field: string }[];
+  },
   hierarchyEdges: ReadonlySet<string>,
   options?: LayoutOptions,
 ): LayoutRequest {
@@ -99,6 +102,9 @@ export function toTreeLayoutRequest(
     graph,
     (e) => hierarchyEdges.has(entityGraphEdgeKey({ sourceId: e.sourceId, targetId: e.targetId, relation: e.field })),
     options,
+    // The loose entities' grids: one per blueprint (by identifier, so two blueprints sharing a
+    // title never share a grid).
+    (node) => node.blueprint,
   );
 }
 

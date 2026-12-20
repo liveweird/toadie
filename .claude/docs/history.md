@@ -216,7 +216,9 @@ editor) load lazily: nothing is requested until a picker is opened, then one ser
 Since 2.51.0 the Entity graph opens on its top-level view even when flat roots (users, orphans) would keep it over the
 large-graph limit — one synthetic, never-persisted group node per blueprint folds them — and "Show everything" above the
 gate lays out only the hierarchy tree (one cluster, hierarchy edges; every edge still drawn), with a clear "too large to
-lay out" message if that still fails — `.claude/docs/web/graph.md` "Group roots and the tree-only layout".
+lay out" message if that still fails — `.claude/docs/web/graph.md` "Group roots and the tree-only layout". Since
+2.84.0 that layout, on both canvases, nests each subtree beside its parent and packs the trees and one grid per
+blueprint (or kind) of the unlinked nodes into a near-square canvas instead of one tall column.
 
 Since 2.60.0 an entity list page and a single read fetch (and reserve) only the rows their answer consults — the
 findings' existence checks, the effective team's ownership hops, mirror landings and forward aggregation candidates,

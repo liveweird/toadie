@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.84.0",
+    date: "2026-12-21",
+    en: `**"Show everything" on a large graph is no longer one thin column.** Above 300 entities, Show everything used to draw one very tall, thin column: with 10,000 entities it was about 740,000 pixels tall and only 1,400 wide, so even fully zoomed out you saw a sliver. Now each parent sits to the right of its children, which are packed in rows beside it. Entities that belong to no tree form one grid per blueprint (per kind on the Graph page). The whole canvas comes out roughly square, about 35,000 pixels each way for the same 10,000 entities, so zoomed out you see about a third of it at once. Moving around it is much faster, while the first drawing takes about 2 seconds longer, because far more of the graph is in view. Every entity and every line is still drawn, and smaller graphs look the same as before.`,
+    pl: `**„Pokaż wszystko" na dużym grafie to już nie jedna wąska kolumna.** Powyżej 300 encji opcja Pokaż wszystko rysowała jedną bardzo wysoką i wąską kolumnę: przy 10 000 encji miała około 740 000 pikseli wysokości i tylko 1400 szerokości, więc nawet po pełnym oddaleniu widać było wąski pasek. Teraz każdy rodzic stoi na prawo od swoich dzieci, ułożonych obok niego w rzędach. Encje spoza drzew tworzą osobną siatkę dla każdego blueprintu (na stronie Graf — dla każdego rodzaju). Całe płótno wychodzi mniej więcej kwadratowe, około 35 000 pikseli w każdą stronę dla tych samych 10 000 encji, więc po oddaleniu widać naraz około jednej trzeciej. Poruszanie się po nim jest dużo szybsze, a pierwsze rysowanie trwa około 2 sekundy dłużej, bo w widoku jest dużo większa część grafu. Każda encja i każda linia nadal są rysowane, a mniejsze grafy wyglądają tak samo jak wcześniej.`,
+  },
+  {
     version: "2.83.0",
     date: "2026-12-20",
     en: `**Integrations get the Errors report much faster on large workspaces.** The Errors report through GraphQL and the MCP tool \`ontology_errors\` used to read the whole workspace again for every request, so an agent paging through the report waited about 1.5 seconds per page with 10,000 entities. They now use the same copy of the workspace as the Errors page, and answer in about 0.05 seconds. The report and its limits stay the same.`,

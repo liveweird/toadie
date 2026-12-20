@@ -135,7 +135,7 @@ export function withGroupFace(
 }
 
 /**
- * The layout job of one folded graph (dagre runs on exactly its `request`; tier dots, hierarchy
+ * The layout job of one folded graph (the layout runs on exactly its `request`; tier dots, hierarchy
  * emphasis, ownership dashes and the fold toggles are decoration applied later).
  */
 export function structuralJob(

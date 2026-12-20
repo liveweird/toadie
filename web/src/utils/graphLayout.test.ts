@@ -489,6 +489,22 @@ describe("layoutOptions", () => {
   });
 });
 
+describe("layoutPositions on a compact request", () => {
+  test("a node's kind is its band, and 400 unlinked nodes form near-square grids, not a column", () => {
+    const nodes = Array.from({ length: 400 }, (_, i) => ({ id: `component:default/n${i}`, kind: i % 2 ? "Component" : "API" }));
+    const request = toContainmentTreeLayoutRequest({ nodes, edges: [] });
+    expect(request.nodes.slice(0, 2).map((n) => n.band)).toEqual(["API", "Component"]);
+    const positions = layoutPositions(request);
+    expect(Object.keys(positions)).toHaveLength(400);
+    const xs = Object.values(positions).map((p) => p.x);
+    const ys = Object.values(positions).map((p) => p.y);
+    const width = Math.max(...xs) - Math.min(...xs) + GRAPH_NODE_WIDTH;
+    const height = Math.max(...ys) - Math.min(...ys) + GRAPH_NODE_HEIGHT;
+    expect(height / width).toBeLessThan(2);
+    expect(width / height).toBeLessThan(4);
+  });
+});
+
 describe("toContainmentTreeLayoutRequest", () => {
   const nodes = ["a", "b", "c", "d"].map((name) => ({
     id: `component:${name === "d" ? "other" : "default"}/${name}`,
@@ -519,6 +535,7 @@ describe("toContainmentTreeLayoutRequest", () => {
     ]);
     expect(request.options).toEqual({ ranker: "tight-tree" });
     expect(request.clusters).toBeUndefined();
+    expect(request.compact).toBe(true);
   });
 
   test("a parent's spec.children plus the child's spec.parent (or members plus memberOf) is ONE edge, never a cycle", () => {

@@ -218,23 +218,38 @@ level offered again. *Tree-only layout*: dagre 3.1.4's `applyWithChunking` sprea
 `Math.max(...)`, and a compound graph (blueprint clusters) with `$team` edges passes the roughly 63.5k arguments a
 Chromium worker accepts from about 970 entities (64,560 at 992 nodes), so **Show everything** above the gate threw a
 `RangeError` and showed the layout-failed Alert at every rung from 2,500. Above the gate (`showAll` with more than 300
-drawn nodes) `toTreeLayoutRequest` (`utils/entityGraph.ts`) sends dagre ONLY the selected hierarchy's tree: every node
+drawn nodes) `toTreeLayoutRequest` (`utils/entityGraph.ts`) lays out ONLY the selected hierarchy's tree: every node
 in ONE cluster key (a flat, unframed layout) and just the child→parent hierarchy edges in their drawn orientation, while
 every relation and `$team` edge is still DRAWN from the folded graph (`materializeLayout`); at or below the gate layout
-is unchanged. The internal node count stays within 2x the entities (about 19,000 at 10,000; the layout of 10,000 nodes
-takes under a second). A workspace whose selected hierarchy has no edges therefore lays Show everything out as one
-column (accepted; BACKLOG). If that layout STILL fails (`error`, not `timeout`), the page shows
+is unchanged. *Compact placement (2.84.0, both canvases):* the tree-only request carries `compact: true` and a `band`
+per node (the blueprint identifier on the Entity graph, the kind on the Graph page), and `layoutPositions` hands it to
+`utils/compactTreeLayout.ts` instead of dagre. A layered left-to-right run stacked every node of a rank, and every node
+the hierarchy does not reach, into ONE column (9,941 entities: 1,360 x 738,208 px with "composition", 200 x 874,784
+with no hierarchy, the fit stuck at the 0.05 floor), and wrapping leaves inside the layered layout left the rank columns
+7-16% full. The compact layout NESTS: each subtree is a box with its children's boxes packed in rows, tallest first, and
+the node to their RIGHT, top-aligned (the child-left, parent-right orientation of a child→parent edge), so a parent of
+leaves shows them as a grid beside it; a node with several parents sits under the first one its edges name and a link
+closing a cycle is ignored for placement (both still drawn). The trees and one grid per band of the loose nodes are
+then packed, tallest first, into rows about 1.6 times as wide as the canvas is tall. Same 9,941 entities: 35,356 x
+28,288 px in 34 ms (was 1,606 ms) with "composition", 17,648 x 15,464 with "deployment", 17,648 x 15,584 with none. The
+layout is pure, deterministic and iterative (a 20,000-long chain lays out), never runs dagre and never throws on size.
+It does NOT fit 10,000 entities on screen: on a 1,440 x 900 window the fit stays at the 0.05 floor and shows about a
+third of the canvas (the canvas zoom floor below). Measured in Chromium on the same data (three runs each): the first
+draw takes about 8.4 s instead of 6.4 s, because about half the graph is now in view at the floor (2,970 nodes and
+23,400 edges mounted, against 171 and 17,700 for the column), while a drag across the canvas blocks the page for
+about 12 s instead of 42 s; accepted by the user on 2026-12-21.
+If the worker STILL fails (`error`, not `timeout`), the page shows
 `GraphLayoutGate kind="tooLarge"`: the SAME Alert title as the generic failure
 (`e2e/scripts/capacity-probe/browser-scenarios.mjs` matches it as `layout-failed`), the `common.graphLayout.tooLarge`
 body, no Retry (it would fail identically) and a **Show top level** button (back to the overlay, or to the panel via
 `leaveShowAll` when no top level fits); timeouts and every other failure keep the generic Alert with Retry.
 `src/test/reactFlowStub.tsx` surfaces each node's `type` and `draggable` (`data-node-type`, `data-node-draggable`) for
 the group assertions. Enforcement: `graphGroups.test.ts`, `useLargeGraphGate.test.ts` ("with groups"),
-`entityGraph.test.ts` (`toTreeLayoutRequest`), `EntityGroupNode.test.tsx`, `EntityGraph.layout.test.tsx` ("group roots
+`entityGraph.test.ts` (`toTreeLayoutRequest`), `compactTreeLayout.test.ts`, `EntityGroupNode.test.tsx`, `EntityGraph.layout.test.tsx` ("group roots
 for flat entities") and e2e `entity-graph.spec.ts`. *The Graph page's twin (2.60.0).* `pages/Graph.tsx` applies the same
 rule above the gate (`showAll` with more than 300 drawn nodes): `toContainmentTreeLayoutRequest`
 (`utils/graphLayout.ts`, over the shared `toTreeRequest` that `entityGraph.ts#toTreeLayoutRequest` now also delegates
-to) sends dagre every node in ONE cluster and ONLY the drawn containment edges — those whose `field` passes
+to) lays out every node in ONE cluster with ONLY the drawn containment edges — those whose `field` passes
 `isContainmentField` (`utils/hierarchy.ts`: the five single-parent fields plus
 `spec.children`/`spec.memberOf`/`spec.members`, the Hierarchy view's definition) — ALL pointing child to parent, like
 the Entity graph's tree (the parent-declared `spec.children`/`spec.members` edges, drawn parent to child, are REVERSED

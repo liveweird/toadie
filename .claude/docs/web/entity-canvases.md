@@ -119,7 +119,8 @@ outermost occurrence anchors the fold. Each collapsed node represents its hidden
 relation edges. Zoom selects only the chosen frame level. Its frames become visible as you expand
 nodes at that level. Individual fold changes in this view are temporary. Clearing zoom restores
 previous frame visibility and the underlying graph's fold. The large-graph gate still applies to
-the zoomed view. **Show everything** above the gate uses the existing tree-only layout.
+the zoomed view. **Show everything** above the gate uses the existing tree-only layout, placed compactly
+since 2.84.0 (`graph.md` "Group roots and the tree-only layout").
 
 On the node card, the blueprint badge truncates long titles within its share of the row.
 The entity identifier keeps its own space. The node tooltip and entity page show the full text.

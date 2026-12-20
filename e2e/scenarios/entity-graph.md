@@ -133,7 +133,7 @@
      group node.
 5. They clear the "Top level" badge and click **Show everything**.
    - *Expected*: the panel names the real selection ("Nodes: 320", no group node); Show
-     everything lays all 320 out as the hierarchy tree (no hierarchy edges exist, so one column;
+     everything lays all 320 out as the hierarchy tree (no hierarchy edges exist, so one near-square grid;
      the canvas wrapper reports 320 drawn nodes), and neither "The graph layout did not finish"
      nor "The graph could not be laid out" ever appears.
    - *Expected (whole journey)*: no `PUT` of `entity-graph-layout` was ever sent — the groups and
