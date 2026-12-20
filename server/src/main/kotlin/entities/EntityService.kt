@@ -264,19 +264,28 @@ class EntityService(
         val tiers: BlueprintTiers,
         /** The blueprint's source reference (2.10.0, V38) — threaded through for `entities/EntityErrors.kt`'s `SOURCE_MISSING`. */
         val sourceUrl: String?,
+        /**
+         * What reading this definition costs an [OntologyReadBudget] (2.83.0): measured only by the shared workspace's load, so a
+         * GraphQL or MCP Errors report answered from it charges exactly what its own decode would have. Null everywhere else.
+         */
+        val definitionCost: DefinitionCost? = null,
     )
 
-    internal suspend fun loadActiveBlueprints(budget: OntologyReadBudget? = null): List<ActiveBlueprint> =
+    /** [measured] (the shared workspace's load, 2.83.0) also records each definition's [DefinitionCost], from the same one parse. */
+    internal suspend fun loadActiveBlueprints(budget: OntologyReadBudget? = null, measured: Boolean = false): List<ActiveBlueprint> =
         BlueprintService.Blueprints.selectAll().where { activeBlueprints() }
             .map {
+                val raw = it[BlueprintService.Blueprints.definition]
+                val (definition, cost) = if (measured) measuredDefinition(raw) else decodeForRead<BlueprintDefinition>(raw, budget) to null
                 ActiveBlueprint(
                     it[BlueprintService.Blueprints.id].value,
                     it[BlueprintService.Blueprints.identifier],
                     it[BlueprintService.Blueprints.title],
-                    decodeForRead<BlueprintDefinition>(it[BlueprintService.Blueprints.definition], budget),
+                    definition,
                     blueprintJson.decodeFromString<Map<String, String>>(it[BlueprintService.Blueprints.hierarchyRelations]),
                     decodeTiers(it[BlueprintService.Blueprints.tiers]) ?: BlueprintTiers(),
                     it[BlueprintService.Blueprints.sourceUrl],
+                    cost,
                 )
             }
             .toList()

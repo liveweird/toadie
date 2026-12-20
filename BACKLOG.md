@@ -119,10 +119,6 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
 Measured again on 2026-12-19 with 2.74.4 (typical and rich, reads, queries and writes; no browser
 phase, conformance off): no server error. The limit is 640 MiB since 2.74.5.
 
-- [new] **GraphQL and MCP `errors` read their own workspace.** They stay on the 2.48.0 path because
-  their per-request document budget charges blueprint definitions and findings; move them onto the
-  shared workspace with the same budget verdicts.
-
 - [new] **Bound hierarchy frame placement on the Entity graph's large canvas.** The F13
   experiment at 9,941 nodes mounted 1,517 Composition frames and placed one Service root about
   167 million layout pixels from the origin. With all levels on, the matched viewport changes

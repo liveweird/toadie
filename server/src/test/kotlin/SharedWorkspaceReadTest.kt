@@ -62,6 +62,7 @@ import io.ktor.client.call.body
 import io.ktor.client.request.get
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
+import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.testing.testApplication
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -343,18 +344,61 @@ class SharedWorkspaceReadTest {
     }
 
     @Test
-    fun `GraphQL and MCP errors are answered by the unshared path and build nothing`() = testApplication {
+    fun `GraphQL and MCP errors answer over the shared generation what the unshared path answers, charging their budget the same`() =
+        testApplication {
+            usePostgresTestcontainer()
+            val fx = fixture("swr-machine")
+            try {
+                // The note becomes required, so the entity without one has a finding the shared generation keeps (and charges).
+                val bpId = TestBlueprints.rawRows().single { it.identifier == fx.bp && !it.markedAsDeleted }.id
+                TestBlueprints.service.update(bpId, blueprintRequest(fx.bp, required = listOf("note")))
+                val service = shared()
+                val twin = unshared()
+                service.ontologyErrors(filterOf(fx.bp), OntologyReadBudget())
+                assertEquals(1L, service.builds(), "a read with a per-request budget is answered over the shared generation")
+                for (filter in listOf(filterOf(), filterOf(fx.bp.uppercase()), filterOf(q = fx.ids[2]), filterOf("no-such-${fx.bp}"))) {
+                    val unsharedBudget = OntologyReadBudget()
+                    val expected = twin.ontologyErrors(filter, unsharedBudget)
+                    val sharedBudget = OntologyReadBudget()
+                    val viaGraphql = service.ontologyErrors(filter, sharedBudget)
+                    assertEquals(expected, viaGraphql, "report $filter")
+                    assertEquals(expected, service.ontologyErrors(filter), "no budget $filter")
+                    val charged = assertNotNull(unsharedBudget.lastAttempt).charged
+                    assertTrue(charged.first > 0 && charged.second > 0, "the unshared read charged its definitions")
+                    assertEquals(charged, assertNotNull(sharedBudget.lastAttempt).charged, "the same charges $filter")
+                }
+                val missing = twin.ontologyErrors(filterOf(fx.bp)).entities.single { it.identifier == fx.ids[2] }
+                assertTrue(missing.findings.any { it.code == "REQUIRED_MISSING" }, "a kept finding is reported and charged")
+                assertEquals(1L, service.builds(), "every machine read above shared one generation")
+            } finally {
+                fx.remove()
+            }
+        }
+
+    @Test
+    fun `GraphQL and MCP errors are refused over the shared generation exactly where the unshared path refuses`() = testApplication {
         usePostgresTestcontainer()
-        val fx = fixture("swr-machine")
+        val fx = fixture("swr-machine-cap")
         try {
-            val ledger = ReadLedger()
-            val service = shared(ledger)
-            val viaGraphql = service.ontologyErrors(filterOf(fx.bp), OntologyReadBudget())
-            val viaMcp = service.ontologyErrors(filterOf(fx.bp))
-            assertEquals(unshared().ontologyErrors(filterOf(fx.bp)).entities, viaGraphql.entities)
-            assertEquals(viaGraphql.entities, viaMcp.entities)
-            assertEquals(0L, service.builds())
-            assertEquals(0L, ledger.sharedBytes)
+            val service = shared()
+            val twin = unshared()
+            val filter = filterOf(fx.bp)
+            val measured = OntologyReadBudget().also { twin.ontologyErrors(filter, it) }
+            val (raw, decoded) = assertNotNull(measured.lastAttempt).charged
+            val cases = listOf(raw to decoded, raw - 1 to decoded, raw to decoded - 1)
+            for ((rawLimit, decodedLimit) in cases) {
+                val refused = rawLimit < raw || decodedLimit < decoded
+                for (path in listOf(twin, service)) {
+                    val outcome = runCatching { path.ontologyErrors(filter, OntologyReadBudget(rawLimit, decodedLimit)) }
+                    assertEquals(refused, outcome.exceptionOrNull() is BadRequestException, "limits $rawLimit/$decodedLimit")
+                    if (!refused) outcome.getOrThrow()
+                }
+            }
+            assertEquals(1L, service.builds(), "every budgeted read but a raw refusal was answered over the shared generation")
+            // Over the raw limit by the stored definitions alone: refused before any build, on the shared path as on the unshared.
+            val fresh = shared()
+            assertFailsWith<BadRequestException> { fresh.ontologyErrors(filter, OntologyReadBudget(0, Long.MAX_VALUE)) }
+            assertEquals(0L, fresh.builds(), "a raw refusal builds nothing")
         } finally {
             fx.remove()
         }
