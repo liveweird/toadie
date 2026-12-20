@@ -279,8 +279,8 @@ internal data class EntityErrorSubjects(
 
 /**
  * Builds the entity-row subjects (every SHOWN row of [rows], resolved through [lookups] — a [ReadSet]'s snapshot or, since 2.49.0,
- * the shared generation — in the order given: relations/team from [WorkspaceRow.skeleton], properties decoded in
- * passing by [WorkspaceRow.peekFull] for the findings and never retained)
+ * the shared generation — in the order given: relations/team from [WorkspaceRow.skeleton], the findings from
+ * [WorkspaceRow.findings] when the generation keeps them, else from properties decoded in passing by [WorkspaceRow.peekFull])
  * and the blueprint-row candidates (the filter-narrowed set [EntityService.errors] already
  * resolved) — the `entities/EntityWorkspaceRead.kt` idiom: a plain function taking its inputs as
  * parameters, no ambient `EntityService` receiver. Not `suspend`: [WorkspaceRow.peekFull] and
@@ -309,7 +309,8 @@ internal fun materializeEntityErrorSubjects(
             identifier = row.identifier,
             title = row.title,
             team = teamValues(effective),
-            findings = entityFindings(row.peekFull().document, blueprint.definition, lookups.targetExists, skeleton.team)
+            // Findings the shared generation keeps are its hold's bytes, not this read's.
+            findings = row.findings ?: entityFindings(row.peekFull().document, blueprint.definition, lookups.targetExists, skeleton.team)
                 .also {
                     budget?.retainFindings(it)
                     // The findings are what the report RETAINS per subject, so the ledger is charged as each one is built — an entity
@@ -441,7 +442,9 @@ suspend fun EntityService.errorsBody(
     // Accounting, stated once: every subject's findings were charged as it was built (peak = decoded rows + findings, so an
     // oversized list is refused before it exists), and recycle() then frees that whole room because the rows are gone. What
     // stays alive is the DTO — findings included — so its estimate below charges them again, deliberately: the two charges are
-    // never live together (the room is reused), and the reservation's high-water mark is the larger of the two phases.
+    // never live together (the room is reused), and the reservation's high-water mark is the larger of the two phases. Findings the
+    // shared generation keeps (2.77.0) are on its hold instead, and counted here once more: conservative, and the room for it is kept
+    // free (`SharedGeneration.leavesRoom`).
     val encode = { reservation: ReadLedger.Reservation, report: EntityErrorsReport ->
         reservation.recycle()
         reservation.charge(errorsResponseEstimate(report))
@@ -451,7 +454,7 @@ suspend fun EntityService.errorsBody(
         return errorsRead(
             callerId, conformance, wait,
             shared = { generation, inputs, reservation ->
-                encode(reservation, sharedErrorReport(generation, filter, inputs, checks, checkOutcomes, reservation))
+                encode(reservation, sharedErrorReport(generation, filter, inputs, checks, checkOutcomes, reservation, wait))
             },
             unshared = { reservation ->
                 val (report, _) = buildErrorReport(reservation, filter, callerId, null, conformance, checks, checkOutcomes)
@@ -546,7 +549,7 @@ private suspend fun EntityService.readErrorReport(
             readLedger.withWaitingReservation(wait, read = unshared)
         } else {
             errorsRead(callerId, conformance, wait, { generation, inputs, reservation ->
-                sharedErrorReport(generation, filter, inputs, checks, checkOutcomes, reservation) to generation.revision
+                sharedErrorReport(generation, filter, inputs, checks, checkOutcomes, reservation, wait) to generation.revision
             }, unshared)
         }
     } catch (cause: ReadBudgetExceeded) {

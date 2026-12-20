@@ -1528,7 +1528,7 @@ more than the heap can actually hold.
   `OntologyReadBudget.retainFindings` already uses), and encodes it with `infra/concurrency/ChargedJsonBody.kt` —
   `blueprintJson.encodeToStream` into 64 KiB chunks, each charged BEFORE it is allocated — so the body is never one
   unaccounted `String`. The Errors read also charges every subject's findings list to the reservation as the subject is
-  BUILT (`materializeEntityErrorSubjects`), before the DTO exists, so a report whose findings alone outgrow the ledger
+  BUILT (`materializeEntityErrorSubjects`; findings the shared generation keeps are its hold's bytes instead), before the DTO exists, so a report whose findings alone outgrow the ledger
   (hundreds of required properties x thousands of entities) is refused there, not after every list is on the heap; the
   post-`recycle()` DTO estimate then counts those findings again deliberately, because the two charges are never live
   together (the room is reused) and the reservation's high-water mark is the larger phase. The graph keeps only each
@@ -1712,7 +1712,8 @@ more than the heap can actually hold.
   rule health), closed before the lease; the generation is reached only through `SharedWorkspace.lease` and
   `SharedLease.use`; `lease` is never called inside a `withWaitingReservation` lambda; the read's reservation is opened
   `beside` the hold and admitted at its kind's figure before any row work (the table below), and that figure is charged
-  at once for what it stands for (`occupy`; a query's per-row part only), so whatever is charged after it — findings,
+  at once for what it stands for (`occupy`; a query's per-row part only), so whatever is charged after it — findings
+  the generation does not keep,
   decoded `properties` beyond a query's property prepay — is overflow, never a draw on room booked for something else;
   the ids a `q`, `team` or review filter matches are read after the lease, inside the reservation, in their own short
   transaction (T3) by the unshared read's own SQL predicate (`shownScope`: PostgreSQL's `unaccent` and `lower()` fold,
@@ -1735,13 +1736,23 @@ more than the heap can actually hold.
 
   | Read | Admitted beside the generation (`SharedGeneration`), then |
   |---|---|
-  | Errors (REST) | `scanRoom`: 192 B (`SHARED_SCAN_ROW_BYTES`) a shown row + 8 x the largest shown row's octets, occupied at once; the matched ids and the findings charged as read and built (overflow); `recycle()`; the 2.47.0 response estimate and chunks |
+  | Errors (REST) | `scanRoom`: 192 B (`SHARED_SCAN_ROW_BYTES`) a shown row + 8 x the largest shown row's octets, occupied at once; the matched ids charged as read (overflow); the findings are the generation's (below), or charged as built (overflow) when it does not keep them; `recycle()`; the 2.47.0 response estimate and chunks |
   | Graph, unfiltered | the generation's kept body: nothing. The one encode per generation (and a reader that missed the body lock): as the row below |
   | Graph, `blueprint` / `q` / `team` / unfiltered | `graphRoom`: 512 B (`SHARED_GRAPH_ROW_BYTES`) a shown row + 256 B (`SHARED_GRAPH_EDGE_BYTES`) for every edge the shown rows can emit (their relation values + the widest stored team each) + 8 x the largest shown row, occupied at once (the matched ids charged before it as they are read); `recycle()`; `sharedGraphResponseEstimate` (96 B a node + 2 B a node-id char, 96 B an edge: the DTO's other strings are the generation's) and chunks |
   | Graph with `query` | `queryRoom`: 1,024 B (`SHARED_QUERY_ROW_BYTES`) for EVERY row, charged at once + (8 - 3) x the octets of the rows of the blueprints the query reads properties of, which the decoded `properties` draw on before they overflow; after the evaluation `recycle()`, then `graphRoom` of the rows shown AND returned, then the response as above |
   | Scope (preview, Errors check phase, reconciler) | `scopeRoom`: `queryRoom` of every row with the largest row decoded in passing, occupied at once; property reads are overflow, memoized for the workspace's lifetime |
 
-  At typical 10k that is about 1.9 MiB plus findings for an Errors read, about 14 MiB for a whole graph, about 9.7 MiB
+  **The entity findings are judged once and kept with the generation** (2.77.0, `entities/SharedFindings.kt`): an Errors
+  or graph read asks for the findings of the rows it shows after its room is occupied; rows nobody asked for yet are
+  judged under a lock taken within the read's wait, charged to a reservation of their own (opened `beside` the hold,
+  counting no refusal) and adopted by the hold, per row `estimatedFindingsBytes` and nothing for a clean row — only
+  while `widestRoom` and two more copies of ALL findings kept so far (a report's estimate and its encoded text) still fit
+  beside it (`SharedGeneration.leavesRoom`, which the kept graph body and its gzip variant honour too, under one
+  monitor: `adoptBeside`). Without the lock in time, or without room, the
+  read judges its own rows and charges them as before; findings too large to keep are not tried again for that
+  generation. Findings the revision does not cover are never kept.
+
+  At typical 10k that is about 1.9 MiB plus findings not kept for an Errors read, about 14 MiB for a whole graph, about 9.7 MiB
   for a query or a scope read — beside a generation of about 15.8 MiB.
 - **Reference:** `entities/EntitySharedRead.kt`, `entities/SharedWorkspace.kt` (the room functions),
   `entities/EntityReadBudget.kt` (the constants and their derivation).
@@ -1750,7 +1761,7 @@ more than the heap can actually hold.
   generation with what is charged on top of it, the own-request fallback through the readers, a scope read giving the
   generation up, waits and their cancellation, a budget miss releasing its lease, the check results' bounded lock,
   rollover, the check phase, the reconciler, the switch and its boot check), `SharedWorkspaceTest` (no generation
-  published without `widestRoom` beside it; `giveWay`), `SharedGraphBodyTest` (the kept unfiltered graph body); manual
+  published without `widestRoom` beside it; `giveWay`), `SharedGraphBodyTest` (the kept unfiltered graph body), `SharedFindingsTest` (the kept findings); manual
   review for the "nothing outlives the lease" clause.
 - **Exception:** the readers that stay unshared — the entity list and read (REST, GraphQL, MCP), the conversion export,
   the bulk change, the conversion import merge, and the GraphQL / MCP

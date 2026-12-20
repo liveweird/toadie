@@ -89,8 +89,8 @@ to its key and default; a new variable gets its line here, and its rule in the d
   Requirement: it stays the live path for the GraphQL and MCP `errors` read (`readErrorReport`: a per-request
   ontology budget and no caller), and `entityRead.sharedWorkspace=false` is the default of every test application
   (`TestEnvironment.kt`; `EntityReadSettings.sharedWorkspace` defaults to `false`), the suites that need the shared
-  path opt in. It can go only after the `BACKLOG.md` items
-  "GraphQL and MCP `errors` read their own workspace" and "Entity findings are computed per read" have landed, and the
+  path opt in. It can go only after the `BACKLOG.md` item
+  "GraphQL and MCP `errors` read their own workspace" has landed (the kept findings did in 2.77.0), and the
   suites that rely on the unshared default (the 2.48.0 budget suites `EntityReadBudgetTest`, `EntityReadLineTest`,
   `EntityResponseBodyTest`, `EntityReadWaitTest`, `QueryReadsTest`; `.claude/docs/testing.md`) are rewritten for the shared
   path. What goes with it: `readSharedWorkspaceSwitch`, the key in

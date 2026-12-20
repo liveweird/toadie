@@ -2378,7 +2378,10 @@ keeps ONE decoded, immutable copy of the active workspace per revision (a "gener
 entity row in id order with its relations and team decoded, the active blueprints, the `HIERARCHY`
 values and the lookups derived from them), booked on the read ledger as its `SharedHold`
 (`.claude/docs/security.md` "A long-lived shared holder is charged to the read ledger and makes way
-under pressure"). The bump rule above is what makes it correct: bumping transactions serialize on the
+under pressure"); since 2.77.0 it also keeps each row's `entityFindings`, judged when a read first shows the row
+(`entities/SharedFindings.kt`): they depend only on the row, its blueprint and the identities that exist, all
+covered by the revision — a finding that depends on anything else (a clock, a conformance table) must never be
+kept there. The bump rule above is what makes it correct: bumping transactions serialize on the
 counter's row lock, so revision order is commit order and a snapshot that reads revision n sees
 exactly the first n committed ontology writes — **equal revision means identical `entities`,
 `blueprints` and `HIERARCHY` content**. A generation is built in its own read-only REPEATABLE READ

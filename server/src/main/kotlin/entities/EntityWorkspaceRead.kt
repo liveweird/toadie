@@ -107,6 +107,9 @@ internal sealed interface WorkspaceRow {
     /** Length of the stored `document` text: what a reader sizes a response made of the rows' own content by. */
     val documentLength: Int
 
+    /** This row's [entityFindings] when the shared workspace already judged them (2.77.0); null = the reader judges the row itself. */
+    val findings: List<EntityFinding>? get() = null
+
     /** Whether this row matched the CALLER's own predicate (as opposed to being loaded only as a validation/lookup target). */
     val shown: Boolean
 

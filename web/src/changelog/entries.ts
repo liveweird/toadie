@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.77.0",
+    date: "2026-12-20",
+    en: `**The Errors report in the Port world is faster.** Toadie now checks each entity once after a change and remembers the result, instead of checking every entity again each time somebody opens the report. The difference is largest when several people open it at once. The Entity graph filtered by blueprint, search or team is faster for the same reason. What the report shows stays the same.`,
+    pl: `**Raport błędów w świecie Port działa szybciej.** Toadie sprawdza teraz każdą encję raz po zmianie i zapamiętuje wynik, zamiast sprawdzać wszystkie encje od nowa przy każdym otwarciu raportu. Różnica jest największa, gdy kilka osób otwiera go jednocześnie. Z tego samego powodu szybciej działa też graf encji filtrowany po blueprincie, wyszukiwaniu lub zespole. Treść raportu się nie zmienia.`,
+  },
+  {
     version: "2.76.1",
     date: "2026-12-20",
     en: `**Small safeguards.** If someone edits a blueprint while an import is still finishing it, the edit now stays and the import reports that row as an error, instead of overwriting the edit. One person can open at most 120 graphs, Errors reports and exports a minute, so nobody can slow Toadie down for the others; ordinary work stays far below that. For administrators: a browser that closes a page early no longer leaves an error in the server log, and other sites that are allowed to call Toadie must use https.`,

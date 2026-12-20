@@ -34,6 +34,7 @@ internal class LeasedRow(
     private val row: SharedRow,
     override val shown: Boolean,
     private val reservation: ReadLedger.Reservation?,
+    override val findings: List<EntityFinding>? = null,
 ) : WorkspaceRow {
     override val id: UInt get() = row.id
     override val blueprintId: UInt get() = row.blueprintId
@@ -195,6 +196,17 @@ private const val SHARED_GRAPH_EDGE_BYTES_DTO = 96L
 internal fun sharedGraphResponseEstimate(graph: EntityGraph): Long =
     graph.nodes.sumOf { SHARED_GRAPH_NODE_BYTES + UTF16_BYTES_PER_CHAR * it.id.length } + graph.edges.size * SHARED_GRAPH_EDGE_BYTES_DTO
 
+/** [shown] wrapped for one read, each row with the findings the generation keeps for it when it has them ([SharedFindings.of]). */
+private suspend fun EntityService.judgedRows(
+    generation: SharedGeneration,
+    shown: List<SharedRow>,
+    reservation: ReadLedger.Reservation,
+    wait: ReadWait,
+): List<LeasedRow> {
+    val findings = generation.findings.of(shown, readLedger, wait)
+    return shown.mapIndexed { index, row -> LeasedRow(row, shown = true, reservation, findings?.get(index)) }
+}
+
 /**
  * The Entity graph over [generation] — the same nodes and edges, in the same order, as the unshared read. Without a query: the shown rows
  * ([sharedShownRows]), then [SharedGeneration.graphRoom] of them admitted and occupied, then [graphSources] and [buildEntityGraph]. With
@@ -208,6 +220,7 @@ internal suspend fun EntityService.sharedGraph(
     filter: EntityGraphFilter,
     parsed: ParsedQuery?,
     reservation: ReadLedger.Reservation,
+    wait: ReadWait,
 ): EntityGraph {
     val shown = sharedShownRows(generation, filter, reservation) ?: return EntityGraph(emptyList(), emptyList())
     val graphed = if (parsed == null) {
@@ -222,7 +235,7 @@ internal suspend fun EntityService.sharedGraph(
         returned
     }
     val (sources, findingsByRowId) = graphSources(
-        graphed.map { LeasedRow(it, shown = true, reservation) }, generation, generation.blueprintsById, generation.definitionsByIdentifier,
+        judgedRows(generation, graphed, reservation, wait), generation, generation.blueprintsById, generation.definitionsByIdentifier,
     )
     return buildEntityGraph(sources, generation.graphBlueprintsById) { source -> findingsByRowId[source.id] ?: 0 }
 }
@@ -254,7 +267,8 @@ private suspend fun EntityService.sharedQueryMatches(
 
 /**
  * The REST Errors report over [generation] — the same rows as the unshared read: the shown rows ([sharedShownRows]), their
- * [SharedGeneration.scanRoom] admitted and occupied (so the findings, charged as each subject is built, are overflow), subjects built with
+ * [SharedGeneration.scanRoom] admitted and occupied (so findings the generation does not keep, charged as each subject is built, are
+ * overflow), subjects built with
  * [LeasedRow]s and the generation's lookups, [inputs] read in T1, the generation's query schema, then the unchanged [entityErrorsReport].
  * Returns only the DTO.
  */
@@ -265,6 +279,7 @@ internal suspend fun EntityService.sharedErrorReport(
     checks: List<ErrorCheck>,
     checkOutcomes: Map<UInt, ErrorCheckOutcome>,
     reservation: ReadLedger.Reservation,
+    wait: ReadWait,
 ): EntityErrorsReport {
     val candidates = generation.candidates(filter)
     val (entities, blueprintCandidates) = if (candidates == null) {
@@ -272,10 +287,10 @@ internal suspend fun EntityService.sharedErrorReport(
     } else {
         val shown = checkNotNull(sharedShownRows(generation, filter, reservation))
         reservation.occupy(generation.scanRoom(shown))
-        // After the occupation, so the shared-address groups and the findings built from them are overflow, never a draw on its room.
+        // After the occupation, so the shared-address groups and their findings are overflow, never a draw on its room.
         inputs.charge(reservation)
         materializeEntityErrorSubjects(
-            shown.map { LeasedRow(it, shown = true, reservation) }, generation, candidates, generation.blueprintsById,
+            judgedRows(generation, shown, reservation, wait), generation, candidates, generation.blueprintsById,
             generation.definitionsByIdentifier, budget = null, reservation = reservation,
         )
     }

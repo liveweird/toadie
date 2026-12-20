@@ -180,7 +180,7 @@ private suspend fun EntityService.graphWithPlan(filter: EntityGraphFilter, parse
     try {
         graphRead(
             wait,
-            shared = { generation, reservation -> sharedGraph(generation, filter, parsed, reservation) },
+            shared = { generation, reservation -> sharedGraph(generation, filter, parsed, reservation, wait) },
             unshared = { reservation -> buildGraph(filter, parsed, reservation) },
         )
     } catch (cause: ReadBudgetExceeded) {
@@ -238,7 +238,7 @@ private suspend fun EntityService.sharedGraphBody(
     gzip: Boolean,
 ): ChargedJsonBody {
     val encode: suspend () -> ChargedJsonBody = {
-        val graph = sharedGraph(generation, filter, parsed, reservation)
+        val graph = sharedGraph(generation, filter, parsed, reservation, wait)
         reservation.recycle()
         reservation.charge(sharedGraphResponseEstimate(graph))
         ChargedJsonBody.encode(reservation, blueprintJson, EntityGraph.serializer(), graph)
@@ -350,7 +350,8 @@ private suspend fun EntityService.materializeGraph(
  * The graph sources of [rows] (each SHOWN row, in the order given) and each one's findings count, by row id — the ONE per-row pass both
  * the read-set path and the shared workspace (2.49.0) run, so the two answer the same graph by construction. The skeleton (relations +
  * stored team) supplies the source and the effective team — a relations-only document is all the ownership walk reads — while the
- * properties are decoded in passing ([WorkspaceRow.peekFull]), only to count the findings, and dropped.
+ * properties are decoded in passing ([WorkspaceRow.peekFull]), only to count the findings, and dropped — not at all for a row whose
+ * findings the shared generation keeps ([WorkspaceRow.findings]).
  */
 internal fun graphSources(
     rows: List<WorkspaceRow>,
@@ -362,9 +363,9 @@ internal fun graphSources(
     val sources = rows.map { workspaceRow ->
         val definition = blueprintsById.getValue(workspaceRow.blueprintId).definition
         val skeleton = workspaceRow.skeleton()
-        findingsByRowId[workspaceRow.id] = entityFindings(
-            workspaceRow.peekFull().document, definition, lookups.targetExists, skeleton.team,
-        ).size
+        val findings = workspaceRow.findings
+            ?: entityFindings(workspaceRow.peekFull().document, definition, lookups.targetExists, skeleton.team)
+        findingsByRowId[workspaceRow.id] = findings.size
         EntityGraphSource(
             id = workspaceRow.id,
             blueprintId = workspaceRow.blueprintId,
