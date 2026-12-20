@@ -1737,7 +1737,10 @@ more than the heap can actually hold.
 
 **A shared read holds only its own working set, beside the generation it leased** (2.49.0).
 - **Applies when:** a reader computes over `SharedWorkspace` — the Entity graph (`graph`/`graphBody`) and the REST
-  Errors report (`errors`/`errorsBody`), a `team` filter included since 2.76.0, the Errors check phase, the conformance scope
+  Errors report (`errors`/`errorsBody`), a `team` filter included since 2.76.0, the GraphQL `errors` field and the MCP
+  `ontology_errors` tool since 2.83.0 (`ontologyErrors`: each attempt charges a fresh per-request `OntologyReadBudget` every
+  active blueprint's `DefinitionCost`, measured from the generation load's one parse, and every finding, the kept ones
+  included — exactly the unshared decode's charges, pinned by `SharedWorkspaceReadTest`), the Errors check phase, the conformance scope
   preview and the reconciler (`withScopeWorkspace`); all behind `entityRead.sharedWorkspace` (`ENTITY_SHARED_WORKSPACE`,
   default `true`; `true`/`false` in any case, anything else refuses the boot; `false` is exactly the 2.48.0 reads).
 - **Requirement:** the revision is the first statement of the read's own short snapshot (T1, `ontologyReadTransaction`,
@@ -1798,8 +1801,7 @@ more than the heap can actually hold.
   published without `widestRoom` beside it; `giveWay`), `SharedGraphBodyTest` (the kept unfiltered graph body), `SharedFindingsTest` (the kept findings); manual
   review for the "nothing outlives the lease" clause.
 - **Exception:** the readers that stay unshared — the entity list and read (REST, GraphQL, MCP), the conversion export,
-  the bulk change, the conversion import merge, and the GraphQL / MCP
-  `errors` (`ontologyErrors`, per-request `OntologyReadBudget`).
+  the bulk change and the conversion import merge.
 
 ### Telemetry
 

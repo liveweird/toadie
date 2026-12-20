@@ -32,8 +32,9 @@ current findings, soft deletion, and existing read budgets have the same meaning
 Backstage catalog data and saved queries are excluded, and so is the entity query-language evaluator FROM GRAPHQL
 (and MCP). The one place a key reaches it is the `rules` scope's conformance scope preview
 (`.claude/docs/conformance.md` "Keys"). Since 2.49.0 the scope preview evaluates over the shared workspace generation of the current
-ontology revision (`ENTITY_SHARED_WORKSPACE`), while every GraphQL and MCP entity read — `entities`/`entity`/`errors`,
-`list_entities`/`get_entity`/`ontology_errors` — stays on the per-request (unshared) path with its own `OntologyReadBudget`
+ontology revision (`ENTITY_SHARED_WORKSPACE`), and since 2.83.0 so do the GraphQL `errors` field and the MCP `ontology_errors`
+tool, each still bounded by its own per-request `OntologyReadBudget` (charged exactly what the unshared decode would, so the same
+reports are refused); the entity reads `entities`/`entity`, `list_entities`/`get_entity` stay on the per-request (unshared) path
 (`.claude/docs/security.md` "A shared read holds only its own working set, beside the generation it leased"). One
 provenance exception: `Blueprint` and `Entity` expose their creator's `createdBy` id,
 `creatorName` and `creatorDeleted` flag (the REST list's display fields), never an email or role. A second, named provenance

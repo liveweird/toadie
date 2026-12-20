@@ -205,7 +205,8 @@ only its own working set beside it (`ENTITY_SHARED_WORKSPACE`, default `true`; `
 `team`-filtered graph and Errors reads included since 2.76.0, when the team filter became one SQL predicate; since
 2.77.0 that copy also keeps each entity's findings, judged once per revision for the Errors report and the graph; since
 2.80.0 the copy of a new revision takes over the unchanged rows, and their findings, from the copy before it;
-list/read, export, bulk change, import merge and the GraphQL/MCP reads stay unshared — `.claude/docs/security.md` "A
+since 2.83.0 the GraphQL `errors` field and the MCP `ontology_errors` tool read it too, with their per-request budget charged
+as before; list/read, export, bulk change, import merge and the GraphQL/MCP entity reads stay unshared — `.claude/docs/security.md` "A
 shared read holds only its own working set, beside the generation it leased").
 
 Since 2.50.0 the entity editor's reference pickers (relation, team, `format: team|user`, and the bulk-change value

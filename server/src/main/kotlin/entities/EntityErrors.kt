@@ -27,7 +27,6 @@ import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
 import ch.nokillswit.infra.concurrency.ReadLedger
 import ch.nokillswit.infra.concurrency.ReadWait
 import ch.nokillswit.infra.concurrency.throwReadBudgetHttp
-import ch.nokillswit.infra.concurrency.withWaitingReservation
 import ch.nokillswit.infra.db.currentOntologyRevision
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
@@ -309,9 +308,10 @@ internal fun materializeEntityErrorSubjects(
             identifier = row.identifier,
             title = row.title,
             team = teamValues(effective),
-            // Findings the shared generation keeps are its hold's bytes, not this read's.
-            findings = row.findings ?: entityFindings(row.peekFull().document, blueprint.definition, lookups.targetExists, skeleton.team)
-                .also {
+            // Findings the shared generation keeps are its hold's bytes, not this read's ledger's — but a per-request document budget
+            // (GraphQL and MCP, 2.83.0) still counts them, exactly as their own decode would have.
+            findings = row.findings?.also { budget?.retainFindings(it) }
+                ?: entityFindings(row.peekFull().document, blueprint.definition, lookups.targetExists, skeleton.team).also {
                     budget?.retainFindings(it)
                     // The findings are what the report RETAINS per subject, so the ledger is charged as each one is built — an entity
                     // type with hundreds of required properties and thousands of entities missing them is refused here, not after the
@@ -501,12 +501,11 @@ internal fun errorsResponseEstimate(report: EntityErrorsReport): Long {
 
 /**
  * Ontology-only findings: machine clients never read or validate users' saved queries.
- * [revision] is the V39 ontology counter read as the FIRST statement inside the report's one
- * transaction (`.claude/docs/persistence.md` "V39") — unlike the paged reads, this report issues
- * several statements to gather its subjects, so there is no single row-select to ride the
- * revision alongside; reading it first pins the EARLIEST possible snapshot the rest of the report
- * could have seen; nothing here should be interpreted as a guarantee it also matches the LAST
- * statement, only that no ontology write committed before this one started.
+ * [revision] is the V39 ontology counter of what the report was built from (`.claude/docs/persistence.md` "V39"): over the shared
+ * workspace (2.83.0) the revision of the generation it read, read as the FIRST statement of that generation's load; on the unshared
+ * path read as the FIRST statement of the report's one transaction. Either way it pins the EARLIEST possible snapshot the report could
+ * have seen; nothing here should be interpreted as a guarantee it also matches the LAST statement, only that no ontology write
+ * committed before it started.
  */
 @Serializable
 data class OntologyErrorsReport(
@@ -544,9 +543,18 @@ private suspend fun EntityService.readErrorReport(
         val unshared: suspend (ReadLedger.Reservation) -> Pair<EntityErrorsReport, Long> = { reservation ->
             buildErrorReport(reservation, filter, callerId, budget.forAttempt(), conformance, checks, checkOutcomes)
         }
-        // GraphQL and MCP (a per-request ontology budget, no caller) stay on the 2.48.0 path; the REST seam may share.
-        if (budget != null || callerId == null) {
-            readLedger.withWaitingReservation(wait, read = unshared)
+        // GraphQL and MCP (no caller, 2.83.0): the shared workspace too, each attempt charging a fresh per-request budget exactly what
+        // the unshared decode would (the definitions it measured, every finding), so the same reports are refused.
+        if (callerId == null) {
+            val probe: suspend () -> ErrorInputs = {
+                budget?.requireRawWithin(activeBlueprintOctets())
+                loadErrorInputs(null, conformance)
+            }
+            sharedOrUnshared(wait, probe, { generation, inputs, reservation ->
+                val attempt = budget.forAttempt()
+                if (attempt != null) generation.blueprints.forEach { attempt.charge(checkNotNull(it.definitionCost)) }
+                sharedErrorReport(generation, filter, inputs, checks, checkOutcomes, reservation, wait, attempt) to generation.revision
+            }, unshared)
         } else {
             errorsRead(callerId, conformance, wait, { generation, inputs, reservation ->
                 sharedErrorReport(generation, filter, inputs, checks, checkOutcomes, reservation, wait) to generation.revision

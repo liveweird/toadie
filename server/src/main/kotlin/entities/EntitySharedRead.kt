@@ -15,12 +15,12 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
 /*
  * The readers of the shared workspace (2.49.0, `.claude/docs/security.md` "A shared read holds only its own working set, beside the
- * generation it leased"): the Entity graph, the REST Errors report and the conformance scope reads take the ontology revision as the
- * first statement of their own short snapshot (T1, closed before anything else), lease the generation of that revision, and compute
- * over it inside a reservation opened BESIDE its hold, admitted at their kind's figure
- * (`SharedGeneration.scanRoom`/`graphRoom`/`queryRoom`) and charged with it at once ([occupy]), so whatever is charged later —
- * findings, decoded `properties`, the ids a `q`, `team` or review filter matches — is the read's overflow, never a draw on room booked
- * for something else. Both paths feed the same pure builders ([graphSources], [materializeEntityErrorSubjects], [entityErrorsReport],
+ * generation it leased"): the Entity graph, the Errors report (REST, and GraphQL/MCP since 2.83.0) and the conformance scope reads take
+ * the ontology revision as the first statement of their own short snapshot (T1, closed before anything else), lease the generation of
+ * that revision, and compute over it inside a reservation opened BESIDE its hold, admitted at their kind's figure
+ * (`SharedGeneration.scanRoom`/`graphRoom`/`queryRoom`) and charged with it at once ([occupy]), so whatever is charged later — findings,
+ * decoded `properties`, the ids a `q`, `team` or review filter matches — is the read's overflow, never a draw on room booked for
+ * something else. Both paths feed the same pure builders ([graphSources], [materializeEntityErrorSubjects], [entityErrorsReport],
  * [evaluateOnQueryPool]) with rows in id order. A read the generation leaves no room for falls back to its 2.48.0 path; contention is
  * never a fallback.
  */
@@ -249,7 +249,8 @@ private suspend fun EntityService.sharedQueryMatches(
 }
 
 /**
- * The REST Errors report over [generation] — the same rows as the unshared read: the shown rows ([sharedShownRows]), their
+ * The Errors report over [generation] (REST; GraphQL and MCP since 2.83.0 with their per-request [budget], charged as the unshared read
+ * would) — the same rows as the unshared read: the shown rows ([sharedShownRows]), their
  * [SharedGeneration.scanRoom] admitted and occupied (so findings the generation does not keep, charged as each subject is built, are
  * overflow), subjects built with
  * [LeasedRow]s and the generation's lookups, [inputs] read in T1, the generation's query schema, then the unchanged [entityErrorsReport].
@@ -263,6 +264,7 @@ internal suspend fun EntityService.sharedErrorReport(
     checkOutcomes: Map<UInt, ErrorCheckOutcome>,
     reservation: ReadLedger.Reservation,
     wait: ReadWait,
+    budget: OntologyReadBudget? = null,
 ): EntityErrorsReport {
     val candidates = generation.candidates(filter)
     val (entities, blueprintCandidates) = if (candidates == null) {
@@ -274,13 +276,13 @@ internal suspend fun EntityService.sharedErrorReport(
         inputs.charge(reservation)
         materializeEntityErrorSubjects(
             judgedRows(generation, shown, reservation, wait), generation, candidates, generation.blueprintsById,
-            generation.definitionsByIdentifier, budget = null, reservation = reservation,
+            generation.definitionsByIdentifier, budget = budget, reservation = reservation,
         )
     }
     val subjects = inputs.subjects(
         entities, blueprintCandidates, generation.definitionsByIdentifier, generation.schema, checks, checkOutcomes,
     )
-    return entityErrorsReport(subjects, budget = null, check = jq::calculationVerdict)
+    return entityErrorsReport(subjects, budget = budget, check = jq::calculationVerdict)
 }
 
 /**

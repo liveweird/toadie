@@ -86,11 +86,10 @@ to its key and default; a new variable gets its line here, and its rule in the d
   crossed, so it is the mandatory fallback and not removable with the switch. Reference: `entities/EntityNarrowRead.kt`.
   Enforcement: manual review. Exception: none.
 - **`ENTITY_SHARED_WORKSPACE`.** Applies when: someone proposes deleting the `false` branch or flipping the test default.
-  Requirement: it stays the live path for the GraphQL and MCP `errors` read (`readErrorReport`: a per-request
-  ontology budget and no caller), and `entityRead.sharedWorkspace=false` is the default of every test application
+  Requirement: `entityRead.sharedWorkspace=false` is the default of every test application
   (`TestEnvironment.kt`; `EntityReadSettings.sharedWorkspace` defaults to `false`), the suites that need the shared
-  path opt in. It can go only after the `BACKLOG.md` item
-  "GraphQL and MCP `errors` read their own workspace" has landed (the kept findings did in 2.77.0), and the
+  path opt in. Since 2.83.0 the GraphQL and MCP `errors` read is shared too (`readErrorReport`, its per-request
+  ontology budget charged what the unshared decode would), so the switch can go once the
   suites that rely on the unshared default (the 2.48.0 budget suites `EntityReadBudgetTest`, `EntityReadLineTest`,
   `EntityResponseBodyTest`, `EntityReadWaitTest`, `QueryReadsTest`; `.claude/docs/testing.md`) are rewritten for the shared
   path. What goes with it: `readSharedWorkspaceSwitch`, the key in

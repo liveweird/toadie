@@ -937,7 +937,7 @@ saved queries and a scope with undetermined rows; unknown-blueprint filters; one
 for the build in flight); read-after-write for entity, blueprint and HIERARCHY writes; `q` parity for mixed case, `%`, `_`, a
 backslash and diacritics (graph, Errors, and `q` with a `query`), and the filtered graph and Errors bodies byte for byte; the `team`
 filter over the shared generation, alone and with `blueprint`, `q` and a query (2.76.0); the kept findings (2.77.0: a narrow then wider reads of both readers equal
-the twin's, every row judged once per generation, a blueprint write judged anew); the GraphQL/MCP `errors` building nothing; the own-request fallback (over a fake-loader generation: the lease is released
+the twin's, every row judged once per generation, a blueprint write judged anew); the GraphQL/MCP `errors` (2.83.0) answering the twin's report over the shared generation with the same per-request budget charges, and refused at exactly the twin's raw and decoded limits; the own-request fallback (over a fake-loader generation: the lease is released
 first and the unshared read evicts it, no refusal counted; through `graph()` and `errors()` beside a hold grown with `adopt`; and a
 property-reading query at the least capacity that still publishes the generation, whose unshared `400` alone is counted); a scope
 read giving a generation it cannot fit beside up (`giveWay`) and reading unshared, the reconciler's background read included; a

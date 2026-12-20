@@ -107,7 +107,7 @@ private suspend fun EntityService.readWorkspace(
         if (base != null && (hierarchies != base.hierarchies || checkNotNull(changed).size > maxRows)) {
             return@ontologyReadTransaction null
         }
-        val blueprints = loadActiveBlueprints()
+        val blueprints = loadActiveBlueprints(measured = true)
         val blueprintOctets = activeBlueprintOctets()
         val lengths = activeRowLengths(changed)
         reservation.reserve(sharedBuildEstimate(lengths, blueprintOctets))
@@ -163,7 +163,7 @@ private suspend fun storedStamps(): StoredStamps =
 private fun figures(aggregated: String?): List<List<Long>> =
     aggregated?.split(';')?.map { row -> row.split(',').map(String::toLong) }.orEmpty()
 
-private suspend fun activeBlueprintOctets(): Long {
+internal suspend fun activeBlueprintOctets(): Long {
     val blueprints = BlueprintService.Blueprints
     val length = octetLengthOf(blueprints.definition)
     return blueprints.select(length).where { blueprints.markedAsDeleted eq false }.map { it[length] ?: 0L }.toList().sum()

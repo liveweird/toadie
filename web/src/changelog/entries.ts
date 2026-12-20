@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.83.0",
+    date: "2026-12-20",
+    en: `**Integrations get the Errors report much faster on large workspaces.** The Errors report through GraphQL and the MCP tool \`ontology_errors\` used to read the whole workspace again for every request, so an agent paging through the report waited about 1.5 seconds per page with 10,000 entities. They now use the same copy of the workspace as the Errors page, and answer in about 0.05 seconds. The report and its limits stay the same.`,
+    pl: `**Integracje dostają Raport błędów dużo szybciej w dużych przestrzeniach roboczych.** Raport błędów przez GraphQL i narzędzie MCP \`ontology_errors\` dotąd przy każdym zapytaniu wczytywały całą przestrzeń roboczą od nowa, więc agent przeglądający raport czekał około 1,5 sekundy na każdą stronę przy 10 000 encji. Teraz korzystają z tej samej kopii przestrzeni roboczej co strona Błędy i odpowiadają w około 0,05 sekundy. Raport i jego limity się nie zmieniają.`,
+  },
+  {
     version: "2.82.0",
     date: "2026-12-20",
     en: `**Pages that show counts open much faster on large workspaces.** A system, for example, shows how many services it has. To count them, Toadie used to load every service in the workspace. Now it loads only the ones that point at that system. The same goes for products, domains, teams, datasets and APIs, for lists of them, and for your own blueprints with such counts. With 10,000 entities and 20 people at once, the server answers an API in about 0.05 seconds instead of 1.3. Creating such an entity is faster too. The counts themselves stay the same.`,
