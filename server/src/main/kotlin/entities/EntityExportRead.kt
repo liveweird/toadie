@@ -136,7 +136,7 @@ private suspend fun EntityService.materializeExport(
     val blueprintsByIdentifier = activeBlueprints.associateBy { it.identifier }
     val definitionsByIdentifier = activeBlueprints.associate { it.identifier to it.definition }
 
-    val shownScope = shownScope(filter, activeBlueprints, reservation) ?: return null
+    val shownScope = shownScope(filter, activeBlueprints) ?: return null
     val shownPredicate = entityId?.let { shownScope.predicate and (EntityService.Entities.id eq it) } ?: shownScope.predicate
 
     val context = scope.contextBlueprints.filter { it in definitionsByIdentifier }.toSet()

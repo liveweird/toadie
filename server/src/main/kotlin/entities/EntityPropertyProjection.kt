@@ -25,7 +25,7 @@ private const val STRING_PROPERTY_TYPE = "string"
  * entity is simply not indexed. (A value holding a literal backslash followed by `u0000` is escaped with two backslashes and matches
  * too: also not indexed.)
  */
-private const val UNCASTABLE_ESCAPE = "\\\\u(0000|[dD][89a-fA-F])"
+internal const val UNCASTABLE_ESCAPE = "\\\\u(0000|[dD][89a-fA-F])"
 
 /**
  * `CASE WHEN NOT (document ~ [UNCASTABLE_ESCAPE]) THEN CASE WHEN <type> = 'string' THEN left(<text>, n) END END`: the JSON cast sits

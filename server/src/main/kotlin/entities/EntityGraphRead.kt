@@ -37,7 +37,6 @@ import ch.nokillswit.infra.concurrency.ReadLedger
 import ch.nokillswit.infra.concurrency.ReadWait
 import ch.nokillswit.infra.concurrency.acquireWithin
 import ch.nokillswit.infra.concurrency.throwReadBudgetHttp
-import ch.nokillswit.infra.concurrency.withWaitingReservation
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
@@ -112,9 +111,8 @@ private data class GraphMaterialized(
  * contribute a node or an edge (`catalog/Graph.kt`'s rule, one level down) — with no
  * users join (the graph never needs creator display fields). Ownership edges follow the
  * SAME both-ends rule via [EntityGraphSource.team], the EFFECTIVE team. `team` matches that
- * SAME effective value (v1.30.0) — [EntityService.inheritedTeamMatches] resolves the Inherited half over
- * the candidate blueprints the `blueprints` filter already narrowed to, folded into the ONE
- * SQL predicate the same way [EntityService.list] does.
+ * SAME effective value (v1.30.0) through the ONE SQL predicate [EntityService.list] uses
+ * ([teamPredicate]), over the candidate blueprints the `blueprints` filter already narrowed to.
  *
  * Phase 7 (2.0.0 — `.claude/docs/entity-query-language.md`): when [EntityGraphFilter.query]
  * is set, the query is parsed/validated OUTSIDE any transaction against one committed read
@@ -181,7 +179,7 @@ internal suspend fun EntityService.acquireQuerySlot(wait: ReadWait): Boolean = q
 private suspend fun EntityService.graphWithPlan(filter: EntityGraphFilter, parsed: ParsedQuery?, wait: ReadWait): EntityGraph =
     try {
         graphRead(
-            filter, wait,
+            wait,
             shared = { generation, reservation -> sharedGraph(generation, filter, parsed, reservation) },
             unshared = { reservation -> buildGraph(filter, parsed, reservation) },
         )
@@ -190,21 +188,14 @@ private suspend fun EntityService.graphWithPlan(filter: EntityGraphFilter, parse
     }
 
 /**
- * The graph's read entry (2.49.0): over the shared workspace ([sharedOrUnshared]; T1 reads only the revision, the ids `q` matches are
- * read inside the shared read's reservation) unless the filter names a `team` — whose Inherited prologue is a database read of its own
- * and stays on the 2.48.0 path, as [unshared].
+ * The graph's read entry (2.49.0): over the shared workspace ([sharedOrUnshared]; T1 reads only the revision, the ids the `q`, `team` and
+ * review filters match are read inside the shared read's reservation).
  */
 private suspend fun <T> EntityService.graphRead(
-    filter: EntityGraphFilter,
     wait: ReadWait,
     shared: suspend (SharedGeneration, ReadLedger.Reservation) -> T,
     unshared: suspend (ReadLedger.Reservation) -> T,
-): T =
-    if (filter.team != null) {
-        readLedger.withWaitingReservation(wait, read = unshared)
-    } else {
-        sharedOrUnshared(wait, {}, { generation, _, reservation -> shared(generation, reservation) }, unshared)
-    }
+): T = sharedOrUnshared(wait, {}, { generation, _, reservation -> shared(generation, reservation) }, unshared)
 
 /**
  * [graph]'s ROUTE form (2.47.0): the JSON the response carries, built and ENCODED inside the one reservation
@@ -218,7 +209,7 @@ suspend fun EntityService.graphBody(filter: EntityGraphFilter, wait: ReadWait = 
     withParsedQuery(filter.query, wait) { parsed ->
         try {
             graphRead(
-                filter, wait,
+                wait,
                 shared = { generation, reservation -> sharedGraphBody(generation, filter, parsed, reservation, wait, gzip) },
                 unshared = { reservation ->
                     val graph = buildGraph(filter, parsed, reservation)
@@ -320,7 +311,7 @@ private suspend fun EntityService.materializeGraph(
         it.identifier to GraphBlueprint(it.identifier, it.title, it.definition, it.hierarchyRelations, it.tiers)
     }
 
-    val scope = shownScope(filter, activeBlueprints, reservation) ?: return null
+    val scope = shownScope(filter, activeBlueprints) ?: return null
 
     val targets = if (parsedQuery != null) {
         blueprintsByIdentifier.keys

@@ -359,15 +359,13 @@ internal data class ShownScope(val predicate: Op<Boolean>, val candidates: List<
  * [activeBlueprints] into ONE SQL predicate plus the candidate blueprint set the filter narrowed
  * to — shared by `materializeGraph` (`EntityGraphRead.kt`) and [errors]. `null` only when
  * [EntityGraphFilter.blueprints] names EXCLUSIVELY unknown identifiers (an empty graph/report,
- * never "no predicate"). An EXTENSION on [EntityService] (the `entities/EntityFilter.kt`
- * `inheritedTeamMatches` idiom) so it can reach [EntityService.active] and chain into that same
- * extension — defined here, not as a member, purely to keep `EntityService.kt` under detekt's
- * `LargeClass` threshold (the `EntityWorkspaceRead.kt` idiom, one file up).
+ * never "no predicate"). An EXTENSION on [EntityService] so it can reach [EntityService.active] —
+ * defined here, not as a member, purely to keep `EntityService.kt` under detekt's `LargeClass`
+ * threshold (the `EntityWorkspaceRead.kt` idiom, one file up).
  */
-internal suspend fun EntityService.shownScope(
+internal fun EntityService.shownScope(
     filter: EntityGraphFilter,
     activeBlueprints: List<ErrorsActiveBlueprint>,
-    reservation: ReadLedger.Reservation? = null,
 ): ShownScope? {
     val blueprintsByIdentifier = activeBlueprints.associateBy { it.identifier }
     val blueprintsByIdentifierFolded = foldedByIdentifier(activeBlueprints)
@@ -385,8 +383,7 @@ internal suspend fun EntityService.shownScope(
     filter.q?.let { q -> predicate = predicate and qPredicate(q) }
     filter.review?.predicate()?.let { predicate = predicate and it }
     filter.team?.let { team ->
-        val inheritedIds = inheritedTeamMatches(team, candidates, blueprintsByIdentifier, reservation)
-        predicate = predicate and teamPredicate(team, blueprintsByIdentifierFolded, inheritedIds)
+        predicate = predicate and teamPredicate(team, candidates, blueprintsByIdentifier, blueprintsByIdentifierFolded)
     }
     return ShownScope(predicate, candidates)
 }
@@ -452,7 +449,7 @@ suspend fun EntityService.errorsBody(
     }
     try {
         return errorsRead(
-            filter, callerId, conformance, wait,
+            callerId, conformance, wait,
             shared = { generation, inputs, reservation ->
                 encode(reservation, sharedErrorReport(generation, filter, inputs, checks, checkOutcomes, reservation))
             },
@@ -468,22 +465,16 @@ suspend fun EntityService.errorsBody(
 
 /**
  * The REST Errors report's read entry (2.49.0): over the shared workspace ([sharedOrUnshared]; T1 reads the [ErrorInputs] the revision
- * does not cover, the ids `q` matches are read inside the shared read's reservation) unless the filter names a `team`, whose Inherited
- * prologue stays on the 2.48.0 path.
+ * does not cover, the ids the `q`, `team` and review filters match are read inside the shared read's reservation).
  */
 private suspend fun <T> EntityService.errorsRead(
-    filter: EntityGraphFilter,
     callerId: UInt,
     conformance: ErrorConformance?,
     wait: ReadWait,
     shared: suspend (SharedGeneration, ErrorInputs, ReadLedger.Reservation) -> T,
     unshared: suspend (ReadLedger.Reservation) -> T,
 ): T =
-    if (filter.team != null) {
-        readLedger.withWaitingReservation(wait, read = unshared)
-    } else {
-        sharedOrUnshared(wait, { loadErrorInputs(callerId, conformance) }, shared, unshared)
-    }
+    sharedOrUnshared(wait, { loadErrorInputs(callerId, conformance) }, shared, unshared)
 
 /** The Errors report scans every shown row, keeping relations/team and counting findings over properties decoded in passing. */
 private val ERRORS_ADMISSION = ReadAdmission(shownRatio = ENTITY_SKELETON_ROW_RATIO, peeks = PeekedRows.SHOWN)
@@ -554,7 +545,7 @@ private suspend fun EntityService.readErrorReport(
         if (budget != null || callerId == null) {
             readLedger.withWaitingReservation(wait, read = unshared)
         } else {
-            errorsRead(filter, callerId, conformance, wait, { generation, inputs, reservation ->
+            errorsRead(callerId, conformance, wait, { generation, inputs, reservation ->
                 sharedErrorReport(generation, filter, inputs, checks, checkOutcomes, reservation) to generation.revision
             }, unshared)
         }
@@ -579,7 +570,7 @@ private suspend fun EntityService.buildErrorReport(
         val blueprintsById = activeBlueprints.associateBy { it.id }
         val blueprintsByIdentifier = activeBlueprints.associateBy { it.identifier }
         val definitionsByIdentifier = activeBlueprints.associate { it.identifier to it.definition }
-        val scope = shownScope(filter, activeBlueprints, reservation)
+        val scope = shownScope(filter, activeBlueprints)
         val (entitySubjects, blueprintCandidates) = if (scope != null) {
             val targets = narrowTargets(scope.candidates.map { it.definition }, definitionsByIdentifier, computed = false)
             val readSet = loadReadSet(scope.predicate, targets, blueprintsByIdentifier, reservation, ERRORS_ADMISSION)

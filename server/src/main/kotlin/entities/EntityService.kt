@@ -314,25 +314,6 @@ class EntityService(
             .toSet()
     }
 
-    /**
-     * `entities/EntityFilter.kt`'s [inheritedTeamMatches] access point into this class's private
-     * read-set machinery — it only ever needs the resulting [RowLookup] to walk an Inherited
-     * ownership path, never [EntitySnapshot]/[WorkspaceRow] themselves, so this ONE narrow
-     * accessor is internal rather than [loadReadSet] (or its private return type) directly.
-     * Every reader passes its reservation (REST and integration alike, 2.19.0): the lookup retains
-     * decoded target skeletons while matching candidates, even though candidate full documents
-     * are transient. A null reservation exempts only writers.
-     */
-    internal suspend fun rowLookupFor(
-        definitions: Collection<BlueprintDefinition>,
-        blueprintsByIdentifier: Map<String, ActiveBlueprint>,
-        reservation: ReadLedger.Reservation? = null,
-    ): RowLookup {
-        val definitionsByIdentifier = blueprintsByIdentifier.mapValues { it.value.definition }
-        val targets = narrowTargets(definitions, definitionsByIdentifier, computed = false)
-        return loadReadSet(Op.FALSE, targets, blueprintsByIdentifier, reservation, TARGETS_ONLY_ADMISSION).snapshot.rowLookup
-    }
-
     /** One entity row as [toResponse] needs it — decoded ONCE, before computed-property evaluation runs OUTSIDE the transaction. */
     internal data class RawEntity(
         val id: UInt,
@@ -421,7 +402,7 @@ class EntityService(
         )
     }
 
-    // The list/graph filter machinery — teamSelfMatch, teamPredicate, inheritedTeamMatches, the
+    // The list/graph filter machinery — teamSelfMatch, teamPredicate, inheritedTeamMatch, the
     // `q` predicate, and the blueprint folded-lookup helpers — lives in `entities/EntityFilter.kt`
     // (the `catalog/CatalogFileFilter.kt` shape), called from [list]/[graph] below.
 
@@ -432,10 +413,9 @@ class EntityService(
      * (never a 404/400). Rows, totals, definitions, targets, revision, and the empty-page
      * revision fallback materialize inside ONE REPEATABLE READ transaction; computed properties
      * evaluate over them AFTER it closes (choice 1, `.claude/docs/persistence.md`).
-     * `team` matches the EFFECTIVE team (v1.30.0): [inheritedTeamMatches] resolves the matching
-     * Inherited entity ids from the SAME committed read first, then folds them into the ONE
-     * SQL [predicate] via [teamPredicate] — `count()` and the page rows stay one shared
-     * predicate, so `total`/paging never disagree with the Inherited half of the match.
+     * `team` matches the EFFECTIVE team (v1.30.0) in SQL, the Inherited half included
+     * ([teamPredicate]) — `count()` and the page rows stay one shared predicate, so
+     * `total`/paging never disagree with the Inherited half of the match.
      */
     suspend fun list(
         filter: EntityFilter,
@@ -465,8 +445,8 @@ class EntityService(
                         filter.rowPredicate()?.let { predicate = predicate and it }
                         if (filter.team != null && !unknownBlueprint) {
                             val candidates = filterBlueprint?.let { listOf(it) } ?: activeBlueprints
-                            val inheritedIds = inheritedTeamMatches(filter.team, candidates, blueprintsByIdentifier, reservation)
-                            predicate = predicate and teamPredicate(filter.team, blueprintsByIdentifierFolded, inheritedIds)
+                            predicate = predicate and
+                                teamPredicate(filter.team, candidates, blueprintsByIdentifier, blueprintsByIdentifierFolded)
                         }
 
                         val total = if (unknownBlueprint) 0L else joined().selectAll().where { predicate }.count()

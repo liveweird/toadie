@@ -5,6 +5,7 @@ import ch.nokillswit.blueprints.BlueprintRequest
 import ch.nokillswit.blueprints.BlueprintSchema
 import ch.nokillswit.blueprints.PropertyDefinition
 import ch.nokillswit.blueprints.RelationDefinition
+import ch.nokillswit.blueprints.SYSTEM_TEAM_BLUEPRINT
 import ch.nokillswit.conformance.ConformanceReconciler
 import ch.nokillswit.conformance.CycleResult
 import ch.nokillswit.entities.ConformanceFacts
@@ -305,18 +306,34 @@ class SharedWorkspaceReadTest {
     }
 
     @Test
-    fun `a team filter is answered by the unshared path and builds nothing`() = testApplication {
+    fun `a team filter is answered over the shared generation, its ids read and charged like those a q matches`() = testApplication {
         usePostgresTestcontainer()
         val fx = fixture("swr-team")
+        val teams = mutableListOf<String>()
         try {
             val ledger = ReadLedger()
             val service = shared(ledger)
-            val filter = EntityGraphFilter(listOf(fx.bp), null, team = unique("team"))
-            assertEquals(unshared().graph(filter), service.graph(filter))
-            assertEquals(unshared().errors(filter, fx.owner), service.errors(filter, fx.owner))
-            assertEquals(0L, service.builds())
-            assertEquals(0L, ledger.sharedBytes)
+            val team = unique("swr-owner")
+            teams += team
+            TestEntities.service.create(EntityRequest(SYSTEM_TEAM_BLUEPRINT, team, "T"), fx.owner)
+            TestEntities.service.update(fx.entityIds[1], entityRequest(fx.bp, fx.ids[1]).copy(team = JsonPrimitive(team)), fx.owner)
+            val owned = EntityGraphFilter(emptyList(), null, team = team)
+            val filters = listOf(
+                owned, owned.copy(blueprints = listOf(fx.bp)), owned.copy(q = fx.ids[1]), owned.copy(q = fx.ids[0]),
+                owned.copy(query = "MATCH (s:`${fx.bp}`) RETURN s"), owned.copy(team = unique("team")),
+            )
+            for (filter in filters) {
+                assertEquals(unshared().graph(filter), service.graph(filter), "graph $filter")
+                assertEquals(unshared().errors(filter, fx.owner), service.errors(filter, fx.owner), "errors $filter")
+            }
+            assertEquals(setOf(team, fx.ids[1]), service.graph(owned).nodes.map { it.identifier }.toSet())
+            assertEquals(1L, service.builds(), "every read above shared one generation")
+            // The same one row, matched by `q` and by `team`: the same room, the matched id's charge included (pinned for `q` below).
+            val byQ = ledger.measure { service.errors(filterOf(fx.bp, q = fx.ids[1]), fx.owner) }
+            val byTeam = ledger.measure { service.errors(owned.copy(blueprints = listOf(fx.bp)), fx.owner) }
+            assertEquals(byQ, byTeam)
         } finally {
+            TestEntities.remove(*teams.toTypedArray())
             fx.remove()
         }
     }

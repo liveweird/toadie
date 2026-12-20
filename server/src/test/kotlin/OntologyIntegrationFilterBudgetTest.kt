@@ -13,7 +13,6 @@ import ch.nokillswit.entities.ontologyErrors
 import ch.nokillswit.infra.concurrency.ReadLedger
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.SortField
-import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.testing.testApplication
 import java.util.UUID
 import kotlinx.serialization.json.JsonPrimitive
@@ -21,14 +20,12 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
-import kotlin.test.assertTrue
 
 class OntologyIntegrationFilterBudgetTest {
     private fun page() = PageRequest(1, 20, listOf(SortField("id", false)))
 
     @Test
-    fun `integration inherited team filters charge their first target snapshot`() = testApplication {
+    fun `an inherited team filter reserves nothing of its own, for REST and integration alike`() = testApplication {
         usePostgresTestcontainer()
         val owner = TestUsers.seed(uniqueEmail("gql-filter-budget"), "pw")
         val marker = "gql-filter-${UUID.randomUUID()}"
@@ -81,39 +78,30 @@ class OntologyIntegrationFilterBudgetTest {
                 owner,
             )
 
-            // Since 2.60.0 a page reserves only the rows its answer consults, so the plain page may reserve nothing; an Inherited
-            // `team` filter adds its prologue (rowLookupFor → loadReadSet) on the SAME reservation — for REST and integration
-            // alike (2.19.0). Measure both instead of assuming either figure.
-            val listFilter = EntityFilter(childBlueprint, null, missingTeam)
+            // Until 2.75.1 the filter read the Inherited rows' ownership targets into the reservation first; since 2.76.0 it is SQL, so a
+            // page that shows the same row holds the same room with and without it, and a page it empties holds none.
             val noTeamListLedger = ReadLedger()
             val noTeamList = EntityFilter(childBlueprint, null)
             assertEquals(1L, TestEntities.tunedService(readLedger = noTeamListLedger).list(noTeamList, page()).total)
-            val listLedger = ReadLedger()
-            assertEquals(0L, TestEntities.tunedService(readLedger = listLedger).list(listFilter, page()).total)
-            assertTrue(listLedger.peak > noTeamListLedger.peak, "the team prologue must be reserved on the request's ledger")
+            for (budget in listOf(null, OntologyReadBudget())) {
+                val listLedger = ReadLedger()
+                val listService = TestEntities.tunedService(readLedger = listLedger)
+                assertEquals(0L, listService.list(EntityFilter(childBlueprint, null, missingTeam), page(), budget).total)
+                assertEquals(0L, listLedger.peak)
+                assertEquals(1L, listService.list(EntityFilter(childBlueprint, null, team), page(), budget).total)
+                assertEquals(noTeamListLedger.peak, listLedger.peak)
+            }
 
-            val listFits = TestEntities.tunedService(readLedger = ReadLedger(capacity = listLedger.peak))
-            assertEquals(0L, listFits.list(listFilter, page()).total)
-            assertEquals(0L, listFits.list(listFilter, page(), OntologyReadBudget()).total)
-            val listTight = TestEntities.tunedService(readLedger = ReadLedger(capacity = listLedger.peak - 1))
-            assertFailsWith<BadRequestException> { listTight.list(listFilter, page()) }
-            assertFailsWith<BadRequestException> { listTight.list(listFilter, page(), OntologyReadBudget()) }
-
-            val errorsFilter = EntityGraphFilter(listOf(childBlueprint), null, missingTeam)
             val noTeamErrorsLedger = ReadLedger()
             TestEntities.tunedService(readLedger = noTeamErrorsLedger)
                 .ontologyErrors(EntityGraphFilter(listOf(childBlueprint), "$marker-matches-nothing"))
-            val baselineLedger = ReadLedger()
-            val baselineReport = TestEntities.tunedService(readLedger = baselineLedger).ontologyErrors(errorsFilter)
-            assertEquals(0, baselineReport.checkedEntities)
-            assertTrue(baselineLedger.peak > noTeamErrorsLedger.peak)
-
-            val errorsFits = TestEntities.tunedService(readLedger = ReadLedger(capacity = baselineLedger.peak))
-            assertEquals(0, errorsFits.ontologyErrors(errorsFilter).checkedEntities)
-            assertEquals(0, errorsFits.ontologyErrors(errorsFilter, OntologyReadBudget()).checkedEntities)
-            val errorsTight = TestEntities.tunedService(readLedger = ReadLedger(capacity = baselineLedger.peak - 1))
-            assertFailsWith<BadRequestException> { errorsTight.ontologyErrors(errorsFilter) }
-            assertFailsWith<BadRequestException> { errorsTight.ontologyErrors(errorsFilter, OntologyReadBudget()) }
+            for (budget in listOf(null, OntologyReadBudget())) {
+                val errorsLedger = ReadLedger()
+                val report = TestEntities.tunedService(readLedger = errorsLedger)
+                    .ontologyErrors(EntityGraphFilter(listOf(childBlueprint), null, missingTeam), budget)
+                assertEquals(0, report.checkedEntities)
+                assertEquals(noTeamErrorsLedger.peak, errorsLedger.peak)
+            }
         } finally {
             TestEntities.remove(child, parent, team)
             TestBlueprints.remove(childBlueprint, parentBlueprint)

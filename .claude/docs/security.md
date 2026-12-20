@@ -1143,13 +1143,8 @@ answer consults, round by round — "A page or single read fetches only the rows
   overhead dominates) decodes past its prepaid estimate; the OVERFLOW is still charged at the
   estimated heap cost (and refused when it no longer fits), never silently admitted. With the
   calibrated ratios the overflow is ~zero for sample-shaped data; it is the one place a read can
-  still fail after admission. (3) A `team` filter (REST and integration alike)
-  runs its Inherited-ownership prologue (`inheritedTeamMatches` → `rowLookupFor` → `loadReadSet`)
-  before the main read set on the SAME reservation, so such a read is a bounded two-step: the
-  prologue `reserve`s its lookup targets and charges the skeletons it decodes, then the main read
-  `reserve`s its own set — a deliberate double reservation that favors refusing sooner. The
-  prologue's scan of the Inherited blueprints' own rows decodes each row transiently and retains
-  only `(id, effective team)` pairs. (4) A target-only row whose `properties` are later decoded
+  still fail after admission. (3) Until 2.75.1 a `team` filter reserved its ownership targets before the main read set;
+  since 2.76.0 it is a SQL predicate and reserves nothing (`persistence.md` "The team filter is one SQL predicate"). (4) A target-only row whose `properties` are later decoded
   (an aggregation or mirror reaching into it) is charged beyond its admission as overflow.
   (5) For the catalog reads and the machine surfaces the reservation closes when the service call
   returns; the RESPONSE is serialized by Ktor AFTER that, from the returned DTO, so a slow client keeps the response
@@ -1464,8 +1459,7 @@ more than the heap can actually hold.
   `EntityProbeCompletenessTest` (every lookup the response makes is one the probe makes) and
   `EntityIdentityProbeSqlPlanTest`.
 - **Exception:** `ENTITY_NARROW_READS=false` (`entityRead.narrowReads`, default `true`) is exactly the 2.59.0 read (and,
-  since 2.69.0, 2.68.0's write path: the next rule); the Inherited `team` filter's prologue (`inheritedTeamMatches`)
-  still scans whole candidate blueprints before the page; the inbound-aggregation source blueprints above.
+  since 2.69.0, 2.68.0's write path: the next rule); the inbound-aggregation source blueprints above.
 
 #### A write judges a document against the rows it names, not the rows it might name
 
@@ -1694,7 +1688,7 @@ more than the heap can actually hold.
 
 **A shared read holds only its own working set, beside the generation it leased** (2.49.0).
 - **Applies when:** a reader computes over `SharedWorkspace` — the Entity graph (`graph`/`graphBody`) and the REST
-  Errors report (`errors`/`errorsBody`) unless the filter names a `team`, the Errors check phase, the conformance scope
+  Errors report (`errors`/`errorsBody`), a `team` filter included since 2.76.0, the Errors check phase, the conformance scope
   preview and the reconciler (`withScopeWorkspace`); all behind `entityRead.sharedWorkspace` (`ENTITY_SHARED_WORKSPACE`,
   default `true`; `true`/`false` in any case, anything else refuses the boot; `false` is exactly the 2.48.0 reads).
 - **Requirement:** the revision is the first statement of the read's own short snapshot (T1, `ontologyReadTransaction`,
@@ -1704,9 +1698,9 @@ more than the heap can actually hold.
   `beside` the hold and admitted at its kind's figure before any row work (the table below), and that figure is charged
   at once for what it stands for (`occupy`; a query's per-row part only), so whatever is charged after it — findings,
   decoded `properties` beyond a query's property prepay — is overflow, never a draw on room booked for something else;
-  the ids a `q` matches are read after the lease, inside the reservation, in their own short transaction (T3) by the
-  unshared read's own SQL predicate (`shownScope`: PostgreSQL's `unaccent` and `lower()` fold, which Kotlin cannot
-  reproduce), each charged 64 B (`SHARED_MATCH_ID_BYTES`) as it arrives and dropped once the shown rows are known —
+  the ids a `q`, `team` or review filter matches are read after the lease, inside the reservation, in their own short
+  transaction (T3) by the unshared read's own SQL predicate (`shownScope`: PostgreSQL's `unaccent` and `lower()` fold,
+  which Kotlin cannot reproduce), each charged 64 B (`SHARED_MATCH_ID_BYTES`) as it arrives and dropped once the shown rows are known —
   read-committed against the generation, the conformance facts' tolerance; `properties` are decoded per read, charged to
   the read and memoized on the read's own row wrapper (`LeasedRow`), never on the shared row; no row or wrapper outlives
   the lease (strings in a DTO may); no database connection is held while waiting for a build, a lock, a permit or room
@@ -1725,9 +1719,9 @@ more than the heap can actually hold.
 
   | Read | Admitted beside the generation (`SharedGeneration`), then |
   |---|---|
-  | Errors (REST) | `scanRoom`: 192 B (`SHARED_SCAN_ROW_BYTES`) a shown row + 8 x the largest shown row's octets, occupied at once; the `q` ids and the findings charged as read and built (overflow); `recycle()`; the 2.47.0 response estimate and chunks |
+  | Errors (REST) | `scanRoom`: 192 B (`SHARED_SCAN_ROW_BYTES`) a shown row + 8 x the largest shown row's octets, occupied at once; the matched ids and the findings charged as read and built (overflow); `recycle()`; the 2.47.0 response estimate and chunks |
   | Graph, unfiltered | the generation's kept body: nothing. The one encode per generation (and a reader that missed the body lock): as the row below |
-  | Graph, `blueprint` / `q` / unfiltered | `graphRoom`: 512 B (`SHARED_GRAPH_ROW_BYTES`) a shown row + 256 B (`SHARED_GRAPH_EDGE_BYTES`) for every edge the shown rows can emit (their relation values + the widest stored team each) + 8 x the largest shown row, occupied at once (the `q` ids charged before it as they are read); `recycle()`; `sharedGraphResponseEstimate` (96 B a node + 2 B a node-id char, 96 B an edge: the DTO's other strings are the generation's) and chunks |
+  | Graph, `blueprint` / `q` / `team` / unfiltered | `graphRoom`: 512 B (`SHARED_GRAPH_ROW_BYTES`) a shown row + 256 B (`SHARED_GRAPH_EDGE_BYTES`) for every edge the shown rows can emit (their relation values + the widest stored team each) + 8 x the largest shown row, occupied at once (the matched ids charged before it as they are read); `recycle()`; `sharedGraphResponseEstimate` (96 B a node + 2 B a node-id char, 96 B an edge: the DTO's other strings are the generation's) and chunks |
   | Graph with `query` | `queryRoom`: 1,024 B (`SHARED_QUERY_ROW_BYTES`) for EVERY row, charged at once + (8 - 3) x the octets of the rows of the blueprints the query reads properties of, which the decoded `properties` draw on before they overflow; after the evaluation `recycle()`, then `graphRoom` of the rows shown AND returned, then the response as above |
   | Scope (preview, Errors check phase, reconciler) | `scopeRoom`: `queryRoom` of every row with the largest row decoded in passing, occupied at once; property reads are overflow, memoized for the workspace's lifetime |
 
@@ -1743,7 +1737,7 @@ more than the heap can actually hold.
   published without `widestRoom` beside it; `giveWay`), `SharedGraphBodyTest` (the kept unfiltered graph body); manual
   review for the "nothing outlives the lease" clause.
 - **Exception:** the readers that stay unshared — the entity list and read (REST, GraphQL, MCP), the conversion export,
-  the bulk change, the conversion import merge, the `team`-filtered graph and Errors report, and the GraphQL / MCP
+  the bulk change, the conversion import merge, and the GraphQL / MCP
   `errors` (`ontologyErrors`, per-request `OntologyReadBudget`).
 
 ### Telemetry

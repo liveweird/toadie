@@ -47,12 +47,9 @@ after the catalog files list: sortable-field whitelist `identifier`, `title`, `u
 (exact, case-insensitive match against the blueprint identifier), the `team` equality filter
 (v1.26.0 — exact, case-insensitive match against the entity's EFFECTIVE team: the stored value
 for Direct/absent ownership via `jsonStringOrArrayContainsFolded`, or — v1.30.0 —
-`entities/EntityFilter.kt`'s `inheritedTeamMatches` (an extension on `EntityService`) resolves the matching ids for Inherited ownership from the
-same committed read — comparing the filter and every distinct effective team value through ONE `lowerByDatabase`
-statement in that same transaction since 2.45.0, so
-both halves fold by PostgreSQL `lower()`, never Kotlin's (`persistence.md` "Identity folding") — and folds them into the
-ONE SQL predicate as `id IN (…)`, so `total`/paging
-stay in SQL; no extra query runs when no Inherited blueprint is in scope), and `q` — the
+the walk along `ownership.path` for Inherited ownership, in SQL since 2.76.0 (`entities/EntityFilter.kt`'s `teamPredicate`,
+`persistence.md` "The team filter is one SQL predicate"); every half folds by PostgreSQL `lower()`, never Kotlin's
+(`persistence.md` "Identity folding"), and `total`/paging stay in SQL), and `q` — the
 free-text filter over `identifier` OR `title` via `containsNormalized`, and — list-only —
 `identifier` (2.44.0): the EXACT, case-insensitive identity lookup behind the entity page's
 address (`/entities/<blueprint>/<identifier>`), both sides folded by PostgreSQL `lower()` (the V28

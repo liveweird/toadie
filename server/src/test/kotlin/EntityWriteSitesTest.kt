@@ -152,9 +152,10 @@ class EntityWriteSitesTest {
             val code = withoutComments(root.resolve(file).readText())
             assertFalse(Regex("""(?i)review""").containsMatchIn(code), "$file holds no review data: a mark bumps no revision")
         }
-        // The shared read asks the database for the matching ids (`sharedQMatches`), whatever the cached generation holds.
+        // The shared read asks the database for the matching ids (`sharedMatches`), whatever the cached generation holds.
         val shared = withoutComments(root.resolve("entities/EntitySharedRead.kt").readText())
-        assertTrue("filter.q == null && filter.review == null" in shared, "a review filter is read from the database like `q`")
+        val noMatchRead = "filter.q == null && filter.team == null && filter.review == null"
+        assertTrue(noMatchRead in shared, "a review filter is read from the database like `q` and `team`")
         // The kept unfiltered body is only the unfiltered graph: a review filter is a filter.
         val graphRead = withoutComments(root.resolve("entities/EntityGraphRead.kt").readText())
         assertTrue("query == null && review == null" in graphRead, "a review-filtered graph never serves or fills the kept body")

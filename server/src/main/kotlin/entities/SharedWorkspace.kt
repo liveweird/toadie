@@ -180,7 +180,7 @@ internal class SharedGeneration(loaded: LoadedWorkspace, val hold: ReadLedger.Sh
     /**
      * A graph read's room beside this generation: [SHARED_GRAPH_ROW_BYTES] a shown row, [SHARED_GRAPH_EDGE_BYTES] for every edge the
      * shown rows can emit (their relation values plus [teamWidth] ownership edges each) and the largest shown row decoded in passing. The
-     * ids a `q` filter matched are not in it: they are charged as they are read (`sharedQMatches`).
+     * ids a `q` filter matched are not in it: they are charged as they are read (`sharedMatches`).
      */
     fun graphRoom(shown: List<SharedRow>): Long {
         val edgesAtMost = shown.sumOf { it.relationValues.toLong() } + shown.size.toLong() * teamWidth

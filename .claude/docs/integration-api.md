@@ -206,7 +206,7 @@ and the active blueprint registry plus page documents used by entity reads; exce
 can be reduced, while an oversized registry requires smaller definitions. Entity dependencies
 also retain the existing process-wide read ledger.
 Computed values and generated findings count toward the cumulative decoded-value budget as
-they are produced. Inherited-team filter resolution also holds a shared read-ledger reservation.
+they are produced.
 Exact execution constants are owned by `integration/IntegrationLimits.kt` and enforced in the
 GraphQL regression suite. Identical reads are memoized only within one request; no cross-request
 result cache or dynamic schema generation exists. This first schema has no nested database
