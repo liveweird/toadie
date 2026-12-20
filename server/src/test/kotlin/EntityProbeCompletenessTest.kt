@@ -38,8 +38,9 @@ import kotlinx.serialization.json.put
  * The pure completeness proof behind the narrowed list/read (2.60.0, `.claude/docs/security.md` "A page or single read fetches only the
  * rows its answer consults"): over randomized ontologies and rows, EVERY lookup the response's own functions make for a row — its
  * effective team, [computedProperties] and [entityFindings] — is one `probeComputedLookups` (plus the same effective team and findings)
- * made too, or concerns a blueprint [inboundAggregationBlueprints] loads whole. The narrowed read fetches what the probe names, so a lookup
- * the probe missed would be a row the response asked for and never got. No database: a full in-memory index answers both runs, which is
+ * made too, an inbound question included (2.82.0), and only about the sources [inboundAggregationBlueprints] names. The narrowed read
+ * fetches what the probe names, so a lookup the probe missed would be a row the response asked for and never got. No database: a full
+ * in-memory index answers both runs, which is
  * what makes the two question sets comparable; the adaptive rounds over a partial index are exercised by `EntityNarrowReadParityTest`.
  */
 class EntityProbeCompletenessTest {
@@ -183,7 +184,7 @@ class EntityProbeCompletenessTest {
     }
 
     @Test
-    fun `every lookup the response makes is one the probe makes, or concerns a whole-loaded blueprint`() {
+    fun `every lookup the response makes is one the probe makes, an inbound question included`() {
         val identifiers = (1..4).map { "e$it" } + "dangling"
         val jq = JqEvaluator()
         var subjects = 0
@@ -209,9 +210,11 @@ class EntityProbeCompletenessTest {
                 entityFindings(document, definition, probe.targetExists, stored.team)
                 probeComputedLookups(subject.copy(team = probeTeam), definition, definitions, probe)
 
-                val whole = inboundAggregationBlueprints(definition, definitions)
+                val sources = inboundAggregationBlueprints(definition, definitions)
+                val unnamed = real.asked.filter { it.startsWith("in:") && it.split(':')[1] !in sources }
+                assertTrue(unnamed.isEmpty(), "seed $seed: the response asked about sources no probe is made for: ${unnamed.take(5)}")
                 // A probe content lookup (`row:`) may stand in for a real existence check (`exists:`) of the same key, never the reverse.
-                real.asked.filter { !covered(it, probe.asked) && !concernsWhole(it, whole) }.let { missed ->
+                real.asked.filter { !covered(it, probe.asked) }.let { missed ->
                     assertTrue(
                         missed.isEmpty(),
                         "seed $seed ${stored.blueprint}/${stored.identifier}: the response asked ${missed.take(5)} the probe did not",
@@ -226,10 +229,4 @@ class EntityProbeCompletenessTest {
 
     private fun covered(asked: String, probeAsked: Set<String>): Boolean =
         asked in probeAsked || (asked.startsWith("exists:") && "row:${asked.removePrefix("exists:")}" in probeAsked)
-
-    /** An `in:` question concerns its SOURCE blueprint, a `row:` one its own blueprint. */
-    private fun concernsWhole(asked: String, whole: Set<String>): Boolean {
-        val parts = asked.split(':')
-        return parts[1] in whole
-    }
 }

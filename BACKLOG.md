@@ -123,15 +123,6 @@ phase, conformance off): no server error. The limit is 640 MiB since 2.74.5.
   their per-request document budget charges blueprint definitions and findings; move them onto the
   shared workspace with the same budget verdicts.
 
-- [new] **Aggregation pages still load their source blueprints whole.** Since 2.60.0 a list page or a
-  GET fetches only the rows its answer consults, but an aggregation that can look inbound (no
-  `pathFilter`, or an entry starting at its own target) asks "who points at this entity", which has no
-  identity to ask by: its source blueprints (`inboundAggregationBlueprints`) are loaded whole and
-  admitted up front. A `system` page with `service_count` still reads every `service`. Options: an
-  SQL inbound probe (a relations index over the JSON documents, or a `JOIN` over
-  `jsonb_array_elements` of the relation values) or a relations table kept beside the documents. On 2.74.4 at 10,000 entities
-  one such entity took up to 0.7 s (p95, typical) and 3.2 s (rich) with 20 requests at once.
-
 - [new] **Bound hierarchy frame placement on the Entity graph's large canvas.** The F13
   experiment at 9,941 nodes mounted 1,517 Composition frames and placed one Service root about
   167 million layout pixels from the origin. With all levels on, the matched viewport changes

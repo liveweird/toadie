@@ -360,9 +360,8 @@ class EntityService(
      * `list`/`read`/`create` materialize [RawEntity] rows plus the [EntityContext] snapshot INSIDE
      * their transaction, then map them through this function AFTER it closes, so a pathological
      * jq expression or a large aggregation fan-out never pins a pooled R2DBC connection or the
-     * entity write lock. (What a create does under its lock is the bounded identity lookups of the discovery —
-     * no jq, no document decode, and for a blueprint with an INBOUND aggregation not even those: it loads the whole source rows, as
-     * 2.68.0 did, and evaluates only here.) The effective team is computed FIRST — it feeds the response `team`
+     * entity write lock. (What a create does under its lock is the bounded lookups of the discovery —
+     * no jq, no decode of `properties`.) The effective team is computed FIRST — it feeds the response `team`
      * field, the jq calculation input, and every `$team` mirror/aggregation terminal alike.
      * `findings` is unchanged: computed against the STORED document, never the computed values.
      * `suspend` since v1.28.1: computed-property evaluation now runs on [JqEvaluator]'s bounded

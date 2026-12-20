@@ -562,8 +562,7 @@ Database.kt` and passed to both `CatalogFileService` and `EntityService`.
 
 `EntityService.list`/`read` no longer hand `loadReadSet` the whole `narrowTargets` set: `entities/EntityNarrowRead.kt`'s
 `loadResponseIndex` (`ENTITY_NARROW_READS` / `entityRead.narrowReads`, default `true`; `false` = the 2.59.0 read
-exactly) loads only the blueprints an aggregation's INBOUND question needs whole (`inboundAggregationBlueprints`,
-through the same `loadReadSet` + `TARGETS_ONLY_ADMISSION`) and discovers the rest inside the read transaction. The
+exactly) discovers the rows the answer consults inside the read transaction and loads no blueprint whole. The
 page's own pure functions run against a recording `NarrowEntityIndex` (`computedSubjectOf` for the effective team,
 `entityFindings` on the first pass only, `probeComputedLookups`: the mirror hop walk and `$team` terminals, and every
 aggregation's `relatedEntities` plus each candidate's effective team) until a pass asks nothing new; each round then
@@ -573,8 +572,11 @@ resolves the keys it asked about with ONE constant-text identity probe (`ENTITY_
 only for the keys whose content is wanted), compares the returned identifier EXACTLY in Kotlin, reserves the content
 rows' `TARGETS_ONLY_ADMISSION` estimate in one all-or-nothing `reserve` BEFORE fetching them by id (`loadRowsById`: the
 columns `toWorkspaceRow` reads, `id IN (...)` padded by `quantizedForInList`, at most 200 per statement so no result
-reaches a 256-message r2dbc batch), and sorts nothing again: inbound answers come from the whole-loaded rows in id
-order, exactly the order the whole snapshot's index built. `loadReadSet`, `narrowTargets`, `EntitySnapshot` and every
+reaches a 256-message r2dbc batch). An aggregation's INBOUND question ("who points at this entity", asked only about the
+blueprints `inboundAggregationBlueprints` names) is a demand like any other since 2.82.0: one constant-text probe through the
+V66 index answers the ids and lengths of every row that MAY name the identifier ("V66: entity relation targets"), those
+rows join the round's one reservation and fetch, and the answer is read by an `EntitySnapshot` over all loaded rows in id
+order, which keeps exactly the rows, the order and the repeats the whole snapshot's index holds. `loadReadSet`, `narrowTargets`, `EntitySnapshot` and every
 other reader (graph, Errors, scope, export, merge, the shared workspace) are untouched; the writers' own narrowing is
 the next paragraph. A cap or an unanticipated lookup abandons the attempt (an internal `NarrowReadAbandoned`, which
 propagates through `withWaitingReservation` and so closes the reservation) and the read re-runs once on the whole path
@@ -711,11 +713,9 @@ and the `updatedAt` stamp — the two things `writeEntityRow` keeps — without 
 response; with `ENTITY_NARROW_READS=false` it IS 2.68.0's import create (the public create, response and all, of which
 the import keeps the stamp). The public create (`EntityService.create`, the REST route) still returns what it always
 returned: inside the write transaction, BEFORE the insert (as 2.68.0's snapshot was), it loads the index its response
-consults (no reservation — writers are exempt). For most blueprints that is the read's narrowed discovery
-(`loadResponseIndex` over the row about to be stored); for a blueprint with an INBOUND aggregation
-(`inboundAggregationBlueprints` non-empty) it is the 2.68.0 whole load of the response's rows, with no rehearsal, so the
-inbound lookups are never evaluated under the lock — the write then validates by identity but loads the source rows
-whole, as before. If the response ever asks for a key its discovery did not (never expected;
+consults (no reservation — writers are exempt): the read's narrowed discovery (`loadResponseIndex` over the row about to
+be stored), for a blueprint with an INBOUND aggregation too since 2.82.0 (the rows that already name the new identifier
+are found through the V66 index; before, its source blueprints were loaded whole under the lock). If the response ever asks for a key its discovery did not (never expected;
 `EntityProbeCompletenessTest` guards it), the committed row is answered by the ordinary `read`, waiting for room like
 any user's read.
 
@@ -843,10 +843,8 @@ after the transaction above has closed — the transaction boundary itself is un
 public create discovers its response index there — run the response's own PURE lookup functions (`computedSubjectOf`,
 `entityFindings`, `probeComputedLookups`) against a recording `NarrowEntityIndex` inside `ontologyReadTransaction`, so a
 pass holds a pooled connection while it walks relation values — including an aggregation's `relatedEntities` and each
-candidate's effective team, and, for a read, the lazy inbound index over the whole-loaded source blueprints (a create
-with an inbound aggregation is not rehearsed: it loads those rows and evaluates after the commit). That work is bounded
-and jq-free and decodes no `properties`: every answer the index gives, a whole blueprint's and each inbound candidate
-included, counts against `NarrowReadLimits.maxLookups` (200,000), and a page row whose pass noted no demand is not
+candidate's effective team, and the lazy inbound index over the rows loaded so far. That work is bounded
+and jq-free and decodes no `properties`: every answer the index gives, each inbound candidate included, counts against `NarrowReadLimits.maxLookups` (200,000), and a page row whose pass noted no demand is not
 rehearsed again; over the cap the read falls back to the 2.59.0 path, whose evaluation runs outside the transaction as
 described above. jq calculations and the `toResponse` build still run after the transaction closes. See
 `.claude/docs/security.md` "A page or single read fetches only the rows its answer consults".
@@ -2142,6 +2140,27 @@ including V42, are pinned in `MigrationChecksumTest`.
   `OntologyRevisionTest` (a mark never bumps), `EntityAtomicHistoryTest` (a failed REVIEWED event rolls the mark back),
   `MigrationChecksumTest`, `StorageCollectorsTest`.
 - **Exception:** the mark bumps no ontology revision (above); `TestEntities.seedBare`/`plant` write rows directly with a review date of 0.
+
+### V66: entity relation targets
+
+**"Who points at this entity" is an index question, and the index may say too much but never too little** (2.82.0).
+- **Applies when:** changing how `relations` are stored in `entities.document`, the identifier grammar or its length, the function
+  `entity_relation_targets`, or a read that asks the index.
+- **Requirement:** `entity_relation_targets(document)` (plpgsql, `IMMUTABLE`) answers every string a stored document holds under
+  `relations`, one value or an array entry, of any relation; `idx_entities_relation_targets` is the partial GIN index on it over the
+  active rows. A reader asks for the rows whose set OVERLAPS the wanted identifiers (`ENTITY_INBOUND_PROBE_SQL`) and decides exactly,
+  by relation and target blueprint, from the rows it loads: two blueprints may hold the same identifier, and the index does not tell
+  them apart. Two things are left out or marked, so a save never fails on the index: a value no entity can be stored under (empty, or over
+  200 characters, which also keeps a key under GIN's limit) is skipped, and a document `jsonb` refuses (an escaped NUL or lone
+  surrogate, a number out of range, nesting too deep) answers the EMPTY string, which every probe asks for as well, so such a row is
+  always loaded and judged in Kotlin. Raising the identifier length needs a new function and index.
+- **Cost:** built in under 0.3 s over 9,941 entities, 536 kB. `fastupdate = off`, so a probe never walks a pending list; a save that
+  changes the document pays for the index. Imports measured between 9 % faster and 6 % slower with it.
+- **Restore and rollback:** the function names only `pg_catalog` objects, so `pg_dump`/`pg_restore` rebuild the index. A build older than
+  2.82.0 ignores both.
+- **Reference:** `V66__entity_relation_targets.sql`, `entities/EntityNarrowRead.kt` (`inboundProbeStatement`).
+- **Enforcement:** `EntityRelationTargetsTest` (randomized documents against what Kotlin reads, the refused ones),
+  `EntityInboundProbeSqlPlanTest` (the shipped probe uses the index), `EntityNarrowReadParityTest` (same responses as the whole read).
 
 ### Entity source references (V37)
 

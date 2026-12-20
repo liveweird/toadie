@@ -85,6 +85,7 @@ class MigrationChecksumTest {
         "V63__create_entity_sources.sql" to 400352562,
         "V64__create_entity_versions.sql" to -2029361131,
         "V65__entity_review.sql" to 1685134699,
+        "V66__entity_relation_targets.sql" to -1818758903,
     )
 
     @Test

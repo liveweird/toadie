@@ -386,7 +386,8 @@ ch.nokillswit
 │                       helpers and the read-budget HTTP mapping — split out of `EntityService.kt`
 │                       to keep it under detekt's `LargeClass`, the `BlueprintSync.kt` shape),
 │                       EntityNarrowRead.kt (2.60.0 — the narrowed list/read: the recording
-│                       `NarrowEntityIndex`, `loadResponseIndex`, the constant-text identity probe,
+│                       `NarrowEntityIndex`, `loadResponseIndex`, the constant-text identity and
+│                       inbound (2.82.0, V66) probes,
 │                       `NarrowReadLimits` and the abandon-to-whole-path fallback; `security.md` "A page
 │                       or single read fetches only the rows its answer consults"),
 │                       EntityCreate.kt (2.69.0 — the create as `EntityService` extension functions,

@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.82.0",
+    date: "2026-12-20",
+    en: `**Pages that show counts open much faster on large workspaces.** A system, for example, shows how many services it has. To count them, Toadie used to load every service in the workspace. Now it loads only the ones that point at that system. The same goes for products, domains, teams, datasets and APIs, for lists of them, and for your own blueprints with such counts. With 10,000 entities and 20 people at once, the server answers an API in about 0.05 seconds instead of 1.3. Creating such an entity is faster too. The counts themselves stay the same.`,
+    pl: `**Strony z licznikami otwierają się dużo szybciej w dużych przestrzeniach roboczych.** Na przykład system pokazuje, ile ma serwisów. Dotąd, żeby je policzyć, Toadie wczytywał wszystkie serwisy z przestrzeni roboczej. Teraz wczytuje tylko te, które wskazują na ten system. Dotyczy to także produktów, domen, zespołów, zbiorów danych i API, ich list oraz własnych blueprintów z takimi licznikami. Przy 10 000 encji i 20 osobach naraz serwer zwraca API w około 0,05 sekundy zamiast 1,3. Tworzenie takich encji też jest szybsze. Same liczby się nie zmieniają.`,
+  },
+  {
     version: "2.81.0",
     date: "2026-12-20",
     en: `**Queries that check a property now work on large workspaces.** With thousands of entities that hold long texts, a query such as the sample "Banking-outsourcing scope" was refused because the workspace was too large, even when it read a single yes/no property. Toadie now keeps only the properties a query names while it runs, so such queries answer. The same goes for queries on the fill tier, saved checks on the Port Errors report, conformance scopes and the export to Backstage. A query that would keep too much text is still refused, and answers to other queries stay the same.`,

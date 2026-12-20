@@ -270,7 +270,7 @@ class EntityWriteStatementsTest {
         }
 
     @Test
-    fun `a create on a blueprint with an inbound aggregation loads rows under the lock and evaluates nothing there`() = testApplication {
+    fun `a create on a blueprint with an inbound aggregation asks who names the entity and loads no blueprint whole`() = testApplication {
         usePostgresTestcontainer()
         val userId = TestUsers.seed(uniqueEmail("ws-stmts-in"), "pw")
         val (narrow, closeNarrow) = recordingService(narrowReads = true)
@@ -319,18 +319,15 @@ class EntityWriteStatementsTest {
             println("STATEMENTS public create with an inbound aggregation, whole twin:\n" + wholeCreate.joinToString("\n") { "  $it" })
 
             fun probes(list: List<String>) = list.count { "jsonb_array_elements" in it }
+            fun isInboundProbe(statement: String) = "entity_relation_targets" in statement
             val insertAt = narrowCreate.indexOfFirst { it.startsWith("INSERT INTO entities") }
             assertTrue(insertAt > 0, "the row is inserted: $narrowCreate")
-            // The rows the response consults are loaded whole BEFORE the insert, once — the 2.68.0 index — and no discovery follows:
-            // the only identity probe is the findings' own, and no content row is fetched by id for a rehearsal.
-            assertEquals(1, narrowCreate.count(::readsContentWholesale), "one whole load of the response's rows: $narrowCreate")
-            assertTrue(narrowCreate.indexOfFirst(::readsContentWholesale) < insertAt, "the whole load is under the lock, before the insert")
-            assertEquals(1, probes(narrowCreate), "validation stays narrowed (one probe), no response discovery runs: $narrowCreate")
-            assertEquals(
-                0,
-                narrowCreate.count { it.startsWith("SELECT") && "entities.id IN" in it },
-                "no rehearsal fetch of a content row by id: $narrowCreate",
-            )
+            // 2.82.0: who already names the new entity is one index probe BEFORE the insert, and only the rows it found are fetched, by id.
+            assertEquals(0, narrowCreate.count(::readsContentWholesale), "no blueprint is loaded whole under the lock: $narrowCreate")
+            assertEquals(1, narrowCreate.count(::isInboundProbe), "one inbound probe: $narrowCreate")
+            assertTrue(narrowCreate.indexOfFirst(::isInboundProbe) < insertAt, "asked before the insert, as the whole twin reads")
+            val byId = narrowCreate.count { it.startsWith("SELECT") && "entities.id IN" in it }
+            assertTrue(byId > 0, "the rows found are fetched by id: $narrowCreate")
             assertEquals(1, wholeCreate.count(::readsContentWholesale), "the whole twin loads the same rows once: $wholeCreate")
             assertEquals(0, probes(wholeCreate), "the whole twin probes nothing")
             // And the answer is the whole twin's: the inbound count of the one referrer already naming each, evaluated after the commit.

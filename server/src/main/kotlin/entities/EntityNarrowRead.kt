@@ -4,6 +4,7 @@ import ch.nokillswit.blueprints.BlueprintDefinition
 import ch.nokillswit.infra.concurrency.ReadLedger
 import java.util.concurrent.atomic.AtomicLongArray
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.coroutines.flow.toList
@@ -26,10 +27,13 @@ import org.slf4j.LoggerFactory
  * the last pass is an exact rehearsal of the response pass, so the response sees the answer the whole-blueprint snapshot would have given
  * for every key it asks — a row that exists, the same row's content, or an absence — which is why the responses are byte-identical.
  *
- * Two things are NOT narrowed: the whole blueprints an aggregation's INBOUND question needs ([inboundAggregationBlueprints] — "who points
- * at this entity" has no identity to ask by), and the whole-path fallback itself ([withNarrowFallback]): any cap or an unanticipated lookup
- * abandons the narrowed attempt, whose reservation is closed, and the read runs once more exactly as 2.59.0 did. A cap only ever chooses
- * the path; it never changes an answer.
+ * An aggregation's INBOUND question ("who points at this entity") is asked by the target's identifier (2.82.0, [ENTITY_INBOUND_PROBE_SQL]):
+ * the V66 index names every row of the source blueprints ([inboundAggregationBlueprints]) that MAY point at it, those are loaded, and the
+ * exact answer is read from their relations by the same [EntitySnapshot.inbound] index the whole snapshot builds.
+ *
+ * Not narrowed: the whole-path fallback itself ([withNarrowFallback]). Any cap or an unanticipated lookup abandons the narrowed attempt,
+ * whose reservation is closed, and the read runs once more exactly as 2.59.0 did. A cap only ever chooses the path; it never changes an
+ * answer.
  */
 private val log = LoggerFactory.getLogger("ch.nokillswit.entities.EntityNarrowRead")
 
@@ -41,7 +45,7 @@ private const val NARROW_CHUNK = NARROW_ROWS_PER_STATEMENT
  * Exceeding one is never an error: the read falls back to the whole path.
  */
 class NarrowReadLimits(
-    /** Distinct identities probed in one read. */
+    /** Distinct identities probed in one read, the inbound questions ("who points at this one") included. */
     val maxIdentities: Int = 4_096,
     /** Characters of the identifiers those probes carry. */
     val maxIdentifierChars: Long = 262_144,
@@ -65,7 +69,7 @@ internal enum class NarrowAbandon(val capped: Boolean) {
     /** The sealed index was asked a key no pass had asked (a probe gap): never expected, logged at WARN. */
     UNDEMANDED_LOOKUP(false),
 
-    /** An inbound question about a source blueprint that was not loaded whole, or the unfiltered inbound read. */
+    /** An inbound question about a blueprint no aggregation of the page names as a source, or the unfiltered inbound read. */
     INBOUND_SOURCE(false),
 }
 
@@ -152,25 +156,36 @@ internal data class NarrowKey(val blueprintId: UInt, val identifier: String)
 /** What the identity probe learned about one key: [id] null = no active row of exactly this identifier; [lengths] only when asked for. */
 internal class Probed(val id: UInt?, val lengths: RowLength?)
 
+/** One inbound question: which rows of the source blueprint [sourceBlueprintId] name [identifier] in a relation, whatever its target. */
+internal data class InboundKey(val sourceBlueprintId: UInt, val identifier: String)
+
 /**
  * The recording index of one narrowed read. While it records (before [seal]) a lookup the index cannot answer yet is noted as a demand
  * and answered "absent"; the loader resolves the demands and the next pass asks again. Once sealed it answers from what was loaded
  * and refuses ([NarrowAbandon.UNDEMANDED_LOOKUP]) a key nobody asked before.
  *
  * A key is answered exactly as the whole snapshot would have answered it: a blueprint outside [allowed] (the whole set `narrowTargets`
- * would have loaded) has no rows; one in [whole] answers from [wholeRows]; any other key is looked up by its EXACT identifier — the
- * probe finds a row by the database's `lower()` (the unique index's fold), and a row whose identifier differs in case is NOT the key.
+ * would have loaded) has no rows; any other key is looked up by its EXACT identifier — the probe finds a row by the database's `lower()`
+ * (the unique index's fold), and a row whose identifier differs in case is NOT the key. An inbound question (only about the blueprints in
+ * [inboundSources]) is answered from ALL loaded rows: once it was probed, every row that names the identifier is among them, and
+ * [EntitySnapshot.inbound] keeps exactly those that name it, in id order, whatever else was loaded for another reason.
  */
 internal class NarrowEntityIndex(
     private val blueprintsByIdentifier: Map<String, EntityService.ActiveBlueprint>,
     private val allowed: Set<String>,
-    private val whole: Set<String>,
-    private val wholeRows: EntitySnapshot,
+    private val inboundSources: Set<String>,
     private val limits: NarrowReadLimits,
 ) : EntityLookupIndex {
     private val probed = HashMap<NarrowKey, Probed>()
     private val loaded = HashMap<NarrowKey, LoadedRow>()
+    private val loadedIds = HashSet<UInt>()
     private val demands = LinkedHashMap<NarrowKey, Boolean>()
+    private val inboundProbed = HashSet<InboundKey>()
+    private val inboundDemands = LinkedHashSet<InboundKey>()
+    private val blueprintsById = blueprintsByIdentifier.values.associateBy { it.id }
+
+    /** What the inbound answers are read from: every loaded row, in id order (the order the whole snapshot holds them in). */
+    private var loadedRows = EntitySnapshot(emptyList(), blueprintsByIdentifier, blueprintsById)
     private var sealed = false
     private var lookups = 0
 
@@ -198,10 +213,10 @@ internal class NarrowEntityIndex(
     }
 
     /**
-     * Counts [weight] lookups of a discovery pass against [NarrowReadLimits.maxLookups]. EVERY answer is metered — a whole blueprint's
-     * (`row`, `targetExists`) and each candidate an inbound question returns included — because discovery runs inside the read
-     * transaction: the cap is what bounds the connection time it can take, and a fan-out over it falls back to the whole path, whose
-     * evaluation runs after the transaction. A sealed index (the response pass, outside the transaction) is not metered.
+     * Counts [weight] lookups of a discovery pass against [NarrowReadLimits.maxLookups]. EVERY answer is metered — each candidate an
+     * inbound question returns included — because discovery runs inside the read transaction: the cap is what bounds the connection
+     * time it can take, and a fan-out over it falls back to the whole path, whose evaluation runs after the transaction. A sealed
+     * index (the response pass, outside the transaction) is not metered.
      */
     private fun meter(weight: Int = 1) {
         if (sealed) return
@@ -239,16 +254,12 @@ internal class NarrowEntityIndex(
 
     override val targetExists: TargetExists = { blueprint, identifier ->
         meter()
-        if (blueprint in whole) {
-            wholeRows.targetExists(blueprint, identifier)
-        } else {
-            keyOf(blueprint, identifier)?.let { exists(it) } ?: false
-        }
+        keyOf(blueprint, identifier)?.let { exists(it) } ?: false
     }
 
     override fun row(blueprint: String, identifier: String): EntityRowView? {
         meter()
-        return if (blueprint in whole) wholeRows.row(blueprint, identifier) else keyOf(blueprint, identifier)?.let { content(it) }?.view
+        return keyOf(blueprint, identifier)?.let { content(it) }?.view
     }
 
     override val rowLookup: RowLookup = { blueprint, identifier -> row(blueprint, identifier)?.asOwned() }
@@ -256,18 +267,34 @@ internal class NarrowEntityIndex(
     override fun inbound(blueprint: String, identifier: String): List<Inbound> = abandon(NarrowAbandon.INBOUND_SOURCE)
 
     override fun inboundFrom(blueprint: String, identifier: String, sourceBlueprint: String, relationId: String?): List<Inbound> {
-        if (sourceBlueprint !in whole) abandon(NarrowAbandon.INBOUND_SOURCE)
+        val source = blueprintsByIdentifier[sourceBlueprint]?.takeIf { sourceBlueprint in inboundSources }
+            ?: abandon(NarrowAbandon.INBOUND_SOURCE)
         meter()
-        return wholeRows.inboundFrom(blueprint, identifier, sourceBlueprint, relationId).also { meter(it.size) }
+        if (!storable(identifier)) return emptyList()
+        val key = InboundKey(source.id, identifier)
+        if (key !in inboundProbed) {
+            if (sealed) abandon(NarrowAbandon.UNDEMANDED_LOOKUP)
+            inboundDemands += key
+            demandEvents++
+            return emptyList()
+        }
+        return loadedRows.inboundFrom(blueprint, identifier, sourceBlueprint, relationId).also { meter(it.size) }
     }
 
     fun beginPass() {
         demands.clear()
+        inboundDemands.clear()
         passes++
     }
 
     /** The keys this pass asked about that were not answerable yet, each with whether its content (not just existence) is wanted. */
     fun pendingDemands(): Map<NarrowKey, Boolean> = demands.toMap()
+
+    /** The inbound questions this pass asked that were not answerable yet. */
+    fun pendingInbound(): Set<InboundKey> = inboundDemands.toSet()
+
+    /** Whether this pass asked nothing that is not answerable: the discovery is complete. */
+    val settled: Boolean get() = demands.isEmpty() && inboundDemands.isEmpty()
 
     fun seal() {
         sealed = true
@@ -280,9 +307,9 @@ internal class NarrowEntityIndex(
     }
 
     /** Counts [wanted] against the identity caps BEFORE they are sent: a read over a cap never issues the statement. */
-    fun meterProbes(wanted: List<Pair<NarrowKey, Boolean>>) {
-        identities += wanted.size
-        identifierChars += wanted.sumOf { it.first.identifier.length.toLong() }
+    fun meterProbes(wanted: List<Pair<NarrowKey, Boolean>>, inbound: Set<InboundKey> = emptySet()) {
+        identities += wanted.size + inbound.size
+        identifierChars += wanted.sumOf { it.first.identifier.length.toLong() } + inbound.sumOf { it.identifier.length.toLong() }
         if (identities > limits.maxIdentities) abandon(NarrowAbandon.IDENTITIES)
         if (identifierChars > limits.maxIdentifierChars) abandon(NarrowAbandon.IDENTIFIER_CHARS)
     }
@@ -295,8 +322,20 @@ internal class NarrowEntityIndex(
 
     fun isLoaded(key: NarrowKey): Boolean = key in loaded
 
+    fun isLoaded(id: UInt): Boolean = id in loadedIds
+
     fun addLoaded(rows: List<LoadedRow>) {
-        rows.forEach { loaded[NarrowKey(it.blueprintId, it.identifier)] = it }
+        rows.forEach {
+            loaded[NarrowKey(it.blueprintId, it.identifier)] = it
+            loadedIds += it.id
+        }
+    }
+
+    /** Records that every row naming one of [keys] is loaded ([addLoaded]), so their questions are answered from now on. */
+    fun recordInbound(keys: Set<InboundKey>) {
+        if (keys.isEmpty()) return
+        inboundProbed += keys
+        loadedRows = EntitySnapshot(loaded.values.sortedBy { it.id }, blueprintsByIdentifier, blueprintsById)
     }
 
     fun exhaustedRounds(): Nothing = abandon(NarrowAbandon.ROUNDS)
@@ -391,8 +430,47 @@ private suspend fun probe(index: NarrowEntityIndex, wanted: List<Pair<NarrowKey,
 }
 
 /**
- * One round's resolution of [wants]: probe what was never probed, reserve the content rows' admission in ONE all-or-nothing step (BEFORE
- * any document crosses the wire — the identity probe reads no content column and reserves nothing), then fetch them by id. A null
+ * The inbound probe (2.82.0): the active rows of the asked source blueprints whose relations name one of the asked identifiers, with
+ * their stored lengths, through the V66 index (`idx_entities_relation_targets`). ONE constant statement text, like the identity probe's.
+ * The answer is a SUPERSET of what was asked: the index holds the identifiers of every relation, whatever its target, and the document
+ * it cannot read is in it under the empty string, which is therefore asked for as well; the exact answer is read from the loaded rows.
+ */
+internal const val ENTITY_INBOUND_PROBE_SQL = """
+    SELECT CAST(t.id AS bigint), CAST(t.blueprint_id AS bigint),
+           CAST(octet_length(t.document) + COALESCE(octet_length(t.team), 0) AS bigint),
+           CAST(char_length(t.document) + COALESCE(char_length(t.team), 0) AS bigint)
+      FROM entities t
+     WHERE entity_relation_targets(t.document) && ARRAY(SELECT '' UNION SELECT jsonb_array_elements_text(CAST(? AS jsonb)))
+       AND t.blueprint_id = ANY (ARRAY(SELECT CAST(jsonb_array_elements_text(CAST(? AS jsonb)) AS integer)))
+       AND NOT t.marked_as_deleted
+"""
+
+/** The inbound probe's text and its two bound arguments (the identifiers, the source blueprints); the text never depends on [keys]. */
+internal fun inboundProbeStatement(keys: Set<InboundKey>): Pair<String, List<Pair<IColumnType<*>, Any?>>> {
+    val identifiers = JsonArray(keys.map { it.identifier }.distinct().map { JsonPrimitive(it) }).toString()
+    val sources = JsonArray(keys.map { it.sourceBlueprintId }.distinct().map { JsonPrimitive(it.toLong()) }).toString()
+    return ENTITY_INBOUND_PROBE_SQL.trimIndent() to
+        listOf<Pair<IColumnType<*>, Any?>>(TextColumnType() to identifiers, TextColumnType() to sources)
+}
+
+private suspend fun probeInbound(keys: Set<InboundKey>): List<RowLength> {
+    if (keys.isEmpty()) return emptyList()
+    val (sql, args) = inboundProbeStatement(keys)
+    return TransactionManager.current()
+        .exec(sql, args, StatementType.SELECT) { row ->
+            RowLength(
+                id = checkNotNull(row.get(0, Long::class.javaObjectType)).toUInt(),
+                blueprintId = checkNotNull(row.get(1, Long::class.javaObjectType)).toUInt(),
+                octets = checkNotNull(row.get(2, Long::class.javaObjectType)),
+                chars = checkNotNull(row.get(3, Long::class.javaObjectType)),
+            )
+        }?.toList().orEmpty().filterNotNull()
+}
+
+/**
+ * One round's resolution of [wants] and of the [inbound] questions: probe what was never probed, reserve the content rows' admission in
+ * ONE all-or-nothing step (BEFORE any document crosses the wire — the probes read no content column and reserve nothing), then fetch them
+ * by id, a row wanted twice once. A null
  * [reservation] is a WRITER (2.69.0, `entities/EntityWriteRead.kt`: serialized by the V28 lock, exempt from the ledger like `loadReadSet`).
  */
 internal suspend fun resolve(
@@ -400,17 +478,20 @@ internal suspend fun resolve(
     wants: Map<NarrowKey, Boolean>,
     blueprintsByIdentifier: Map<String, EntityService.ActiveBlueprint>,
     reservation: ReadLedger.Reservation?,
+    inbound: Set<InboundKey> = emptySet(),
 ) {
     val unprobed = wants.filter { (key, content) -> index.needsProbe(key, content) }.toList()
-    index.meterProbes(unprobed)
+    index.meterProbes(unprobed, inbound)
     probe(index, unprobed)
     val toFetch = wants.filter { (key, content) -> content && index.probedRow(key)?.id != null && !index.isLoaded(key) }.keys
-        .map { checkNotNull(index.probedRow(it)) }
-    if (toFetch.isEmpty()) return
-    val lengths = toFetch.map { checkNotNull(it.lengths) { "a content demand is probed with its lengths" } }
-    reservation?.reserve(TARGETS_ONLY_ADMISSION.estimate(lengths, emptySet(), blueprintsByIdentifier))
-    val blueprintsById = blueprintsByIdentifier.values.associateBy { it.id }
-    index.addLoaded(loadRowsById(toFetch.map { checkNotNull(it.id) }, blueprintsById, reservation))
+        .map { checkNotNull(checkNotNull(index.probedRow(it)).lengths) { "a content demand is probed with its lengths" } }
+    val lengths = (toFetch + probeInbound(inbound)).distinctBy { it.id }.filterNot { index.isLoaded(it.id) }
+    if (lengths.isNotEmpty()) {
+        reservation?.reserve(TARGETS_ONLY_ADMISSION.estimate(lengths, emptySet(), blueprintsByIdentifier))
+        val blueprintsById = blueprintsByIdentifier.values.associateBy { it.id }
+        index.addLoaded(loadRowsById(lengths.map { it.id }, blueprintsById, reservation))
+    }
+    index.recordInbound(inbound)
 }
 
 /**
@@ -437,7 +518,7 @@ private fun rehearse(
 
 /**
  * The index a list page or a single read builds its responses from. [narrow] false is exactly 2.59.0: every active row of every
- * [narrowTargets] blueprint, one admission. [narrow] true loads only [inboundAggregationBlueprints] whole and discovers the rest.
+ * [narrowTargets] blueprint, one admission. [narrow] true discovers the rows the answer consults and loads only those.
  */
 internal suspend fun loadResponseIndex(
     pageRows: List<EntityService.RawEntity>,
@@ -452,23 +533,17 @@ internal suspend fun loadResponseIndex(
     val allowed = narrowTargets(definitions, definitionsByIdentifier, computed = true)
     if (narrow == null) return loadReadSet(Op.FALSE, allowed, blueprintsByIdentifier, reservation, TARGETS_ONLY_ADMISSION).snapshot
 
-    val whole = definitions.distinct().flatMap { inboundAggregationBlueprints(it, definitionsByIdentifier) }.toSet().intersect(allowed)
-    val wholeRows = if (whole.isEmpty()) {
-        EntitySnapshot(emptyList(), blueprintsByIdentifier, blueprintsById)
-    } else {
-        loadReadSet(Op.FALSE, whole, blueprintsByIdentifier, reservation, TARGETS_ONLY_ADMISSION).snapshot
-    }
-    val index = NarrowEntityIndex(blueprintsByIdentifier, allowed, whole, wholeRows, narrow)
+    val inboundSources = definitions.distinct().flatMap { inboundAggregationBlueprints(it, definitionsByIdentifier) }.toSet()
+    val index = NarrowEntityIndex(blueprintsByIdentifier, allowed, inboundSources.intersect(allowed), narrow)
     var unsettled = pageRows
     repeat(narrow.maxRounds) { round ->
         index.beginPass()
         unsettled = rehearse(index, unsettled, blueprintsById, definitionsByIdentifier, findings = round == 0)
-        val wants = index.pendingDemands()
-        if (wants.isEmpty()) {
+        if (index.settled) {
             index.seal()
             return index
         }
-        resolve(index, wants, blueprintsByIdentifier, reservation)
+        resolve(index, index.pendingDemands(), blueprintsByIdentifier, reservation, index.pendingInbound())
     }
     index.exhaustedRounds()
 }

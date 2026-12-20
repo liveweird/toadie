@@ -1472,11 +1472,12 @@ more than the heap can actually hold.
   path's); an existence-only demand and a reference-free page reserve nothing. The responses, `total` and `revision` are
   byte-identical to the switch-off path. A key outside the blueprints `narrowTargets` would have loaded is answered
   absent with no statement, exactly as the whole snapshot answers it.
-  Not narrowed: an aggregation that can look INBOUND (no `pathFilter`, or an entry starting at its own target) needs
-  "who points at this entity", which has no identity to ask by, so the source blueprints it names
-  (`inboundAggregationBlueprints`) are loaded whole, up front, with the whole-path admission (backlog: "Aggregation
-  pages still load their source blueprints whole"). Any cap (`NarrowReadLimits`: 4,096 identities, 262,144 identifier
-  characters, 24 rounds, 200,000 lookups per read), an inbound question outside the whole-loaded sources, or a lookup
+  An aggregation that can look INBOUND (no `pathFilter`, or an entry starting at its own target) asks "who points at this
+  entity" by the target's identifier (2.82.0): one constant-text probe (two JSON parameters, no content column) through
+  the V66 index names every row of the source blueprints (`inboundAggregationBlueprints`) that MAY name it, those rows
+  join the round's one `reserve`, and the exact answer is read from their relations (`.claude/docs/persistence.md` "V66:
+  entity relation targets"). Any cap (`NarrowReadLimits`: 4,096 identities, the inbound questions included, 262,144
+  identifier characters, 24 rounds, 200,000 lookups per read), an inbound question about any other blueprint, or a lookup
   the sealed index never saw abandons the narrowed attempt: its reservation is closed, and the read runs once more on
   the whole path under the same wait deadline with a fresh attempt budget. One log line on
   `ch.nokillswit.entities.EntityNarrowRead` (INFO for a cap, WARN for an undemanded lookup; at most one a minute per
@@ -1485,9 +1486,9 @@ more than the heap can actually hold.
   **Discovery runs INSIDE the read transaction, bounded:** unlike the whole path, whose evaluation runs after the
   transaction closes, the rehearsal passes hold a pooled connection while they run. The work is bounded, jq-free and
   decodes no `properties`: the response's own pure functions walk relation values, a hash lookup per answer, over rows
-  already held (the lazy inbound index over the whole-loaded sources is one linear pass over their relations, rows the
+  already held (the lazy inbound index over the loaded rows is one linear pass over their relations a round, rows the
   admission has already reserved). EVERY answer the recording index gives counts against `NarrowReadLimits.maxLookups`,
-  a whole blueprint's `row`/`targetExists` and each candidate an inbound question returns included, so a wide
+  each candidate an inbound question returns included, so a wide
   aggregation fan-out crosses the cap and falls back to the whole path, where evaluation runs outside the transaction. A
   page row whose pass noted no demand is settled (its answers can never change) and is not rehearsed again, so later
   rounds cost what is still being resolved, not the page times the rounds. The jq evaluation itself still runs after the
@@ -1498,13 +1499,13 @@ more than the heap can actually hold.
   ontology on every blueprint, page size, sort and filter and every read, and seeded randomized ontologies with hostile
   references; every case also asserts ZERO abandons), `EntityNarrowReadBudgetTest` (reference-free page on a one-byte
   ledger, the peak does not grow with unreferenced rows, the exact peak admits and one byte less is the own-request
-  `400`, a sibling's `429`, an aggregation page's peak follows its source blueprint, each cap's fallback answers the
+  `400`, a sibling's `429`, an aggregation page's peak follows the rows that name its entities, each cap's fallback answers the
   whole path's response and never books twice, an inbound fan-out over the lookup cap falls back with the same answer),
-  `NarrowEntityIndexTest` (every answer is metered, whole blueprints and inbound candidates included),
-  `EntityProbeCompletenessTest` (every lookup the response makes is one the probe makes) and
-  `EntityIdentityProbeSqlPlanTest`.
+  `NarrowEntityIndexTest` (every answer is metered, inbound candidates included),
+  `EntityProbeCompletenessTest` (every lookup the response makes is one the probe makes), `EntityRelationTargetsTest`,
+  `EntityIdentityProbeSqlPlanTest` and `EntityInboundProbeSqlPlanTest`.
 - **Exception:** `ENTITY_NARROW_READS=false` (`entityRead.narrowReads`, default `true`) is exactly the 2.59.0 read (and,
-  since 2.69.0, 2.68.0's write path: the next rule); the inbound-aggregation source blueprints above.
+  since 2.69.0, 2.68.0's write path: the next rule).
 
 #### A write judges a document against the rows it names, not the rows it might name
 
@@ -1521,8 +1522,8 @@ more than the heap can actually hold.
   nobody asked before, falls back to 2.68.0's whole `loadReadSet` and is counted (`NarrowReads.abandons`) and logged
   like a read's abandon, never an error, never a different answer. Validation is never moved outside the lock, one
   document is one transaction, and the writer stays exempt from the read ledger (the V28 lock serializes it; it holds at
-  most one probe answer and, for the public create's response, the rows that response consults — whole, before the
-  insert, for a blueprint with an inbound aggregation, so no inbound lookup is evaluated under the lock). The create
+  most one probe answer and, for the public create's response, the rows that response consults, found before the
+  insert). The create
   caps are one aggregate in 2.68.0's order with its messages. The import's create keeps neither the row nor a response.
 - **Reference:** `.claude/docs/persistence.md` "A write reads what it judges (2.69.0)"; the read twin above.
 - **Enforcement:** `EntityWriteParityTest` (two services over one database, `narrowReads` false vs true, each in its own
@@ -1532,13 +1533,12 @@ more than the heap can actually hold.
   import; and the same script under a one-identity bound, which falls back on nearly every write),
   `EntityWriteStatementsTest` (the statements the driver was asked to prepare: the same list in a small and a large
   workspace, no content read of a related blueprint, the whole twin DOES read it and its import create is the public
-  create's statements, and an inbound-aggregation create loads whole once before the insert with no discovery),
+  create's statements, and an inbound-aggregation create finds the rows naming it with one probe before the insert),
   `EntityWriteCapsTest` (the three refusals' messages, their order, each boundary and the byte boundary with team bytes
   and a soft-deleted row), `EntityProbeCompletenessTest`/`NarrowEntityIndexTest` and `EntityIdentityProbeSqlPlanTest`
   for the shared index and probe.
 - **Exception:** `ENTITY_NARROW_READS=false` is 2.68.0's write exactly, an import create included (the kill switch and
-  the comparison twin); the public create of a blueprint with an inbound aggregation still loads the response's rows
-  whole under the lock, before its insert; `delete`, a rename's cascade and the referrer sweep keep their candidate
+  the comparison twin); `delete`, a rename's cascade and the referrer sweep keep their candidate
   scans; the blueprint definitions are read per write.
 
 #### The response of a whole-workspace read is built inside its reservation
