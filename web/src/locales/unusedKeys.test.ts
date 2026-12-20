@@ -101,7 +101,7 @@ const DYNAMIC_KEY_PREFIXES: ReadonlyArray<string> = [
   // t(`entities.computed.kind.${definition.kind}`) — components/EntityComputedFieldset.tsx
   // (the ComputedPropertyKind enum).
   "entities.computed.kind.",
-  // t(`entityGraph.legend.${key}`) — pages/EntityGraph.tsx (the status legend map).
+  // t(`entityGraph.legend.${key}`) — components/EntityGraphLegend.tsx (the status legend map).
   "entityGraph.legend.",
   // t(`graph.relation.${family}`) / t(`graph.legend.${key}`) — pages/Graph.tsx.
   "graph.relation.",

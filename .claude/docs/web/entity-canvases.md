@@ -51,6 +51,21 @@ canvas as it pans and zooms. `utils/hierarchy.ts#HierarchyNode<N>` (default `Gra
 `components/GraphFoldToggle.tsx` (extracted from `CatalogGraphNode.tsx`) and the fold pill styling
 (`STATUS_STYLE`/`COLLAPSED_FACE_STYLE`) are shared verbatim by `components/EntityGraphNode.tsx`.
 
+**How `pages/EntityGraph.tsx` is cut.** The page is a composition; every piece below keeps the comments of the bugs
+it fixed, and the effect ORDER across them (fold toggle, worker, review stamp, rebuild, refit) is load-bearing, pinned
+by `EntityGraph.test.tsx` and `EntityGraph.layout.test.tsx`. Pure shaping, with its own `entityGraphCanvas.test.ts`, is
+`utils/entityGraphCanvas.ts` (`foldableGraphOf` chips + Focus thinning, `structuralJob` the layout request,
+`decorateEntityLayout` the `baseLayout` body, `styleEdges`, `withGroupFace`, `resolveCanvasView`,
+`paintHierarchyFrames`, `ENTITY_GROUPS`). Hooks: `useEntityGraphQuery` (the query run and its diagnostics, shared with
+`EntityHierarchy`), `useEntityGraphFoldToggle` (the one stable toggle, reached through a ref), `useEntityGraphCanvas`
+(live nodes/edges, review stamp, rebuild and refit effects, frames), `useEntityGraphNodeEvents` (drag persistence, the
+click guard, the node menu). Components: `EntityGraphCanvas` (the `ReactFlow` frame), `EntityGraphLayoutControls` +
+`EntityGraphLegend` (the toolbar's layout row), `EntityGraphLayoutStatus` (the persistence strip),
+`EntityGraphRelationChips`, `EntityGraphLayoutFailure`. The page keeps what ties them: the filter/hierarchy/gate chain,
+the `baseLayout` and `structural` memos (their dependency arrays ARE the re-layout contract) and the status ladder
+choosing what the body shows. The Backstage `Graph.tsx` still carries its own copies of the layout strip and drag
+guards; they differ only in their `graph.*` strings.
+
 **The forest is ONE named hierarchy of a blueprint's `hierarchyRelations`, not containment fields (v1.32.0).** A
 blueprint maps hierarchy ids — the values of the admin-curated `hierarchies` dictionary — to one of its `many: false`
 relations each, and every entity-graph edge carries `hierarchies: string[]`, the ids it is a parent link of (empty on

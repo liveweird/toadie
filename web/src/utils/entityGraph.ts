@@ -14,7 +14,7 @@ import { relationTier, withinFocus, type Tier } from "./tiers";
  * for entities), so nothing here prunes nodes.
  */
 
-/** The Phase 4 ownership edge's dotted-gray style (drawn by `pages/EntityGraph.tsx` for the
+/** The Phase 4 ownership edge's dotted-gray style (drawn by `utils/entityGraphCanvas.ts#styleEdges` for the
  *  `$team` field) — never carries a hierarchy id (the server never flags one both ways) and
  *  folds like any other relation (`toFoldable` below carries `ownership` edges through
  *  unchanged). */

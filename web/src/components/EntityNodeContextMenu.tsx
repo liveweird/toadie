@@ -21,8 +21,8 @@ export type EntityNodeContextMenuTarget = {
  * The Entity graph's node context menu (v2.2.0): a CONTROLLED Mantine `Menu` anchored at the
  * pointer rather than at a rendered trigger — a canvas node is not a DOM element `Menu.Target`
  * can wrap, so the target is an invisible 1×1 element positioned at the right-click coordinates
- * instead. Open, Copy link and Edit (2.44.0) lead the menu, the query actions follow. Renders nothing while [target] is null; the caller (`EntityGraph.tsx`) owns the
- * `onNodeContextMenu` handler that produces one.
+ * instead. Open, Copy link and Edit (2.44.0) lead the menu, the query actions follow. Renders nothing while [target] is null; the caller (`EntityGraph.tsx`, through
+ * `hooks/useEntityGraphNodeEvents.ts`) owns the `onNodeContextMenu` handler that produces one.
  */
 export default function EntityNodeContextMenu({
   target,
