@@ -26,7 +26,8 @@ function titlesOf(file) {
 }
 
 // `persistence.md` "Entity versions", .claude/docs/security.md "Telemetry", with the comment's line breaks in between.
-const POINTER = /(?<doc>[\w./-]*[\w-]+\.md)`?\)?,?\s*(?:—\s*)?"(?<title>[\w`$][^"\n]{2,140})"/g;
+// The lookbehind starts a match only at the beginning of a path-like run: without it every character of a long token retried the whole run (quadratic, ~2 s).
+const POINTER = /(?<![\w./-])(?<doc>[\w./-]*[\w-]\.md)`?\)?,?\s*(?:—\s*)?"(?<title>[\w`$][^"\n]{2,140})"/g;
 const FROZEN = [/\/db\/migration\//, /conformance-contract\//, /^web\/src\/changelog\//, /^web\/src\/test\/docs\.test\.js$/];
 const SOURCES = /\.(md|kt|kts|ts|tsx|js|mjs|yml|yaml|sh|toml)$/;
 

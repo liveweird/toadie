@@ -13,7 +13,7 @@ import ch.nokillswit.entities.EntityBulkStatus
 import ch.nokillswit.entities.EntityBulkTarget
 import ch.nokillswit.entities.EntityRequest
 import ch.nokillswit.entities.EntityService
-import ch.nokillswit.entities.EntityWriteKind
+import ch.nokillswit.entities.EntityWriteIntent
 import ch.nokillswit.entities.baselineJson
 import ch.nokillswit.entities.bulkChange
 import ch.nokillswit.entities.import
@@ -255,13 +255,13 @@ class EntityVersionWriteTest {
             val declined = request(bp, "declined", title = "Declined")
 
             val kept = service.update(
-                created.id, whole.copy(sourceUrl = url), actor, SourceWrite.Reviewed(url, baselineJson(declined, declined.toDocument())),
-                created.updatedAt, EntityWriteKind.SYNC_KEPT_LOCAL,
+                created.id, whole.copy(sourceUrl = url), actor,
+                EntityWriteIntent.KeepLocal(url, baselineJson(declined, declined.toDocument())), created.updatedAt,
             )
             assertEquals(1, kept.affected)
             assertEquals(1, TestEntityVersions.count(created.id), "a kept-local review changes no document")
 
-            service.update(created.id, whole, actor, kind = EntityWriteKind.UNLINK, expectedUpdatedAt = kept.updatedAt)
+            service.update(created.id, whole, actor, EntityWriteIntent.Unlink(), expectedUpdatedAt = kept.updatedAt)
             assertEquals(1, TestEntityVersions.count(created.id), "an unlink changes no document")
             TestEntityVersions.assertInvariants(created.id)
         } finally {

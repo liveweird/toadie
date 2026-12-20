@@ -2,9 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ActionIcon, Alert, Anchor, Badge, Box, CloseButton, Group, Menu, Paper, Stack, Text, Tooltip } from "@mantine/core";
 import { Link as RouterLink, useNavigate } from "react-router-dom";
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { IconChevronDown, IconChevronRight, IconChevronsDown, IconChevronsUp, IconPin, IconSitemap } from "@tabler/icons-react";
-import { deleteEntity, getEntityGraph, type EntityGraphNode } from "../api/entities";
+import { deleteEntity, type EntityGraphNode } from "../api/entities";
 import type { EntityReviewStatus } from "../api/entityReview";
 import EntityFindingsBadge from "../components/EntityFindingsBadge";
 import BulkChangeButton from "../components/BulkChangeButton";
@@ -23,7 +23,7 @@ import { singleVisibleBlueprint } from "../utils/entityBulk";
 import { useEntityReviewStatus } from "../hooks/useEntityReviewStatus";
 import { useEntityGraphFilterState } from "../hooks/useEntityGraphFilterState";
 import { useEntityQuery } from "../hooks/useEntityQuery";
-import { useQueryDiagnostics } from "../hooks/useQueryDiagnostics";
+import { useEntityGraphQuery } from "../hooks/useEntityGraphQuery";
 import { useHierarchies } from "../hooks/useHierarchies";
 import { useBlueprints } from "../hooks/useBlueprints";
 import { useStoredState, isString } from "../hooks/useStoredState";
@@ -33,7 +33,6 @@ import { entityDeleteErrorMessage } from "../utils/entityForm";
 import { findPlacement } from "../utils/hierarchy";
 import { branchKeys, flattenTree, type TreeRow } from "../utils/treeRows";
 import { loadErrorMessage } from "../utils/saveError";
-import { queryProblemDiagnostics } from "../utils/queryDiagnostics";
 import { blueprintTierLookup, type Tier } from "../utils/tiers";
 import LoadingBlock from "../components/LoadingBlock";
 import VirtualTreeList from "../components/VirtualTreeList";
@@ -153,28 +152,9 @@ export default function EntityHierarchy() {
   const hierarchyId = effectiveHierarchyId(storedHierarchyId, hierarchies.map((h) => h.value));
 
   const query = useEntityQuery();
-  const { diagnostics: liveDiagnostics } = useQueryDiagnostics(query.draft);
-
-  const { data, isLoading, isError, error } = useQuery({
-    queryKey: ["entities", "graph", filters.values, query.applied],
-    queryFn: () => getEntityGraph({ ...filters.values, query: query.applied || undefined }),
-    enabled: filters.ready && !filters.noBlueprints,
-    placeholderData: keepPreviousData,
-  });
-  // See EntityGraph.tsx — `enabled: false` does not clear a cached `keepPreviousData` result,
-  // so every derived shaping below reads THIS, never `data` directly.
-  const graph = filters.ready && !filters.noBlueprints ? data : undefined;
-
-  // The last RUN query's own diagnostics win over the live typing-check ones — see EntityGraph.
-  // A refused run carries `diagnostics`; they describe the APPLIED text, so the bar shows them
-  // only while the draft still equals it (afterwards the live check takes over — the run's
-  // positions would land on the wrong characters), but the generic load-failed alert stays
-  // suppressed either way: the failure is the query, and the bar is its error surface.
-  const refusedRun = isError ? queryProblemDiagnostics(error) : [];
-  const runDiagnostics = query.draft === query.applied ? refusedRun : [];
-  const diagnostics = runDiagnostics.length > 0 ? runDiagnostics : liveDiagnostics;
+  const { graph, isLoading, isError, error, refusedRun, runDiagnostics, diagnostics, appliedCount } =
+    useEntityGraphQuery(filters, query);
   const completionSchema = useMemo(() => ({ blueprints, hierarchies: hierarchies.map((h) => h.value) }), [blueprints, hierarchies]);
-  const appliedCount = query.applied ? (filters.noBlueprints ? 0 : graph?.nodes.length) : undefined;
 
   const roots = useMemo(() => (graph ? buildEntityHierarchy(graph, hierarchyId) : []), [graph, hierarchyId]);
   const placement = useMemo(() => (pinnedId ? findPlacement(roots, pinnedId) : null), [roots, pinnedId]);

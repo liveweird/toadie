@@ -210,7 +210,8 @@ describe("EntityBulkChange page", () => {
     expect(screen.getByRole("button", { name: "Change a field" })).toBeDisabled();
     await user.click(screen.getByRole("checkbox", { name: "Select S0" }));
     expect(screen.getByRole("button", { name: "Change a field" })).toBeEnabled();
-  });
+    // 201 rows re-render on every selection click; ~1.4 s alone, over the 5 s default on a loaded runner.
+  }, 30_000);
 
   test("picking another blueprint updates the URL, refetches and starts from an empty selection", async () => {
     const user = userEvent.setup();

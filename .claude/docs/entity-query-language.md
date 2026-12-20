@@ -27,8 +27,8 @@ Decisions, all taken 2026-09-12 and pinned here:
 - **Hand-written recursive descent** (no ANTLR, no new server dependency): the subset is small,
   every rejection message is ours, and the parser stops at its FIRST syntax error (a recursive-
   descent parser cannot resynchronize meaningfully); the validator reports EVERY finding it can.
-- **In memory, behind interfaces** (`QueryExecutor`, `QueryGraph`) so a different executor can
-  arrive later without touching the parser, the validator or the service.
+- **In memory, behind the `QueryGraph` interface** so a different graph source can arrive later
+  without touching the parser, the validator or the service.
 - **RETURN yields entities only** — the variables listed (or `*`) bind entities; those entities
   become the SHOWN set. No projections, no aggregates, no functions.
 - **WHERE sees STORED properties + the nine metas only** (`$identifier`, `$title`, `$blueprint`,

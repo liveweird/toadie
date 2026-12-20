@@ -199,7 +199,7 @@ groups and keeps its 2.22.0 behaviour), the *tree-only layout* is on both canvas
 (`utils/graphGroups.ts`, `components/EntityGroupNode.tsx`): a root with no hierarchy parent and nothing drawn beneath it
 (users, orphans) has no fold info, so `topLevelFold` cannot collapse it and the "top level" still drew 86 / 206 / 414 /
 814 nodes at 1,000 / 2,500 / 5,000 / 10,000 entities (the panel from 5,000). `useLargeGraphGate` therefore takes an
-optional `GroupSpec` (`ENTITY_GROUPS` in `pages/EntityGraph.tsx`: key = blueprint) and, ONLY while the plain top level
+optional `GroupSpec` (`ENTITY_GROUPS` in `utils/entityGraphCanvas.ts`: key = blueprint) and, ONLY while the plain top level
 would still exceed `LARGE_GRAPH_NODES` AND the grouped one fits, adds one synthetic root `group:<blueprint>` per
 blueprint with at least TWO flat top-level nodes (a group id never contains `|` and a real node id always does — a
 blueprint identifier may itself contain `:`, so `isGroupId` checks `group:` and the absent `|`), moves those nodes under

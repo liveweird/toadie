@@ -14,7 +14,7 @@ import ch.nokillswit.entities.EntityBulkTarget
 import ch.nokillswit.entities.EntityEventType
 import ch.nokillswit.entities.EntityRequest
 import ch.nokillswit.entities.EntityService
-import ch.nokillswit.entities.EntityWriteKind
+import ch.nokillswit.entities.EntityWriteIntent
 import ch.nokillswit.entities.baselineJson
 import ch.nokillswit.entities.toDocument
 import ch.nokillswit.infra.fetch.SourceWrite
@@ -442,8 +442,8 @@ class EntityAtomicHistoryTest {
                 created.map { row ->
                     runCatching {
                         service.update(
-                            row.id, request(bpId, row.identifier).copy(sourceUrl = url), actor, SourceWrite.Reviewed(url, declinedBaseline),
-                            row.updatedAt, EntityWriteKind.SYNC_KEPT_LOCAL,
+                            row.id, request(bpId, row.identifier).copy(sourceUrl = url), actor,
+                            EntityWriteIntent.KeepLocal(url, declinedBaseline), row.updatedAt,
                         )
                     }
                 }
@@ -466,7 +466,7 @@ class EntityAtomicHistoryTest {
                 created.map { row ->
                     runCatching {
                         val whole = request(bpId, row.identifier)
-                        service.update(row.id, whole, actor, kind = EntityWriteKind.UNLINK, expectedUpdatedAt = row.updatedAt)
+                        service.update(row.id, whole, actor, EntityWriteIntent.Unlink(), expectedUpdatedAt = row.updatedAt)
                     }
                 }
             }

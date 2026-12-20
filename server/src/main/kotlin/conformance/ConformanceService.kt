@@ -1,5 +1,6 @@
 package ch.nokillswit.conformance
 
+import ch.nokillswit.entities.ENTITY_FULL_ROW_RATIO
 import ch.nokillswit.entities.EntityService
 import ch.nokillswit.entities.ScopeAttempt
 import ch.nokillswit.entities.ScopeMember
@@ -47,9 +48,9 @@ internal const val DEFAULT_MAX_RULES = 1000
 /**
  * What one rule read reserves against the read ledger, per stored document byte: the raw text held (1) + the decoded body (~4.5, the
  * `ENTITY_FULL_ROW_RATIO` derivation: JSON heap is ~1.5x raw for relations and ~4.5x for properties) + the response copy sharing it,
- * rounded up to the entity read's own 8. A 4 MiB push (the body cap) reserves 32 MiB of the 64 MiB ledger.
+ * rounded up to the entity read's own [ENTITY_FULL_ROW_RATIO] (8). A 4 MiB push (the body cap) reserves 32 MiB of the 64 MiB ledger.
  */
-internal const val RULE_READ_RATIO = 8L
+internal const val RULE_READ_RATIO = ENTITY_FULL_ROW_RATIO
 
 /** The most bytes the stored rule documents may total across every row: a thousand multi-MiB rules must not be able to fill the disk. */
 internal const val MAX_RULE_DOCUMENT_BYTES = 64L * 1024 * 1024

@@ -1002,7 +1002,7 @@ foreign edit intact with no audit line and no event, list/relation/team fields e
 the resolution rules, `requireStoredSomewhere`, `newFindings` and the stale-fields planner in `EntityBulkPlanTest`;
 `EntityBulkChangeTest` plants stale documents straight in the table (`plantDocument`) for the row-by-row dry-run parity,
 the null-valued and computed-shadowed key, the stored-by-none `400`, the strict gate under the lock
-(`EntityService.update` with `EntityWriteKind.BULK_CLEAR_UNDECLARED`: a pre-existing finding is left, a new one refused)
+(`EntityService.update` with `EntityWriteIntent.BulkClear`: a pre-existing finding is left, a new one refused)
 and the discovery endpoint with its ledger `400`/`429`; `EntityEventsTest` pins the always-a-change rule for a
 disappearing undeclared key.
 
@@ -1994,3 +1994,19 @@ alone on a fresh container finds its tables.
 - **Reference:** the test files above.
 - **Enforcement:** `./gradlew :server:test` (rides `build`).
 - **Exception:** none.
+
+### Package direction
+
+- **Applies when:** a file under `server/src/main/kotlin/<area>/` imports (or names, fully qualified as `ch.nokillswit.<area>.`) a
+  class of another top-level area, or an area is added, split or removed.
+- **Requirement:** the area -> area dependencies are a ratchet that only shrinks. `PackageDirectionTest` reads every import line (and every
+  fully-qualified use outside a comment or a string literal) of the main sources, maps each file to its top-level directory and compares
+  the edges with the committed `allowedEdges`: a NEW edge fails the test naming the file that adds it (reconsider the direction, or extend
+  the list deliberately in the same change), and a listed edge that no longer exists fails it too (remove it). The area pairs that import
+  each other today are listed apart in `mutualPairs` (35 today: `infra` with most features, `catalog` with its registries, `entities` with blueprints,
+  conformance, conversion, entityquery and plugins, ...): they are cycles to untangle,
+  never to extend, so a new mutual pair fails the test and a pair that stops being mutual must leave the list. The scan itself is tested on
+  synthetic sources (a new edge, a vanished edge, a new cycle, comments and string literals ignored).
+- **Reference:** `server/src/test/kotlin/PackageDirectionTest.kt`; the area map in `.claude/docs/package-layout.md`.
+- **Enforcement:** `./gradlew :server:test --tests "ch.nokillswit.PackageDirectionTest"` (rides `build`/`check`).
+- **Exception:** none; the edge lists are the exception list, and each entry is meant to be deleted.

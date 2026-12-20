@@ -15,6 +15,7 @@ import io.ktor.server.routing.*
 import io.ktor.server.plugins.swagger.*
 import io.ktor.server.plugins.bodylimit.*
 import io.ktor.server.plugins.mutableOriginConnectionPoint
+import ch.nokillswit.infra.validation.intPropertyOrNull
 
 /**
  * Global request-body ceiling: a memory-DoS backstop, not a business rule — every payload
@@ -66,8 +67,7 @@ fun Application.configureHttp() {
     // (rate-limit buckets) and scheme (HTTPS redirect) are the real client's, not the proxy's.
     // Off by default: honoring these headers from direct clients would let them spoof both.
     if (environment.config.propertyOrNull("http.behindProxy")?.getString()?.toBoolean() == true) {
-        val proxyHops = environment.config.propertyOrNull("http.proxyHops")?.getString()
-            ?.takeIf { it.isNotBlank() }?.toInt() ?: 1
+        val proxyHops = environment.config.intPropertyOrNull("http.proxyHops", blankIsAbsent = true) ?: 1
         require(proxyHops >= 1) { "http.proxyHops must be >= 1 (was $proxyHops)" }
         // HAProxy's `option forwardedfor` APPENDS a fresh X-Forwarded-For header LINE instead of
         // merging into a line the client already sent, so the request can carry the client's own

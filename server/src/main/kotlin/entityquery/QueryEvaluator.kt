@@ -5,9 +5,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import java.util.IdentityHashMap
 
 /**
- * The entity query language's evaluator (`.claude/docs/entity-query-language.md`, "Semantics"): a plain in-memory join/BFS engine over a [QueryGraph], behind the [QueryExecutor]
- * seam so a future implementation (a real graph store) can swap in without touching the parser/
- * validator. Pure, DB-free, suspend throughout so [QueryBudget.checkpoint] can cooperate with
+ * The entity query language's evaluator (`.claude/docs/entity-query-language.md`, "Semantics"): a plain in-memory join/BFS engine over a [QueryGraph]
+ * ([InMemoryQueryExecutor]). Pure, DB-free, suspend throughout so [QueryBudget.checkpoint] can cooperate with
  * caller cancellation — no worker pool, unlike the jq evaluator (`entities/JqCalculation.kt`):
  * this loop never blocks on I/O.
  */
@@ -16,14 +15,9 @@ import java.util.IdentityHashMap
 data class QueryResult(val rows: List<QueryRow>)
 
 // VariableSlots is internal (QueryValidator.kt) — every member that would otherwise expose it
-// (the executor's own `execute` and this file's `runEntityQuery`) is `internal` too; a caller
-// outside the module (there is none yet — PR2's service lands in this same module) would go
-// through a future public wrapper that parses/validates/executes in one call instead.
-
-/** The evaluation seam: one query, already validated and slot-bound, executed over one [graph] under one [budget]. */
-internal interface QueryExecutor {
-    suspend fun execute(query: Query, slots: VariableSlots, graph: QueryGraph, budget: QueryBudget): QueryResult
-}
+// (the executor's `execute` and this file's `runEntityQuery`) is `internal` too; a caller
+// outside the module (there is none: the entity service, `entities/EntityGraphRead.kt`, is in
+// this same module) would go through a future public wrapper that parses/validates/executes in one call instead.
 
 /**
  * One join/binding: a slot-indexed [nodes] array, `null` for a slot not yet (or never) matched,
@@ -42,24 +36,24 @@ private typealias PatternState = Pair<Binding, Array<QueryRow?>>
 
 /**
  * Parses [text], validates it against [graph]'s own schema, and executes it — the one seam a
- * caller (a test, or the PR2 service) needs. Throws [QueryException] on any parse/validation
+ * caller (a test, or the entity service) needs. Throws [QueryException] on any parse/validation
  * failure; [QueryBudgetExceeded] and [kotlinx.coroutines.CancellationException] propagate
- * unchanged from [executor].
+ * unchanged from [InMemoryQueryExecutor.execute].
  */
 internal suspend fun runEntityQuery(
     text: String,
     graph: QueryGraph,
     budget: QueryBudget,
-    executor: QueryExecutor = InMemoryQueryExecutor(),
 ): QueryResult {
     val query = parseEntityQuery(text)
     val (diagnostics, slots) = validateAndBind(query, QuerySchema(graph.blueprints, graph.hierarchies))
     if (diagnostics.isNotEmpty()) throw QueryException(diagnostics)
-    return executor.execute(query, slots, graph, budget)
+    return InMemoryQueryExecutor().execute(query, slots, graph, budget)
 }
 
-internal class InMemoryQueryExecutor : QueryExecutor {
-    override suspend fun execute(query: Query, slots: VariableSlots, graph: QueryGraph, budget: QueryBudget): QueryResult {
+/** Executes one query, already validated and slot-bound, over one [QueryGraph] under one [QueryBudget]. */
+internal class InMemoryQueryExecutor {
+    suspend fun execute(query: Query, slots: VariableSlots, graph: QueryGraph, budget: QueryBudget): QueryResult {
         var bindings: List<Binding> = listOf(Binding(arrayOfNulls(slots.nodes.size), arrayOfNulls(slots.edges.size)))
         // Node variables introduced by the clauses processed so far — clause patterns only, NEVER an
         // EXISTS block's locals. An OPTIONAL MATCH that names one of them must anchor on THAT

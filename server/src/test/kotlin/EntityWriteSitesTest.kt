@@ -133,7 +133,7 @@ class EntityWriteSitesTest {
         val files = listOf(
             "entities/SharedWorkspace.kt", "entities/EntityWorkspaceRead.kt", "entities/EntityGraph.kt", "entities/EntityGraphRead.kt",
             "entities/EntitySharedRead.kt", "entities/EntityScopeRead.kt", "entities/EntityMergeRead.kt", "entities/EntityExportRead.kt",
-            "entities/EntityErrors.kt",
+            "entities/EntityErrors.kt", "entities/EntityErrorFindings.kt",
         )
         for (file in files) {
             val code = withoutComments(root.resolve(file).readText())

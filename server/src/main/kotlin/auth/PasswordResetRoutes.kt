@@ -5,6 +5,7 @@ import ch.nokillswit.authz.TooManyRequestsException
 import ch.nokillswit.authz.UnauthorizedException
 import ch.nokillswit.infra.mail.mailAppUrl
 import ch.nokillswit.infra.mail.mailer
+import ch.nokillswit.infra.validation.longProperty
 import ch.nokillswit.plugins.normalizedPath
 import ch.nokillswit.plugins.respondProblem
 import ch.nokillswit.users.MAX_EMAIL_LENGTH
@@ -54,9 +55,9 @@ fun Application.configurePasswordResetRoutes() {
     val resets = attributes[PasswordResetServiceKey]
     val mailer = mailer()
     val appUrl = resetAppUrl(mailAppUrl(), developmentMode)
-    val ttlSeconds = environment.config.property("security.passwordReset.tokenTtlSeconds").getString().toLong()
+    val ttlSeconds = environment.config.longProperty("security.passwordReset.tokenTtlSeconds")
     val throttle = PasswordResetThrottle(
-        minIntervalMillis = environment.config.property("security.passwordReset.minIntervalSeconds").getString().toLong() * 1000,
+        minIntervalMillis = environment.config.longProperty("security.passwordReset.minIntervalSeconds") * 1000,
     )
     // Setup also covers rate-limit/malformed-body failures before the handler runs.
     intercept(ApplicationCallPipeline.Setup) {

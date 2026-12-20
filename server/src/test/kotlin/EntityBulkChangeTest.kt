@@ -14,10 +14,9 @@ import ch.nokillswit.entities.EntityBulkStatus
 import ch.nokillswit.entities.EntityBulkTarget
 import ch.nokillswit.entities.EntityEventType
 import ch.nokillswit.entities.EntityInvalidException
-import ch.nokillswit.entities.EntityWriteKind
+import ch.nokillswit.entities.EntityWriteIntent
 import ch.nokillswit.entities.MAX_BULK_ITEMS
 import ch.nokillswit.entities.UndeclaredClear
-import ch.nokillswit.infra.fetch.SourceWrite
 import ch.nokillswit.entities.EntityRequest
 import ch.nokillswit.entities.EntityResponse
 import ch.nokillswit.entities.EntityService
@@ -711,7 +710,6 @@ class EntityBulkChangeTest {
             val actor = seedOwner("bulk-gate-actor")
             val world = user.world(actor)
             val ghost = UndeclaredClear(BulkSection.PROPERTIES, "ghost")
-            val keep = SourceWrite.Keep
             try {
                 plantDocument(world.a.id, """{"properties":{"tier":"bronze","ghost":"x"},"relations":{}}""")
                 val stored = user.entity(world.a.id)
@@ -720,18 +718,14 @@ class EntityBulkChangeTest {
                 )
                 val clean = buildJsonObject { put("tier", "bronze") }
                 // the ordinary strict write refuses the stale entity for its pre-existing violation, ...
-                assertFailsWith<EntityInvalidException> { service.update(stored.id, after(clean), actor, keep, stored.updatedAt) }
+                assertFailsWith<EntityInvalidException> {
+                    service.update(stored.id, after(clean), actor, expectedUpdatedAt = stored.updatedAt)
+                }
                 // ... a bulk row of the SAME shape in the ordinary kind too ...
                 assertFailsWith<EntityInvalidException> {
-                    service.update(stored.id, after(clean), actor, keep, stored.updatedAt, EntityWriteKind.BULK, "run-x")
+                    service.update(stored.id, after(clean), actor, EntityWriteIntent.Bulk("run-x"), stored.updatedAt)
                 }
-                // ... the undeclared kind must name its key, and only it
-                assertFailsWith<IllegalArgumentException> {
-                    service.update(stored.id, after(clean), actor, keep, stored.updatedAt, EntityWriteKind.BULK_CLEAR_UNDECLARED, "run-x")
-                }
-                assertFailsWith<IllegalArgumentException> {
-                    service.update(stored.id, after(clean), actor, keep, stored.updatedAt, EntityWriteKind.BULK, "run-x", ghost)
-                }
+                // (the undeclared kind naming its key, and only it, is no longer a run-time rule: EntityWriteIntent.BulkClear carries one)
                 // ... a body that is NOT the stored row minus the key is refused under the lock, whatever the lenient gate would say:
                 // a changed value, an added key, a changed title, and a body that still holds the key
                 val differing = mapOf(
@@ -742,18 +736,14 @@ class EntityBulkChangeTest {
                 )
                 differing.forEach { (name, body) ->
                     assertFailsWith<BadRequestException>(name) {
-                        service.update(
-                            stored.id, body, actor, keep, stored.updatedAt, EntityWriteKind.BULK_CLEAR_UNDECLARED, "run-y", ghost,
-                        )
+                        service.update(stored.id, body, actor, EntityWriteIntent.BulkClear("run-y", ghost), stored.updatedAt)
                     }
                 }
                 assertNotNull(user.entity(world.a.id).properties["ghost"], "a refused write stored nothing")
                 assertEquals(1, TestEntityEvents.of(stored.id).size, "and minted no event")
 
                 // the pure clear stores while the enum violation it did not cause stays
-                val written = service.update(
-                    stored.id, after(clean), actor, keep, stored.updatedAt, EntityWriteKind.BULK_CLEAR_UNDECLARED, "run-z", ghost,
-                )
+                val written = service.update(stored.id, after(clean), actor, EntityWriteIntent.BulkClear("run-z", ghost), stored.updatedAt)
                 assertEquals(1, written.affected)
                 val event = TestEntityEvents.of(stored.id).last()
                 assertEquals("bulk", event.params["origin"])
@@ -799,9 +789,7 @@ class EntityBulkChangeTest {
                 ),
             )
             val refused = assertFailsWith<EntityInvalidException> {
-                service.update(
-                    stored.id, clean, actor, SourceWrite.Keep, stored.updatedAt, EntityWriteKind.BULK_CLEAR_UNDECLARED, "run-r", ghost,
-                )
+                service.update(stored.id, clean, actor, EntityWriteIntent.BulkClear("run-r", ghost), stored.updatedAt)
             }
             assertEquals(listOf("ENUM_MISMATCH"), refused.findings.map { it.code }, "the pre-existing violation now blocks the clear")
             assertNotNull(user.entity(world.a.id).properties["ghost"], "nothing was stored")

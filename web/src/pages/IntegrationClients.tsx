@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ParseKeys } from "i18next";
 import { Navigate } from "react-router-dom";
 import {
@@ -17,7 +17,7 @@ import {
   Text,
   TextInput,
 } from "@mantine/core";
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconEyeOff, IconKey, IconKeyOff, IconListCheck, IconPlus, IconRotate } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import DataTable from "../components/DataTable";
@@ -31,7 +31,7 @@ import {
   setIntegrationClientCheckIds,
   setIntegrationClientResultsDiscount,
 } from "../api/integrationClients";
-import { ownsCurrentSession, sessionBoundary } from "../api/http";
+import { ownsCurrentSession, sessionBoundary, type SessionBoundary } from "../api/http";
 import { isAdmin } from "../api/session";
 import { subscribeAuthLifecycle } from "../auth";
 import { useConformanceEnabled } from "../hooks/useConformanceEnabled";
@@ -83,22 +83,120 @@ export default function IntegrationClients() {
   const [checkIds, setCheckIds] = useState<string[]>([]);
   const [checkIdsTouched, setCheckIdsTouched] = useState(false);
   const [created, setCreated] = useState<IntegrationClientCreated | null>(null);
-  const [createError, setCreateError] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
   const [revokeTarget, setRevokeTarget] = useState<IntegrationClient | null>(null);
-  const [revokeError, setRevokeError] = useState<string | null>(null);
-  const [revoking, setRevoking] = useState(false);
   const [revokeAlsoDiscount, setRevokeAlsoDiscount] = useState(false);
   const [revokedNotice, setRevokedNotice] = useState<string | null>(null);
   const [editTarget, setEditTarget] = useState<IntegrationClient | null>(null);
   const [editCheckIds, setEditCheckIds] = useState<string[]>([]);
-  const [editError, setEditError] = useState<string | null>(null);
-  const [editing, setEditing] = useState(false);
   const [discountTarget, setDiscountTarget] = useState<IntegrationClient | null>(null);
-  const [discountError, setDiscountError] = useState<string | null>(null);
-  const [discounting, setDiscounting] = useState(false);
   const admin = isAdmin();
   const conformanceEnabled = useConformanceEnabled(admin);
+
+  /** Everything a revoke or a discount can have moved: the registry, the rule pages and every entity's Rules section. */
+  async function refreshAfterChange() {
+    await queryClient.invalidateQueries({ queryKey: ["integrationClients"] });
+    void queryClient.invalidateQueries({ queryKey: ["conformance"] });
+    void queryClient.invalidateQueries({ queryKey: ["entities", "conformance"] });
+  }
+
+  /**
+   * The discount that follows a revoke that already committed (the server allows it on a revoked key): null when it went through,
+   * else the sentence saying the key IS revoked but its results are still counted. A login that replaced the one that asked never
+   * sends it (it would go out under another account), and says so just the same.
+   */
+  async function discountRevoked(target: IntegrationClient, owner: SessionBoundary): Promise<string | null> {
+    const failure = t("integration.error.revokedNotDiscounted", { name: target.name });
+    if (!ownsCurrentSession(owner)) return failure;
+    try {
+      await setIntegrationClientResultsDiscount(target.id, true);
+      return null;
+    } catch {
+      return failure;
+    }
+  }
+
+  // Each write carries the session it was asked under in its variables (never the API key: see `create`). On the success path it
+  // re-checks `ownsCurrentSession` after every await, so a late success from a replaced login changes nothing. The failure path
+  // relies on `reset()` on the auth lifecycle (below), which detaches an in-flight write from the page, so its late error never
+  // renders. The pending and failed states are the mutation's own.
+  //
+  // `isPending` reaches this component one scheduler tick after `mutate()`, so it cannot stop a second click in that window: this
+  // synchronous in-flight set does (set before `mutate`, cleared in the write's `onSettled` and on the auth-change reset; a
+  // late settle of a write the reset detached may clear a newer one's flag, which is the only way two could overlap).
+  const inFlight = useRef(new Set<"create" | "revoke" | "saveIds" | "discount">());
+  function begin(write: "create" | "revoke" | "saveIds" | "discount"): boolean {
+    if (inFlight.current.has(write)) return false;
+    inFlight.current.add(write);
+    return true;
+  }
+  const create = useMutation({
+    // The response holds the only copy of the API key. It goes straight to component state and the mutation resolves with
+    // nothing, so the key is never in the mutation cache (which keeps `data` after a success).
+    mutationFn: async (input: { name: string; scope: IntegrationScope; checkIds: string[]; owner: SessionBoundary }) => {
+      const response = await createIntegrationClient(input.name, input.scope, input.scope === "report" ? input.checkIds : undefined);
+      if (!ownsCurrentSession(input.owner)) return;
+      // Show the only copy immediately. A slow or failed list refresh must never hide it.
+      setCreated(response);
+      setName("");
+      setScope("read");
+      setCheckIds([]);
+      setCheckIdsTouched(false);
+      // Ownership was checked immediately before this call. A response arriving after a
+      // replacement session never invalidates that session's cache.
+      void queryClient.invalidateQueries({ queryKey: ["integrationClients"] });
+    },
+    onSettled: () => inFlight.current.delete("create"),
+  });
+
+  const revoke = useMutation({
+    mutationFn: async (input: { target: IntegrationClient; alsoDiscount: boolean; owner: SessionBoundary }) => {
+      await revokeIntegrationClient(input.target.id);
+      return { notice: input.alsoDiscount ? await discountRevoked(input.target, input.owner) : null };
+    },
+    onSuccess: async ({ notice }, { target, owner }) => {
+      // The revoke committed whatever happened to the discount, and the session may have changed meanwhile: never silent.
+      if (notice !== null) setRevokedNotice(notice);
+      if (!ownsCurrentSession(owner)) return;
+      setCreated((current) => (current?.client.id === target.id ? null : current));
+      await refreshAfterChange();
+      if (!ownsCurrentSession(owner)) return;
+      if (notice === null) showSuccessToast(t("integration.toast.revoked"));
+      setRevokeTarget(null);
+    },
+    onSettled: () => inFlight.current.delete("revoke"),
+  });
+
+  const saveIds = useMutation({
+    mutationFn: (input: { target: IntegrationClient; checkIds: string[]; owner: SessionBoundary }) =>
+      setIntegrationClientCheckIds(input.target.id, input.checkIds),
+    onSuccess: async (_client, { owner }) => {
+      if (!ownsCurrentSession(owner)) return;
+      await queryClient.invalidateQueries({ queryKey: ["integrationClients"] });
+      if (!ownsCurrentSession(owner)) return;
+      showSuccessToast(t("integration.toast.saved"));
+      setEditTarget(null);
+    },
+    onSettled: () => inFlight.current.delete("saveIds"),
+  });
+
+  const discount = useMutation({
+    mutationFn: (input: { target: IntegrationClient; discounted: boolean; owner: SessionBoundary }) =>
+      setIntegrationClientResultsDiscount(input.target.id, input.discounted),
+    onSuccess: async (_client, { discounted, owner }) => {
+      if (!ownsCurrentSession(owner)) return;
+      // The status of every record may have moved: the rule pages and entity rules read it fresh.
+      await refreshAfterChange();
+      if (!ownsCurrentSession(owner)) return;
+      showSuccessToast(t(discounted ? "integration.toast.discounted" : "integration.toast.counted"));
+      setDiscountTarget(null);
+    },
+    onSettled: () => inFlight.current.delete("discount"),
+  });
+
+  const { reset: resetCreate } = create;
+  const { reset: resetRevoke } = revoke;
+  const { reset: resetSaveIds } = saveIds;
+  const { reset: resetDiscount } = discount;
 
   useEffect(() => subscribeAuthLifecycle(() => {
     // The one-time key and every pending form/modal belong to the login family that created
@@ -110,21 +208,18 @@ export default function IntegrationClients() {
     setCheckIds([]);
     setCheckIdsTouched(false);
     setCreated(null);
-    setCreateError(null);
-    setCreating(false);
     setRevokeTarget(null);
-    setRevokeError(null);
-    setRevoking(false);
     setRevokeAlsoDiscount(false);
     setRevokedNotice(null);
     setEditTarget(null);
     setEditCheckIds([]);
-    setEditError(null);
-    setEditing(false);
     setDiscountTarget(null);
-    setDiscountError(null);
-    setDiscounting(false);
-  }), []);
+    inFlight.current.clear();
+    resetCreate();
+    resetRevoke();
+    resetSaveIds();
+    resetDiscount();
+  }), [resetCreate, resetRevoke, resetSaveIds, resetDiscount]);
 
   const { data, isLoading, isError, error } = useQuery({
     queryKey: ["integrationClients", page, pageSize],
@@ -140,156 +235,33 @@ export default function IntegrationClients() {
   // A Report key must be bound to its check ids at creation; every other scope sends none.
   const createCheckIdsProblem = scope === "report" ? checkIdsProblem(checkIds) : null;
 
-  async function addClient() {
-    const owner = sessionBoundary();
-    setCreating(true);
-    setCreateError(null);
-    try {
-      const response = await createIntegrationClient(trimmedName, scope, scope === "report" ? checkIds : undefined);
-      if (!ownsCurrentSession(owner)) return;
-      // Show the only copy immediately. A slow or failed list refresh must never hide it.
-      setCreated(response);
-      setName("");
-      setScope("read");
-      setCheckIds([]);
-      setCheckIdsTouched(false);
-      setCreating(false);
-      // Ownership was checked immediately before this call. A response arriving after a
-      // replacement session never invalidates that session's cache.
-      void queryClient.invalidateQueries({ queryKey: ["integrationClients"] });
-    } catch (err) {
-      if (!ownsCurrentSession(owner)) return;
-      setCreateError(
-        saveErrorMessage(err, t, {
-          forbidden: "integration.error.permission",
-          invalid: "integration.error.invalidName",
-          failedStatus: "integration.error.createFailedStatus",
-          failed: "integration.error.createFailed",
-        }),
-      );
-    } finally {
-      if (ownsCurrentSession(owner)) setCreating(false);
-    }
+  function addClient() {
+    if (!begin("create")) return;
+    create.mutate({ name: trimmedName, scope, checkIds, owner: sessionBoundary() });
   }
 
-  /** Everything a revoke or a discount can have moved: the registry, the rule pages and every entity's Rules section. */
-  async function refreshAfterChange() {
-    await queryClient.invalidateQueries({ queryKey: ["integrationClients"] });
-    void queryClient.invalidateQueries({ queryKey: ["conformance"] });
-    void queryClient.invalidateQueries({ queryKey: ["entities", "conformance"] });
-  }
-
-  /**
-   * The discount that follows a revoke that already committed (the server allows it on a revoked key): null when it went through,
-   * else the sentence saying the key IS revoked but its results are still counted. A login that replaced the one that asked never
-   * sends it (it would go out under another account), and says so just the same.
-   */
-  async function discountRevoked(target: IntegrationClient, owner: ReturnType<typeof sessionBoundary>): Promise<string | null> {
-    const failure = t("integration.error.revokedNotDiscounted", { name: target.name });
-    if (!ownsCurrentSession(owner)) return failure;
-    try {
-      await setIntegrationClientResultsDiscount(target.id, true);
-      return null;
-    } catch {
-      return failure;
-    }
-  }
-
-  async function revokeClient() {
+  function revokeClient() {
     if (!revokeTarget) return;
-    const owner = sessionBoundary();
-    const target = revokeTarget;
     // A Report key may be discounted in the same step: the revoke FIRST (a failure leaves the key live and untouched), then the
     // discount (a failure leaves it revoked, which the page then says outright).
-    const alsoDiscount = revokeAlsoDiscount && target.scope === "report" && target.resultsDiscountedAt == null;
-    setRevoking(true);
-    setRevokeError(null);
-    try {
-      await revokeIntegrationClient(target.id);
-      const notice = alsoDiscount ? await discountRevoked(target, owner) : null;
-      // The revoke committed whatever happened to the discount, and the session may have changed meanwhile: never silent.
-      if (notice !== null) setRevokedNotice(notice);
-      if (!ownsCurrentSession(owner)) return;
-      setCreated((current) => (current?.client.id === target.id ? null : current));
-      await refreshAfterChange();
-      if (!ownsCurrentSession(owner)) return;
-      if (notice === null) showSuccessToast(t("integration.toast.revoked"));
-      setRevokeTarget(null);
-    } catch (err) {
-      if (!ownsCurrentSession(owner)) return;
-      setRevokeError(
-        saveErrorMessage(err, t, {
-          forbidden: "integration.error.permission",
-          notFound: "integration.error.gone",
-          conflict: "integration.error.alreadyRevoked",
-          failedStatus: "integration.error.revokeFailedStatus",
-          failed: "integration.error.revokeFailed",
-        }),
-      );
-    } finally {
-      if (ownsCurrentSession(owner)) setRevoking(false);
-    }
+    const alsoDiscount = revokeAlsoDiscount && revokeTarget.scope === "report" && revokeTarget.resultsDiscountedAt == null;
+    if (!begin("revoke")) return;
+    revoke.mutate({ target: revokeTarget, alsoDiscount, owner: sessionBoundary() });
   }
 
-  async function saveCheckIds() {
+  function saveCheckIds() {
     if (!editTarget || checkIdsProblem(editCheckIds) !== null) return;
-    const owner = sessionBoundary();
-    const target = editTarget;
-    setEditing(true);
-    setEditError(null);
-    try {
-      await setIntegrationClientCheckIds(target.id, editCheckIds);
-      if (!ownsCurrentSession(owner)) return;
-      await queryClient.invalidateQueries({ queryKey: ["integrationClients"] });
-      if (!ownsCurrentSession(owner)) return;
-      showSuccessToast(t("integration.toast.saved"));
-      setEditTarget(null);
-    } catch (err) {
-      if (!ownsCurrentSession(owner)) return;
-      setEditError(
-        saveErrorMessage(err, t, {
-          forbidden: "integration.error.permission",
-          notFound: "integration.error.gone",
-          conflict: "integration.error.notEditable",
-          invalid: "integration.error.invalidCheckIds",
-          failedStatus: "integration.error.saveFailedStatus",
-          failed: "integration.error.saveFailed",
-        }),
-      );
-    } finally {
-      if (ownsCurrentSession(owner)) setEditing(false);
-    }
+    if (!begin("saveIds")) return;
+    saveIds.mutate({ target: editTarget, checkIds: editCheckIds, owner: sessionBoundary() });
   }
 
-  async function changeDiscount() {
-    if (!discountTarget) return;
-    const owner = sessionBoundary();
-    const target = discountTarget;
-    const discounted = target.resultsDiscountedAt == null;
-    setDiscounting(true);
-    setDiscountError(null);
-    try {
-      await setIntegrationClientResultsDiscount(target.id, discounted);
-      if (!ownsCurrentSession(owner)) return;
-      // The status of every record may have moved: the rule pages and entity rules read it fresh.
-      await refreshAfterChange();
-      if (!ownsCurrentSession(owner)) return;
-      showSuccessToast(t(discounted ? "integration.toast.discounted" : "integration.toast.counted"));
-      setDiscountTarget(null);
-    } catch (err) {
-      if (!ownsCurrentSession(owner)) return;
-      setDiscountError(
-        saveErrorMessage(err, t, {
-          forbidden: "integration.error.permission",
-          notFound: "integration.error.gone",
-          conflict: "integration.error.notEditable",
-          failedStatus: "integration.error.saveFailedStatus",
-          failed: "integration.error.saveFailed",
-        }),
-      );
-    } finally {
-      if (ownsCurrentSession(owner)) setDiscounting(false);
-    }
+  function changeDiscount() {
+    if (!discountTarget || !begin("discount")) return;
+    discount.mutate({
+      target: discountTarget,
+      discounted: discountTarget.resultsDiscountedAt == null,
+      owner: sessionBoundary(),
+    });
   }
 
   const total = data?.total ?? 0;
@@ -312,7 +284,7 @@ export default function IntegrationClients() {
               value={name}
               onChange={(event) => {
                 setName(event.currentTarget.value);
-                setCreateError(null);
+                if (create.isError) create.reset();
               }}
               maxLength={MAX_NAME}
               description={charCountDescription(name.length, MAX_NAME)}
@@ -346,7 +318,7 @@ export default function IntegrationClients() {
                 onChange={(value) => {
                   setCheckIds(value);
                   setCheckIdsTouched(true);
-                  setCreateError(null);
+                  if (create.isError) create.reset();
                 }}
                 splitChars={[",", " "]}
                 maxTags={MAX_CHECK_IDS}
@@ -356,14 +328,23 @@ export default function IntegrationClients() {
             )}
             <Button
               leftSection={<IconPlus size={16} />}
-              onClick={() => void addClient()}
-              loading={creating}
+              onClick={addClient}
+              loading={create.isPending}
               disabled={!nameValid || createCheckIdsProblem !== null}
             >
               {t("integration.addClient")}
             </Button>
           </Group>
-          {createError && <Alert color="red" variant="light">{createError}</Alert>}
+          {create.isError && (
+            <Alert color="red" variant="light">
+              {saveErrorMessage(create.error, t, {
+                forbidden: "integration.error.permission",
+                invalid: "integration.error.invalidName",
+                failedStatus: "integration.error.createFailedStatus",
+                failed: "integration.error.createFailed",
+              })}
+            </Alert>
+          )}
         </Stack>
       </Paper>
 
@@ -448,7 +429,7 @@ export default function IntegrationClients() {
                             leftSection={<IconListCheck size={14} />}
                             aria-label={t("integration.editCheckIdsAria", { name: client.name })}
                             onClick={() => {
-                              setEditError(null);
+                              saveIds.reset();
                               setEditCheckIds(client.checkIds ?? []);
                               setEditTarget(client);
                             }}
@@ -464,7 +445,7 @@ export default function IntegrationClients() {
                               { name: client.name },
                             )}
                             onClick={() => {
-                              setDiscountError(null);
+                              discount.reset();
                               setDiscountTarget(client);
                             }}
                           >
@@ -477,7 +458,7 @@ export default function IntegrationClients() {
                             leftSection={<IconKeyOff size={14} />}
                             aria-label={t("integration.revokeAria", { name: client.name })}
                             onClick={() => {
-                              setRevokeError(null);
+                              revoke.reset();
                               setRevokeAlsoDiscount(false);
                               setRevokeTarget(client);
                             }}
@@ -511,7 +492,7 @@ export default function IntegrationClients() {
 
       <Modal
         opened={revokeTarget !== null}
-        onClose={() => { if (!revoking) setRevokeTarget(null); }}
+        onClose={() => { if (!revoke.isPending) setRevokeTarget(null); }}
         title={t("integration.revokeTitle")}
         centered
       >
@@ -522,17 +503,25 @@ export default function IntegrationClients() {
               label={t("integration.revokeAlsoDiscount")}
               checked={revokeAlsoDiscount}
               onChange={(event) => setRevokeAlsoDiscount(event.currentTarget.checked)}
-              disabled={revoking}
+              disabled={revoke.isPending}
             />
           )}
-          {revokeError && (
-            <Alert color="red" variant="light" title={t("integration.revokeFailed")}>{revokeError}</Alert>
+          {revoke.isError && (
+            <Alert color="red" variant="light" title={t("integration.revokeFailed")}>
+              {saveErrorMessage(revoke.error, t, {
+                forbidden: "integration.error.permission",
+                notFound: "integration.error.gone",
+                conflict: "integration.error.alreadyRevoked",
+                failedStatus: "integration.error.revokeFailedStatus",
+                failed: "integration.error.revokeFailed",
+              })}
+            </Alert>
           )}
           <Group justify="flex-end" gap="sm">
-            <Button variant="default" onClick={() => setRevokeTarget(null)} disabled={revoking}>
+            <Button variant="default" onClick={() => setRevokeTarget(null)} disabled={revoke.isPending}>
               {t("common.action.cancel")}
             </Button>
-            <Button color="red" onClick={() => void revokeClient()} loading={revoking}>
+            <Button color="red" onClick={revokeClient} loading={revoke.isPending}>
               {t("integration.revoke")}
             </Button>
           </Group>
@@ -541,7 +530,7 @@ export default function IntegrationClients() {
 
       <Modal
         opened={editTarget !== null}
-        onClose={() => { if (!editing) setEditTarget(null); }}
+        onClose={() => { if (!saveIds.isPending) setEditTarget(null); }}
         title={t("integration.editCheckIdsTitle")}
         centered
       >
@@ -551,18 +540,29 @@ export default function IntegrationClients() {
             label={t("integration.checkIds")}
             description={t("integration.checkIdsHint")}
             value={editCheckIds}
-            onChange={(value) => { setEditCheckIds(value); setEditError(null); }}
+            onChange={(value) => { setEditCheckIds(value); if (saveIds.isError) saveIds.reset(); }}
             splitChars={[",", " "]}
             maxTags={MAX_CHECK_IDS}
             error={checkIdsProblem(editCheckIds) ? t(checkIdsProblem(editCheckIds) as ParseKeys) : undefined}
-            disabled={editing}
+            disabled={saveIds.isPending}
           />
-          {editError && <Alert color="red" variant="light">{editError}</Alert>}
+          {saveIds.isError && (
+            <Alert color="red" variant="light">
+              {saveErrorMessage(saveIds.error, t, {
+                forbidden: "integration.error.permission",
+                notFound: "integration.error.gone",
+                conflict: "integration.error.notEditable",
+                invalid: "integration.error.invalidCheckIds",
+                failedStatus: "integration.error.saveFailedStatus",
+                failed: "integration.error.saveFailed",
+              })}
+            </Alert>
+          )}
           <Group justify="flex-end" gap="sm">
-            <Button variant="default" onClick={() => setEditTarget(null)} disabled={editing}>
+            <Button variant="default" onClick={() => setEditTarget(null)} disabled={saveIds.isPending}>
               {t("common.action.cancel")}
             </Button>
-            <Button onClick={() => void saveCheckIds()} loading={editing} disabled={checkIdsProblem(editCheckIds) !== null}>
+            <Button onClick={saveCheckIds} loading={saveIds.isPending} disabled={checkIdsProblem(editCheckIds) !== null}>
               {t("common.action.save")}
             </Button>
           </Group>
@@ -571,7 +571,7 @@ export default function IntegrationClients() {
 
       <Modal
         opened={discountTarget !== null}
-        onClose={() => { if (!discounting) setDiscountTarget(null); }}
+        onClose={() => { if (!discount.isPending) setDiscountTarget(null); }}
         title={t(discountTarget?.resultsDiscountedAt == null ? "integration.discountTitle" : "integration.countTitle")}
         centered
       >
@@ -583,12 +583,22 @@ export default function IntegrationClients() {
               })}
             </Text>
           )}
-          {discountError && <Alert color="red" variant="light">{discountError}</Alert>}
+          {discount.isError && (
+            <Alert color="red" variant="light">
+              {saveErrorMessage(discount.error, t, {
+                forbidden: "integration.error.permission",
+                notFound: "integration.error.gone",
+                conflict: "integration.error.notEditable",
+                failedStatus: "integration.error.saveFailedStatus",
+                failed: "integration.error.saveFailed",
+              })}
+            </Alert>
+          )}
           <Group justify="flex-end" gap="sm">
-            <Button variant="default" onClick={() => setDiscountTarget(null)} disabled={discounting}>
+            <Button variant="default" onClick={() => setDiscountTarget(null)} disabled={discount.isPending}>
               {t("common.action.cancel")}
             </Button>
-            <Button onClick={() => void changeDiscount()} loading={discounting}>
+            <Button onClick={changeDiscount} loading={discount.isPending}>
               {t(discountTarget?.resultsDiscountedAt == null ? "integration.discountResults" : "integration.countResults")}
             </Button>
           </Group>

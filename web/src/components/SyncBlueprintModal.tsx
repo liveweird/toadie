@@ -1,7 +1,7 @@
-import { useMemo, useState } from "react";
+import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Anchor, Badge, Button, Group, Loader, Modal, Stack, Text } from "@mantine/core";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   checkBlueprintImport,
   fetchBlueprintUrl,
@@ -11,6 +11,7 @@ import {
   type BlueprintBody,
 } from "../api/blueprints";
 import YamlDiffView from "./YamlDiffView";
+import { useSourceSync } from "../hooks/useSourceSync";
 import { blueprintSaveErrorMessage } from "../utils/blueprintFormValidation";
 import {
   canonicalBlueprintDocumentJson,
@@ -19,20 +20,13 @@ import {
 } from "../utils/blueprintSync";
 import { blueprintExportDocument } from "../utils/ontologyExport";
 import { relativeTimeAgo } from "../utils/relativeTime";
-import { normalizeSourceUrl } from "../utils/sourceUrl";
-import { compareSyncSides } from "../utils/syncComparison";
-import {
-  preflightAccepted as isPreflightAccepted,
-  preflightPending,
-  querySettled,
-} from "../utils/syncReadiness";
+import { preflightPending } from "../utils/syncReadiness";
 import {
   FETCH_URL_ERROR_KEYS,
   isSourceReferenceConflict,
   loadErrorMessage,
   saveErrorMessage,
 } from "../utils/saveError";
-import { showSuccessToast } from "../utils/toast";
 
 /**
  * The Sync-from-source modal for blueprints (2.10.0) — `SyncEntityModal.tsx`'s shape one level
@@ -99,8 +93,6 @@ function SyncModalBody({
   onCompleted?: () => void;
 }) {
   const { t, i18n } = useTranslation();
-  const queryClient = useQueryClient();
-  const [confirmError, setConfirmError] = useState<string | null>(null);
 
   const { id } = target;
 
@@ -112,82 +104,61 @@ function SyncModalBody({
     queryKey: ["blueprints", "syncState", id],
     queryFn: () => getBlueprintSyncState(id),
   });
-  // Bind the fetch and eventual write guard to the source reference on the freshly loaded
-  // detail. The list row that opened this modal may predate a source-reference edit.
-  const sourceUrl = detail.data?.sourceUrl ?? null;
-  const sourceStateMatches = sourceUrl != null && syncState.data?.sourceUrl === sourceUrl;
-  // Keyed OUTSIDE the ["blueprints"] prefix on purpose: the post-sync list invalidation must
-  // never re-trigger this server-side outbound fetch (or the pre-flight check below).
-  const sourceFetch = useQuery({
-    queryKey: ["blueprintSourceCopy", id, sourceUrl],
-    queryFn: () => fetchBlueprintUrl(normalizeSourceUrl(sourceUrl ?? "")),
-    enabled: [querySettled(detail), querySettled(syncState), sourceUrl != null, sourceStateMatches].every(Boolean),
-    staleTime: 0,
-    gcTime: 0,
-  });
-
   // The remote side: parse the fetched text and pick this blueprint's document, keeping the
   // stored `hierarchyRelations` when the remote omits it (the server's own merge, mirrored here
   // so the diff shows the map unchanged rather than "removed").
-  const picked = useMemo(() => {
-    if (!sourceFetch.data || !syncState.data || !detail.data) return null;
-    return pickSourceBlueprintDocument(sourceFetch.data.content, detail.data, {
-      // The CURRENTLY stored map only — never the sync baseline: an ordinary PUT may have changed
-      // or cleared it since the last sync (a cleared map is ABSENT on the wire, so a baseline
-      // fallback would resurrect it), and the server merges from the live row too.
-      hierarchyRelations: detail.data.hierarchyRelations,
-      tiers: detail.data.tiers,
-    });
-  }, [sourceFetch.data, syncState.data, detail.data]);
-
-  const remoteDocument = picked?.document ?? null;
-  const remoteJson = remoteDocument ? canonicalBlueprintDocumentJson(remoteDocument) : null;
-  // The pre-flight: the SAME classification a real sync would apply, run as a dry-run import of
-  // one document against the CURRENT registry — an INVALID row is exactly what the sync would
-  // refuse with, shown BEFORE the reader confirms rather than only after.
-  const preflight = useQuery({
-    queryKey: ["blueprintSourceCheck", id, sourceUrl, remoteJson],
-    queryFn: () => {
-      // `enabled` gates but does not narrow — guard honestly instead of casting.
-      if (remoteDocument == null) throw new Error("pre-flight queried without a remote document");
-      return checkBlueprintImport([remoteDocument], true);
+  const pick = useCallback(
+    (content: string) => {
+      if (!syncState.data || !detail.data) return null;
+      return pickSourceBlueprintDocument(content, detail.data, {
+        // The CURRENTLY stored map only — never the sync baseline: an ordinary PUT may have changed
+        // or cleared it since the last sync (a cleared map is ABSENT on the wire, so a baseline
+        // fallback would resurrect it), and the server merges from the live row too.
+        hierarchyRelations: detail.data.hierarchyRelations,
+        tiers: detail.data.tiers,
+      });
     },
-    enabled: [querySettled(sourceFetch), remoteDocument != null].every(Boolean),
-    staleTime: 0,
-    gcTime: 0,
+    [syncState.data, detail.data],
+  );
+  const sync = useSourceSync({
+    id,
+    detail,
+    syncState,
+    // Keyed OUTSIDE the ["blueprints"] prefix on purpose (see the hook).
+    copyKey: "blueprintSourceCopy",
+    fetchCopy: fetchBlueprintUrl,
+    pick,
+    canonical: canonicalBlueprintDocumentJson,
+    currentJson: detail.data ? canonicalBlueprintDocumentJson(blueprintExportDocument(detail.data)) : null,
+    checkKey: "blueprintSourceCheck",
+    check: (document: Record<string, unknown>) => checkBlueprintImport([document], true),
+    checkReady: true,
+    describeFailure: (err: unknown) =>
+      isSourceReferenceConflict(err) ? t("sync.sourceConflict") : blueprintSaveErrorMessage(err, t),
+    onSyncingChange,
+    onClose,
+    onCompleted,
   });
-  const preflightRow = preflight.data?.results[0];
-  const preflightInvalid = preflightRow?.status === "INVALID";
-  const preflightAccepted = isPreflightAccepted(preflight, preflightRow?.status);
-
-  // All comparison runs over the canonical JSON render — one equality for diff and badges.
-  const currentJson = detail.data ? canonicalBlueprintDocumentJson(blueprintExportDocument(detail.data)) : null;
-  const baselineJson = syncState.data?.syncedDocument
-    ? canonicalBlueprintDocumentJson(syncState.data.syncedDocument as Record<string, unknown>)
-    : null;
-  const lastSyncedAt = syncState.data?.lastSyncedAt ?? 0;
-  const { inSync, dbChanged, repoChanged: sourceChanged, diff } = compareSyncSides({
-    currentYaml: currentJson,
-    repoYaml: remoteJson,
-    baselineYaml: baselineJson,
-    updatedAt: detail.data?.updatedAt ?? null,
-    lastSyncedAt,
-  });
-
-  const loading = [
-    detail.isFetching,
-    syncState.isFetching,
-    sourceFetch.isFetching,
-    preflightPending(remoteDocument != null, preflight),
-  ].some(Boolean);
-  const comparisonReady = [
-    querySettled(detail),
-    querySettled(syncState),
-    querySettled(sourceFetch),
+  const {
+    sourceUrl,
     sourceStateMatches,
-    currentJson != null,
-    remoteJson != null,
-  ].every(Boolean);
+    sourceFetch,
+    picked,
+    remoteDocument,
+    preflight,
+    preflightRow,
+    preflightInvalid,
+    preflightAccepted,
+    lastSyncedAt,
+    inSync,
+    dbChanged,
+    sourceChanged,
+    diff,
+    comparisonReady,
+    confirmError,
+  } = sync;
+
+  const loading = sync.fetching || preflightPending(remoteDocument != null, preflight);
   function loadErrorText(): string | null {
     if (detail.isError) return loadErrorMessage(detail.error, t);
     if (syncState.isError) return loadErrorMessage(syncState.error, t);
@@ -212,23 +183,13 @@ function SyncModalBody({
 
   async function onConfirm() {
     if (!canConfirm || remoteDocument == null || sourceUrl == null) return;
-    onSyncingChange(true);
-    setConfirmError(null);
-    try {
-      await syncBlueprint(id, remoteDocument as BlueprintBody, sourceUrl);
-      showSuccessToast(t("blueprints.toast.synced"));
-      onSyncingChange(false);
-      onClose();
-      // Refresh AFTER closing — nothing blocks the toast, and the modal's own remote queries
-      // sit outside this prefix, so no outbound re-fetch fires. A hierarchy-relation change
-      // affects the Entity graph/hierarchy shaping too (the `useBlueprintSave.ts` rule).
-      void queryClient.invalidateQueries({ queryKey: ["blueprints"] });
-      void queryClient.invalidateQueries({ queryKey: ["entities"] });
-      onCompleted?.();
-    } catch (err) {
-      onSyncingChange(false);
-      setConfirmError(isSourceReferenceConflict(err) ? t("sync.sourceConflict") : blueprintSaveErrorMessage(err, t));
-    }
+    await sync.apply({
+      write: () => syncBlueprint(id, remoteDocument as BlueprintBody, sourceUrl),
+      toast: t("blueprints.toast.synced"),
+      // A hierarchy-relation change affects the Entity graph/hierarchy shaping too (the
+      // `useBlueprintSave.ts` rule); the modal's own remote queries sit outside these prefixes.
+      refresh: [["blueprints"], ["entities"]],
+    });
   }
 
   return (

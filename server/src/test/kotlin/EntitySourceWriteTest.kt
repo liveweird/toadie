@@ -14,7 +14,7 @@ import ch.nokillswit.entities.EntityService
 import ch.nokillswit.entities.EntityEventType
 import ch.nokillswit.entities.EntitySourceSyncStatus
 import ch.nokillswit.entities.EntityStaleException
-import ch.nokillswit.entities.EntityWriteKind
+import ch.nokillswit.entities.EntityWriteIntent
 import ch.nokillswit.entities.SyncStoredEntity
 import ch.nokillswit.entities.baselineJson
 import ch.nokillswit.entities.planEntitySourceSync
@@ -102,7 +102,7 @@ class EntitySourceWriteTest {
     }
 
     private suspend fun keepLocal(id: UInt, request: EntityRequest, actor: UInt, url: String, baseline: String, expected: Long?) =
-        service.update(id, request, actor, SourceWrite.Reviewed(url, baseline), expected, EntityWriteKind.SYNC_KEPT_LOCAL)
+        service.update(id, request, actor, EntityWriteIntent.KeepLocal(url, baseline), expected)
 
     private fun jdbc() = DriverManager.getConnection(PostgresTestSupport.jdbcUrl, PostgresTestSupport.user, PostgresTestSupport.password)
 
@@ -227,7 +227,7 @@ class EntitySourceWriteTest {
                     keepLocal(created.id, request, actor, url, baselineOf(sent), before.updatedAt)
                 }
                 assertFailsWith<BadRequestException>("unlink must refuse $what") {
-                    service.update(created.id, request, actor, kind = EntityWriteKind.UNLINK)
+                    service.update(created.id, request, actor, EntityWriteIntent.Unlink())
                 }
             }
             assertEquals(before, service.read(created.id), "every refusal left the row exactly as it was")
@@ -243,15 +243,10 @@ class EntitySourceWriteTest {
             assertEquals(before.properties, after.properties, "the stored document itself is kept, not the respelled request")
             assertEquals(before.relations, after.relations)
 
-            // Misuse is a programming error, not a request outcome.
-            assertFailsWith<IllegalArgumentException> {
-                service.update(created.id, sent, actor, SourceWrite.FromRequest, kind = EntityWriteKind.SYNC_KEPT_LOCAL)
-            }
-            assertFailsWith<IllegalArgumentException> {
-                service.update(created.id, sent, actor, SourceWrite.Reviewed(url, baselineOf(sent)), kind = EntityWriteKind.EDIT)
-            }
+            // Misuse is a programming error, not a request outcome. (A kept-local review without its baseline, or a baseline on any other
+            // write, has no EntityWriteIntent case: it no longer compiles.)
             assertFailsWith<IllegalArgumentException>("an unlink must clear the reference") {
-                service.update(created.id, sent.copy(sourceUrl = url), actor, kind = EntityWriteKind.UNLINK)
+                service.update(created.id, sent.copy(sourceUrl = url), actor, EntityWriteIntent.Unlink())
             }
             assertFailsWith<IllegalStateException>("Reviewed is no create posture") {
                 service.create(entity(bp, unique("ent-esw-create")), actor, SourceWrite.Reviewed(url, baselineOf(sent)))
@@ -286,7 +281,7 @@ class EntitySourceWriteTest {
             val declined = baselineOf(entity(bp, keptId, size = "remote"))
             val kept = keepLocal(a.id, asStored(staleA, url), actor, url, declined, staleA.updatedAt)
             assertEquals(1, kept.affected)
-            val unlink = service.update(b.id, asStored(staleB), actor, kind = EntityWriteKind.UNLINK, expectedUpdatedAt = staleB.updatedAt)
+            val unlink = service.update(b.id, asStored(staleB), actor, EntityWriteIntent.Unlink(), expectedUpdatedAt = staleB.updatedAt)
             assertEquals(1, unlink.affected)
             assertEquals(staleA.properties, assertNotNull(service.read(a.id)).properties)
             assertNull(assertNotNull(service.read(b.id)).sourceUrl)
@@ -309,7 +304,7 @@ class EntitySourceWriteTest {
             val created = service.create(entity(bp, id, sourceUrl = url), actor, SourceWrite.Synced(url))
             val before = assertNotNull(service.read(created.id))
             val result = service.update(
-                created.id, asStored(before), actor, kind = EntityWriteKind.UNLINK, expectedUpdatedAt = before.updatedAt,
+                created.id, asStored(before), actor, EntityWriteIntent.Unlink(), expectedUpdatedAt = before.updatedAt,
             )
             assertEquals(1, result.affected)
             val after = assertNotNull(service.read(created.id))
@@ -326,7 +321,7 @@ class EntitySourceWriteTest {
 
             // Unlinking an entity that has no reference changes nothing the history has a word for.
             val never = service.create(entity(bp, loose), actor)
-            service.update(never.id, asStored(never), actor, kind = EntityWriteKind.UNLINK)
+            service.update(never.id, asStored(never), actor, EntityWriteIntent.Unlink())
             assertEquals(listOf(EntityEventType.CREATED), TestEntityEvents.of(never.id).map { it.type })
         } finally {
             TestEntities.remove(id, loose)

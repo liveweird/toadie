@@ -431,8 +431,7 @@ class EntityHistoryTest {
             val created = service.create(request(bpId, entId), actor)
             val bulkRequest = request(bpId, entId).copy(properties = buildJsonObject { put("size", "L") })
             val result = service.update(
-                created.id, bulkRequest, actor, ch.nokillswit.infra.fetch.SourceWrite.Keep, created.updatedAt,
-                ch.nokillswit.entities.EntityWriteKind.BULK, "run-42",
+                created.id, bulkRequest, actor, ch.nokillswit.entities.EntityWriteIntent.Bulk("run-42"), created.updatedAt,
             )
             assertEquals(1, result.affected)
             val (_, updated) = TestEntityEvents.of(created.id)

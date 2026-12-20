@@ -4110,6 +4110,8 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        PageNumber: number;
+        PageSizeValue: number;
         IntegrationClientRequest: {
             /** @description Single-line display label for the client (trimmed; control characters rejected; blank rejected). */
             name: string;
@@ -4166,8 +4168,8 @@ export interface components {
         };
         IntegrationClientList: {
             items: components["schemas"]["IntegrationClientResponse"][];
-            page: number;
-            pageSize: number;
+            page: components["schemas"]["PageNumber"];
+            pageSize: components["schemas"]["PageSizeValue"];
             /** Format: int64 */
             total: number;
         };
@@ -4338,8 +4340,8 @@ export interface components {
         };
         UserPage: {
             items: components["schemas"]["UserResponse"][];
-            page: number;
-            pageSize: number;
+            page: components["schemas"]["PageNumber"];
+            pageSize: components["schemas"]["PageSizeValue"];
             /**
              * Format: int64
              * @description Row count after filters, before pagination.
@@ -4699,8 +4701,8 @@ export interface components {
         };
         CatalogFilePage: {
             items: components["schemas"]["CatalogFileListItem"][];
-            page: number;
-            pageSize: number;
+            page: components["schemas"]["PageNumber"];
+            pageSize: components["schemas"]["PageSizeValue"];
             /**
              * Format: int64
              * @description Row count after filters, before pagination.
@@ -4748,8 +4750,8 @@ export interface components {
         };
         CatalogFileEventPage: {
             items: components["schemas"]["CatalogFileEventResponse"][];
-            page: number;
-            pageSize: number;
+            page: components["schemas"]["PageNumber"];
+            pageSize: components["schemas"]["PageSizeValue"];
             /**
              * Format: int64
              * @description Event count before pagination.
@@ -5585,8 +5587,8 @@ export interface components {
         };
         EntityEventPage: {
             items: components["schemas"]["EntityEventResponse"][];
-            page: number;
-            pageSize: number;
+            page: components["schemas"]["PageNumber"];
+            pageSize: components["schemas"]["PageSizeValue"];
             /**
              * Format: int64
              * @description Event count before pagination.
@@ -5650,8 +5652,8 @@ export interface components {
         };
         EntityVersionPage: {
             items: components["schemas"]["EntityVersionSummary"][];
-            page: number;
-            pageSize: number;
+            page: components["schemas"]["PageNumber"];
+            pageSize: components["schemas"]["PageSizeValue"];
             /**
              * Format: int64
              * @description Number of stored versions before pagination.
@@ -5710,8 +5712,8 @@ export interface components {
         };
         EntityPage: {
             items: components["schemas"]["Entity"][];
-            page: number;
-            pageSize: number;
+            page: components["schemas"]["PageNumber"];
+            pageSize: components["schemas"]["PageSizeValue"];
             /**
              * Format: int64
              * @description Row count after filters, before pagination.
@@ -5811,8 +5813,8 @@ export interface components {
         };
         EntitySourcePage: {
             items: components["schemas"]["EntitySource"][];
-            page: number;
-            pageSize: number;
+            page: components["schemas"]["PageNumber"];
+            pageSize: components["schemas"]["PageSizeValue"];
             /**
              * Format: int64
              * @description Location count after filters, before pagination.
@@ -6376,8 +6378,8 @@ export interface components {
         };
         ConformanceRuleListPage: {
             items: components["schemas"]["ConformanceRuleListItem"][];
-            page: number;
-            pageSize: number;
+            page: components["schemas"]["PageNumber"];
+            pageSize: components["schemas"]["PageSizeValue"];
             /**
              * Format: int64
              * @description Row count after filters, before pagination.
@@ -6421,8 +6423,8 @@ export interface components {
         };
         EntityConformancePage: {
             items: components["schemas"]["EntityConformanceRow"][];
-            page: number;
-            pageSize: number;
+            page: components["schemas"]["PageNumber"];
+            pageSize: components["schemas"]["PageSizeValue"];
             /**
              * Format: int64
              * @description Row count after filters, before pagination.
@@ -6462,8 +6464,8 @@ export interface components {
         };
         ConformanceAttestationPage: {
             items: components["schemas"]["ConformanceAttestation"][];
-            page: number;
-            pageSize: number;
+            page: components["schemas"]["PageNumber"];
+            pageSize: components["schemas"]["PageSizeValue"];
             /**
              * Format: int64
              * @description Row count of the entity's attestations across its records, before pagination.
@@ -6508,8 +6510,8 @@ export interface components {
         };
         ConformanceRunnerResultPage: {
             items: components["schemas"]["ConformanceRunnerResult"][];
-            page: number;
-            pageSize: number;
+            page: components["schemas"]["PageNumber"];
+            pageSize: components["schemas"]["PageSizeValue"];
             /**
              * Format: int64
              * @description Row count of the entity's runner results across its records, before pagination.
@@ -7348,8 +7350,8 @@ export interface components {
         };
         ConformanceRecordPage: {
             items: components["schemas"]["ConformanceRecord"][];
-            page: number;
-            pageSize: number;
+            page: components["schemas"]["PageNumber"];
+            pageSize: components["schemas"]["PageSizeValue"];
             /**
              * Format: int64
              * @description Row count after filters, before pagination.
@@ -7393,8 +7395,8 @@ export interface components {
         };
         ConformanceRuleRecordPage: {
             items: components["schemas"]["ConformanceRuleRecord"][];
-            page: number;
-            pageSize: number;
+            page: components["schemas"]["PageNumber"];
+            pageSize: components["schemas"]["PageSizeValue"];
             /**
              * Format: int64
              * @description Row count after filters, before pagination.

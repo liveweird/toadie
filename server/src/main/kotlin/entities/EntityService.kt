@@ -27,7 +27,6 @@ import ch.nokillswit.infra.db.ontologyReadTransaction
 import ch.nokillswit.infra.db.wakeAfterCommit
 import ch.nokillswit.infra.fetch.MAX_FETCH_URL_LENGTH
 import ch.nokillswit.infra.fetch.SourceWrite
-import ch.nokillswit.infra.fetch.requireExpectedSourceUrl
 import ch.nokillswit.infra.fetch.reviewedIsEntityUpdateOnly
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.users.UserService
@@ -92,7 +91,7 @@ internal val SORTABLE_COLUMNS: Map<String, Column<*>> = mapOf(
 val ENTITY_SORT_FIELDS: Set<String> = SORTABLE_COLUMNS.keys
 
 /** The blueprint identifier whose entities' `team` a rename/delete widens its scan for — `null` for an ordinary blueprint. */
-private fun systemFormatFor(blueprintIdentifier: String): String? = when (blueprintIdentifier) {
+internal fun systemFormatFor(blueprintIdentifier: String): String? = when (blueprintIdentifier) {
     SYSTEM_TEAM_BLUEPRINT -> "team"
     SYSTEM_USER_BLUEPRINT -> "user"
     else -> null
@@ -605,15 +604,14 @@ class EntityService(
     internal suspend fun createStored(
         request: EntityRequest,
         callerId: UInt,
-        source: SourceWrite,
-        kind: EntityWriteKind,
+        intent: EntityWriteIntent.Import,
     ): WrittenEntity {
         if (!narrowReads.enabled) {
             // The switch is off: exactly 2.68.0's import create — the public create, response and all, of which the import keeps the stamp.
-            val response = create(request, callerId, source, kind)
+            val response = create(request, callerId, intent.source, intent.kind)
             return WrittenEntity(response.id, response.updatedAt)
         }
-        val created = createRow(request, callerId, source, kind, withResponse = false)
+        val created = createRow(request, callerId, intent.source, intent.kind, withResponse = false)
         return WrittenEntity(created.id, created.now)
     }
 
@@ -637,26 +635,6 @@ class EntityService(
         if (total - replacingBytes + incomingBytes > workspaceDocumentBytes) {
             throw BadRequestException("The entity workspace is full ($workspaceDocumentBytes bytes of documents)")
         }
-    }
-
-    /**
-     * The findings a write is refused for: all of [after] (lazy: an untouched document is never judged), except (1) a write of a kind that [EntityWriteKind.leavesDocumentUntouched]
-     * (a kept-local review, an unlink — 2.65.0), whose request [requireUnchangedDocument] already proved identical to the stored row, so
-     * it is refused for none; and (2) a [EntityWriteKind.BULK_CLEAR_UNDECLARED] write whose [clear] key is STILL undeclared in the
-     * CURRENT [definition] — the other documented exception to "every entity write is strict" (2.46.0) — which is refused only for
-     * those the STORED state, [stored] (computed lazily, under the same lock and snapshot), did not already have. A key a blueprint
-     * edit re-declared since the plan is judged strictly, like the ordinary CLEAR of a declared field.
-     */
-    private fun strictFindings(
-        kind: EntityWriteKind,
-        clear: UndeclaredClear?,
-        definition: BlueprintDefinition,
-        after: () -> List<EntityFinding>,
-        stored: () -> List<EntityFinding>,
-    ): List<EntityFinding> = when {
-        kind.leavesDocumentUntouched -> emptyList()
-        clear != null && clear.isUndeclaredIn(definition) -> newFindings(after(), stored())
-        else -> after()
     }
 
     internal fun requireNoFindings(findings: List<EntityFinding>) {
@@ -731,123 +709,104 @@ class EntityService(
      * whose relation value names the old identifier, in this same locked transaction — plus,
      * when this entity's OWN blueprint is `_team`/`_user`, every OTHER active entity's `team`
      * column / `format: team|user` property values naming the old identifier (Phase 4).
+     * [intent] says what the write is for ([EntityWriteIntent]); [expectedUpdatedAt] is the import's, the bulk's and the source sync's
+     * optional write-version expectation ([applyUpdate]).
      */
     suspend fun update(
         id: UInt,
         request: EntityRequest,
         actingUserId: UInt,
-        source: SourceWrite = SourceWrite.FromRequest,
+        intent: EntityWriteIntent = EntityWriteIntent.Edit,
         expectedUpdatedAt: Long? = null,
-        kind: EntityWriteKind = EntityWriteKind.EDIT,
-        bulkId: String? = null,
-        clear: UndeclaredClear? = null,
-        expectedSourceUrl: String? = null,
     ): EntityUpdateResult = writeTransaction {
         val row = Entities.selectAll().where { (Entities.id eq id) and active() }.singleOrNull()
             ?: return@writeTransaction EntityUpdateResult(0, emptyList(), null)
-        applyUpdate(id, row, request, actingUserId, source, expectedUpdatedAt, kind, bulkId, clear, expectedSourceUrl)
+        applyUpdate(id, row, request, actingUserId, intent, expectedUpdatedAt)
     }
 
     /**
      * The shared body of [update] and `entities/EntitySync.kt`'s `syncFromSource`, once the row
      * is known to exist: validation, the blueprint-immutability rule, the self-reference rename
-     * rewrite, findings, and the rename cascade — parameterized only by [source] (the
-     * `sourceUrl`/sync-stamp write policy, `.claude/docs/persistence.md` "V37") and by [expectedUpdatedAt],
+     * rewrite, findings, and the rename cascade — parameterized only by [intent] (the
+     * `sourceUrl`/sync-stamp write policy, `.claude/docs/persistence.md` "V37", the history and version origin, the review rule and the
+     * findings posture all derive from it, [EntityWriteIntent]) and by [expectedUpdatedAt],
      * the import's optional write-version expectation: compared against the row as read under the lock,
      * BEFORE any validation or mutation (the "cheap row checks first" posture of `entities/EntitySync.kt`),
-     * and refused with [EntityStaleException]. Null = unguarded. [actingUserId] and [kind] decide the
-     * history event the write mints in this same transaction (`entities/EntityEvents.kt` [replaceEvent]); [bulkId]
-     * rides that event when the write is one row of a bulk change. [clear] names the key of a
-     * [EntityWriteKind.BULK_CLEAR_UNDECLARED] write (required for exactly that kind): under the lock the request must be the stored
+     * and refused with [EntityStaleException]. Null = unguarded. [actingUserId] and the intent's kind decide the
+     * history event the write mints in this same transaction (`entities/EntityEvents.kt` [replaceEvent]); the intent's bulk id
+     * rides that event when the write is one row of a bulk change. The intent's clear key names the key of a
+     * [EntityWriteKind.BULK_CLEAR_UNDECLARED] write: under the lock the request must be the stored
      * row minus that key ([UndeclaredClear.requirePureClear]) and the lenient findings gate applies only while the key is still undeclared.
      * The two document-untouched kinds ([EntityWriteKind.SYNC_KEPT_LOCAL], [EntityWriteKind.UNLINK], 2.65.0) require, under the same lock,
      * that the request IS the stored row ([requireUnchangedDocument]) and are then refused for no finding and no byte budget; the first
      * names its declined baseline through [SourceWrite.Reviewed] (whose reference must still be the stored one, else
-     * `SourceReferenceConflictException`), the second must clear the reference (`request.sourceUrl == null`, [SourceWrite.FromRequest]).
+     * `SourceReferenceConflictException`), the second must clear the reference (`request.sourceUrl == null`).
+     *
+     * The steps, in this order and no other: [requireReplaceGuards] (the request's reference for an unlink, the stale stamp, the reviewed
+     * and the expected reference), request validation, [requireSameBlueprint], the pure clear and the unchanged document, [documentToStore]
+     * (the self-reference rename), the byte budget, [judgeReplace] (the findings), then [writeReplace] (the row, the revision bump, the
+     * rename cascade, the history).
      */
     internal suspend fun applyUpdate(
         id: UInt,
         row: ResultRow,
         request: EntityRequest,
         actingUserId: UInt,
-        source: SourceWrite,
+        intent: EntityWriteIntent,
         expectedUpdatedAt: Long? = null,
-        kind: EntityWriteKind = EntityWriteKind.EDIT,
-        bulkId: String? = null,
-        clear: UndeclaredClear? = null,
-        expectedSourceUrl: String? = null,
     ): EntityUpdateResult {
-        require((kind == EntityWriteKind.BULK_CLEAR_UNDECLARED) == (clear != null)) { "an undeclared clear names its key, and only it" }
-        require((kind == EntityWriteKind.SYNC_KEPT_LOCAL) == (source is SourceWrite.Reviewed)) {
-            "a kept-local review carries its baseline as SourceWrite.Reviewed, and only it"
-        }
-        require(kind != EntityWriteKind.UNLINK || (source == SourceWrite.FromRequest && request.sourceUrl == null)) {
-            "an unlink clears the reference through the ordinary request reset"
-        }
-        if (expectedUpdatedAt != null && row[Entities.updatedAt] != expectedUpdatedAt) {
-            throw EntityStaleException(STALE_CHANGED)
-        }
-        if (source is SourceWrite.Reviewed) requireExpectedSourceUrl(source.sourceUrl, row[Entities.sourceUrl])
-        // The source sync's ownership rule (2.65.0): an unlink touches only an entity still linked to the location the user chose.
-        if (expectedSourceUrl != null && row[Entities.sourceUrl] != expectedSourceUrl) throw EntityStaleException(STALE_CHANGED)
+        requireReplaceGuards(row, request, intent, expectedUpdatedAt)
         validateEntityRequest(request) // re-checked service-side so direct callers stay guarded
         val activeBlueprints = loadActiveBlueprints()
-        val blueprintsById = activeBlueprints.associateBy { it.id }
-        val currentBlueprint = blueprintsById[row[Entities.blueprintId].value]
-            ?: error("entity $id references a blueprint that is not active")
-        if (request.blueprint != currentBlueprint.identifier) {
-            throw BadRequestException("blueprint must be '${currentBlueprint.identifier}' and cannot be changed")
-        }
+        val currentBlueprint = requireSameBlueprint(id, row, request, activeBlueprints)
         val storedState = row.toEventState()
-        clear?.requirePureClear(storedState, request)
-        if (kind.leavesDocumentUntouched) requireUnchangedDocument(storedState, request)
+        intent.clear?.requirePureClear(storedState, request)
+        val untouched = intent.kind.leavesDocumentUntouched
+        if (untouched) requireUnchangedDocument(storedState, request)
         val replacingBytes = row[Entities.document].toByteArray(Charsets.UTF_8).size.toLong() +
             (row[Entities.team]?.toByteArray(Charsets.UTF_8)?.size?.toLong() ?: 0L)
-        // A document-untouched write stores the stored document itself: equal in content to the request (just proved), identical in bytes.
-        var document = if (kind.leavesDocumentUntouched) storedState.document else request.toDocument()
-        var team = if (kind.leavesDocumentUntouched) storedState.team else request.team
-        val currentIdentifier = row[Entities.identifier]
-        val renamed = currentIdentifier != request.identifier
-        // A rename must also rewrite this SAME entity's own self-reference before validation:
-        // the submitted document/team typically still names the OLD identifier (a client that
-        // renamed the identifier field but forgot its own self-relation/team), and both the
-        // synthetic self-match below and baseSnapshot's pre-rename read would otherwise let that
-        // stale reference pass entityFindings and be stored unchanged.
-        if (renamed) {
-            document = withEntityTargetRenamed(
-                document, currentBlueprint.definition, currentBlueprint.identifier, currentIdentifier, request.identifier,
-            )
-            systemFormatFor(currentBlueprint.identifier)?.let { format ->
-                document = withFormatTargetRenamed(document, currentBlueprint.definition, format, currentIdentifier, request.identifier)
-                if (format == "team") {
-                    team = withTeamRenamed(team, currentIdentifier, request.identifier)
-                }
-            }
-        }
+        val stored = documentToStore(row, request, storedState, currentBlueprint, untouched)
         val now = System.currentTimeMillis()
         // Budgeted on the bytes that will actually be stored — AFTER the self-reference rewrite,
         // so a rename never drifts from what `octet_length` reports on the next write.
-        if (!kind.leavesDocumentUntouched) checkDocumentByteBudget(documentByteSize(document, team).toLong(), replacingBytes)
-        val definition = currentBlueprint.definition
-        // The SELECT backing the targets runs before THIS row's identifier rename is written, so a self-blueprint relation naming the
-        // row's own NEW identifier would be wrongly rejected; treat it as a synthetic self-match.
-        requireNoFindings(
-            judgeTargets(activeBlueprints, definition) { exists ->
-                val targetExists: TargetExists = { targetBlueprint, entityId ->
-                    (targetBlueprint == currentBlueprint.identifier && entityId == request.identifier) || exists(targetBlueprint, entityId)
-                }
-                strictFindings(kind, clear, definition, { entityFindings(document, definition, targetExists, team) }) {
-                    entityFindings(storedState.document, definition, targetExists, storedState.team)
-                }
-            },
-        )
+        if (!untouched) checkDocumentByteBudget(documentByteSize(stored.document, stored.team).toLong(), replacingBytes)
+        requireNoFindings(judgeReplace(intent, activeBlueprints, currentBlueprint, request, stored, storedState))
+        val write = ReplaceWrite(id, row, request, actingUserId, intent, now)
+        return writeReplace(write, activeBlueprints, currentBlueprint, stored, storedState)
+    }
 
-        val finalRequest = request.copy(team = team, properties = document.properties, relations = document.relations)
+    /** What the write half of a replace needs besides the blueprints and the document: the call's arguments and its one clock reading. */
+    private class ReplaceWrite(
+        val id: UInt,
+        val row: ResultRow,
+        val request: EntityRequest,
+        val actingUserId: UInt,
+        val intent: EntityWriteIntent,
+        val now: Long,
+    )
+
+    /** The row, the revision bump, the rename cascade and the history event with its version: the one transaction's mutations. */
+    private suspend fun writeReplace(
+        write: ReplaceWrite,
+        activeBlueprints: List<ActiveBlueprint>,
+        currentBlueprint: ActiveBlueprint,
+        stored: StoredShape,
+        storedState: EntityEventState,
+    ): EntityUpdateResult {
+        val id = write.id
+        val row = write.row
+        val request = write.request
+        val actingUserId = write.actingUserId
+        val intent = write.intent
+        val now = write.now
+        val currentIdentifier = row[Entities.identifier]
+        val renamed = currentIdentifier != request.identifier
+        val finalRequest = request.copy(team = stored.team, properties = stored.document.properties, relations = stored.document.relations)
         // Whether this write is a review (2.72.0, V65): decided per kind from the diff History records (the reference
         // left out), before the row is written, so the one UPDATE of `replaceRow` carries it and no write gains a statement.
         val contentChanges = entityChanges(storedState, finalRequest.toEventState(storedState.sourceUrl), currentBlueprint.definition)
-        val reviewer = actingUserId.takeIf { kind.resetsReview(changed = !contentChanges.isEmpty) }
-        val resolved = replaceRow(id, row, finalRequest, source, now, reviewer) ?: return EntityUpdateResult(0, emptyList(), null)
+        val reviewer = actingUserId.takeIf { intent.kind.resetsReview(changed = !contentChanges.isEmpty) }
+        val resolved = replaceRow(id, row, finalRequest, intent.source, now, reviewer) ?: return EntityUpdateResult(0, emptyList(), null)
         // V39 — a PUT always bumps, even a byte-identical resubmission (updatedAt already does
         // the same unconditionally, `.claude/docs/persistence.md`'s "D2" rule); shared by
         // `update` and `entities/EntitySync.kt`'s `syncFromSource`, which both call this.
@@ -860,7 +819,7 @@ class EntityService(
             emptyList()
         }
         recordReplaceHistory(
-            ReplaceHistory(id, actingUserId, kind, source is SourceWrite.Synced, bulkId, now, cascaded.size),
+            ReplaceHistory(id, actingUserId, intent.kind, intent.source is SourceWrite.Synced, intent.bulkId, now, cascaded.size),
             storedState,
             finalRequest.toEventState(resolved.sourceUrl),
             currentBlueprint.definition,

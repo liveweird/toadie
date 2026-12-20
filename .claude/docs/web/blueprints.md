@@ -141,3 +141,5 @@ invalidated by a blueprint mutation. Fetch uses the current detail's stored sour
 `expectedSourceUrl`; a concurrent reference change is a `409`. Detail, sync state, remote fetch, comparison, and
 matching pre-flight must succeed before confirm enables; pending, failed, empty, or `INVALID` pre-flight blocks it.
 `SyncStateText.tsx` exports the shared `syncStateSource` that both the Entities and Blueprints lists and editors use.
+The fetch/pick/pre-flight/compare/apply flow is the entity modal's, shared through `hooks/useSourceSync.ts`
+(`entity-sources.md` "Entity source & sync"); this modal supplies its own queries, picker, strings and load-error order.

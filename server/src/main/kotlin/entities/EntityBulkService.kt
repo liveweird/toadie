@@ -3,7 +3,6 @@ package ch.nokillswit.entities
 import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
 import ch.nokillswit.infra.concurrency.ReadLedger
 import ch.nokillswit.infra.concurrency.throwReadBudgetHttp
-import ch.nokillswit.infra.fetch.SourceWrite
 import io.ktor.server.plugins.BadRequestException
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -125,8 +124,8 @@ private suspend fun EntityService.writeBulkRow(
     val outcome = try {
         // The cleared key rides into the write: the service itself (under the lock) confines the strictness exception to it.
         val clear = change.field.takeIf { it.undeclared }?.let { UndeclaredClear(it.section, it.key.orEmpty()) }
-        val kind = if (clear != null) EntityWriteKind.BULK_CLEAR_UNDECLARED else EntityWriteKind.BULK
-        val result = update(row.id, plan.request, callerId, SourceWrite.Keep, plan.expectedUpdatedAt, kind, bulkId, clear)
+        val intent = if (clear != null) EntityWriteIntent.BulkClear(bulkId, clear) else EntityWriteIntent.Bulk(bulkId)
+        val result = update(row.id, plan.request, callerId, intent, plan.expectedUpdatedAt)
         if (result.affected == 0) {
             goneRow(row.id)
         } else {

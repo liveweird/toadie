@@ -52,6 +52,12 @@ Unlike the catalog's sync, entities have **no waiver**: a `POST …/{id}/sync` w
 fails `entityFindings` is refused `400` and stores nothing, so the pre-flight check is the ONLY
 thing standing between a confusing late 400 and an informative one.
 
+The flow this modal shares with `SyncBlueprintModal.tsx` lives in ONE hook, `hooks/useSourceSync.ts`: the fetch bound to
+the loaded detail's source reference, the picked document, the pre-flight query, the stored/remote/baseline comparison
+and the apply step (toast, close, then the list refreshes, then `onCompleted`; a failure keeps the dialog open). Each
+modal keeps its own queries, strings, readiness gates, load-error order and markup (the 2.10.1 rule: a modal owns its
+strings) — the hook takes the picker as a stable callback and the modal's extra gates (`checkReady`), and never renders.
+
 **Index-addressed drafts, never id-keyed records** (`utils/entityForm.ts`, the blueprintForm rule restated): property
 and relation ids may contain `.`, which Mantine form paths split on, so `EntityFormValues.properties`/`relations` are
 arrays addressed by row index, never `Record<id, …>`. Every property row is ONE shape regardless of its type —

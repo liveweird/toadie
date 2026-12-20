@@ -12,6 +12,8 @@ import ch.nokillswit.conformance.ConformanceReconcilerKey
 import ch.nokillswit.conformance.ConformanceServiceKey
 import ch.nokillswit.entities.EntityServiceKey
 import ch.nokillswit.infra.concurrency.ReadWait
+import ch.nokillswit.infra.validation.intPropertyOrNull
+import ch.nokillswit.infra.validation.longPropertyOrNull
 import ch.nokillswit.plugins.BODY_UNREADABLE
 import ch.nokillswit.plugins.respondProblem
 import graphql.ExecutionInput
@@ -69,7 +71,7 @@ fun Application.configureIntegration() {
     // Admission-permit count is a test seam only (never set in application.yaml): zero permits
     // prove admission runs AFTER authentication, which no real configuration can show. Honoured
     // in development mode only and never negative, so production keeps the fixed bound.
-    val limits = environment.config.propertyOrNull("integration.admissionPermits")?.getString()?.toInt()
+    val limits = environment.config.intPropertyOrNull("integration.admissionPermits")
         ?.takeIf { developmentMode }
         ?.also { require(it >= 0) { "integration.admissionPermits must be >= 0" } }
         ?.let { limitsWith(conformanceConfig, concurrentRequests = it) }
@@ -82,7 +84,7 @@ fun Application.configureIntegration() {
     val executor = IntegrationExecutor()
     monitor.subscribe(ApplicationStopped) { executor.close() }
     // The conformance request deadline is a test seam like the permits above (never set in application.yaml; development mode only).
-    val conformanceTimeoutMillis = environment.config.propertyOrNull("conformance.requestTimeoutMillis")?.getString()?.toLong()
+    val conformanceTimeoutMillis = environment.config.longPropertyOrNull("conformance.requestTimeoutMillis")
         ?.takeIf { developmentMode }?.also { require(it >= 0) { "conformance.requestTimeoutMillis must not be negative" } }
         ?: CONFORMANCE_REQUEST_TIMEOUT_MILLIS
 

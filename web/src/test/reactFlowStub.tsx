@@ -211,7 +211,7 @@ export function ReactFlow({
           )}
           <span data-testid={`pos:${n.id}`}>{`${n.position.x},${n.position.y}`}</span>
           {/* Right-click stand-in: a synthetic event carrying `preventDefault` plus fixed
-              pointer coordinates, the shape `EntityGraph.tsx`'s `onNodeContextMenu` reads. */}
+              pointer coordinates, the shape `hooks/useEntityGraphNodeEvents.ts`'s `onNodeContextMenu` reads. */}
           <button
             type="button"
             data-testid={`context:${n.id}`}

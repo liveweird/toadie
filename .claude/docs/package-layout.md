@@ -54,7 +54,9 @@ ch.nokillswit
 ├── infra/validation/   cross-feature input helpers (JsonShapeScan — the streaming depth/value scanner over raw JSON
 │                       bytes shared by `plugins/JsonShapeLimit.kt`, the conformance readers and `integration/McpBodyScan.kt`,
 │                       2.42.2; BidiControls — the bidirectional and line-separator set the conformance texts refuse
-│                       and the audit emitter escapes, 2.74.2; sanitizeSingleLine — trim + control-char 400,
+│                       and the audit emitter escapes, 2.74.2; ConfigNumbers — the whole-number `application.yaml`
+│                       readers (`intProperty`/`longProperty`/…`OrNull`) whose failure names the key, never the
+│                       value; sanitizeSingleLine — trim + control-char 400,
 │                       requireNoDuplicates, requireNoDocumentSourceUrl — 2.13.1, the one guard
 │                       shared by `entities/Entity.kt` and `blueprints/Blueprint.kt`'s bulk-import/
 │                       sync bodies, replacing their two byte-identical copies) + InvalidPayloadException,
@@ -321,7 +323,10 @@ ch.nokillswit
 │                       `GET`/`POST …/{id}/sync`. Since 2.37.0 (V51) every write mints a history
 │                       event in its own transaction: EntityEvents.kt (the event vocabulary,
 │                       `EntityWriteKind`, the pure `entityChanges` diff and the `replaceEvent` /
-│                       `cascadeEvent` rules) + EntityEventService.kt (the `entity_events` table
+│                       `cascadeEvent` rules) + EntityWriteIntent.kt (what an `EntityService.update` is for, one
+│                       sealed case per kind of replace — the kind, the source write, the bulk run and the
+│                       expected reference derive from it, so an illegal combination does not compile; EntityReplaceSteps.kt holds the write-free
+│                       steps of `applyUpdate`: guards, blueprint rule, the document as stored, judging) + EntityEventService.kt (the `entity_events` table
 │                       over `infra/db/EventLog.kt`) — `persistence.md` "Entity mutations and
 │                       product history".
 │                       Since 2.70.0 (V64) every history-minting write also stores a
@@ -353,12 +358,14 @@ ch.nokillswit
 │                       planner shared by the dry-run and the real run, and the `EntityService`
 │                       extension functions that read the targets' stored documents under one
 │                       ledger reservation and write each row through `update` with
-│                       `EntityWriteKind.BULK`; `port-data-model.md` "Bulk change"), EntityErrors.kt (Phase 8,
+│                       `EntityWriteIntent.Bulk`; `port-data-model.md` "Bulk change"), EntityErrors.kt (Phase 8,
 │                       v2.5.0 — the Port twin of `catalog/Errors.kt`: pure checkers + DTOs behind
 │                       GET …/entities/errors, reporting all five classes — stale entities,
 │                       unresolved ownership, broken saved queries, computed-property health, source-less
 │                       entities (`SOURCE_MISSING`, 2.9.1) — as
-│                       report-only findings/diagnostics, no audit), EntityErrorChecks.kt (2.46.0 —
+│                       report-only findings/diagnostics, no audit), EntityErrorFindings.kt (its pure finding
+│                       calculators: a blueprint's mirror/aggregation/calculation/ownership-path findings, an
+│                       entity's ownership finding and `sourceMissingFinding`), EntityErrorChecks.kt (2.46.0 —
 │                       the Errors report's check evaluation: `loadErrorChecks`/`evaluateErrorChecks`
 │                       over `withScopeWorkspace`, the `CHECK_MATCHED` findings and the check
 │                       outcomes `EntityErrors.kt` merges; `port-data-model.md` "Check queries on the
@@ -413,7 +420,7 @@ ch.nokillswit
 │                       work capped by the string-operand ceilings), QueryTiers.kt (2.18.0 — the
 │                       query-only `$tier`/`$fillTier`/`r.$tier` metas: filled tables, lazy
 │                       `computeFillTier`, `EdgeRef`, `nodeValue`), QueryEvaluator.kt (`InMemoryQueryExecutor`
-│                       behind the `QueryExecutor` interface — anchored joins, level-set BFS for
+│                       — anchored joins, level-set BFS for
 │                       `*n..m`, trailing OPTIONAL MATCH, RETURN as a node SET, LIMIT after dedupe; per-binding
 │                       correlated EXISTS blocks with AND/OR short-circuit, 2.36.0).
 │                       Pure — no database, no Ktor; consumed by entities/EntityGraphRead.kt (`EntityService.graph`)
@@ -588,3 +595,5 @@ ch.nokillswit
                         URL (guards documented in security.md); the fetcher itself moved to
                         `infra/fetch/UrlFetch.kt` in 2.9.0, shared with the entity fetch route
 ```
+
+**Package direction** (applies when one area starts depending on another; requirement: the dependencies between top-level areas only shrink, and no new mutual pair appears; reference: `PackageDirectionTest`; enforcement: that test, rules in `testing.md` "Package direction"; exception: none, its edge lists are the debt).

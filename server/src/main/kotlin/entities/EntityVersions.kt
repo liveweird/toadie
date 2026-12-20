@@ -19,7 +19,7 @@ const val MIN_ENTITY_VERSIONS_KEPT = 2
 const val MAX_ENTITY_VERSIONS_KEPT = 100
 
 /** One stored version is admitted through the read ledger at this many times its stored bytes (the `RULE_READ_RATIO` idiom). */
-internal const val ENTITY_VERSION_READ_RATIO = 8L
+internal const val ENTITY_VERSION_READ_RATIO = ENTITY_FULL_ROW_RATIO
 
 /**
  * How the write that stored a version arrived — the wire vocabulary (a client meeting an unknown value shows it raw). The Kotlin enum
