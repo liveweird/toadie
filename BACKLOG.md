@@ -128,6 +128,8 @@ promotes it. A finished item is removed, not ticked.
 Measured with the capacity probe (`e2e/README.md`, "Capacity probe") on owned stacks at 512 MiB,
 up to the 10,000-entity cap: typical payloads (~517 B per entity), rich (~1.1 KB), conformance
 on, 2 CPUs, and sources none and all. Each item quotes the probe figure that confirmed it.
+Measured again on 2026-12-19 with 2.74.4 (typical and rich, reads, queries and writes; no browser
+phase, conformance off): no server error. The limit is 640 MiB since 2.74.5.
 
 - [new] **Give team filters one effective-team map per revision.** Since 2.49.0 the Entity graph, Errors report, queries and
   scope reads share one decoded workspace per ontology revision, but a `team` filter (graph and Errors) still takes the
@@ -135,11 +137,13 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
   entity list the same prologue (`inheritedTeamMatches`) makes the filter cost up to 6x a plain list (B4 workload-by-squad
   against B1 workload at the same rung). Keep a folded effective-team map with the shared generation, parity-tested against
   the SQL predicate, and match in memory. With an inbound index beside it, it would also serve the narrowed list's
-  inbound-aggregation source blueprints (2.60.0).
+  inbound-aggregation source blueprints (2.60.0). On 2.74.4 at 10,000 entities the graph of one org unit took 3.9 s (p95) with 20
+  requests at once, and with rich payloads 7 of 26 were still refused after the retries.
 - [new] **Entity findings are computed per read.** The shared workspace keeps relations and team
   decoded, but every Errors read and graph read still decodes each entity's properties to count its
   findings (about 17.7 MiB of short-lived garbage per typical 10,000-entity Errors read). Compute
-  findings once per revision and keep them with the generation.
+  findings once per revision and keep them with the generation. On 2.74.4 the report with 20 requests at once swung between
+  0.7 and 3.5 s (p95) at 10,000 entities; 2.60.0, measured in turns with it, did the same.
 
 - [new] **GraphQL and MCP `errors` read their own workspace.** They stay on the 2.48.0 path because
   their per-request document budget charges blueprint definitions and findings; move them onto the
@@ -148,7 +152,12 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
 - [new] **Stream the conversion export entity by entity.** Since 2.47.0 the Entity graph, the Errors
   report and property-free queries are admitted at 3x the workspace, but the conversion export keeps
   every exported row's properties and stays at 8x: it is refused above ~8 MiB of exported rows
-  (probe cell B13, rich payloads from ~7,300 entities). Encode and release one entity at a time.
+  (probe cell B13, rich payloads from ~7,300 entities). Encode and release one entity at a time. On 2.74.4 at 10,000
+  entities every rich export was refused, and with typical payloads 5 of 20 at 5 at once, after the retries.
+
+- [new] **A query that reads properties is refused on a large workspace with long texts.** The rows of every blueprint whose
+  properties a query reads are admitted at 8x, so sample query 08 (banking outsourcing) answers `WORKSPACE_TOO_LARGE` at 10,000
+  rich entities (2.74.4) while it takes 0.1 s with typical ones. Decode only the properties the query names, or one row at a time.
 
 - [new] **A browser that leaves before its answer is logged as a server error.** Ktor raises `CancellationException: Response was
   cancelled` while writing to a closed connection, and the catch-all (`plugins/ErrorHandling.kt`, `respondInternalError`) logs it at ERROR as
@@ -160,7 +169,8 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
   identity to ask by: its source blueprints (`inboundAggregationBlueprints`) are loaded whole and
   admitted up front. A `system` page with `service_count` still reads every `service`. Options: an
   SQL inbound probe (a relations index over the JSON documents, or a `JOIN` over
-  `jsonb_array_elements` of the relation values) or a relations table kept beside the documents.
+  `jsonb_array_elements` of the relation values) or a relations table kept beside the documents. On 2.74.4 at 10,000 entities
+  one such entity took up to 0.7 s (p95, typical) and 3.2 s (rich) with 20 requests at once.
 
 - [new] **Bound hierarchy frame placement on the Entity graph's large canvas.** The F13
   experiment at 9,941 nodes mounted 1,517 Composition frames and placed one Service root about
@@ -172,7 +182,3 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
   tree-only layout (2.51.0) sends dagre only the selected hierarchy's edges; with none, every entity
   is a root and the canvas is a single tall column. Fall back to a cheap grid/blueprint-banded
   placement, or to a bounded subset of relation edges.
-
-- [new] **Measure the memory headroom at 10,000 entities again.** On 2.46.0 the process peaked at 456–471 MiB of 512 (89–92%)
-  from 5,000 entities, heap 214 of 256 MiB, with no OOM kill. Five releases have changed how workspace reads use memory since
-  (2.47.0 to 2.69.0), so run the capacity probe before changing the container limit or the per-read reservations.

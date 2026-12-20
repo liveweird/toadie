@@ -120,8 +120,8 @@ export async function withOwnedStack({
     }
     const deployment = await startCompose({ root, temp, id, image: names.image, cleanup: stack, appEnv, cpus })
     const memoryBytes = await appMemoryLimit(names.app)
-    if (memoryBytes !== 512 * 1024 * 1024) {
-      throw new Error(`the app container's memory limit is ${memoryBytes} bytes, not the compose file's 512 MiB; refusing to measure a different envelope`)
+    if (memoryBytes !== 640 * 1024 * 1024) {
+      throw new Error(`the app container's memory limit is ${memoryBytes} bytes, not the compose file's 640 MiB; refusing to measure a different envelope`)
     }
     log('Stage: deployment ready')
     const result = await body({

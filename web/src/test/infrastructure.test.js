@@ -301,6 +301,13 @@ describe("deployment and verification safety defaults", () => {
     expect(appDeploymentSource).not.toContain("MALLOC_ARENA_MAX");
   });
 
+  it("gives the app the same memory limit in compose and k8s", () => {
+    // security.md "Entity read memory budget" - Heap layout holds the measured peaks behind the number.
+    const [app] = parse(appDeploymentSource).spec.template.spec.containers;
+    expect(parse(composeSource).services.app.mem_limit).toBe("640m");
+    expect(app.resources.limits.memory).toBe("640Mi");
+  });
+
   it("passes the optional telemetry build identity through compose into the runtime stage, declared after every COPY and RUN", () => {
     // observability.md "Telemetry": the sampler records TOADIE_BUILD_VERSION/TOADIE_BUILD_COMMIT on its process row; empty = null.
     const runtimeStage = dockerfileSource.slice(dockerfileSource.indexOf("AS runtime"));

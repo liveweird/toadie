@@ -603,7 +603,7 @@ function o15(ctx) {
     if (fraction >= 0.9 || flags.oomKilled || (flags.restartCount ?? 0) > 0) fired = true
   }
   if (lines.length === 0) lines.push('no VmHWM recorded')
-  return decide('O15', title, { fired, testable: top >= 7500, evidence: [...lines, 'rule: 90% of 512 MiB or more, or an OOM kill'], why: 'no rung of 7,500 entities or more was measured', next: 'run R1 to 10,000' })
+  return decide('O15', title, { fired, testable: top >= 7500, evidence: [...lines, 'rule: 90% of the container limit or more, or an OOM kill'], why: 'no rung of 7,500 entities or more was measured', next: 'run R1 to 10,000' })
 }
 
 function o16(ctx) {

@@ -18,7 +18,7 @@
 1. The admin signs in, waits for the first sample, opens the account menu and picks **Telemetry panel**.
    - *Expected*: an aside landmark named "Telemetry" appears beside the page with an h2 "Telemetry".
 2. They read the **Memory** section (open by default).
-   - *Expected*: the live instance's "Memory of <instance>" table whose Container limit row reads 512 MB
+   - *Expected*: the live instance's "Memory of <instance>" table whose Container limit row reads 640 MB
      (the compose app's cgroup) and whose Share of the limit row shows a percentage.
 3. They open the account menu again.
    - *Expected*: the Telemetry panel item is marked as on (`aria-current`).

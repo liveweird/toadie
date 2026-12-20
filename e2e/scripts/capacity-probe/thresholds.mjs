@@ -64,7 +64,7 @@ export const THRESHOLDS = {
     surface: 'Browser memory', unit: 'MB', direction: 'lower', ok: 150, watch: 400,
   },
   'server.memoryShare': {
-    surface: 'Server memory (VmHWM against 512 MiB)', unit: 'share', direction: 'lower', ok: 0.8, watch: 0.9, strictOk: true, strictWatch: true,
+    surface: 'Server memory (VmHWM against the container limit)', unit: 'share', direction: 'lower', ok: 0.8, watch: 0.9, strictOk: true, strictWatch: true,
   },
   'server.gcShare': {
     surface: 'GC', unit: 'share of the window', direction: 'lower', ok: 0.05, watch: 0.1, strictOk: true,

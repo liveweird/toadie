@@ -58,7 +58,7 @@ Workspace and Pressure are Toadie's own sections.
   starts <date>" when `historyFrom > from`, "More lines matched than are listed" when `truncated`. See "Charts" above
   for the chart rules.
 - **Formatting** (`utils/telemetryFormat.ts`): deterministic and language-neutral symbols (binary B/KB/MB/GB so the
-  compose `mem_limit: 512m` reads "512 MB", ms/s/min/h/d, counts with a no-break space between thousands,
+  compose `mem_limit: 640m` reads "640 MB", ms/s/min/h/d, counts with a no-break space between thousands,
   `memoryLevel`); "n of N" is `usageOf` in `utils/telemetryNames.ts`.
 - **Tests**: co-located; `src/test/telemetryFixtures.ts` holds the shared `current`/`history` answers;
   `vi.mock("@mantine/charts")` everywhere; the panel's test rules (the chart mock, the Collapse double-mount set-of-URLs

@@ -1,5 +1,5 @@
 // The ADMIN telemetry panel (web/src/components/TelemetryPanel.tsx): opened from the account menu, it shows Toadie's own memory (a
-// share of the container limit - the compose app runs in a 512 MB cgroup), the workspace's database size, and the pressure figures
+// share of the container limit - the compose app runs in a 640 MB cgroup), the workspace's database size, and the pressure figures
 // against their limits (the read memory budget, "n of 64 MB"); it remembers that it is open across a reload, and never appears for
 // a regular user. The sampler's first tick comes seconds after the app starts, so every test that reads figures first waits (through
 // the API, bounded) until a sample and a workspace measurement exist. Owns: one throwaway user in the fourth test (deleted by the
@@ -54,11 +54,11 @@ test("an admin opens the telemetry panel from the account menu and reads the Mem
   const instance = await awaitFirstSamples(page);
   const panel = await openPanelFromMenu(page);
   await expect(panel.getByRole("heading", { level: 2, name: "Telemetry" })).toBeVisible();
-  // Memory is open by default; the compose stack gives the app a cgroup with a 512 MB limit.
+  // Memory is open by default; the compose stack gives the app a cgroup with a 640 MB limit.
   await expect(panel.getByRole("button", { name: "Memory" })).toHaveAttribute("aria-expanded", "true");
   const table = panel.getByRole("table", { name: `Memory of ${instance}`, exact: true });
   await expect(table).toBeVisible();
-  await expect(table.getByRole("row", { name: /Container limit/ })).toContainText("512 MB");
+  await expect(table.getByRole("row", { name: /Container limit/ })).toContainText("640 MB");
   await expect(table.getByRole("row", { name: /Share of the limit/ })).toContainText(/\d%/);
   // The account menu item shows the toggle is on.
   await accountMenu(page).click();

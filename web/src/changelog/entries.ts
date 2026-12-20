@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.74.5",
+    date: "2026-12-20",
+    en: `**More room for large workspaces.** Toadie’s memory limit is now 640 MB instead of 512 MB. A load test with 10,000 entities came close to the old limit, without any errors. Nothing changes on the pages themselves.`,
+    pl: `**Więcej miejsca dla dużych przestrzeni roboczych.** Limit pamięci Toadie wynosi teraz 640 MB zamiast 512 MB. Test obciążenia z 10 000 encji zbliżył się do starego limitu, choć bez żadnych błędów. Na samych stronach nic się nie zmienia.`,
+  },
+  {
     version: "2.74.4",
     date: "2026-12-19",
     en: `**One bad row no longer stops an import.** If one entity or blueprint in an import had a line break in its title or identifier, the whole import was refused. Now only that row is marked as invalid, and the others are imported. The same goes for a sync from source. This version also updates the libraries Toadie is built on.`,

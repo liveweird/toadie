@@ -56,8 +56,8 @@ application {
     //                          ~25 MiB more if traffic stays low).
     //                          `infra/concurrency/ReadLedger.kt`'s READ_BUDGET_BYTES (64 MiB) is
     //                          sized off THIS value — change the two together (`.claude/docs/security.md`
-    //                          "Entity read memory budget" — "Heap layout" holds the 2026-10-24
-    //                          capacity-probe numbers against the 512 MiB container).
+    //                          "Entity read memory budget" — "Heap layout" holds the
+    //                          capacity-probe numbers against the container's limit).
     //   - TieredStopAtLevel=1: C1-only JIT — trims code-cache + C2-compiler memory (~50 MiB here).
     //                          Peak CPU-bound throughput is lower, which is irrelevant for an
     //                          I/O-bound tool; REMOVE this flag if the service ever runs hot.
