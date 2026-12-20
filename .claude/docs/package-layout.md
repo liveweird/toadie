@@ -365,7 +365,8 @@ ch.nokillswit
 │                       GET …/entities/errors, reporting all five classes — stale entities,
 │                       unresolved ownership, broken saved queries, computed-property health, source-less
 │                       entities (`SOURCE_MISSING`, 2.9.1) — as
-│                       report-only findings/diagnostics, no audit), EntityErrorFindings.kt (its pure finding
+│                       report-only findings/diagnostics, no audit), SharedFindings.kt (2.77.0 — the entity
+│                       findings the shared workspace keeps), EntityErrorFindings.kt (its pure finding
 │                       calculators: a blueprint's mirror/aggregation/calculation/ownership-path findings, an
 │                       entity's ownership finding and `sourceMissingFinding`), EntityErrorChecks.kt (2.46.0 —
 │                       the Errors report's check evaluation: `loadErrorChecks`/`evaluateErrorChecks`

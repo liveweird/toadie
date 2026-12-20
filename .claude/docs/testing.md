@@ -917,13 +917,17 @@ suites (`EntityReadBudgetTest`, `EntityReadLineTest`, `EntityResponseBodyTest`, 
 unshared admission arithmetic unchanged — left untouched, they are the proof that `ENTITY_SHARED_WORKSPACE=false` is 2.48.0. The
 suites that turn it on (`tunedService(sharedWorkspace = true)` or `configureApp("entityRead.sharedWorkspace" to "true")`, and the
 whole Playwright suite against the compose stack) create their fixtures through the services (which bump).
+`SharedFindingsTest` drives `entities/SharedFindings.kt` over a hand-made hold, no database: rows judged once however many readers
+arrive, filled by what a read shows, their bytes on the hold and leaving with it, nothing kept without room beside the widest read
+and a report of everything kept (in steps as in one go, declined once), without the lock in time, under contention (a later read keeps them) or after retirement, and never a counted refusal.
 `SharedWorkspaceReadTest` drives the READERS (`entities/EntitySharedRead.kt`, `.claude/docs/security.md` "A shared read holds only
 its own working set, beside the generation it leased"): parity with an unshared twin at one revision for the unfiltered, `blueprint`
 and `q` graphs, a property-free and a property-reading query, a `$rules` query over a fake facts source, the Errors report with
 saved queries and a scope with undetermined rows; unknown-blueprint filters; one build for several reads (concurrent readers wait
 for the build in flight); read-after-write for entity, blueprint and HIERARCHY writes; `q` parity for mixed case, `%`, `_`, a
 backslash and diacritics (graph, Errors, and `q` with a `query`), and the filtered graph and Errors bodies byte for byte; the `team`
-filter over the shared generation, alone and with `blueprint`, `q` and a query (2.76.0); the GraphQL/MCP `errors` building nothing; the own-request fallback (over a fake-loader generation: the lease is released
+filter over the shared generation, alone and with `blueprint`, `q` and a query (2.76.0); the kept findings (2.77.0: a narrow then wider reads of both readers equal
+the twin's, every row judged once per generation, a blueprint write judged anew); the GraphQL/MCP `errors` building nothing; the own-request fallback (over a fake-loader generation: the lease is released
 first and the unshared read evicts it, no refusal counted; through `graph()` and `errors()` beside a hold grown with `adopt`; and a
 property-reading query at the least capacity that still publishes the generation, whose unshared `400` alone is counted); a scope
 read giving a generation it cannot fit beside up (`giveWay`) and reading unshared, the reconciler's background read included; a
@@ -934,7 +938,7 @@ with and without a wait for a build in flight (a sibling reservation holding the
 the build lock); a reconcile cycle's lease and its background build refused while a reader waits; and the switch (off, on through
 the routes, a malformed value refusing the boot). The byte cases measure a read's high-water mark as `snapshot().intervalPeak -
 sharedBytes` after `endInterval()`, compare it with the room function evaluated on the generation itself plus what is charged on
-top of it (the room is occupied at admission, so findings, decoded `properties` past a query's property prepay and the `q` ids are
+top of it (the room is occupied at admission, so findings the generation does not keep, decoded `properties` past a query's property prepay and the `q` ids are
 overflow, computed from the same rows), and size a sibling reservation from it so "fits" and "refused, nothing booked" are
 deterministic. The Errors case measures the subject phase alone (`sharedOrUnshared` with `sharedErrorReport`): `errors()` runs the
 check phase first, which any check-marked saved query elsewhere in the shared database would make the larger of the two.

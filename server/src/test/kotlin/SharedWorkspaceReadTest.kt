@@ -32,7 +32,6 @@ import ch.nokillswit.entities.SharedLease
 import ch.nokillswit.entities.SharedWorkspace
 import ch.nokillswit.entities.errors
 import ch.nokillswit.entities.errorsBody
-import ch.nokillswit.entities.estimatedFindingsBytes
 import ch.nokillswit.entities.estimatedHeapBytes
 import ch.nokillswit.entities.evaluateErrorChecks
 import ch.nokillswit.entities.evaluateScopeText
@@ -357,7 +356,7 @@ class SharedWorkspaceReadTest {
     }
 
     @Test
-    fun `an Errors read holds 192 bytes a shown row beside the generation and charges the findings on top`() = testApplication {
+    fun `an Errors read holds 192 bytes a shown row beside the generation and its findings are the generation's`() = testApplication {
         usePostgresTestcontainer()
         val fx = fixture("swr-errors-room")
         try {
@@ -376,13 +375,13 @@ class SharedWorkspaceReadTest {
                 service.sharedOrUnshared(
                     ReadWait.NONE, { ErrorInputs() },
                     { generation, inputs, reservation ->
-                        service.sharedErrorReport(generation, filterOf(fx.bp), inputs, emptyList(), emptyMap(), reservation)
+                        service.sharedErrorReport(generation, filterOf(fx.bp), inputs, emptyList(), emptyMap(), reservation, ReadWait.NONE)
                     },
                     { error("the generation leaves room for the report") },
                 )
             }
-            // No fixture row has an entity finding: each subject charges its empty findings list, as overflow on top of the room.
-            assertEquals(room + 3 * estimatedFindingsBytes(emptyList()), peak, "the room occupied at once, the findings on top")
+            // The kept findings are the hold's (2.77.0), so the read holds its room and nothing on top.
+            assertEquals(room, peak, "the room occupied at once, the findings the generation's")
             assertEquals(ledger.sharedBytes, ledger.inFlightBytes)
         } finally {
             fx.remove()
@@ -739,6 +738,36 @@ class SharedWorkspaceReadTest {
                 )
             }
             assertEquals(1L, sharedService.builds())
+        } finally {
+            fx.remove()
+        }
+    }
+
+    @Test
+    fun `kept findings answer what the unshared path judges, are judged once, and follow a blueprint write`() = testApplication {
+        usePostgresTestcontainer()
+        val fx = fixture("swr-findings")
+        try {
+            val sharedService = shared()
+            val twin = unshared()
+            suspend fun compare(expectedFindings: Int) {
+                for (filter in listOf(filterOf(fx.bp, q = fx.ids[2]), filterOf(fx.bp), filterOf(), filterOf(fx.bp))) {
+                    val expected = twin.errors(filter, fx.owner)
+                    assertEquals(expected, sharedService.errors(filter, fx.owner), "errors $filter")
+                    assertEquals(twin.graph(filter), sharedService.graph(filter), "graph $filter")
+                    val errorsBody = sharedService.errorsBody(filter, fx.owner)
+                    assertContentEquals(twin.errorsBody(filter, fx.owner).toByteArray(), errorsBody.toByteArray(), "errors body $filter")
+                    assertContentEquals(twin.graphBody(filter).toByteArray(), sharedService.graphBody(filter).toByteArray(), "$filter")
+                    val third = expected.entities.single { it.identifier == fx.ids[2] }
+                    assertEquals(expectedFindings, third.findings.count { it.code == "REQUIRED_MISSING" }, "$third")
+                }
+                sharedService.leaseNow().use { assertEquals(it.generation.rows.size.toLong(), it.generation.findings.judged.get()) }
+            }
+            compare(expectedFindings = 0)
+            val bpId = TestBlueprints.rawRows().single { it.identifier == fx.bp && !it.markedAsDeleted }.id
+            TestBlueprints.service.update(bpId, blueprintRequest(fx.bp, required = listOf("note")))
+            compare(expectedFindings = 1)
+            assertEquals(2L, sharedService.builds(), "one generation per revision")
         } finally {
             fx.remove()
         }

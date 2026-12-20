@@ -131,12 +131,6 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
 Measured again on 2026-12-19 with 2.74.4 (typical and rich, reads, queries and writes; no browser
 phase, conformance off): no server error. The limit is 640 MiB since 2.74.5.
 
-- [new] **Entity findings are computed per read.** The shared workspace keeps relations and team
-  decoded, but every Errors read and graph read still decodes each entity's properties to count its
-  findings (about 17.7 MiB of short-lived garbage per typical 10,000-entity Errors read). Compute
-  findings once per revision and keep them with the generation. On 2.74.4 the report with 20 requests at once swung between
-  0.7 and 3.5 s (p95) at 10,000 entities; 2.60.0, measured in turns with it, did the same.
-
 - [new] **GraphQL and MCP `errors` read their own workspace.** They stay on the 2.48.0 path because
   their per-request document budget charges blueprint definitions and findings; move them onto the
   shared workspace with the same budget verdicts.

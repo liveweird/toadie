@@ -171,6 +171,9 @@ internal class SharedGeneration(loaded: LoadedWorkspace, val hold: ReadLedger.Sh
 
     override val rowLookup: RowLookup = { blueprint, identifier -> index[blueprint]?.get(identifier)?.let { rows[it].owned } }
 
+    /** Where [row], one of [rows], stands in it. */
+    fun positionOf(row: SharedRow): Int = index.getValue(row.blueprint).getValue(row.identifier)
+
     /** The widest stored team: bounds the ownership edges one row can contribute (an Inherited team is some row's stored one). */
     val teamWidth: Int = rows.maxOfOrNull { teamValues(it.skeleton.team).size } ?: 0
 
@@ -205,10 +208,35 @@ internal class SharedGeneration(loaded: LoadedWorkspace, val hold: ReadLedger.Sh
 
     /**
      * The room this generation must always leave beside it: a whole graph read's or a scope read's, whichever is larger. A generation
-     * that leaves less is never published, and a graph body that would leave less is never kept — so neither kind of read, the
+     * that leaves less is never published, and a graph body or findings that would leave less are never kept — so neither kind of read, the
      * reconciler's included, can find a published generation in its way for good.
      */
     val widestRoom: Long = maxOf(graphRoom(rows), scopeRoom)
+
+    /** The rows' own findings, judged as reads ask for them and kept (2.77.0). */
+    val findings = SharedFindings(this)
+
+    /** The bytes of [hold] that are findings. Guarded by this generation's monitor. */
+    private var keptFindingsBytes = 0L
+
+    /**
+     * Whether [bytes] more on [hold], [findings] of them findings, still leave the room this generation owes its readers: [widestRoom],
+     * and [REPORT_COPIES_OF_FINDINGS] times ALL findings kept — whatever is kept later must not take what a report of the earlier needs.
+     */
+    @Synchronized
+    fun leavesRoom(ledger: ReadLedger, bytes: Long, findings: Long = 0): Boolean =
+        ledger.fitsBeside(hold, bytes + widestRoom + REPORT_COPIES_OF_FINDINGS * (keptFindingsBytes + findings))
+
+    /**
+     * Moves [bytes] ([findings] of them findings) from [from] onto [hold] while that [leavesRoom]: false (nothing moves) otherwise, or
+     * once the hold is retired. One keeper at a time, so a graph body and findings never take the same room twice.
+     */
+    @Synchronized
+    fun adoptBeside(ledger: ReadLedger, from: ReadLedger.Reservation, bytes: Long, findings: Long = 0): Boolean {
+        if (!leavesRoom(ledger, bytes, findings) || !hold.adopt(from, bytes)) return false
+        keptFindingsBytes += findings
+        return true
+    }
 
     /** The unfiltered graph's encoded response once one was kept (its chunks booked on [hold]); never cleared: it leaves with the hold. */
     @Volatile
@@ -233,7 +261,7 @@ internal class SharedGeneration(loaded: LoadedWorkspace, val hold: ReadLedger.Sh
      * read is built inside its reservation"): the kept body when there is one — the same immutable chunks, answered through a fresh
      * `toContent` each time, so the status and headers are the unshared response's. Otherwise [build] runs inside the
      * caller's [reservation] under a lock taken within [wait], so readers arriving together encode it once, and the body is KEPT when the
-     * generation's [widestRoom] still fits beside it with the body ([ReadLedger.fitsBeside]) and [hold] adopts its chunks from
+     * generation still [leavesRoom] with the body and [hold] adopts its chunks from
      * [reservation] — a retired hold adopts nothing, so a body finished after its generation was retired is served and dropped. A reader
      * that does not get the lock in time builds its own response in its own room and keeps nothing.
      *
@@ -267,9 +295,7 @@ internal class SharedGeneration(loaded: LoadedWorkspace, val hold: ReadLedger.Sh
         try {
             encodedGraph?.let { return it }
             val body = encodeGraphBody(build)
-            if (ledger.fitsBeside(hold, body.chargedBytes + widestRoom) && hold.adopt(reservation, body.chargedBytes)) {
-                encodedGraph = body
-            }
+            if (adoptBeside(ledger, reservation, body.chargedBytes)) encodedGraph = body
             return body
         } finally {
             graphBodyLock.unlock()
@@ -302,7 +328,7 @@ internal class SharedGeneration(loaded: LoadedWorkspace, val hold: ReadLedger.Sh
 
     /** Caller holds the body lock. A contention refusal keeps nothing: the plugin encodes this response, the next reader tries again. */
     private fun compressBeside(ledger: ReadLedger, body: ChargedJsonBody) {
-        if (!ledger.fitsBeside(hold, body.chargedBytes + widestRoom)) {
+        if (!leavesRoom(ledger, body.chargedBytes)) {
             gzipDeclined = true
             return
         }
@@ -315,11 +341,7 @@ internal class SharedGeneration(loaded: LoadedWorkspace, val hold: ReadLedger.Sh
     }
 
     private fun adoptGzipVariant(ledger: ReadLedger, body: ChargedJsonBody, variant: GzipVariant, own: ReadLedger.Reservation) {
-        if (!ledger.fitsBeside(hold, variant.chargedBytes + widestRoom)) {
-            gzipDeclined = true
-        } else if (hold.adopt(own, variant.chargedBytes)) {
-            body.keepGzip(variant)
-        }
+        if (adoptBeside(ledger, own, variant.chargedBytes)) body.keepGzip(variant) else gzipDeclined = true
     }
 
     private suspend fun encodeGraphBody(build: suspend () -> ChargedJsonBody): ChargedJsonBody {
@@ -522,11 +544,11 @@ internal class SharedWorkspace(
     }
 
     /**
-     * Called by a scope read [generation] left no room for, after its lease was released (unreachable while [publish] and the kept
-     * graph body hold [SharedGeneration.widestRoom] free, kept as the guard against a hold that ever grows past it): the revision is
-     * marked unshareable and the generation retired when it is still the current one — freed at once when nobody leases it — so the
-     * reader's unshared fallback finds the room (the reconciler's background reservation never evicts a hold), and the next readers
-     * of that revision read unshared instead of rebuilding it.
+     * Called by a scope read [generation] left no room for, after its lease was released (unreachable while [publish], the kept graph
+     * body and the kept findings hold [SharedGeneration.widestRoom] free, kept as the guard against a hold that ever grows past it):
+     * the revision is marked unshareable and the generation retired when it is still the current one — freed at once when nobody
+     * leases it — so the reader's unshared fallback finds the room (the reconciler's background reservation never evicts a hold), and
+     * the next readers of that revision read unshared instead of rebuilding it.
      */
     fun giveWay(generation: SharedGeneration) {
         markUnshareable(generation.revision, generation.revision)
