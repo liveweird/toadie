@@ -114,8 +114,8 @@ const val SHARED_QUERY_ROW_BYTES = ROW_OVERHEAD_BYTES
 
 /**
  * How long a generation is served at most (60 s), whatever the revision says: the staleness bound for a change the ontology revision
- * cannot see (manual SQL, a restore) — the `ERROR_CHECKS_CACHE_TTL_NANOS` precedent. Its price: an unchanged workspace is rebuilt
- * once a minute while it is being read.
+ * cannot see (manual SQL, a restore) — the `ERROR_CHECKS_CACHE_TTL_NANOS` precedent. Its price: an unchanged workspace is refreshed
+ * once a minute while it is being read (`SharedWorkspaceLoad.kt`: its rows' stamps are read, none is fetched).
  */
 const val SHARED_WORKSPACE_MAX_AGE_NANOS = 60_000_000_000L
 

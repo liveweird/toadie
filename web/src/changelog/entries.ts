@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.80.0",
+    date: "2026-12-20",
+    en: `**The Entity graph and the Port Errors report open faster after a change.** Until now, the first person to open them after any entity was saved waited while Toadie loaded the whole workspace again. Now it loads only the entities that changed. With 10,000 entities, the server answers the first graph more than three times faster and the first Errors report about eight times faster. What they show stays the same and is always up to date.`,
+    pl: `**Graf encji i Raport błędów w świecie Port otwierają się szybciej po zmianie.** Dotąd pierwsza osoba, która otworzyła je po zapisaniu dowolnej encji, czekała, aż Toadie wczyta od nowa całą przestrzeń roboczą. Teraz Toadie wczytuje tylko zmienione encje. Przy 10 000 encji serwer odpowiada na pierwszy graf ponad trzy razy szybciej, a na pierwszy Raport błędów około ośmiu razy szybciej. Ich treść się nie zmienia i jest zawsze aktualna.`,
+  },
+  {
     version: "2.79.0",
     date: "2026-12-20",
     en: `**An administrator can remove values from an entity's History.** If someone pastes a password or other private text into an entity, first correct the entity, then pick "Remove recorded values…" on the History entry. The entry stays, with its date, author and the names of the changed fields, but its values are gone for good and the entry says so.

@@ -2403,8 +2403,8 @@ counter's row lock, so revision order is commit order and a snapshot that reads 
 exactly the first n committed ontology writes — **equal revision means identical `entities`,
 `blueprints` and `HIERARCHY` content**. A generation is built in its own read-only REPEATABLE READ
 snapshot (T2, `loadSharedWorkspace`) whose FIRST statement is `currentOntologyRevision()`, then the
-blueprints, the `HIERARCHY` values, the lengths, the admission and the raw rows; decoding happens
-after T2 closed. A shared read R reads the revision as the FIRST statement of its own short
+stamps, the blueprints, the `HIERARCHY` values, the lengths, the admission and the raw rows; decoding happens
+after T2 closed (since 2.80.0 usually from the generation before it: "The next generation is refreshed from the one before it"). A shared read R reads the revision as the FIRST statement of its own short
 REPEATABLE READ snapshot (T1, which also holds the per-request parts the revision does not cover —
 saved queries, conversion mappings, the catalog registry snapshot, conformance rule health, shared repository addresses) and
 closes it before it leases. A generation G of revision g is accepted for R's revision r when it is
@@ -2412,7 +2412,7 @@ not retired, younger than `SHARED_WORKSPACE_MAX_AGE_NANOS` (60 s), and either `g
 and G's revision statement started after R's T1 started — decided by TICKETS, not a clock: one
 `AtomicLong`, taken by R just before T1 and by the loader just before its revision read; every
 imprecision of that order errs toward a rebuild (a `g > r` read BEFORE R's check means the counter
-moved backwards, a restore). Otherwise the old generation is retired and a new one is built,
+moved backwards, a restore). Otherwise a new generation is built from the old one, or whole after the old one is retired,
 single-flight (readers arriving meanwhile wait for that build within their own read wait, at most
 `SHARED_BUILD_MAX_WAITERS` = 64 of them; with no wait left it is a contention `429`; the reconciler
 never waits). What that gives: `g == r` is one exact snapshot of rows, blueprints, hierarchies and
@@ -2422,7 +2422,7 @@ read already has between its statements — and never rows older than T1; a writ
 before T1 began has revision `<= r <= g`, so it is in G (read-your-writes, no time-based staleness);
 a read that began before a write committed may answer the older state, as any snapshot read does.
 Changes the counter cannot see — manual SQL without a bump, a restore — are visible after at most
-60 s, or at once after the next service write; the price of that ceiling is one rebuild a minute of
+60 s, or at once after the next service write; the price of that ceiling is one refresh a minute of
 an unchanged workspace while it is being read. A query's conformance facts (`$rules`/`$violations`)
 are read in their own short transaction after the lease, read-committed against the workspace
 (`.claude/docs/entity-query-language.md`), and so are the ids a `q` filter matches (by the unshared
@@ -2432,6 +2432,26 @@ the facts or `q` read opens), nor a connection while it waits for a build, a loc
 workspace too large to share (its build refused as its own request, or a generation that leaves no
 room for a whole graph read or a scope read beside it) marks its revision unshareable until the revision moves, and
 its readers keep the unshared path.
+
+#### The next generation is refreshed from the one before it (2.80.0)
+
+**A generation takes over every row whose stored version is unchanged, and fetches only the others.**
+- **Applies when:** a reader finds the current generation outdated or past its maximum age
+  (`entities/SharedWorkspaceLoad.kt`, `refreshSharedWorkspace`).
+- **Requirement:** what it publishes equals a whole load of the same snapshot: rows, order, blueprints and booked bytes. A row is
+  unchanged when its `xmin` (the transaction that stored it) is: every UPDATE, whoever makes it, stores a new version, and one
+  transaction leaves at most one visible version of an id. The base is refused, and the generation loaded whole, when the active
+  blueprints' ids and `xmin`s or the `HIERARCHY` values differ; when `pg_postmaster_start_time()` differs (a database restored or
+  promoted to an earlier state can give an old `xmin` to a new row, and neither happens without a restart); when the revision moved
+  backwards; when more than `SHARED_REFRESH_MAX_ROWS` (1,000) rows changed; when the read ledger has no room for it; or when the
+  refresh fails for any other reason (a WARN: a faster way to the same answer must never break the reads). The kept findings are taken over with their rows only while the two generations hold the same identities in the
+  same places, because a finding depends on which entities exist. A new column of a `SharedRow` must come from the entity's own row: a
+  value joined in from another table would not move the row's `xmin`.
+- **Reference:** nearly all of a whole load is moving every row through the driver, so the stamps and the lengths each come back as
+  one aggregated value.
+- **Enforcement:** `SharedWorkspaceRefreshTest` (after each kind of write, a refresh equals a whole load and fetched only the rows
+  that write touched; every refused base), `SharedWorkspaceTest`, `SharedFindingsTest`.
+- **Exception:** none; `ENTITY_SHARED_WORKSPACE=false` has no generation at all.
 
 #### A write that changes what a whole-workspace read shows bumps the ontology revision in its own transaction
 

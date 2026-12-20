@@ -917,6 +917,12 @@ suites (`EntityReadBudgetTest`, `EntityReadLineTest`, `EntityResponseBodyTest`, 
 unshared admission arithmetic unchanged — left untouched, they are the proof that `ENTITY_SHARED_WORKSPACE=false` is 2.48.0. The
 suites that turn it on (`tunedService(sharedWorkspace = true)` or `configureApp("entityRead.sharedWorkspace" to "true")`, and the
 whole Playwright suite against the compose stack) create their fixtures through the services (which bump).
+`SharedWorkspaceRefreshTest` (2.80.0) runs the refresh against the database: after a create, edit, rename with its cascade, sync,
+import, bulk change, restore, review mark, hand-made SQL change and delete, the refreshed workspace equals a whole load field by field
+and in booked bytes, fetched exactly the rows that write touched and holds the base's own instances of the others; a write committing
+during the refresh is left to the next one; every base it must refuse; and the service's own choice between the two. The fake-loader
+half is `SharedWorkspaceTest`'s (the base leased while it is read, the fallback to a whole load, cancellation and failure) and the
+findings taken over are `SharedFindingsTest`'s.
 `SharedFindingsTest` drives `entities/SharedFindings.kt` over a hand-made hold, no database: rows judged once however many readers
 arrive, filled by what a read shows, their bytes on the hold and leaving with it, nothing kept without room beside the widest read
 and a report of everything kept (in steps as in one go, declined once), without the lock in time, under contention (a later read keeps them) or after retirement, and never a counted refusal.
