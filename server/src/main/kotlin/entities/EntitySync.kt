@@ -50,7 +50,7 @@ internal suspend fun EntityService.syncFromSource(
     requireExpectedSourceUrl(expectedSourceUrl, currentSourceUrl)
     val sourceUrl = currentSourceUrl
         ?: throw BadRequestException("This entity has no source reference — set one before syncing")
-    applyUpdate(id, row, request, actingUserId, SourceWrite.Synced(sourceUrl), kind = EntityWriteKind.SYNC)
+    applyUpdate(id, row, request, actingUserId, EntityWriteIntent.SyncFromSource(sourceUrl))
 }
 
 /** The sync state of one active entity (null = no such entity — the route's 404). Plain read, not audited. */

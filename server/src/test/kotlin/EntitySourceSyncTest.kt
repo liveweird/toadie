@@ -10,7 +10,7 @@ import ch.nokillswit.entities.EntityImportRequest
 import ch.nokillswit.entities.EntityImportResponse
 import ch.nokillswit.entities.EntityRequest
 import ch.nokillswit.entities.EntityResponse
-import ch.nokillswit.entities.EntityWriteKind
+import ch.nokillswit.entities.EntityWriteIntent
 import ch.nokillswit.entities.EntitySourceResponse
 import ch.nokillswit.entities.EntitySourceReviewRequest
 import ch.nokillswit.entities.EntitySourceSyncAction
@@ -29,7 +29,6 @@ import ch.nokillswit.entities.sourceSyncApply
 import ch.nokillswit.entities.sourceSyncCheck
 import ch.nokillswit.infra.concurrency.ReadLedger
 import ch.nokillswit.infra.concurrency.ReadWaitSettings
-import ch.nokillswit.infra.fetch.SourceWrite
 import ch.nokillswit.infra.fetch.sourceLocationKey
 import ch.nokillswit.infra.importing.OntologyImportStatus
 import ch.nokillswit.users.UserRole
@@ -733,8 +732,7 @@ class EntitySourceSyncTest {
             assertFailsWith<RuntimeException> {
                 TestEntities.service.update(
                     current.id, EntityRequest(fx.bp, current.identifier, current.title, properties = current.properties),
-                    actor, SourceWrite.FromRequest, current.updatedAt,
-                    EntityWriteKind.UNLINK, expectedSourceUrl = fx.other,
+                    actor, EntityWriteIntent.Unlink(fx.other), current.updatedAt,
                 )
             }
             assertEquals(fx.loc, raw(current.id).sourceUrl)

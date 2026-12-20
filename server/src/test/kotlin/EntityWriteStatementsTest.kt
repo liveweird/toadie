@@ -13,9 +13,8 @@ import ch.nokillswit.entities.EntityReadSettings
 import ch.nokillswit.entities.EntityRequest
 import ch.nokillswit.entities.EntityResponse
 import ch.nokillswit.entities.EntityService
-import ch.nokillswit.entities.EntityWriteKind
+import ch.nokillswit.entities.EntityWriteIntent
 import ch.nokillswit.infra.concurrency.ReadLedger
-import ch.nokillswit.infra.fetch.SourceWrite
 import io.ktor.server.testing.testApplication
 import io.r2dbc.pool.ConnectionPool
 import io.r2dbc.pool.ConnectionPoolConfiguration
@@ -157,7 +156,7 @@ class EntityWriteStatementsTest {
 
                 suspend fun importCreate(service: EntityService, identifier: String) = statements {
                     seeded += identifier
-                    service.createStored(sourceRequest(identifier, teamId), userId, SourceWrite.Keep, EntityWriteKind.IMPORT)
+                    service.createStored(sourceRequest(identifier, teamId), userId, EntityWriteIntent.Import(null))
                 }
 
                 suspend fun publicCreate(service: EntityService, identifier: String) = statements {
@@ -239,7 +238,7 @@ class EntityWriteStatementsTest {
 
                 suspend fun updateWith(service: EntityService, note: String) = shape(
                     statements {
-                        service.update(id, sourceRequest(identifier, teamId).copy(title = note), userId, SourceWrite.FromRequest)
+                        service.update(id, sourceRequest(identifier, teamId).copy(title = note), userId)
                     },
                 )
 

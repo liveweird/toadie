@@ -16,13 +16,12 @@ import ch.nokillswit.entities.BulkSection
 import ch.nokillswit.entities.EntityRequest
 import ch.nokillswit.entities.EntityResponse
 import ch.nokillswit.entities.EntityService
-import ch.nokillswit.entities.EntityWriteKind
+import ch.nokillswit.entities.EntityWriteIntent
 import ch.nokillswit.entities.NarrowAbandon
 import ch.nokillswit.entities.NarrowReadLimits
 import ch.nokillswit.entities.UndeclaredClear
 import ch.nokillswit.entities.import
 import ch.nokillswit.entities.syncFromSource
-import ch.nokillswit.infra.fetch.SourceWrite
 import io.ktor.server.testing.testApplication
 import java.util.UUID
 import kotlin.test.Test
@@ -332,14 +331,13 @@ class EntityWriteParityTest {
         )
         check("clear of an undeclared key keeps the stored findings") {
             s.update(
-                old, stored, by, kind = EntityWriteKind.BULK_CLEAR_UNDECLARED, bulkId = "b1",
-                clear = UndeclaredClear(BulkSection.PROPERTIES, "legacy"),
+                old, stored, by, EntityWriteIntent.BulkClear("b1", UndeclaredClear(BulkSection.PROPERTIES, "legacy")),
             ).let { "affected=${it.affected}" }
         }
         check("clear of a declared key is strict") {
             s.update(
                 old, stored.copy(properties = JsonObject(stored.properties - "owner")), by,
-                kind = EntityWriteKind.BULK_CLEAR_UNDECLARED, bulkId = "b2", clear = UndeclaredClear(BulkSection.PROPERTIES, "owner"),
+                EntityWriteIntent.BulkClear("b2", UndeclaredClear(BulkSection.PROPERTIES, "owner")),
             ).let { "affected=${it.affected}" }
         }
 
@@ -348,7 +346,7 @@ class EntityWriteParityTest {
         create("s13 linked", later("s13", sourceUrl = url))
         val s13 = idOf(u.id("s13"))
         check("s13 unlink") {
-            s.update(s13, later("s13"), by, SourceWrite.FromRequest, kind = EntityWriteKind.UNLINK).let { "affected=${it.affected}" }
+            s.update(s13, later("s13"), by, EntityWriteIntent.Unlink()).let { "affected=${it.affected}" }
         }
         check("s13 relink") { s.update(s13, later("s13", sourceUrl = url), by).let { "affected=${it.affected}" } }
         check("s13 sync with a ghost") {

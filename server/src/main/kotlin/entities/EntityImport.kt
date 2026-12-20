@@ -5,7 +5,6 @@ import ch.nokillswit.blueprints.PropertyDefinition
 import ch.nokillswit.blueprints.RelationDefinition
 import ch.nokillswit.blueprints.SYSTEM_TEAM_BLUEPRINT
 import ch.nokillswit.blueprints.SYSTEM_USER_BLUEPRINT
-import ch.nokillswit.infra.fetch.SourceWrite
 import ch.nokillswit.infra.fetch.sanitizedSourceUrl
 import ch.nokillswit.infra.importing.IMPORT_SCHEMA_MESSAGE
 import ch.nokillswit.infra.importing.ImportMutation
@@ -629,8 +628,7 @@ suspend fun EntityService.import(
     val plan = planEntityImport(documents, importSnapshot(batchIdentifiers(documents)), replaceExisting, workspaceDocumentBytes, expected)
     // D3 (`.claude/docs/persistence.md` "V37"): a batch WITH a `sourceUrl` moves/re-stamps every
     // stored row; without one, `replaceExisting` keeps a row's existing reference untouched.
-    val source: SourceWrite = sanitizedSourceUrl(sourceUrl) // re-checked service-side too
-        ?.let { SourceWrite.Synced(it) } ?: SourceWrite.Keep
+    val batchSourceUrl = sanitizedSourceUrl(sourceUrl) // re-checked service-side too
     val rows = arrayOfNulls<EntityImportRow>(documents.size)
     plan.verdicts.forEachIndexed { idx, verdict -> if (verdict is EntityPlanVerdict.Rejected) rows[idx] = verdict.row }
 
@@ -640,7 +638,7 @@ suspend fun EntityService.import(
     val stamps = mutableMapOf<Int, Long>()
     for (idx in plan.order) {
         val verdict = plan.verdicts[idx] as? EntityPlanVerdict.Store ?: continue
-        val write = writeEntityRow(idx, verdict, callerId, storedIds, stamps, source)
+        val write = writeEntityRow(idx, verdict, callerId, storedIds, stamps, batchSourceUrl)
         rows[idx] = write.row
         // Keep committed mutation facts separate from pass 2's final verdict. The callback is
         // deliberately outside storage classification and runs exactly once per pass-1 write.
@@ -651,7 +649,7 @@ suspend fun EntityService.import(
         if (verdict.deferred.isEmpty()) continue
         val id = storedIds[idx] ?: continue
         val previous = rows[idx] ?: error("entity import row $idx missing after pass 1")
-        rows[idx] = pass2Entity(id, verdict, previous, callerId, source, stamps[idx])
+        rows[idx] = pass2Entity(id, verdict, previous, callerId, batchSourceUrl, stamps[idx])
     }
     return rows.map { it ?: error("entity import row left unset") }
 }
@@ -666,7 +664,7 @@ private suspend fun EntityService.writeEntityRow(
     callerId: UInt,
     storedIds: MutableMap<Int, UInt>,
     stamps: MutableMap<Int, Long>,
-    source: SourceWrite,
+    batchSourceUrl: String?,
 ): EntityPass1Write {
     val blueprint = verdict.request.blueprint
     val identifier = verdict.request.identifier
@@ -674,7 +672,7 @@ private suspend fun EntityService.writeEntityRow(
     val expected = verdict.expectedUpdatedAt
     return try {
         if (verdict.existingId == null) {
-            val created = createStored(verdict.pass1, callerId, source, EntityWriteKind.IMPORT)
+            val created = createStored(verdict.pass1, callerId, EntityWriteIntent.Import(batchSourceUrl))
             storedIds[index] = created.id
             stamps[index] = created.updatedAt
             EntityPass1Write(
@@ -682,7 +680,7 @@ private suspend fun EntityService.writeEntityRow(
                 ImportMutation(ImportMutationKind.CREATED, created.id, identifier, blueprint = blueprint),
             )
         } else {
-            replaceImportedRow(index, verdict, verdict.existingId, callerId, source, storedIds, stamps)
+            replaceImportedRow(index, verdict, verdict.existingId, callerId, batchSourceUrl, storedIds, stamps)
         }
     } catch (e: CancellationException) {
         throw e
@@ -710,13 +708,13 @@ private suspend fun EntityService.replaceImportedRow(
     verdict: EntityPlanVerdict.Store,
     existingId: UInt,
     callerId: UInt,
-    source: SourceWrite,
+    batchSourceUrl: String?,
     storedIds: MutableMap<Int, UInt>,
     stamps: MutableMap<Int, Long>,
 ): EntityPass1Write {
     val blueprint = verdict.request.blueprint
     val identifier = verdict.request.identifier
-    val result = update(existingId, verdict.pass1, callerId, source, verdict.expectedUpdatedAt, EntityWriteKind.IMPORT)
+    val result = update(existingId, verdict.pass1, callerId, EntityWriteIntent.Import(batchSourceUrl), verdict.expectedUpdatedAt)
     if (result.affected == 0) {
         // Vanished between the snapshot and the lock: with an expectation that is the stale-counterpart case.
         val row = if (verdict.expectedUpdatedAt != null) {
@@ -742,11 +740,11 @@ private suspend fun EntityService.pass2Entity(
     verdict: EntityPlanVerdict.Store,
     previousRow: EntityImportRow,
     callerId: UInt,
-    source: SourceWrite,
+    batchSourceUrl: String?,
     pass1Stamp: Long?,
 ): EntityImportRow =
     try {
-        val result = update(id, verdict.request, callerId, source, pass1Stamp, EntityWriteKind.IMPORT_DEFERRED)
+        val result = update(id, verdict.request, callerId, EntityWriteIntent.ImportDeferred(batchSourceUrl), pass1Stamp)
         if (result.affected == 0) {
             previousRow.copy(
                 status = OntologyImportStatus.ERROR,

@@ -488,7 +488,7 @@ or evaluates computed properties at all, see `.claude/docs/persistence.md`).
   (`{repository, others: ≤3 {id, blueprint, identifier}, more}`, absent when the entity shares nothing; REST only, never in
   GraphQL or MCP) that the SPA links the other holders from, so no client parses the English message. The rules and the
   memory accounting are `.claude/docs/conformance.md` "The repository index".
-- **Reference**: `entities/EntityErrors.kt` (the checkers), `EntityErrorsCheckTest` (one case
+- **Reference**: `entities/EntityErrorFindings.kt` (the checkers), `EntityErrorsCheckTest` (one case
   per rule above).
 - **Enforcement**: `SampleBlueprintsTest`'s pin that the fifteen baseline blueprints report ZERO
   rows — since 2.10.2 the sample carries its public raw-GitHub `sourceUrl` on every blueprint
@@ -933,8 +933,8 @@ and `entities/EntityBulkService.kt` (the `EntityService.bulkChange`/`bulkChangeC
 - **The real run** reads the targets' STORED documents (`readStoredEntities`, never the computed view) under one read-ledger
   reservation that is released once the plan exists, re-reserves only the planned writes' after-documents for the write loop
   (`security.md` "Whole-workspace content reads are admitted through the one read ledger"), then writes each `UPDATED`
-  row sequentially through `EntityService.update(…, SourceWrite.Keep, expectedUpdatedAt =
-  the stamp read with the document, EntityWriteKind.BULK, bulkId)` — its own transaction under the V28 lock, so an edit landing
+  row sequentially through `EntityService.update(…, EntityWriteIntent.Bulk(bulkId), expectedUpdatedAt =
+  the stamp read with the document)` — its own transaction under the V28 lock, so an edit landing
   between the classification and the write is `STALE` (checked atomically; nothing stored), a refused write `INVALID`, a failed
   history insert or any other failure `ERROR` (one WARN on `ch.nokillswit.entities.EntityBulk` naming only the entity id, the run id and
   the exception class; `onCommitted`, hence the audit line, never fires for it); a write-time `STALE` row reports the entity's

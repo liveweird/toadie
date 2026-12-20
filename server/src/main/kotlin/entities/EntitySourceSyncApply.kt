@@ -4,7 +4,6 @@ import ch.nokillswit.infra.concurrency.ReadBudgetExceeded
 import ch.nokillswit.infra.concurrency.ReadLedger
 import ch.nokillswit.infra.concurrency.throwReadBudgetHttp
 import ch.nokillswit.infra.fetch.SourceReferenceConflictException
-import ch.nokillswit.infra.fetch.SourceWrite
 import ch.nokillswit.infra.importing.ImportMutation
 import ch.nokillswit.infra.importing.ImportMutationKind
 import ch.nokillswit.infra.importing.OntologyImportStatus
@@ -370,8 +369,7 @@ private suspend fun EntityService.keepLocal(
     val entity = step.entity
     return guardedWrite(step.row, entity.id, entity.document, onCommitted) {
         val result = update(
-            entity.id, entity.document, callerId, SourceWrite.Reviewed(location, step.baseline), step.expected,
-            EntityWriteKind.SYNC_KEPT_LOCAL,
+            entity.id, entity.document, callerId, EntityWriteIntent.KeepLocal(location, step.baseline), step.expected,
         )
         if (result.affected == 0) null else EntitySourceSyncResultStatus.KEPT
     }
@@ -385,10 +383,7 @@ private suspend fun EntityService.unlink(
 ): EntitySourceSyncResult {
     val entity = step.entity
     return guardedWrite(step.row, entity.id, entity.document, onCommitted) {
-        val result = update(
-            entity.id, entity.document, callerId, SourceWrite.FromRequest, step.expected, EntityWriteKind.UNLINK,
-            expectedSourceUrl = location,
-        )
+        val result = update(entity.id, entity.document, callerId, EntityWriteIntent.Unlink(location), step.expected)
         if (result.affected == 0) null else EntitySourceSyncResultStatus.UNLINKED
     }
 }

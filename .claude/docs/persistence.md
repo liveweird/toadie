@@ -1933,8 +1933,8 @@ including V42, are pinned in `MigrationChecksumTest`.
   referrer (one UPDATED with `origin=cascade` per rewritten row, attributed to the renaming actor) and the soft delete (DELETED). The
   acting user is REQUIRED on every entry point (`update`, `delete`, `syncFromSource`, `create`); the write kind (`EntityWriteKind`) only
   chooses the `origin` (`import`, `import-deferred`, `cascade`, and — 2.38.0 — `bulk`: one row of the bulk change of a single field across
-  one blueprint's entities, `entities/EntityBulk*.kt`, which writes ONLY through `EntityService.update` with `SourceWrite.Keep`, the
-  stamp it read as `expectedUpdatedAt` and the run's server-minted `bulkId`, which rides that event as a param and nowhere else — there
+  one blueprint's entities, `entities/EntityBulk*.kt`, which writes ONLY through `EntityService.update` with `EntityWriteIntent.Bulk` (`BulkClear` for an undeclared key; both keep the source
+  columns as stored), the stamp it read as `expectedUpdatedAt` and the run's server-minted `bulkId`, which rides that event as a param and nowhere else — there
   is no bulk-log table; a bulk row the history would record nothing for is never written at all, a PUT moving
   `updated_at` regardless; the CLEAR of a key the blueprint no longer declares, 2.46.0, writes under its own kind
   `BULK_CLEAR_UNDECLARED` — same `bulk` origin, its strict findings gate judging only the findings the stored document
@@ -2146,11 +2146,11 @@ API-RES-004). Pinned by `EntitySyncTest`.
 #### Smart source sync (write path, 2.65.0)
 
 Two further writes go through `EntityService.update` (so through `replaceRow`, the single entity-update call site
-`EntityWriteSitesTest` pins) and write NO document. `SourceWrite.Reviewed(sourceUrl, baseline)` with
-`EntityWriteKind.SYNC_KEPT_LOCAL` is "keep the Toadie version": the document and the reference stay as stored (a
+`EntityWriteSitesTest` pins) and write NO document. `EntityWriteIntent.KeepLocal(sourceUrl, baseline)` (kind
+`SYNC_KEPT_LOCAL`, source write `SourceWrite.Reviewed`) is "keep the Toadie version": the document and the reference stay as stored (a
 reference that is no longer `sourceUrl` is `SourceReferenceConflictException`, a `409`), `last_synced_at` does NOT move,
 `updated_at` does (the list keeps its "local changes" badge) and `synced_content` becomes the declined remote document,
-so the same conflict is not asked again while a LATER remote change is. `EntityWriteKind.UNLINK` is the ordinary
+so the same conflict is not asked again while a LATER remote change is. `EntityWriteIntent.Unlink(location)` (kind `UNLINK`) is the ordinary
 `FromRequest` reset (`sourceUrl` null, stamp 0, baseline dropped). For exactly those two kinds the request must, under
 the write lock, be the stored row (`requireUnchangedDocument`: identifier, title, icon, team, properties and relations,
 an absent member and an explicit `null` equal at any depth, key order irrelevant), and the strict findings gate and the
@@ -2187,10 +2187,10 @@ or `UNLINK` — booked before the first write, so a refusal answers `400`/`429` 
 this order: (1) `TAKE_REMOTE` and `CREATE` rows in ONE `EntityService.import` (`replaceExisting`, the location as
 `sourceUrl`, the row's `expected` write-version, `0` for a create; dependency order, strict findings and the byte
 budget are the import's own, and its "convert again" advice is stripped), (2) `KEEP_LOCAL`
-(`EntityWriteKind.SYNC_KEPT_LOCAL`, `SourceWrite.Reviewed`) and `UNLINK` (`EntityWriteKind.UNLINK`) rows, (3)
+(`EntityWriteIntent.KeepLocal`) and `UNLINK` (`EntityWriteIntent.Unlink`) rows, (3)
 `DELETE` rows LAST, each pass retrying what answered `REFERENCED` while the previous pass deleted something. Ownership
-is decided under the write lock, never from the plan: `update` and `delete` take an `expectedSourceUrl` (the
-location) beside `expectedUpdatedAt`, so an entity moved to another file or re-linked since the check is `STALE`
+is decided under the write lock, never from the plan: `update` (through `EntityWriteIntent.Unlink`) and `delete` take an
+`expectedSourceUrl` (the location) beside `expectedUpdatedAt`, so an entity moved to another file or re-linked since the check is `STALE`
 even when a millisecond stamp coincides; `TAKE_REMOTE` re-links by design. Every row that names an existing
 entity requires `expectedUpdatedAt`; a `CREATE` of an identity that appeared meanwhile is `STALE`, never an
 overwrite; one row's failure never touches its neighbours (the per-row catch ladder of the bulk change) and an

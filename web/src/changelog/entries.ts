@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.75.1",
+    date: "2026-12-20",
+    en: `**Tidying under the hood.** This version reorganizes code after the latest quality check and changes nothing you do in Toadie. One small help for administrators who run it: if a number in the settings is wrong, the startup error now names the setting.`,
+    pl: `**Porządki pod maską.** Ta wersja porządkuje kod po ostatnim przeglądzie jakości i nie zmienia niczego w codziennej pracy z Toadie. Jedno drobne ułatwienie dla osób, które nim administrują: gdy liczba w ustawieniach jest błędna, komunikat przy starcie podaje teraz nazwę ustawienia.`,
+  },
+  {
     version: "2.75.0",
     date: "2026-12-20",
     en: `**Export to Backstage works on large workspaces.** Converting entities to Backstage files was refused when the workspace held a lot of text: with 10,000 entities and long descriptions it never worked. Toadie now converts one entity at a time, so the same export needs far less memory. If others are reading a lot at that moment, the export waits a few seconds for its turn instead of failing at once.`,
