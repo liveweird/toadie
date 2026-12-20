@@ -375,7 +375,10 @@ throttling, and delivery policy. This does not change the authenticated ADMIN pa
     `exists`, the timeline selecting no content and one version admitted through the read ledger with its `429` —
     `security.md` "Entity versions"), but `DELETE {id}/versions/{version}` is the ONE ADMIN-only route of this feature:
     `requireAdmin(caller)` is the handler's first statement (guard-before-read, so a plain user gets `403` whether the
-    entity or the version exists, before the `400`/`404`/`409`), audited as `entity_version.deleted`. The list is paged
+    entity or the version exists, before the `400`/`404`/`409`), audited as `entity_version.deleted`.
+    `GET`/`POST {id}/versions/{version}/restore` (2.78.0) follow the entity's own PUT: any authenticated user, since
+    whoever may edit an entity may restore it (`400` for the body or the number, `404`, `409` stale stamp, `400`
+    findings), the POST audited as `entity_version.restored`. The list is paged
     (`Page`/`PageSize`/`Sort` — sortable `identifier`/`title`/`updatedAt`, default `identifier` ascending + `id`
     tiebreaker) with four filters: `blueprint` (exact, case-insensitive match against the blueprint identifier; an
     unknown identifier answers an empty page, not `404`), `team` (exact, case-insensitive match against the entity's

@@ -585,3 +585,112 @@ test("a History entry opens the comparison of its change", async ({ page }) => {
     await cleanUp(page.request, headers, seed);
   }
 });
+
+test("an old version is restored as a new one, and one that no longer fits goes to the editor", async ({ page }) => {
+  await login(page);
+  const headers = await adminHeaders(page);
+  const seed: Seed = { entityIds: [] };
+
+  const marker = uniqueText("e2e-evers");
+  const identifier = `${marker}-m`;
+  const targetIdentifier = `${marker}-t`;
+  const versionsUrl = `/entities/versions?blueprint=${marker}&identifier=${identifier}`;
+
+  try {
+    await createBlueprint(page.request, headers, seed, {
+      identifier: marker,
+      title: "E2E Entity Versions Restore",
+      schema: { properties: { stage: { type: "string", title: "Stage", enum: ["alpha", "beta"] } }, required: [] },
+    });
+    // The relation targets its own blueprint, so it is added once the blueprint exists.
+    const related = await page.request.put(`/api/v1/blueprints/${seed.blueprintId}`, {
+      headers,
+      data: {
+        identifier: marker,
+        title: "E2E Entity Versions Restore",
+        schema: { properties: { stage: { type: "string", title: "Stage", enum: ["alpha", "beta"] } }, required: [] },
+        relations: { depends_on: { title: "Depends on", target: marker, required: false, many: false } },
+      },
+    });
+    expect(related.status()).toBe(204);
+    const targetId = await createEntity(page.request, headers, seed, {
+      blueprint: marker,
+      identifier: targetIdentifier,
+      title: "E2E Restore Target",
+    });
+    // Version 1 points at the target; version 2 has another title and stage and no relation.
+    const entityId = await createEntity(page.request, headers, seed, {
+      blueprint: marker,
+      identifier,
+      title: "E2E Restore One",
+      properties: { stage: "alpha" },
+      relations: { depends_on: targetIdentifier },
+    });
+    const second = { blueprint: marker, identifier, title: "E2E Restore Two", properties: { stage: "beta" } };
+    await replaceEntity(page.request, headers, entityId, second);
+
+    // 1. The dialog shows what changes from now to the restored state, before anything is written.
+    await page.goto(versionsUrl);
+    const timeline = page.getByRole("table", { name: "Stored versions of this entity" });
+    await expect(timeline.getByRole("row")).toHaveCount(3);
+    await rowOperation(page, "version 1", "Restore version 1…");
+    let dialog = await readyDialog(page, "Restore version 1?");
+    await expect(dialog.getByText("3 fields will change:", { exact: true })).toBeVisible();
+    const properties = dialog.getByRole("table", { name: "Properties: fields of version 2 compared with version 1" });
+    const stageRow = properties.getByRole("row").filter({ hasText: "Stage" });
+    await expect(stageRow).toContainText("beta");
+    await expect(stageRow).toContainText("alpha");
+    await expectNoAccessibilityViolations(page);
+
+    // 2. Restoring adds version 3 on top; focus lands on the timeline it appeared in.
+    const restored = waitForApi(page, { method: "POST", path: `/api/v1/entities/${entityId}/versions/1/restore` });
+    await dialog.getByRole("button", { name: "Restore", exact: true }).click();
+    expect((await restored).status()).toBe(200);
+    await expect(page.getByText("Version 1 restored as version 3", { exact: true })).toBeVisible();
+    await expect(timeline.getByRole("row")).toHaveCount(4);
+    const newest = timeline.getByRole("row").nth(1);
+    await expect(newest).toContainText("Restored version");
+    await expect(newest).toContainText("Current");
+    await expect(page.getByRole("heading", { name: "Timeline" })).toBeFocused();
+    const stored = await (await page.request.get(`/api/v1/entities/${entityId}`, { headers })).json();
+    expect(stored).toMatchObject({
+      identifier,
+      title: "E2E Restore One",
+      properties: { stage: "alpha" },
+      relations: { depends_on: targetIdentifier },
+    });
+
+    // 3. The target goes away (nothing may point at it first), so version 1 no longer fits.
+    await replaceEntity(page.request, headers, entityId, second);
+    expect((await page.request.delete(`/api/v1/entities/${targetId}`, { headers })).status()).toBe(204);
+    seed.entityIds = seed.entityIds.filter((id) => id !== targetId);
+    await page.reload();
+    await expect(timeline.getByRole("row")).toHaveCount(5);
+    await rowOperation(page, "version 1", "Restore version 1…");
+    dialog = await readyDialog(page, "Restore version 1?");
+    await expect(dialog.getByText("Version 1 no longer fits", { exact: true })).toBeVisible();
+    await expect(dialog.getByText(/^relations\.depends_on: /)).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Restore", exact: true })).toHaveCount(0);
+
+    // 4. The editor opens on the old values, unsaved; the relation is removed there and the entity saved.
+    await dialog.getByRole("link", { name: "Open in the editor" }).click();
+    await expect(page.getByText("You are editing the values of version 1", { exact: true })).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/entities/${entityId}/edit\\?restore=1$`));
+    await expect(page.getByRole("textbox", { name: /^Title/ })).toHaveValue("E2E Restore One");
+    const relations = page.getByRole("group", { name: "Relations" });
+    await expect(relations.getByRole("combobox", { name: "Depends on" })).toHaveValue(targetIdentifier);
+    // Mantine renders the Select's clear button aria-hidden (mouse-only); it is the group's one button.
+    await relations.locator("button").click();
+    await expect(relations.getByRole("combobox", { name: "Depends on" })).toHaveValue("");
+    const saved = waitForApi(page, { method: "PUT", path: `/api/v1/entities/${entityId}` });
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    expect((await saved).status()).toBe(204);
+
+    // 5. History names the restore.
+    await page.goto(`/entities/${entityId}/edit`);
+    await expect(page.getByText(/^Version 1 restored: /)).toBeVisible();
+    await expect(page.getByRole("textbox", { name: /^Title/ })).toHaveValue("E2E Restore One");
+  } finally {
+    await cleanUp(page.request, headers, seed);
+  }
+});

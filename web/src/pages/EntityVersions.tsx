@@ -16,11 +16,13 @@ import EntityVersionComparison from "../components/EntityVersionComparison";
 import EntityVersionTimeline from "../components/EntityVersionTimeline";
 import LoadingBlock from "../components/LoadingBlock";
 import PageHeader from "../components/PageHeader";
+import RestoreVersionModal from "../components/RestoreVersionModal";
 import ReviewStatusIcon from "../components/ReviewStatusIcon";
 import { useCopyEntityVersionsLink } from "../hooks/useCopyEntityLink";
 import { useBlueprints } from "../hooks/useBlueprints";
 import { useDeleteConfirm } from "../hooks/useDeleteConfirm";
 import { useEntityReviewStatus } from "../hooks/useEntityReviewStatus";
+import { useRestoreVersion } from "../hooks/useRestoreVersion";
 import { entityVersionDetailKey, entityVersionFieldsKey, entityVersionListKey, useEntityVersion, useEntityVersionList } from "../hooks/useEntityVersions";
 import { isValidBlueprintIdentifier } from "../utils/blueprintFormValidation";
 import { isValidEntityIdentifier } from "../utils/entityForm";
@@ -99,6 +101,23 @@ function EntityVersionsContent({ entity, blueprint }: { entity: Entity; blueprin
     },
   });
 
+  // 2.78.0: after a restore the page shows the new version against the one before it, and focus goes to the timeline it landed in.
+  const [restored, setRestored] = useState(false);
+  const restore = useRestoreVersion(entity.id, () => {
+    // The page was left while the restore was running: where the person went stays.
+    if (timelineHeading.current === null) return;
+    setRestored(true);
+    void navigate(entityVersionsPath(entity.blueprint, entity.identifier, { field: fieldOf(search) }), {
+      replace: true,
+      state: KEEP_FOCUS,
+    });
+    timelineHeading.current.focus();
+  });
+  const requestRestore = (version: number) => {
+    setRestored(false);
+    restore.request(version);
+  };
+
   const shownRange = { from: resolved.older, to: resolved.newer, field };
   const actions = (
     <>
@@ -141,6 +160,7 @@ function EntityVersionsContent({ entity, blueprint }: { entity: Entity; blueprin
             rows={rows}
             current={current.summary.version}
             field={field}
+            onRestore={requestRestore}
             onDelete={
               admin
                 ? (version) => {
@@ -159,6 +179,7 @@ function EntityVersionsContent({ entity, blueprint }: { entity: Entity; blueprin
             identifier={entity.identifier}
             storedVersions={stored}
             resolved={resolved}
+            onRestore={requestRestore}
           />
         </Paper>
         <Paper withBorder p="lg" radius="md">
@@ -197,6 +218,7 @@ function EntityVersionsContent({ entity, blueprint }: { entity: Entity; blueprin
         actions={actions}
       />
       {content}
+      <RestoreVersionModal restore={restore} entity={entity} blueprint={blueprint} returnFocus={!restored} />
       {admin && (
         <ConfirmDeleteModal
           confirm={deletion}

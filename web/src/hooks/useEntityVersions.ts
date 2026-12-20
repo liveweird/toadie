@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { getEntityVersion, listAllEntityFieldHistory, listAllEntityVersions } from "../api/entityVersions";
+import { checkEntityRestore, getEntityVersion, listAllEntityFieldHistory, listAllEntityVersions } from "../api/entityVersions";
 
 // The Versions page's server state. Every key sits inside the `["entities"]` prefix, so every
 // entity save, sync, import and bulk change refreshes the timeline with no extra invalidation
@@ -44,5 +44,22 @@ export function useEntityFieldHistory(entityId: number, field: string | null) {
     queryKey: entityVersionFieldKey(entityId, field ?? ""),
     queryFn: () => listAllEntityFieldHistory(entityId, field ?? ""),
     enabled: field !== null,
+  });
+}
+
+/**
+ * What restoring a version would do NOW (2.78.0, the restore dialog and the editor opened from it): never served from the cache, because
+ * the answer also depends on the blueprint and on other entities. `null` sends no request.
+ */
+export function useEntityRestoreCheck(entityId: number, version: number | null) {
+  return useQuery({
+    queryKey: ["entities", "versions", entityId, "restore", version ?? 0],
+    queryFn: () => checkEntityRestore(entityId, version ?? 0),
+    enabled: version !== null,
+    staleTime: 0,
+    gcTime: 0,
+    // The person is reading it: a background refetch would swap the comparison under the confirm button.
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
 }

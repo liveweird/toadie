@@ -196,6 +196,10 @@ trail; callers pass values as they are. Emitted today:
   success only, ids and the number, NEVER a version's content; a refusal — 403 (the automatic `authz.denied`), 400, 404,
   409 — emits nothing of its own and mints no history event, since History records changes of the entity and this is not
   one; the versions routes' reads, with or without `?field=` (2.71.0), are pure reads and are not audited),
+- `entity_version.restored` (byUserId/entityId/blueprint/identifier/version/newVersion — 2.78.0,
+  `POST /api/v1/entities/{id}/versions/{version}/restore`: a stored version was made current again; `version` is the one
+  restored, `newVersion` the one it was stored as; emitted after success only, INSTEAD of an `entity.updated` line, ids
+  and numbers, never content; a refusal, a restore that had nothing to change and the GET dry run emit nothing),
 - `entity_source.remote_checked` (byUserId/scheme/host/provider/project/status/calls plus, since 2.66.0, `authenticated`
   — 2.64.0, emitted ONLY when a provider call was
   actually made: `GET /api/v1/entity-sources/{key}/remote-state` answered by a provider rather than the cache or the address alone, and

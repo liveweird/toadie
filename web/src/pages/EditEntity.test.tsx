@@ -503,3 +503,68 @@ describe("EditEntity page", () => {
     });
   });
 });
+
+describe("EditEntity opened on an old version (2.78.0)", () => {
+  const ENTITY = entityResponse({
+    id: 5, identifier: "checkout", title: "Checkout", properties: { language: "go" }, sourceUrl: "https://example.test/checkout.json",
+  });
+  const CHECK = {
+    updatedAt: 7,
+    currentVersion: 3,
+    changedFields: 2,
+    findings: [{ code: "UNKNOWN_PROPERTY", field: "properties.legacy", message: "legacy is not declared" }],
+    content: { identifier: "checkout", title: "Checkout (old)", properties: { language: "kotlin" }, relations: {} },
+  };
+
+  function serve(checkStatus: number, puts: unknown[]) {
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/v1/blueprints") return Promise.resolve(jsonResponse(200, { items: BLUEPRINTS }));
+      if (url === "/api/v1/entities/5/versions/2/restore") return Promise.resolve(jsonResponse(checkStatus, checkStatus === 200 ? CHECK : {}));
+      if (url === "/api/v1/entities/5" && init?.method === "PUT") {
+        puts.push(JSON.parse(init.body as string));
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      if (url === "/api/v1/entities/5") return Promise.resolve(jsonResponse(200, ENTITY));
+      return Promise.resolve(jsonResponse(404, {}));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  beforeEach(() => localStorage.setItem("toadie.auth.token", "fake-token"));
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  test("shows the version's values unsaved with the reasons it was refused, and saves them under the current identity", async () => {
+    const puts: unknown[] = [];
+    serve(200, puts);
+    renderEdit("/entities/5/edit?restore=2");
+    expect(await screen.findByText("You are editing the values of version 2")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: /^Title/ })).toHaveValue("Checkout (old)");
+    expect(screen.getByText("Version 2 no longer fits")).toBeInTheDocument();
+    expect(screen.getByText("properties.legacy: legacy is not declared")).toBeInTheDocument();
+    // Unsaved: the copy on screen is not the stored one, so it cannot be vouched for.
+    expect(screen.getByRole("button", { name: "Mark as reviewed" })).toHaveAttribute("aria-disabled", "true");
+    expect(puts).toHaveLength(0);
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0]).toMatchObject({
+      identifier: "checkout", title: "Checkout (old)", properties: { language: "kotlin" }, sourceUrl: "https://example.test/checkout.json",
+    });
+  });
+
+  test("a version that is gone opens the stored entity and says so; a malformed number is ignored", async () => {
+    const fetchMock = serve(404, []);
+    const { unmount } = renderEdit("/entities/5/edit?restore=2");
+    expect(await screen.findByText("Version 2 could not be loaded, so the editor shows the current content.")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: /^Title/ })).toHaveValue("Checkout");
+    unmount();
+    fetchMock.mockClear();
+    renderEdit("/entities/5/edit?restore=abc");
+    expect(await screen.findByRole("textbox", { name: /^Title/ })).toHaveValue("Checkout");
+    expect(fetchMock.mock.calls.some(([url]) => url.includes("/restore"))).toBe(false);
+    expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument();
+  });
+});

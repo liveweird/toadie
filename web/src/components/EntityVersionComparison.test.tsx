@@ -34,6 +34,7 @@ function renderComparison(resolved: { older: number | null; newer: number | null
     <>
       <Link to="/x?to=2">go</Link>
       <EntityVersionComparison
+        onRestore={() => undefined}
         entityId={5}
         blueprint={blueprint}
         identifier="checkout"
@@ -73,6 +74,7 @@ describe("EntityVersionComparison", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     renderWithProviders(
       <EntityVersionComparison
+        onRestore={() => undefined}
         entityId={5}
         blueprint={blueprint}
         identifier="checkout"

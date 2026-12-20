@@ -235,7 +235,9 @@ class EntityService(
     private fun wroteNothing(result: Any?): Boolean =
         (result is EntityUpdateResult && result.affected == 0) || (result is EntityDeleteResult && result.affected == 0) ||
             // A review mark changes nothing the conformance reconciler reads (2.72.0): never a wake.
-            result is EntityReviewMarkResult
+            result is EntityReviewMarkResult ||
+            // A restore that found nothing to restore, or nothing to change (2.78.0).
+            (result is EntityRestoreOutcome && result !is EntityRestoreOutcome.Restored)
 
     internal fun active(): Op<Boolean> = Entities.markedAsDeleted eq false
 
@@ -799,7 +801,7 @@ class EntityService(
             emptyList()
         }
         recordReplaceHistory(
-            ReplaceHistory(id, actingUserId, intent.kind, intent.source is SourceWrite.Synced, intent.bulkId, now, cascaded.size),
+            ReplaceHistory(id, actingUserId, intent, now, cascaded.size),
             storedState,
             finalRequest.toEventState(resolved.sourceUrl),
             currentBlueprint.definition,
@@ -811,9 +813,7 @@ class EntityService(
     private class ReplaceHistory(
         val id: UInt,
         val actingUserId: UInt,
-        val kind: EntityWriteKind,
-        val synced: Boolean,
-        val bulkId: String?,
+        val intent: EntityWriteIntent,
         val now: Long,
         val cascadedCount: Int,
     )
@@ -831,11 +831,13 @@ class EntityService(
         definition: BlueprintDefinition,
     ) {
         val changes = entityChanges(before, after, definition)
-        val eventId = replaceEvent(write.kind, write.synced, changes, write.cascadedCount, write.bulkId)
+        val intent = write.intent
+        val synced = intent.source is SourceWrite.Synced
+        val eventId = replaceEvent(intent.kind, synced, changes, write.cascadedCount, intent.bulkId, intent.restoredVersion)
             ?.let { eventService.recordInTransaction(write.id, write.actingUserId, it) }
         val changedFields = versionChangedFields(before, after)
         if (changedFields > 0) {
-            versionService.recordInTransaction(write.id, write.actingUserId, write.kind.versionOrigin(), changedFields, eventId, write.now)
+            versionService.recordInTransaction(write.id, write.actingUserId, intent.kind.versionOrigin(), changedFields, eventId, write.now)
         }
     }
 

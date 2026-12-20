@@ -1201,8 +1201,11 @@ more than the heap can actually hold.
   **The size bound is a count, not bytes:** the newest `ENTITY_VERSIONS_KEPT` (default 50, 2..100) versions per entity, so one entity can hold up
   to `ENTITY_VERSIONS_KEPT` x 256 KiB of old states (the 16 MiB workspace cap covers current rows only); there is no byte budget (a `[new]`
   BACKLOG item), and `k8s/BACKUP-RESTORE.md` sizes it.
-- **Reference:** `entities/EntityRoutes.kt`, `entities/EntityVersionService.kt`, "Entity versions" in `persistence.md`.
-- **Enforcement:** `EntityVersionRoutesTest` (the 403-first matrix, the audit line without content, 204 then 404, the 409, the 429 under a full ledger).
+  **Restoring (2.78.0):** `GET`/`POST …/{version}/restore` take no content from the caller (the server reads it from the store), admit the
+  version through the same read ledger (`429` + `Retry-After`; the GET also the target rows when it has to judge against whole blueprints), and the GET, whose answer holds a copy of the content, is `no-store`. A
+  restore brings back whatever the version holds, a pasted secret included, so step (2) above stays necessary after step (1).
+- **Reference:** `entities/EntityRoutes.kt`, `entities/EntityVersionService.kt`, `entities/EntityRestoreRoutes.kt`, "Entity versions" in `persistence.md`.
+- **Enforcement:** `EntityRestoreTest`, `EntityVersionRoutesTest` (the 403-first matrix, the audit line without content, 204 then 404, the 409, the 429 under a full ledger).
 - **Exception:** none.
 
 #### Field history: one projected field, bound ids, no ledger reservation (2.71.0)

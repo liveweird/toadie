@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { screen, waitFor, within } from "@testing-library/react";
-import { Route, Routes, useLocation } from "react-router-dom";
+import { Link, Route, Routes, useLocation } from "react-router-dom";
 import EntityVersions from "./EntityVersions";
 import type { EntityVersion } from "../api/entityVersions";
 import { blueprintResponse, entityResponse, entityVersion, entityVersionSummary, pageOf } from "../test/fixtures";
@@ -133,6 +133,7 @@ function renderPage(search = "?blueprint=service&identifier=payments-api") {
         <Route path="/entities/versions" element={<EntityVersions />} />
       </Routes>
       <Location />
+      <Link to="/entities">leave</Link>
     </>,
     { route: `/entities/versions${search}` },
   );
@@ -674,5 +675,183 @@ describe("EntityVersions page", () => {
       expect(screen.getByTestId("location")).toHaveTextContent("to=2&field=properties.language");
       expect(await screen.findByText("Comparing version 1 with version 2: 1 field differs")).toBeInTheDocument();
     });
+  });
+});
+
+describe("restoring a version (2.78.0)", () => {
+  beforeEach(() => localStorage.setItem("toadie.auth.token", "fake-token"));
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+    localStorage.clear();
+  });
+
+  const RESTORE = /\/versions\/\d+\/restore$/;
+  const contentOf = (version: number, overrides: object = {}) => {
+    const { identifier, title, properties, relations } = STORED[version];
+    return { identifier, title, properties, relations, ...overrides };
+  };
+  const checkOf = (version: number, overrides: object = {}) => ({
+    updatedAt: 77,
+    currentVersion: 3,
+    changedFields: 2,
+    findings: [],
+    content: contentOf(version),
+    ...overrides,
+  });
+  const FINDING = { code: "UNRESOLVED_RELATION", field: "relations.owner", message: "team/payments does not exist" };
+
+  /** `GET` answers come from [checks] in turn (the last one repeats), `POST` answers likewise. */
+  function stubRestore(checks: object[], posts: { status: number; body: unknown }[] = [], extra: Stub = {}) {
+    let reads = 0;
+    let writes = 0;
+    return stub({
+      ...extra,
+      extra: [
+        {
+          method: "POST",
+          match: RESTORE,
+          respond: () => {
+            const { status, body } = posts[Math.min(writes++, posts.length - 1)];
+            return jsonResponse(status, body);
+          },
+        },
+        { match: RESTORE, respond: () => jsonResponse(200, checks[Math.min(reads++, checks.length - 1)]) },
+      ],
+    });
+  }
+
+  async function openDialog(version: number) {
+    await userEvent.click(await screen.findByRole("button", { name: `Operations for version ${version}` }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: `Restore version ${version}…` }));
+    return screen.findByRole("dialog", { name: `Restore version ${version}?` });
+  }
+
+  test("compares now with the restored state, then restores with the checked stamp", async () => {
+    const fetchStub = stubRestore([checkOf(1)], [{ status: 200, body: { version: 4 } }]);
+    renderPage("?blueprint=service&identifier=payments-api&from=1&to=2");
+    const dialog = await openDialog(1);
+
+    expect(await within(dialog).findByText("3 fields will change:")).toBeInTheDocument();
+    const table = within(dialog).getByRole("table", { name: "Properties: fields of version 3 compared with version 1" });
+    expect(within(table).getByRole("columnheader", { name: "Now: version 3" })).toBeInTheDocument();
+    expect(within(table).getByRole("columnheader", { name: "After the restore: version 1" })).toBeInTheDocument();
+    expect(within(table).getByText("kotlin")).toBeInTheDocument();
+    expect(within(dialog).getByText(/the current state stays in the list/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/link to the source/)).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/identifier was/)).not.toBeInTheDocument();
+    expect(calls(fetchStub, "POST", RESTORE)).toHaveLength(0);
+
+    await userEvent.click(within(dialog).getByRole("button", { name: "Restore" }));
+    await waitFor(() => expect(showSuccessToast).toHaveBeenCalledWith("Version 1 restored as version 4"));
+    const [, init] = calls(fetchStub, "POST", /\/versions\/1\/restore$/)[0];
+    expect(JSON.parse((init as RequestInit).body as string)).toEqual({ expectedUpdatedAt: 77 });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    // Back to the default comparison, with focus on the timeline the new version landed in.
+    expect(screen.getByTestId("location")).toHaveTextContent("/entities/versions?blueprint=service&identifier=payments-api");
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Timeline" })).toHaveFocus());
+  });
+
+  test("the current version offers no restore; the comparison offers each older one it shows", async () => {
+    stubRestore([checkOf(2)]);
+    renderPage();
+    expect(await screen.findByRole("button", { name: "Restore version 2…" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Restore version 3…" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Operations for version 3" }));
+    expect(await screen.findByRole("menuitem", { name: "Compare version 3 with version 2" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /^Restore version/ })).not.toBeInTheDocument();
+  });
+
+  test("a renamed, linked entity is told what stays as it is", async () => {
+    stubRestore([checkOf(1, { content: contentOf(1, { identifier: "payments-v2" }) })], [], { source: true });
+    renderPage();
+    const dialog = await openDialog(1);
+    expect(
+      await within(dialog).findByText("In that version the identifier was payments-api. The entity keeps its current identifier, payments-v2."),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText(/The link to the source stays/)).toBeInTheDocument();
+  });
+
+  test("a version that no longer fits lists the reasons and offers the editor instead of the restore", async () => {
+    stubRestore([checkOf(1, { findings: [FINDING] })]);
+    renderPage();
+    const dialog = await openDialog(1);
+    expect(await within(dialog).findByText("Version 1 no longer fits")).toBeInTheDocument();
+    expect(within(dialog).queryByText(/is saved as a new version/)).not.toBeInTheDocument();
+    expect(within(dialog).getByText("relations.owner: team/payments does not exist")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Restore" })).not.toBeInTheDocument();
+    expect(within(dialog).getByRole("link", { name: "Open in the editor" })).toHaveAttribute("href", "/entities/5/edit?restore=1");
+  });
+
+  test("findings that appear only when restoring are shown the same way", async () => {
+    stubRestore([checkOf(1)], [{ status: 400, body: { title: "Bad Request", status: 400, findings: [FINDING] } }]);
+    renderPage();
+    const dialog = await openDialog(1);
+    await userEvent.click(await within(dialog).findByRole("button", { name: "Restore" }));
+    expect(await within(dialog).findByText("relations.owner: team/payments does not exist")).toBeInTheDocument();
+    expect(within(dialog).getByRole("link", { name: "Open in the editor" })).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Restore" })).not.toBeInTheDocument();
+  });
+
+  test("an entity changed meanwhile must be compared again before it can be restored", async () => {
+    const conflict = { type: "urn:toadie:entity-changed", title: "Conflict", status: 409 };
+    const fetchStub = stubRestore(
+      [checkOf(1), checkOf(1, { updatedAt: 99 })],
+      [{ status: 409, body: conflict }, { status: 200, body: { version: 5 } }],
+    );
+    renderPage();
+    const dialog = await openDialog(1);
+    await userEvent.click(await within(dialog).findByRole("button", { name: "Restore" }));
+    expect(await within(dialog).findByText("The entity has changed")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Restore" })).not.toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Compare again" }));
+    await userEvent.click(await within(dialog).findByRole("button", { name: "Restore" }));
+    await waitFor(() => expect(showSuccessToast).toHaveBeenCalledWith("Version 1 restored as version 5"));
+    const bodies = calls(fetchStub, "POST", RESTORE).map(([, init]) => JSON.parse((init as RequestInit).body as string));
+    expect(bodies).toEqual([{ expectedUpdatedAt: 77 }, { expectedUpdatedAt: 99 }]);
+  });
+
+  test("nothing to restore says so, and a version gone meanwhile is named", async () => {
+    stubRestore([checkOf(1, { changedFields: 0 })]);
+    const { unmount } = renderPage();
+    const dialog = await openDialog(1);
+    expect(await within(dialog).findByText("The entity already matches version 1, so there is nothing to restore.")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Restore" })).not.toBeInTheDocument();
+    unmount();
+
+    stub({ extra: [{ match: RESTORE, respond: () => jsonResponse(404, { title: "Not Found", status: 404 }) }] });
+    renderPage();
+    const gone = await openDialog(2);
+    expect(await within(gone).findByText("Version 2 is no longer stored.")).toBeInTheDocument();
+    expect(within(gone).queryByRole("button", { name: "Restore" })).not.toBeInTheDocument();
+  });
+
+  test("a version found gone refreshes the timeline behind the dialog", async () => {
+    const fetchStub = stub({ extra: [{ match: RESTORE, respond: () => jsonResponse(404, { title: "Not Found", status: 404 }) }] });
+    renderPage("?blueprint=service&identifier=payments-api&from=1&to=3");
+    const lists = () => calls(fetchStub, "GET", /\/entities\/5\/versions\?/).length;
+    await screen.findByRole("button", { name: "Operations for version 2" });
+    const before = lists();
+    const dialog = await openDialog(2);
+    expect(await within(dialog).findByText("Version 2 is no longer stored.")).toBeInTheDocument();
+    await waitFor(() => expect(lists()).toBe(before + 1));
+  });
+
+  test("a page left while the restore runs stays left", async () => {
+    let answer: ((response: Response) => void) | undefined;
+    const pending = new Promise<Response>((resolve) => {
+      answer = resolve;
+    });
+    const fetchStub = stubRestore([checkOf(1)]);
+    renderPage();
+    const dialog = await openDialog(1);
+    const button = await within(dialog).findByRole("button", { name: "Restore" });
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => (init?.method === "POST" ? pending : fetchStub(url, init))));
+    await userEvent.click(button);
+    await userEvent.click(screen.getByText("leave"));
+    expect(await screen.findByText(/^entities list/)).toBeInTheDocument();
+    answer?.(jsonResponse(200, { version: 4 }));
+    await waitFor(() => expect(showSuccessToast).toHaveBeenCalledWith("Version 1 restored as version 4"));
+    expect(screen.getByTestId("location")).toHaveTextContent(/^\/entities$/);
   });
 });

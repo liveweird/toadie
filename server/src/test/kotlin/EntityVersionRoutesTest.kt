@@ -405,7 +405,7 @@ class EntityVersionRoutesTest {
             // A newer build wrote an origin this one has never heard of; the actor CHECK only constrains BASELINE.
             suspendTransaction(sharedDatabaseForTests()) {
                 TransactionManager.current().exec(
-                    "UPDATE entity_versions SET origin = 'RESTORE' WHERE entity_id = ${created.id} AND version = 2",
+                    "UPDATE entity_versions SET origin = 'FUTURE' WHERE entity_id = ${created.id} AND version = 2",
                 )
             }
             val page: EntityVersionPageResponse = client.get(versionsPath(created.id)).body()

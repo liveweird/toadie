@@ -17,6 +17,20 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.78.0",
+    date: "2026-12-20",
+    en: `**You can restore an old version of an entity.** On an entity's Versions page, pick "Restore version…" in a version's menu or above the comparison. Toadie first shows what would change. The restored content is saved as a new version on top and the current state stays in the list, so you can undo it the same way.
+
+- The entity keeps its current identifier and its link to the source.
+- If the old version no longer fits, for example because it points at an entity that is gone, nothing changes. Toadie lists the problems and can open the old values in the editor, where you fix them and save.
+- Restoring counts as a review, and the entity's History says which version came back.`,
+    pl: `**Możesz przywrócić starą wersję encji.** Na stronie Wersje wybierz „Przywróć wersję…” w menu danej wersji albo nad porównaniem. Toadie najpierw pokazuje, co się zmieni. Przywrócona treść zapisuje się jako nowa wersja na górze listy, a obecny stan na niej zostaje, więc możesz to cofnąć w ten sam sposób.
+
+- Encja zachowuje obecny identyfikator i powiązanie ze źródłem.
+- Jeśli stara wersja już nie pasuje, na przykład wskazuje encję, której nie ma, nic się nie zmienia. Toadie wypisuje problemy i może otworzyć stare wartości w edytorze, gdzie je poprawisz i zapiszesz.
+- Przywrócenie liczy się jako przegląd, a Historia encji mówi, która wersja wróciła.`,
+  },
+  {
     version: "2.77.0",
     date: "2026-12-20",
     en: `**The Errors report in the Port world is faster.** Toadie now checks each entity once after a change and remembers the result, instead of checking every entity again each time somebody opens the report. The difference is largest when several people open it at once. The Entity graph filtered by blueprint, search or team is faster for the same reason. What the report shows stays the same.`,

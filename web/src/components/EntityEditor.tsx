@@ -36,6 +36,7 @@ export default function EntityEditor({
   submitting,
   staleFindings = [],
   saveFindings = [],
+  staleNotice,
   computedTeam = [],
   computed,
   actions,
@@ -51,6 +52,8 @@ export default function EntityEditor({
   submitting: boolean;
   staleFindings?: readonly EntityFinding[];
   saveFindings?: readonly EntityFinding[];
+  /** The wording for [staleFindings] when they are not about the stored entity (2.78.0: an old version's values). */
+  staleNotice?: { title: string; body: string };
   computedTeam?: readonly string[];
   /** The entity's evaluated mirror/calculation/aggregation values (v1.27.0) — absent on
    *  create, `utils/computedProperties.ts#computedValuesOf(entity, blueprint)` on edit. */
@@ -84,8 +87,8 @@ export default function EntityEditor({
       />
       {allFindings.length > 0 && (
         <EntityFindingsAlert
-          title={saveFindings.length > 0 ? t("entities.rejectedTitle") : t("entities.staleTitle")}
-          body={saveFindings.length > 0 ? t("entities.rejectedBody") : t("entities.staleBody")}
+          title={saveFindings.length > 0 ? t("entities.rejectedTitle") : (staleNotice?.title ?? t("entities.staleTitle"))}
+          body={saveFindings.length > 0 ? t("entities.rejectedBody") : (staleNotice?.body ?? t("entities.staleBody"))}
           findings={allFindings}
         />
       )}

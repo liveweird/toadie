@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { ParseKeys, TFunction } from "i18next";
 import { Link as RouterLink } from "react-router-dom";
 import { Anchor, Badge, Group, Menu, Pagination, Stack, Table, Text, VisuallyHidden } from "@mantine/core";
-import { IconGitCompare, IconTrash } from "@tabler/icons-react";
+import { IconGitCompare, IconRestore, IconTrash } from "@tabler/icons-react";
 import type { EntityVersionSummary } from "../api/entityVersions";
 import { actorName } from "../utils/entityFieldLabels";
 import { entityVersionsPath } from "../utils/entityLinks";
@@ -25,6 +25,7 @@ const ORIGIN_KEYS: Record<string, ParseKeys> = {
   BULK: "entityVersions.origin.BULK",
   CASCADE: "entityVersions.origin.CASCADE",
   BASELINE: "entityVersions.origin.BASELINE",
+  RESTORE: "entityVersions.origin.RESTORE",
 };
 
 function originText(origin: string, t: TFunction): string {
@@ -59,6 +60,8 @@ type Props = {
   current: number;
   /** An ADMIN's delete of one old version; absent for everyone else (no control at all). */
   onDelete?: (version: number) => void;
+  /** Opens the restore dialog for an old version (2.78.0): everyone who can edit, so everyone. */
+  onRestore: (version: number) => void;
   /** 2.71.0: the field whose history is open; every link keeps it so choosing a version does not close the history. */
   field?: string | null;
 };
@@ -75,7 +78,7 @@ function VersionCells({
   props: Props;
 }) {
   const { t, i18n } = useTranslation();
-  const { blueprint, identifier, current, onDelete, field } = props;
+  const { blueprint, identifier, current, onDelete, onRestore, field } = props;
   const version = summary.version;
   const showTarget = entityVersionsPath(blueprint, identifier, { to: version, field });
   const canDelete = onDelete !== undefined && !isCurrent;
@@ -141,6 +144,11 @@ function VersionCells({
                 leftSection={<IconGitCompare size={14} />}
               >
                 {t("entityVersions.timeline.menu.compareCurrent", { version, current })}
+              </Menu.Item>
+            )}
+            {!isCurrent && (
+              <Menu.Item leftSection={<IconRestore size={14} />} onClick={() => onRestore(version)}>
+                {t("entityVersions.restore.action", { version })}
               </Menu.Item>
             )}
             {canDelete && (

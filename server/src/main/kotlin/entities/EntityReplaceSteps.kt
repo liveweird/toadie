@@ -1,6 +1,7 @@
 package ch.nokillswit.entities
 
 import ch.nokillswit.blueprints.BlueprintDefinition
+import ch.nokillswit.infra.concurrency.ReadLedger
 import ch.nokillswit.infra.fetch.requireExpectedSourceUrl
 import io.ktor.server.plugins.BadRequestException
 import kotlinx.serialization.json.JsonElement
@@ -67,26 +68,29 @@ internal fun documentToStore(
     currentBlueprint: ReplaceBlueprint,
     untouched: Boolean,
 ): StoredShape {
-    var document = if (untouched) storedState.document else request.toDocument()
-    var team = if (untouched) storedState.team else request.team
-    val currentIdentifier = row[ReplaceRows.identifier]
-    if (currentIdentifier != request.identifier) {
-        document = withEntityTargetRenamed(
-            document, currentBlueprint.definition, currentBlueprint.identifier, currentIdentifier, request.identifier,
-        )
-        systemFormatFor(currentBlueprint.identifier)?.let { format ->
-            document = withFormatTargetRenamed(document, currentBlueprint.definition, format, currentIdentifier, request.identifier)
-            if (format == "team") {
-                team = withTeamRenamed(team, currentIdentifier, request.identifier)
-            }
-        }
-    }
-    return StoredShape(document, team)
+    val document = if (untouched) storedState.document else request.toDocument()
+    val team = if (untouched) storedState.team else request.team
+    return withOwnIdentifierRenamed(StoredShape(document, team), currentBlueprint, row[ReplaceRows.identifier], request.identifier)
+}
+
+/**
+ * [shape] with the entity's references to ITSELF moved from the identifier [old] to [new]: its self-relations and, for `_team`/`_user`,
+ * the `format` properties and the team naming it. The same shape when the two are equal.
+ */
+internal fun withOwnIdentifierRenamed(shape: StoredShape, blueprint: ReplaceBlueprint, old: String, new: String): StoredShape {
+    if (old == new) return shape
+    val document = withEntityTargetRenamed(shape.document, blueprint.definition, blueprint.identifier, old, new)
+    val format = systemFormatFor(blueprint.identifier) ?: return StoredShape(document, shape.team)
+    return StoredShape(
+        withFormatTargetRenamed(document, blueprint.definition, format, old, new),
+        if (format == "team") withTeamRenamed(shape.team, old, new) else shape.team,
+    )
 }
 
 /**
  * The findings a replace is refused for. The SELECT backing the targets runs before THIS row's identifier rename is written, so a
  * self-blueprint relation naming the row's own NEW identifier would be wrongly rejected; treat it as a synthetic self-match.
+ * [reservation]: see [judgeTargets] (null for every write).
  */
 internal suspend fun EntityService.judgeReplace(
     intent: EntityWriteIntent,
@@ -95,9 +99,10 @@ internal suspend fun EntityService.judgeReplace(
     request: EntityRequest,
     stored: StoredShape,
     storedState: EntityEventState,
+    reservation: ReadLedger.Reservation? = null,
 ): List<EntityFinding> {
     val definition = currentBlueprint.definition
-    return judgeTargets(activeBlueprints, definition) { exists ->
+    return judgeTargets(activeBlueprints, definition, reservation) { exists ->
         val targetExists: TargetExists = { targetBlueprint, entityId ->
             (targetBlueprint == currentBlueprint.identifier && entityId == request.identifier) || exists(targetBlueprint, entityId)
         }

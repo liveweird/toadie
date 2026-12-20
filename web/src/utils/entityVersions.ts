@@ -19,6 +19,11 @@ export function versionRangeOf(params: URLSearchParams): VersionRange {
   return { from: parseVersionParam(params.get("from")), to: parseVersionParam(params.get("to")) };
 }
 
+/** The version the editor's address asks to start from (`?restore=`, 2.78.0). */
+export function restoredVersionOf(params: URLSearchParams): number | null {
+  return parseVersionParam(params.get("restore"));
+}
+
 /** The pair a comparison shows: `older` is null when nothing earlier is stored; `missing` lists requested numbers that are not stored. */
 export type ResolvedComparison = { older: number | null; newer: number | null; missing: number[] };
 

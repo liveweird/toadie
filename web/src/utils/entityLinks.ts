@@ -18,6 +18,11 @@ export function editEntityPath(id: number): string {
   return `${entitiesBasePath}/${id}/edit`;
 }
 
+/** The editor filled with an old version's values, nothing saved yet (2.78.0): the editor's own address plus `?restore=<version>`. */
+export function editEntityFromVersionPath(id: number, version: number): string {
+  return `${editEntityPath(id)}?restore=${version}`;
+}
+
 // -- The entity page's address (2.44.0) -----------------------------------------------------
 // Built from the entity's IDENTITY (blueprint + identifier), never its numeric id, so a link
 // survives delete + re-import and means the same entity on another instance. Both address

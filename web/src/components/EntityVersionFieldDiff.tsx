@@ -291,6 +291,7 @@ export default function EntityVersionFieldDiff({
   showUnchanged,
   historyTo,
   pinnedPath,
+  columnLabels,
 }: {
   fields: FieldDiff[];
   blueprint: Blueprint;
@@ -301,6 +302,8 @@ export default function EntityVersionFieldDiff({
   pinnedPath?: string | null;
   /** 2.71.0: the address of a field's history; absent = no "History of this field" link on the rows. */
   historyTo?: (path: string) => string;
+  /** 2.78.0: the two value columns' headers when the pair is not an older and a newer version (the restore: now and after). */
+  columnLabels?: { older: string; newer: string };
 }) {
   const { t } = useTranslation();
   const single = older === null;
@@ -330,8 +333,8 @@ export default function EntityVersionFieldDiff({
                         <Table.Th scope="col" w={150}>
                           {t("entityVersions.field.column.status")}
                         </Table.Th>
-                        <Table.Th scope="col">{t("entityVersions.field.column.older", { version: older })}</Table.Th>
-                        <Table.Th scope="col">{t("entityVersions.field.column.newer", { version: newer })}</Table.Th>
+                        <Table.Th scope="col">{columnLabels?.older ?? t("entityVersions.field.column.older", { version: older })}</Table.Th>
+                        <Table.Th scope="col">{columnLabels?.newer ?? t("entityVersions.field.column.newer", { version: newer })}</Table.Th>
                       </>
                     )}
                   </Table.Tr>

@@ -67,6 +67,7 @@ describe("EntityHistory", () => {
       event("UPDATED", { changed: "properties.stage,team", origin: "import-deferred" }),
       event("UPDATED", { changed: "properties.stage", origin: "import" }),
       event("UPDATED", { changed: "properties.stage", origin: "bulk", bulkId: "b-1" }),
+      event("UPDATED", { changed: "title", origin: "restore", restoredVersion: "4" }),
       event("UPDATED", {
         changed: "relations.owner",
         origin: "cascade",
@@ -83,6 +84,7 @@ describe("EntityHistory", () => {
 
     expect(await screen.findByText("Entity deleted.")).toBeInTheDocument();
     expect(screen.getByText("Synced from the source: Title.")).toBeInTheDocument();
+    expect(screen.getByText("Version 4 restored: Title.")).toBeInTheDocument();
     expect(screen.getByText("Synced from the source — no changes.")).toBeInTheDocument();
     expect(
       screen.getByText("Kept the Toadie version; the change in the source file was not applied."),
@@ -98,7 +100,7 @@ describe("EntityHistory", () => {
     expect(screen.getByText("Entity updated: Stage, Owning team.")).toBeInTheDocument();
     expect(screen.getByText("Entity created by import.")).toBeInTheDocument();
     expect(screen.getByText("Entity created.")).toBeInTheDocument();
-    expect(screen.getAllByText(/Mona Maintainer ·/)).toHaveLength(11);
+    expect(screen.getAllByText(/Mona Maintainer ·/)).toHaveLength(12);
   });
 
   test("a mark as reviewed reads as its own sentence, names its reviewer, and a bulk mark says so (2.72.0)", async () => {

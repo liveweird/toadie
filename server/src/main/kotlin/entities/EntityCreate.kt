@@ -1,6 +1,7 @@
 package ch.nokillswit.entities
 
 import ch.nokillswit.blueprints.BlueprintDefinition
+import ch.nokillswit.infra.concurrency.ReadLedger
 import ch.nokillswit.infra.fetch.SourceWrite
 import io.ktor.server.plugins.BadRequestException
 import kotlinx.coroutines.flow.singleOrNull
@@ -106,18 +107,20 @@ private suspend fun EntityService.loadCreateResponseIndex(
 /**
  * Runs [judge] (a write's pure findings function) over the existence of the targets [definition] may name: by identity when narrowing is
  * on ([judgeByIdentity], one probe statement for the keys it asked about), else — the switch off, or a bound crossed — against the whole
- * `narrowTargets` snapshot of 2.68.0 ([loadReadSet]). Either way the answer is the one the whole snapshot gives.
+ * `narrowTargets` snapshot of 2.68.0 ([loadReadSet]). Either way the answer is the one the whole snapshot gives. [reservation] admits that
+ * snapshot for a READ that judges (the restore's dry run); null = a writer, which the V28 lock serializes.
  */
 internal suspend fun <T : Any> EntityService.judgeTargets(
     activeBlueprints: List<EntityService.ActiveBlueprint>,
     definition: BlueprintDefinition,
+    reservation: ReadLedger.Reservation? = null,
     judge: (TargetExists) -> T,
 ): T {
     val definitionsByIdentifier = activeBlueprints.associate { it.identifier to it.definition }
     val allowed = narrowTargets(listOf(definition), definitionsByIdentifier, computed = false)
     narrowReads.judgeByIdentity(activeBlueprints, allowed, judge)?.let { return it }
     val blueprintsByIdentifier = activeBlueprints.associateBy { it.identifier }
-    val snapshot = loadReadSet(Op.FALSE, allowed, blueprintsByIdentifier, reservation = null, TARGETS_ONLY_ADMISSION).snapshot
+    val snapshot = loadReadSet(Op.FALSE, allowed, blueprintsByIdentifier, reservation, TARGETS_ONLY_ADMISSION).snapshot
     return judge(snapshot.targetExists)
 }
 

@@ -39,7 +39,8 @@
     "SYNC": "Synchronizacja ze źródła",
     "BULK": "Zmiana zbiorcza",
     "CASCADE": "Zmiana nazwy powiązanej encji",
-    "BASELINE": "Początek historii wersji"
+    "BASELINE": "Początek historii wersji",
+    "RESTORE": "Przywrócona wersja"
   },
   "comparison": {
     "title": "Porównanie",
@@ -112,7 +113,9 @@
     "conflict": "Najnowszej wersji nie można usunąć. Najpierw zmień encję, a potem usuń starsze wersje zawierające tę wartość."
   },
   "toast": {
-    "deleted": "Usunięto wersję"
+    "deleted": "Usunięto wersję",
+    "restored": "Przywrócono wersję {{version}} jako wersję {{newVersion}}",
+    "unchanged": "Encja ma już treść wersji {{version}}"
   },
   "fieldHistory": {
     "title": "Historia pola",
@@ -145,5 +148,32 @@
     "cannotShow": "Nie można tu pokazać.",
     "notCompared": "Nie porównano",
     "note": "Zmiana to inna zapisana wartość: 1 i 1.0 liczą się tu jako różne, choć porównanie pokazuje je tak samo."
+  },
+  "restore": {
+    "action": "Przywróć wersję {{version}}…",
+    "title": "Przywrócić wersję {{version}}?",
+    "summary_one": "Zmieni się {{count}} pole:",
+    "summary_few": "Zmienią się {{count}} pola:",
+    "summary_many": "Zmieni się {{count}} pól:",
+    "summary_other": "Zmieni się {{count}} pola:",
+    "columnNow": "Teraz: wersja {{version}}",
+    "columnAfter": "Po przywróceniu: wersja {{version}}",
+    "newVersion": "Przywrócona treść zapisze się jako nowa wersja, a obecny stan zostaje na liście, więc możesz to cofnąć w ten sam sposób.",
+    "identifier": "W tej wersji identyfikatorem było {{old}}. Encja zachowuje obecny identyfikator: {{current}}.",
+    "source": "Powiązanie ze źródłem zostaje. Późniejsza synchronizacja może przywrócić wartości z pliku źródłowego.",
+    "nothing": "Encja ma już treść wersji {{version}}, więc nie ma czego przywracać.",
+    "confirm": "Przywróć",
+    "openEditor": "Otwórz w edytorze",
+    "compareAgain": "Porównaj ponownie",
+    "changedTitle": "Encja się zmieniła",
+    "changed": "Ktoś zmienił tę encję po otwarciu porównania. Nic nie zostało przywrócone. Porównaj ponownie, zanim ją przywrócisz.",
+    "refusedTitle": "Wersja {{version}} już nie pasuje",
+    "refusedBody": "Nie można jej przywrócić w tej postaci i nic się nie zmieniło. Otwórz ją w edytorze, żeby poprawić te problemy i zapisać:",
+    "failedTitle": "Nie udało się przywrócić wersji",
+    "invalid": "Serwer odrzucił przywracaną treść. Nic się nie zmieniło.",
+    "editorTitle": "Edytujesz wartości wersji {{version}}",
+    "editorBody": "Nic jeszcze nie jest zapisane. Zapis uczyni je obecną treścią; identyfikator i powiązanie ze źródłem zostają takie jak teraz.",
+    "editorFix": "Popraw te problemy, a potem zapisz:",
+    "editorMissing": "Nie udało się wczytać wersji {{version}}, więc edytor pokazuje obecną treść."
   }
 }

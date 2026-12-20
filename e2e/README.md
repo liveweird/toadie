@@ -932,7 +932,7 @@ the same commit** — this list is the coverage map, the scenario file is the de
   carried there and cleared with Show all) reviews the selection in one confirm, skips an entity
   deleted meanwhile and leaves one bulk History entry per entity; the Entity graph nodes and the
   Entity hierarchy rows wear the same markers and both canvases filter by review status.
-- [`entity-versions.spec.ts`](scenarios/entity-versions.md) — entity versions (2.70.0, field history 2.71.0), five
+- [`entity-versions.spec.ts`](scenarios/entity-versions.md) — entity versions (2.70.0, field history 2.71.0, restore 2.78.0), six
   journeys on API-seeded `e2e-evers-*` blueprints: an entity changed twice after its creation
   lists three versions newest first with their summaries and compares the two newest (a change
   that differs only in a trailing space carries its "differs only in spaces or line endings"
@@ -951,8 +951,12 @@ the same commit** — this list is the coverage map, the scenario file is the de
   version" on the first, a plural summary line, no accessibility violations, the picker keeping
   the pair, the address reproducing it and an unreadable `field=` explained; a History entry's
   "View changes" link opens the comparison of the version it created and disappears once an
-  administrator deletes that version. Its narrow-screen containment is the third scenario of
-  `responsive-layout`.
+  administrator deletes that version. Since 2.78.0 a sixth journey restores version 1 from its row
+  menu: the dialog compares now with the restored state (no accessibility violations), the restore
+  adds version 3 with the origin "Restored version" and puts focus on the timeline; once the entity that
+  version 1 points at is gone the dialog names the relation and offers the editor instead, which
+  opens on version 1's values and saves them without the relation; History names the restore. Its
+  narrow-screen containment is the third scenario of `responsive-layout`.
 - [`entity-bulk-change.spec.ts`](scenarios/entity-bulk-change.md) — bulk change of one field across
   a blueprint's entities (2.38.0, `/entities/bulk-change`): an API-seeded parent with three
   children (an enum Stage, two at alpha, one at beta) → from the Entities page the Bulk change
