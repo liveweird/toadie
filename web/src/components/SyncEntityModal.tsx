@@ -1,7 +1,7 @@
-import { useMemo, useState } from "react";
+import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Anchor, Badge, Button, Group, Loader, Modal, Stack, Text } from "@mantine/core";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   checkEntityImport,
   entitySaveFindings,
@@ -14,17 +14,12 @@ import {
 } from "../api/entities";
 import YamlDiffView from "./YamlDiffView";
 import { useBlueprints } from "../hooks/useBlueprints";
+import { useSourceSync } from "../hooks/useSourceSync";
 import { entitySaveErrorMessage } from "../utils/entityForm";
 import { canonicalEntityDocumentJson, pickSourceEntityDocument, type EntitySyncTarget } from "../utils/entitySync";
 import { entityExportDocument } from "../utils/ontologyExport";
 import { relativeTimeAgo } from "../utils/relativeTime";
-import { normalizeSourceUrl } from "../utils/sourceUrl";
-import { compareSyncSides } from "../utils/syncComparison";
-import {
-  preflightAccepted as isPreflightAccepted,
-  preflightPending,
-  querySettled,
-} from "../utils/syncReadiness";
+import { preflightPending } from "../utils/syncReadiness";
 import {
   FETCH_URL_ERROR_KEYS,
   isSourceReferenceConflict,
@@ -32,7 +27,6 @@ import {
   saveErrorMessage,
 } from "../utils/saveError";
 import { ENTITY_SOURCE_REMOTE } from "../hooks/useEntitySources";
-import { showSuccessToast } from "../utils/toast";
 
 /**
  * The Sync-from-source modal for entities — the `SyncCatalogFileModal.tsx` shape one level
@@ -99,8 +93,6 @@ function SyncModalBody({
   onCompleted?: () => void;
 }) {
   const { t, i18n } = useTranslation();
-  const queryClient = useQueryClient();
-  const [confirmError, setConfirmError] = useState<{ message: string; findings: EntityFinding[] } | null>(null);
 
   const { id } = target;
   const {
@@ -121,88 +113,63 @@ function SyncModalBody({
     queryFn: () => getEntitySyncState(id),
   });
   const blueprint = blueprints.find((b) => b.identifier === detail.data?.blueprint);
-  // Bind the fetch and eventual write guard to the source reference on the freshly loaded
-  // detail. The list row that opened this modal may predate a source-reference edit.
-  const sourceUrl = detail.data?.sourceUrl ?? null;
-  const sourceStateMatches = sourceUrl != null && syncState.data?.sourceUrl === sourceUrl;
-  // Keyed OUTSIDE the ["entities"] prefix on purpose: the post-sync list invalidation must
-  // never re-trigger this server-side outbound fetch (or the pre-flight check below).
-  const sourceFetch = useQuery({
-    queryKey: ["entitySourceCopy", id, sourceUrl],
-    queryFn: () => fetchEntityUrl(normalizeSourceUrl(sourceUrl ?? "")),
-    enabled: [querySettled(detail), querySettled(syncState), sourceUrl != null, sourceStateMatches].every(Boolean),
-    staleTime: 0,
-    gcTime: 0,
-  });
-
   // The remote side: parse the fetched text and pick this entity's document.
-  const picked = useMemo(() => {
-    if (!sourceFetch.data || !detail.data || !blueprintsLoaded || blueprintsFetching) return null;
-    return pickSourceEntityDocument(sourceFetch.data.content, detail.data, blueprints);
-  }, [sourceFetch.data, detail.data, blueprints, blueprintsLoaded, blueprintsFetching]);
-
-  const remoteDocument = picked?.document ?? null;
-  const remoteJson = remoteDocument ? canonicalEntityDocumentJson(remoteDocument) : null;
-  // The pre-flight: the SAME classification a real sync would apply, run as a dry-run import
-  // of one document against the CURRENT blueprint — an INVALID row is exactly what the sync
-  // would refuse with, shown BEFORE the reader confirms rather than only after.
-  const preflight = useQuery({
-    queryKey: ["entitySourceCheck", id, sourceUrl, remoteJson],
-    queryFn: () => {
-      // `enabled` gates but does not narrow — guard honestly instead of casting.
-      if (remoteDocument == null) throw new Error("pre-flight queried without a remote document");
-      return checkEntityImport([remoteDocument], true);
+  const pick = useCallback(
+    (content: string) => {
+      if (!detail.data || !blueprintsLoaded || blueprintsFetching) return null;
+      return pickSourceEntityDocument(content, detail.data, blueprints);
     },
-    enabled: [
-      querySettled(sourceFetch),
-      blueprintsLoaded,
-      !blueprintsFetching,
-      !blueprintsError,
-      blueprint != null,
-      remoteDocument != null,
-    ].every(Boolean),
-    staleTime: 0,
-    gcTime: 0,
-  });
-  const preflightRow = preflight.data?.results[0];
-  const preflightInvalid = preflightRow?.status === "INVALID";
-  const preflightAccepted = isPreflightAccepted(preflight, preflightRow?.status);
-
-  // All comparison runs over the canonical JSON render — one equality for diff and badges.
+    [detail.data, blueprints, blueprintsLoaded, blueprintsFetching],
+  );
   const currentJson =
     detail.data && blueprint ? canonicalEntityDocumentJson(entityExportDocument(detail.data, blueprint)) : null;
-  const baselineJson = syncState.data?.syncedDocument
-    ? canonicalEntityDocumentJson(syncState.data.syncedDocument as Record<string, unknown>)
-    : null;
-  const lastSyncedAt = syncState.data?.lastSyncedAt ?? 0;
-  const { inSync, dbChanged, repoChanged: sourceChanged, diff } = compareSyncSides({
-    currentYaml: currentJson,
-    repoYaml: remoteJson,
-    baselineYaml: baselineJson,
-    updatedAt: detail.data?.updatedAt ?? null,
-    lastSyncedAt,
+  const blueprintReady = [blueprintsLoaded, !blueprintsFetching, !blueprintsError, blueprint != null].every(Boolean);
+  const sync = useSourceSync({
+    id,
+    detail,
+    syncState,
+    // Keyed OUTSIDE the ["entities"] prefix on purpose (see the hook).
+    copyKey: "entitySourceCopy",
+    fetchCopy: fetchEntityUrl,
+    pick,
+    canonical: canonicalEntityDocumentJson,
+    currentJson,
+    checkKey: "entitySourceCheck",
+    check: (document: Record<string, unknown>) => checkEntityImport([document], true),
+    checkReady: blueprintReady,
+    describeFailure: (err: unknown): { message: string; findings: EntityFinding[] } => ({
+      message: isSourceReferenceConflict(err) ? t("sync.sourceConflict") : entitySaveErrorMessage(err, t),
+      findings: entitySaveFindings(err),
+    }),
+    onSyncingChange,
+    onClose,
+    onCompleted,
   });
+  const {
+    sourceUrl,
+    sourceStateMatches,
+    sourceFetch,
+    picked,
+    remoteDocument,
+    preflight,
+    preflightRow,
+    preflightInvalid,
+    preflightAccepted,
+    lastSyncedAt,
+    inSync,
+    dbChanged,
+    sourceChanged,
+    diff,
+    confirmError,
+  } = sync;
 
   const loading = [
-    detail.isFetching,
-    syncState.isFetching,
+    sync.fetching,
     blueprintsLoading,
     blueprintsFetching,
-    sourceFetch.isFetching,
     preflightPending(blueprint != null && remoteDocument != null, preflight),
   ].some(Boolean);
-  const comparisonReady = [
-    querySettled(detail),
-    querySettled(syncState),
-    blueprintsLoaded,
-    !blueprintsFetching,
-    !blueprintsError,
-    blueprint != null,
-    querySettled(sourceFetch),
-    sourceStateMatches,
-    currentJson != null,
-    remoteJson != null,
-  ].every(Boolean);
+  const comparisonReady = sync.comparisonReady && blueprintReady;
   function loadErrorText(): string | null {
     if (detail.isError) return loadErrorMessage(detail.error, t);
     if (syncState.isError) return loadErrorMessage(syncState.error, t);
@@ -234,25 +201,12 @@ function SyncModalBody({
 
   async function onConfirm() {
     if (!canConfirm || remoteDocument == null || sourceUrl == null) return;
-    onSyncingChange(true);
-    setConfirmError(null);
-    try {
-      await syncEntity(id, remoteDocument as EntityBody, sourceUrl);
-      showSuccessToast(t("entities.toast.synced"));
-      onSyncingChange(false);
-      onClose();
-      // Refresh AFTER closing — nothing blocks the toast, and the modal's own remote queries
-      // sit outside this prefix, so no outbound re-fetch fires.
-      void queryClient.invalidateQueries({ queryKey: ["entities"] });
-      void queryClient.invalidateQueries({ queryKey: ENTITY_SOURCE_REMOTE });
-      onCompleted?.();
-    } catch (err) {
-      onSyncingChange(false);
-      setConfirmError({
-        message: isSourceReferenceConflict(err) ? t("sync.sourceConflict") : entitySaveErrorMessage(err, t),
-        findings: entitySaveFindings(err),
-      });
-    }
+    await sync.apply({
+      write: () => syncEntity(id, remoteDocument as EntityBody, sourceUrl),
+      toast: t("entities.toast.synced"),
+      // The modal's own remote queries sit outside these prefixes, so no outbound re-fetch fires.
+      refresh: [["entities"], ENTITY_SOURCE_REMOTE],
+    });
   }
 
   return (

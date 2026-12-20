@@ -225,7 +225,13 @@ rendered as plain text through React; the `url` is used ONLY as the `href` of an
   rule name in the blueprint column, the localized scope-health code — orange, report-only — its explanation and the ADR
   link); `EntityErrorsSummaryStrip` shows the "ADR rules" chip only while conformance is enabled (the server sends no
   rows otherwise). A user whose stored class filter predates the class sees the chip unchecked until they toggle it.
-- **Integration clients.** `pages/IntegrationClients.tsx` carries a `Record<IntegrationScope, {label, color}>` for the
+- **Integration clients.** `pages/IntegrationClients.tsx` writes through four TanStack `useMutation`s (create, revoke, edit
+  check ids, discount): the pending flag and the inline error are the mutation's own, each write carries the session it was
+  asked under in its variables; its success path re-checks `ownsCurrentSession` after every await, while its failure path relies on
+  the auth lifecycle `reset()`, which detaches an in-flight write so a late error never renders. A synchronous in-flight guard
+  (a ref, cleared in `onSettled` and on that reset) stops a second click in the tick before `isPending` reaches the page.
+  The create mutation resolves with NOTHING — the response holding the one-time API key goes straight to component state, so
+  the key never sits in the mutation cache. The page also carries a `Record<IntegrationScope, {label, color}>` for the
   Scope column over ALL four scopes (before 2.39.0 a ternary rendered any non-write scope as "Read"), and the create
   form offers Read and Write, plus **Rules** and (since 2.41.0) **Report** while conformance is enabled. Since 2.45.0 a **Report**
   key is created with its **check ids** (a `TagsInput` that appears for Report only; **Add client** stays disabled until

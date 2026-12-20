@@ -12,6 +12,7 @@ import EntitySourceAddress from "../components/EntitySourceAddress";
 import EntitySourceExportAlert from "../components/EntitySourceExportAlert";
 import EntitySourceModified from "../components/EntitySourceModified";
 import EntitySourceRemoteStatus from "../components/EntitySourceRemoteStatus";
+import Fact from "../components/Fact";
 import LoadingBlock from "../components/LoadingBlock";
 import PageHeader from "../components/PageHeader";
 import PaginationBar from "../components/PaginationBar";
@@ -266,17 +267,6 @@ function EntitySourceView({ sourceKey }: { sourceKey: string }) {
     </Stack>
     {dialogs}
     </>
-  );
-}
-
-function Fact({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <Stack gap={2}>
-      <Text size="xs" c="dimmed">
-        {label}
-      </Text>
-      {children}
-    </Stack>
   );
 }
 

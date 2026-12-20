@@ -1,4 +1,4 @@
-import { useState, type MouseEvent, type ReactNode } from "react";
+import { useState, type MouseEvent } from "react";
 import { Alert, Anchor, Badge, Button, Group, Paper, Select, Stack, Table, Text, Title } from "@mantine/core";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconShieldCheck } from "@tabler/icons-react";
@@ -21,6 +21,7 @@ import ConformanceStatusBadge from "../components/ConformanceStatusBadge";
 import ConformanceWaiverNote from "../components/ConformanceWaiverNote";
 import DataTable from "../components/DataTable";
 import EmptyState from "../components/EmptyState";
+import Fact from "../components/Fact";
 import LoadingBlock from "../components/LoadingBlock";
 import PageHeader from "../components/PageHeader";
 import PaginationBar from "../components/PaginationBar";
@@ -158,30 +159,30 @@ function ConformanceRuleView({ ruleKey: key }: { ruleKey: string }) {
 
       <Paper withBorder p="md" radius="md">
         <Group gap="xl" align="flex-start" wrap="wrap">
-          <Fact label={t("conformance.column.status")}>
+          <Fact align="flex-start" label={t("conformance.column.status")}>
             <Badge variant="light" color={ruleData.status === "ACTIVE" ? "teal" : "gray"} size="sm" tt="none">
               {ruleData.status}
             </Badge>
           </Fact>
-          <Fact label={t("conformance.column.scopeHealth")}>
+          <Fact align="flex-start" label={t("conformance.column.scopeHealth")}>
             <ScopeHealthBadge code={ruleData.scopeHealth} />
           </Fact>
-          <Fact label={t("conformance.rule.mode")}>
+          <Fact align="flex-start" label={t("conformance.rule.mode")}>
             <Text size="sm">
               {ruleData.enforcement.mode === "AUTOMATED" ? t("conformance.mode.AUTOMATED") : t("conformance.mode.MANUAL")}
             </Text>
           </Fact>
-          <Fact label={t("conformance.rule.overrides")}>
+          <Fact align="flex-start" label={t("conformance.rule.overrides")}>
             <Text size="sm" c={ruleData.overrides.length === 0 ? "dimmed" : undefined} style={{ fontVariantNumeric: "tabular-nums" }}>
               {ruleData.overrides.length}
             </Text>
           </Fact>
-          <Fact label={t("conformance.rule.complyBy")}>
+          <Fact align="flex-start" label={t("conformance.rule.complyBy")}>
             <Text size="sm" c={complyBy ? undefined : "dimmed"}>
               {complyBy ?? t("conformance.rule.noComplyBy")}
             </Text>
           </Fact>
-          <Fact label={t("conformance.column.lastReconciled")}>
+          <Fact align="flex-start" label={t("conformance.column.lastReconciled")}>
             {ruleData.lastReconciledAt === null ? (
               <Text size="sm" c="dimmed">
                 {t("conformance.neverReconciled")}
@@ -193,7 +194,7 @@ function ConformanceRuleView({ ruleKey: key }: { ruleKey: string }) {
             )}
           </Fact>
           {ruleData.supersededBy !== null && (
-            <Fact label={t("conformance.supersededBy")}>
+            <Fact align="flex-start" label={t("conformance.supersededBy")}>
               <Anchor component={RouterLink} to={conformanceRulePath(ruleData.supersededBy)} size="sm" ff="monospace">
                 {ruleData.supersededBy}
               </Anchor>
@@ -431,17 +432,6 @@ function middleClick(run: () => void) {
   return (event: MouseEvent) => {
     if (event.button === 1) run();
   };
-}
-
-function Fact({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <Stack gap={2} align="flex-start">
-      <Text size="xs" c="dimmed">
-        {label}
-      </Text>
-      {children}
-    </Stack>
-  );
 }
 
 function Tile({ label, value, color, hint }: { label: string; value: number; color?: string; hint?: string }) {

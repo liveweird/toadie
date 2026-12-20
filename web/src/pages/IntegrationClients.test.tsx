@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { notifications } from "@mantine/notifications";
 import { QueryClient } from "@tanstack/react-query";
 import { useLocation } from "react-router-dom";
@@ -744,4 +744,162 @@ describe("IntegrationClients page", () => {
     expect(await screen.findByText(/“runner-bound” is revoked, but its results are still counted/)).toBeInTheDocument();
     expect(callsWith("PUT")).toHaveLength(0);
   });
+
+  /** Opens a Report key's row menu item and returns the dialog it opens. */
+  async function openReportDialog(user: ReturnType<typeof userEvent.setup>, key: string, item: string, title: string) {
+    await user.click(screen.getByRole("button", { name: `Operations for ${key}` }));
+    await user.click(await screen.findByRole("menuitem", { name: item }));
+    return screen.findByRole("dialog", { name: title });
+  }
+
+  test.each([
+    {
+      write: "create",
+      match: (url: string, method: string) => method === "POST" && url === "/api/v1/integration-clients",
+      open: async (user: ReturnType<typeof userEvent.setup>) => {
+        await screen.findByText("runner-bound");
+        await user.type(screen.getByLabelText("Client name"), "bi-export");
+        return screen.getByRole("button", { name: "Add client" });
+      },
+    },
+    {
+      write: "revoke",
+      match: (url: string, method: string) => method === "POST" && url.endsWith("/31/revoke"),
+      open: async (user: ReturnType<typeof userEvent.setup>) => {
+        await screen.findByText("runner-bound");
+        const dialog = await openReportDialog(user, "runner-bound", "Revoke API key for runner-bound", "Revoke this API key?");
+        return within(dialog).getByRole("button", { name: "Revoke" });
+      },
+    },
+    {
+      write: "edit check ids",
+      match: (url: string, method: string) => method === "PUT" && url.endsWith("/31/check-ids"),
+      open: async (user: ReturnType<typeof userEvent.setup>) => {
+        await screen.findByText("runner-bound");
+        const dialog = await openReportDialog(user, "runner-bound", "Edit check ids of runner-bound", "Check ids of this key");
+        return within(dialog).getByRole("button", { name: "Save" });
+      },
+    },
+    {
+      write: "discount",
+      match: (url: string, method: string) => method === "PUT" && url.endsWith("/31/results-discount"),
+      open: async (user: ReturnType<typeof userEvent.setup>) => {
+        await screen.findByText("runner-bound");
+        const dialog = await openReportDialog(
+          user,
+          "runner-bound",
+          "Discount the results of runner-bound",
+          "Discount this key's results?",
+        );
+        return within(dialog).getByRole("button", { name: "Discount results" });
+      },
+    },
+  ])("two synchronous clicks on $write send exactly one request", async ({ match, open }) => {
+    // Held open: the first request is still in flight when the second click lands. `isPending` reaches the page a scheduler tick
+    // after `mutate()`, so only the page's synchronous in-flight guard can stop the second.
+    const held = deferred<Response>();
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (url === "/api/v1/conformance/status") return Promise.resolve(jsonResponse(200, { enabled: false }));
+      if (method === "GET") {
+        return Promise.resolve(jsonResponse(200, { items: REPORT_KEYS, page: 1, pageSize: 20, total: REPORT_KEYS.length }));
+      }
+      return held.promise;
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<IntegrationClients />);
+    const button = await open(user);
+
+    act(() => {
+      fireEvent.click(button);
+      fireEvent.click(button);
+    });
+
+    const sent = () =>
+      fetchMock.mock.calls.filter(([url, init]) => match(url as string, (init as RequestInit | undefined)?.method ?? "GET"));
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    // Let a second request, if one was started, reach `fetch` too.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+    expect(sent()).toHaveLength(1);
+    await act(async () => { held.resolve(jsonResponse(500, { title: "Failed", status: 500 })); });
+  });
+
+  test.each(["success", "failure"] as const)(
+    "ignores a late edit-check-ids %s after a replacement session opens its own dialog",
+    async (outcome) => {
+      localStorage.setItem(TOKEN_KEY, tokenFor("admin-a", 1));
+      localStorage.setItem(USER_ID_KEY, "1");
+      const save = deferred<Response>();
+      let listRequests = 0;
+      fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+        if (url === "/api/v1/conformance/status") return Promise.resolve(jsonResponse(200, { enabled: false }));
+        if ((init?.method ?? "GET") === "PUT") return save.promise;
+        listRequests += 1;
+        return Promise.resolve(jsonResponse(200, { items: REPORT_KEYS, page: 1, pageSize: 20, total: REPORT_KEYS.length }));
+      });
+      const toast = vi.spyOn(notifications, "show").mockReturnValue("toast");
+      const user = userEvent.setup();
+      renderWithProviders(<IntegrationClients />);
+      await screen.findByText("runner-bound");
+
+      let dialog = await openReportDialog(user, "runner-bound", "Edit check ids of runner-bound", "Check ids of this key");
+      await user.click(within(dialog).getByRole("button", { name: "Save" }));
+
+      replaceSession("admin-b", 2);
+      await user.type(screen.getByLabelText("Client name"), "admin-b-client");
+      dialog = await openReportDialog(user, "runner-bound", "Edit check ids of runner-bound", "Check ids of this key");
+
+      await act(async () => {
+        if (outcome === "success") save.resolve(jsonResponse(200, REPORT_KEYS[0]));
+        else save.reject(new Error("admin A network failure"));
+      });
+
+      await waitFor(() => expect(screen.getByLabelText("Client name")).toHaveValue("admin-b-client"));
+      expect(screen.getByRole("dialog", { name: "Check ids of this key" })).toBeInTheDocument();
+      expect(within(dialog).queryByText(/Saving failed/)).not.toBeInTheDocument();
+      expect(toast).not.toHaveBeenCalled();
+      expect(listRequests).toBe(1);
+      toast.mockRestore();
+    },
+  );
+
+  test.each(["success", "failure"] as const)(
+    "ignores a late discount %s after a replacement session opens its own dialog",
+    async (outcome) => {
+      localStorage.setItem(TOKEN_KEY, tokenFor("admin-a", 1));
+      localStorage.setItem(USER_ID_KEY, "1");
+      const discount = deferred<Response>();
+      let listRequests = 0;
+      fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+        if (url === "/api/v1/conformance/status") return Promise.resolve(jsonResponse(200, { enabled: false }));
+        if ((init?.method ?? "GET") === "PUT") return discount.promise;
+        listRequests += 1;
+        return Promise.resolve(jsonResponse(200, { items: REPORT_KEYS, page: 1, pageSize: 20, total: REPORT_KEYS.length }));
+      });
+      const toast = vi.spyOn(notifications, "show").mockReturnValue("toast");
+      const user = userEvent.setup();
+      renderWithProviders(<IntegrationClients />);
+      await screen.findByText("runner-bound");
+
+      const title = "Discount this key's results?";
+      let dialog = await openReportDialog(user, "runner-bound", "Discount the results of runner-bound", title);
+      await user.click(within(dialog).getByRole("button", { name: "Discount results" }));
+
+      replaceSession("admin-b", 2);
+      await user.type(screen.getByLabelText("Client name"), "admin-b-client");
+      dialog = await openReportDialog(user, "runner-bound", "Discount the results of runner-bound", title);
+
+      await act(async () => {
+        if (outcome === "success") discount.resolve(jsonResponse(200, REPORT_KEYS[0]));
+        else discount.reject(new Error("admin A network failure"));
+      });
+
+      await waitFor(() => expect(screen.getByLabelText("Client name")).toHaveValue("admin-b-client"));
+      expect(screen.getByRole("dialog", { name: title })).toBeInTheDocument();
+      expect(within(dialog).queryByText(/Saving failed/)).not.toBeInTheDocument();
+      expect(toast).not.toHaveBeenCalled();
+      expect(listRequests).toBe(1);
+      toast.mockRestore();
+    },
+  );
 });
