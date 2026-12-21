@@ -24,6 +24,7 @@ import ch.nokillswit.entityquery.parseEntityQuery
 import ch.nokillswit.entityquery.runEntityQuery
 import ch.nokillswit.entityquery.validateEntityQuery
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
@@ -52,10 +53,23 @@ class QueryConformanceTest {
     private val rows = listOf(row("service", "a"), row("service", "b"), row("service", "c"), row("cluster", "k"))
     private val schema = QuerySchema(blueprints, emptySet())
 
-    private val facts = QueryConformance(
-        rulesByEntity = mapOf(("service" to "a") to listOf("ADR-0001", "ADR-0002"), ("service" to "b") to listOf("ADR-0001")),
-        violationsByEntity = mapOf(("service" to "a") to listOf("ADR-0002")),
-    )
+    private val ruleFixture = mapOf(("service" to "a") to listOf("ADR-0001", "ADR-0002"), ("service" to "b") to listOf("ADR-0001"))
+    private val violationFixture = mapOf(("service" to "a") to listOf("ADR-0002"))
+
+    private fun conformance(rules: Map<Pair<String, String>, List<String>>, violations: Map<Pair<String, String>, List<String>>) =
+        QueryConformance(
+            rulesByEntity = rules.mapValues { (_, keys) -> JsonArray(keys.map(::JsonPrimitive)) },
+            violationsByEntity = violations.mapValues { (_, keys) -> JsonArray(keys.map(::JsonPrimitive)) },
+        )
+
+    private val facts = conformance(ruleFixture, violationFixture)
+
+    /** The facts a narrowed read loads: each array holds only the keys [reads] names (null = the whole array), an empty one is absent. */
+    private fun restricted(reads: QueryConformanceReads): QueryConformance {
+        fun Map<Pair<String, String>, List<String>>.only(keys: Set<String>?) =
+            if (keys == null) this else mapValues { (_, own) -> own.filter { it in keys } }.filterValues { it.isNotEmpty() }
+        return conformance(ruleFixture.only(reads.ruleKeys), violationFixture.only(reads.violationKeys))
+    }
 
     private fun run(text: String, conformance: QueryConformance = facts): QueryResult = runBlocking {
         runEntityQuery(q(text), InMemoryQueryGraph(rows, blueprints, emptySet(), conformance), QueryBudget(60_000, MAX_QUERY_BINDINGS))
@@ -122,9 +136,12 @@ class QueryConformanceTest {
     fun `conformanceReads sees a meta wherever the query can read one and nowhere else`() {
         assertEquals(QueryConformanceReads(rules = false, violations = false), reads("MATCH (s:service) WHERE s.#tier = 1 RETURN s"))
         assertTrue(reads("MATCH (s:service) RETURN s").isEmpty)
-        assertEquals(QueryConformanceReads(rules = true, violations = false), reads("MATCH (s:service) WHERE 'x' IN s.#rules RETURN s"))
         assertEquals(
-            QueryConformanceReads(rules = false, violations = true),
+            QueryConformanceReads(rules = true, violations = false, ruleKeys = setOf("x")),
+            reads("MATCH (s:service) WHERE 'x' IN s.#rules RETURN s"),
+        )
+        assertEquals(
+            QueryConformanceReads(rules = false, violations = true, violationKeys = setOf("x")),
             reads("MATCH (s:service) WHERE NOT 'x' IN s.#violations RETURN s"),
         )
         assertEquals(
@@ -144,6 +161,103 @@ class QueryConformanceTest {
         assertEquals(
             QueryConformanceReads(rules = false, violations = true),
             reads("MATCH (s:service) WHERE EXISTS { (s)-[:peer]->(t) WHERE t.#violations IS NULL } RETURN s"),
+        )
+    }
+
+    /** What [reads] narrows each meta to: null = the whole array, else the literals every mention tests against. */
+    private fun narrowing(text: String) = reads(text).let { it.ruleKeys to it.violationKeys }
+
+    @Test
+    fun `a meta is narrowed only when every mention is an IN against a string literal`() {
+        val keysOnly = { rules: Set<String>? -> rules to null }
+        // the narrowing spellings: either order, NOT, AND/OR, EXISTS, OPTIONAL MATCH, any variable
+        assertEquals(keysOnly(setOf("x")), narrowing("MATCH (s:service) WHERE 'x' IN s.#rules RETURN s"))
+        assertEquals(keysOnly(setOf("x")), narrowing("MATCH (s:service) WHERE s.#rules IN 'x' RETURN s"))
+        assertEquals(keysOnly(setOf("x")), narrowing("MATCH (s:service) WHERE NOT 'x' IN s.#rules RETURN s"))
+        assertEquals(keysOnly(setOf("x", "y")), narrowing("MATCH (s:service) WHERE 'x' IN s.#rules OR 'y' IN s.#rules RETURN s"))
+        assertEquals(keysOnly(setOf("x")), narrowing("MATCH (s:service) WHERE 'x' IN s.#rules AND 'x' IN s.#rules RETURN s"))
+        assertEquals(
+            keysOnly(setOf("x", "y")),
+            narrowing("MATCH (s:service) WHERE EXISTS { (s)-[:peer]->(t) WHERE 'x' IN t.#rules } AND 'y' IN s.#rules RETURN s"),
+        )
+        assertEquals(
+            keysOnly(setOf("x")),
+            narrowing("MATCH (s:service) OPTIONAL MATCH (s)-[:peer]->(t) WHERE 'x' IN t.#rules RETURN s"),
+        )
+        // each meta decides for itself
+        assertEquals(
+            setOf("x") to setOf("y"),
+            narrowing("MATCH (s:service) WHERE 'x' IN s.#rules AND 'y' IN s.#violations RETURN s"),
+        )
+        assertEquals(
+            setOf("x") to null,
+            narrowing("MATCH (s:service) WHERE 'x' IN s.#rules AND s.#violations = [] RETURN s"),
+        )
+        // ONE mention that can tell the whole array apart makes the meta whole, whatever else narrows it
+        listOf(
+            "s.#rules = []",
+            "s.#rules <> []",
+            "s.#rules IS NOT NULL",
+            "s.#rules IS NULL",
+            "s.#rules",
+            "s.#rules CONTAINS 'x'",
+            "s.#rules IN ['x', 'y']",
+            "s.#rules IN s.#violations",
+            "s.#identifier IN s.#rules",
+            "1 IN s.#rules",
+            "true IN s.#rules",
+            "null IN s.#rules",
+        ).forEach { whole ->
+            assertEquals(
+                null to null,
+                narrowing("MATCH (s:service) WHERE 'x' IN s.#rules AND $whole RETURN s"),
+                "'x' IN s.\$rules AND $whole",
+            )
+        }
+        assertEquals(null to null, narrowing("MATCH (s:service {#rules: ['x']}) WHERE 'x' IN s.#rules RETURN s"))
+        assertEquals(
+            null to null,
+            narrowing("MATCH (s:service) WHERE 'x' IN s.#rules AND EXISTS { (s)-[:peer]->(t) WHERE t.#rules = [] } RETURN s"),
+        )
+        // the other meta, and the other order of the mixed pair
+        assertEquals(
+            null to null,
+            narrowing("MATCH (s:service) WHERE 'x' IN s.#violations AND 'x' IN s.#rules AND s.#violations IN s.#rules RETURN s"),
+        )
+        assertEquals(
+            null to setOf("x"),
+            narrowing("MATCH (s:service) WHERE s.#rules IS NOT NULL AND 'x' IN s.#violations RETURN s"),
+        )
+    }
+
+    @Test
+    fun `restricting the facts to the named keys never changes what a narrowed query returns`() {
+        val texts = listOf(
+            "MATCH (s:service) WHERE 'ADR-0001' IN s.#rules RETURN s",
+            "MATCH (s:service) WHERE 'ADR-0002' IN s.#rules RETURN s",
+            "MATCH (s:service) WHERE NOT 'ADR-0002' IN s.#rules RETURN s",
+            "MATCH (s:service) WHERE s.#rules IN 'ADR-0002' RETURN s",
+            "MATCH (s:service) WHERE 'ADR-0001' IN s.#rules AND NOT 'ADR-0002' IN s.#rules RETURN s",
+            "MATCH (s:service) WHERE 'ADR-0001' IN s.#rules OR 'ADR-9999' IN s.#rules RETURN s",
+            "MATCH (s:service) WHERE 'ADR-9999' IN s.#rules RETURN s",
+            "MATCH (s:service) WHERE 'ADR-0002' IN s.#violations RETURN s",
+            "MATCH (s:service) WHERE NOT 'ADR-0002' IN s.#violations RETURN s",
+            "MATCH (s:service) WHERE 'ADR-0001' IN s.#rules AND 'ADR-0002' IN s.#violations RETURN s",
+            "MATCH (s:service) WHERE 'ADR-0002' IN s.#rules AND NOT 'ADR-0001' IN s.#violations RETURN s",
+            "MATCH (s:service) OPTIONAL MATCH (s)-[:peer]->(t) WHERE 'ADR-0001' IN t.#rules RETURN s",
+            "MATCH (s:service) WHERE EXISTS { (s)-[:peer]->(t) WHERE 'ADR-0001' IN t.#rules } OR 'ADR-0001' IN s.#rules RETURN s",
+            "MATCH (s:service) WHERE 'ADR-0001' IN s.#rules AND s.#violations = [] RETURN s",
+            "MATCH (s:service) WHERE 'ADR-0002' IN s.#rules AND s.#rules IS NOT NULL RETURN s",
+            "MATCH (s:service) WHERE s.#rules = ['ADR-0001', 'ADR-0002'] RETURN s",
+        )
+        texts.forEach { text ->
+            val read = reads(text)
+            assertEquals(run(text).ids(), run(text, restricted(read)).ids(), text)
+        }
+        // the table is mostly narrowed reads: only the two that mention a whole array are read in full
+        assertEquals(
+            listOf(texts[14], texts[15]),
+            texts.filter { text -> reads(text).let { it.ruleKeys == null && it.violationKeys == null } },
         )
     }
 

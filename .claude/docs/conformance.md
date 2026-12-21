@@ -1165,8 +1165,8 @@ refusal of a scope that reads them.
 - **Applies when:** a query reads either meta, or a rule's scope query is validated.
 - **Requirement:** see `entity-query-language.md` "Conformance metas (2.42.0)".
 - **Reference:** `entity-query-language.md`, `security.md` "Whole-workspace content reads are admitted through the one read ledger".
-- **Enforcement:** `ConformanceQueryFactsTest` (equal to the records pages), `ConformanceQueryFactsSqlPlanTest` (the two
-  workspace-wide head statements' plans under the default planner), `ConformanceScopeMetasTest` (the three refusal
+- **Enforcement:** `ConformanceQueryFactsTest` (equal to the records pages), `ConformanceQueryFactsSqlPlanTest` (the one
+  facts statement's plan under the default planner), `ConformanceScopeMetasTest` (the three refusal
   layers and the source pin), `QueryConformanceTest`.
 - **Exception:** none.
 

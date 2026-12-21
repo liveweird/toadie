@@ -1367,11 +1367,11 @@ more than the heap can actually hold.
   read that is not a workspace read: they load the current conformance RECORDS (identity columns and enforcement
   scalars, never a document, a URL or a note) of every ACTIVE rule, and only when the query reads `$rules` or
   `$violations` (`Query.conformanceReads()`, a pure AST walk). They run inside the graph's or the conversion export's
-  own read transaction, after its permit, and book every record on THAT read's reservation BEFORE keeping it (`reserve`,
-  128 bytes a record for `$rules`, 512 for `$violations`, the re-keyed `(blueprint, identifier)` copy folded into that
-  figure), so they add to that reservation and are released with it (they join the read's PREPAID pool, which the later
+  own read transaction, after its permit, and book what they KEEP on THAT read's reservation BEFORE keeping it (`reserve`,
+  16 bytes a rule key kept under an entity and 256 an entity's entry in a map, the re-keyed `(blueprint, identifier)` copy
+  folded into those figures; a record that is not kept books nothing), so they add to that reservation and are released with it (they join the read's PREPAID pool, which the later
   decode charges draw down: if those charges overrun the entity estimate the pool under-holds by up to the facts' size,
-  a known looseness covered by the ledger's headroom, not corrected); more than 100 000 current records is refused
+  a known looseness covered by the ledger's headroom, not corrected); more than 200 000 current records is refused
   before any is kept (`WORKSPACE_TOO_LARGE`, its own message), and every statement text is constant. The scope reads
   never load them.
   The entity bulk change (`entities/EntityBulkService.kt`, 2.38.0) holds the ledger in TWO short steps, never across its
@@ -1412,7 +1412,7 @@ more than the heap can actually hold.
   contention on the check AND the real run, released once the response is built, and only the written rows' documents
   held while writing), `ConformanceRoutesTest` for the conformance rule document read (`429` on both surfaces while the
   ledger is full, a missing key a `404` that reserved nothing, released once the text is built), and
-  `ConformanceQueryFactsTest` for the conformance facts of a query (the 128/512-byte charge exact, released after,
+  `ConformanceQueryFactsTest` for the conformance facts of a query (the 16-byte-a-key and 256-byte-an-entity charge exact, released after,
   refused one byte short, the cap's `400`, nothing read for a query reading neither meta).
 - **Exception:** the field history's bounded SQL-side scalar projection (`GET …/entities/{id}/versions?field=`, 2.71.0 —
   at most one page of at most 2,000 characters each, computed in PostgreSQL and never decoded into a document; "Field

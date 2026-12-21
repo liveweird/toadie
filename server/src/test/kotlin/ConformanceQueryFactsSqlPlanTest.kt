@@ -1,9 +1,6 @@
 package ch.nokillswit
 
-import ch.nokillswit.conformance.CURRENT_AUTOMATED_RECORDS
-import ch.nokillswit.conformance.CURRENT_MANUAL_RECORDS
-import ch.nokillswit.conformance.newestAttestationSql
-import ch.nokillswit.conformance.newestRunnerHeadSql
+import ch.nokillswit.conformance.conformanceQueryFactsSql
 import ch.nokillswit.entities.EntityResponse
 import ch.nokillswit.users.UserRole
 import io.ktor.client.call.body
@@ -11,18 +8,20 @@ import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import java.util.UUID
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import org.junit.BeforeClass
 
 /**
- * The plans of the two WORKSPACE-WIDE head statements behind `$violations` (`ConformanceQueryFacts.kt`), pinned on the SHIPPED texts
- * (`newestAttestationSql(CURRENT_MANUAL_RECORDS)`, `newestRunnerHeadSql(CURRENT_AUTOMATED_RECORDS)`) under the DEFAULT planner settings —
- * the point is what the planner picks, so nothing is forced off. The data is skewed like a long-lived deployment and ANALYZEd: two records
- * with 20 000 mixed results each, a few thousand open records of ACTIVE rules in both modes, a bulk of CLOSED history many times larger,
- * and the records of a withdrawn rule. It is written INSIDE a transaction that is rolled back after the EXPLAINs, under synthetic keys
- * (`skew-…`) that cannot meet a real rule. The cost must be O(open records): the outer access is never a sequential scan of every record
- * ever written, and results are reached by an index-ordered top-1 per record, never a scan or a sort of them.
+ * The plan of the ONE statement behind `$violations` (`ConformanceQueryFacts.kt`), pinned on the SHIPPED text
+ * (`conformanceQueryFactsSql()`) under the DEFAULT planner settings — the point is what the planner picks, so nothing is forced off.
+ * The data is skewed like a long-lived deployment and ANALYZEd: two records with 20 000 mixed results each, a few thousand open records
+ * of ACTIVE rules in both modes, a bulk of CLOSED history many times larger, and the records of a withdrawn rule. It is written INSIDE a
+ * transaction that is rolled back after the EXPLAINs, under synthetic keys (`skew-…`) that cannot meet a real rule. The cost must be
+ * O(open records): the outer access is never a sequential scan of every record ever written, and results are reached by an
+ * index-ordered top-1 per record, never a scan or a sort of them — each probe guarded by the record's own mode, so a record runs only
+ * the probe its mode reads. A read that names its rules is driven by `uq_conformance_records_open` on exactly those rules.
  */
 class ConformanceQueryFactsSqlPlanTest {
     companion object {
@@ -31,18 +30,16 @@ class ConformanceQueryFactsSqlPlanTest {
         @JvmStatic
         fun startFixture() = startPlanTestFixture()
 
-        /**
-         * Both tests read the plans of the SAME seeded data (each asserts one statement's), so the seed, the `ANALYZE` and the two
-         * `EXPLAIN`s run once per class: the second test reuses what the first read instead of paying for the skew again.
-         */
+        /** Both tests read the plan of the SAME seeded data, so the seed, the `ANALYZE` and the `EXPLAIN` run once per class. */
         private var cachedPlans: Plans? = null
     }
 
     private fun unique(prefix: String) = "$prefix-${UUID.randomUUID().toString().substring(0, 8)}"
 
-    private class Plans(val manual: String, val automated: String)
+    /** The whole read's plan, and the plan of a read naming two of the rules (`rule_id IN (?, ?)`). */
+    private class Plans(val whole: String, val named: String)
 
-    private suspend fun ApplicationTestBuilder.plansOverSkewedData(): Plans {
+    private suspend fun ApplicationTestBuilder.planOverSkewedData(): Plans {
         cachedPlans?.let { return it }
         val admin = seededClient("cf-qf-plan", UserRole.ADMIN)
         val reporter = TestUsers.seed(uniqueEmail("cf-qf-plan-rep"), "pw")
@@ -116,9 +113,13 @@ class ConformanceQueryFactsSqlPlanTest {
                     )
                 },
                 explain = {
-                    // The attestation statement's placeholders (source, two verdicts) bound to literals; the values never change a plan.
-                    val manualSql = bindPlanLiterals(newestAttestationSql(CURRENT_MANUAL_RECORDS), "'ATTESTATION'", "'PASS'", "'FAIL'")
-                    Plans(explain(manualSql), explain(newestRunnerHeadSql(CURRENT_AUTOMATED_RECORDS)))
+                    // The placeholders (the rule ids, the row limit) bound to literals; the values never change a plan shape.
+                    val manual = int("SELECT id FROM conformance_rules WHERE key = '$tag-1'")
+                    val automated = int("SELECT id FROM conformance_rules WHERE key = '$tag-2'")
+                    Plans(
+                        whole = explain(bindPlanLiterals(conformanceQueryFactsSql(), "100001")),
+                        named = explain(bindPlanLiterals(conformanceQueryFactsSql(ruleSlots = 2), "$manual", "$automated", "100001")),
+                    )
                 },
             )
         } finally {
@@ -141,33 +142,54 @@ class ConformanceQueryFactsSqlPlanTest {
         )
     }
 
+    private fun resultIndexes(plan: String): Set<String> =
+        Regex("Index (?:Only )?Scan using (\\w+) on conformance_results").findAll(plan).map { it.groupValues[1] }.toSet() +
+            Regex("Bitmap Index Scan on (\\w+)").findAll(plan).map { it.groupValues[1] }.filter { it.startsWith("idx_conformance_results") }
+
     @Test
-    fun `the workspace-wide attestation head is an O(open) walk with an index-ordered top-1 per record`() = testApplication {
+    fun `the facts statement is an O(open) walk - the closed history is never scanned and every result comes by an index-ordered top-1`() =
+        testApplication {
+            usePostgresTestcontainer()
+            val plan = planOverSkewedData().whole
+            assertOuterIsNotASeqScan(plan)
+            assertFalse("idx_conformance_records_closed" in plan, plan)
+            assertTrue("Limit" in plan, plan)
+            assertFalse(Regex("Seq Scan on conformance_results").containsMatchIn(plan), plan)
+            assertFalse(Regex("Sort Key: .*checked_at").containsMatchIn(plan), plan)
+            // Results are reached through exactly the three indexes of the probes, never another one.
+            assertEquals(
+                setOf("idx_conformance_results_record", "idx_conformance_results_runner_decisive", "idx_conformance_results_runner_error"),
+                resultIndexes(plan),
+                plan,
+            )
+        }
+
+    @Test
+    fun `each probe is guarded by the record's own mode and the runner probes compare with the record's own check id`() = testApplication {
         usePostgresTestcontainer()
-        val plan = plansOverSkewedData().manual
-        assertOuterIsNotASeqScan(plan)
-        assertTrue(Regex("Index (Only )?Scan using idx_conformance_results_record on conformance_results").containsMatchIn(plan), plan)
-        assertTrue("Limit" in plan, plan)
-        assertFalse(Regex("Seq Scan on conformance_results").containsMatchIn(plan), plan)
-        assertFalse(Regex("Sort Key: .*checked_at").containsMatchIn(plan), plan)
+        val plan = planOverSkewedData().whole
+        // The guards are one-time filters on the outer record's mode: a record runs only the probe its mode reads.
+        assertTrue(Regex("One-Time Filter: .*r\\.mode.*'MANUAL'").containsMatchIn(plan), plan)
+        assertTrue(Regex("One-Time Filter: .*r\\.mode.*'AUTOMATED'").containsMatchIn(plan), plan)
+        // V55: the probes compare with the RECORD's own check id, never a joined rule's.
+        assertTrue(Regex("check_id\\)::text = \\(r\\.check_id\\)::text").containsMatchIn(plan), plan)
     }
 
     @Test
-    fun `the workspace-wide runner head probes both partial indexes per record, on the record's own check id`() = testApplication {
+    fun `a read naming its rules is driven by the open-records index on those rules, with the same probes`() = testApplication {
         usePostgresTestcontainer()
-        val plan = plansOverSkewedData().automated
+        val plan = planOverSkewedData().named
         assertOuterIsNotASeqScan(plan)
-        assertTrue(
-            Regex("Index (Only )?Scan using idx_conformance_results_runner_decisive on conformance_results").containsMatchIn(plan),
-            plan,
-        )
-        assertTrue(
-            Regex("Index (Only )?Scan using idx_conformance_results_runner_error on conformance_results").containsMatchIn(plan),
-            plan,
-        )
+        assertTrue("uq_conformance_records_open" in plan, plan)
+        // The named rules' ids are the index condition: only their open records are fetched, whatever the rest of the table holds.
+        assertTrue(Regex("Index Cond: \\(rule_id = ANY").containsMatchIn(plan), plan)
+        assertFalse("idx_conformance_records_closed" in plan, plan)
         assertFalse(Regex("Seq Scan on conformance_results").containsMatchIn(plan), plan)
         assertFalse(Regex("Sort Key: .*checked_at").containsMatchIn(plan), plan)
-        // V55: the probes compare with the RECORD's own check id, never a joined rule's.
-        assertTrue(Regex("check_id\\)::text = \\(r\\.check_id\\)::text").containsMatchIn(plan), plan)
+        assertEquals(
+            setOf("idx_conformance_results_record", "idx_conformance_results_runner_decisive", "idx_conformance_results_runner_error"),
+            resultIndexes(plan),
+            plan,
+        )
     }
 }

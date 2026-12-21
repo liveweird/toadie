@@ -119,7 +119,9 @@ The `org.postgresql:postgresql` JDBC driver is on the classpath solely for Flywa
   padded to a power-of-two size by repeating its LAST element (`quantizedForInList`, `infra/db/InListQuantization.kt`; a full
   `IN_CHUNK` of 1000 keeps its size as the top bucket), so a list of any size from 1 to 1000 is at most eleven texts (1, 2, 4, ... 512, 1000).
   The conformance package does this at every `IN` it builds (the head reads `latestHeadsOf`/`latestRunnerHeadsOf`/`markedRunnerHeadsOf`,
-  the report write's chunks, the reconciler's, the repository index's, the page-bounded reads); other packages' `inList` over a
+  the report write's chunks, the reconciler's, the repository index's, the page-bounded reads, and the rule ids of a query that names
+  its rules — `ConformanceQueryFacts`'s `rule_id IN (…)` in its membership read, its bounded count and its status statement, at most
+  one text per bucket up to the number of ACTIVE rules, `maxRules` at the most); other packages' `inList` over a
   request- or workspace-sized list (the sites named under "Why" below, the user feature lookups) are not padded and rely on the bound. (2) The default must
   exceed the distinct parametrised texts a connection sees in steady state, so normal traffic never evicts.
   **Measured cost of an eviction** (2026-12-14, PostgreSQL 18 in a local container, one connection, two statements alternating, 7 rounds of

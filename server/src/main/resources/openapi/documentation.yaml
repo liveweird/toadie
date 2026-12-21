@@ -5757,9 +5757,11 @@ components:
         2.42.0 a node variable also reads `$rules` (the keys of the ADR-conformance rules the
         entity is in scope of, EXEMPT ones included) and `$violations` (the keys of those it is
         NON_COMPLIANT or STALE against): arrays of rule keys in ascending order, `[]` for an
-        entity in no scope and while conformance is off. More than 100000 current conformance
+        entity in no scope and while conformance is off. More than 200000 current conformance
         records across the active rules refuses a query that reads either with the
-        `WORKSPACE_TOO_LARGE` diagnostic and its own message.
+        `WORKSPACE_TOO_LARGE` diagnostic and its own message; a query that names its rules (every
+        mention of a meta is `'ADR-0042' IN n.$rules`, an `IN` against a string literal) counts
+        and reads only the records of the rules it names.
 
   responses:
     BadRequest:

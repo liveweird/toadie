@@ -113,7 +113,7 @@ val QUERY_NODE_META_PROPERTIES: Set<String> =
  * `$violations` (2.42.0): above it the query is refused with `WORKSPACE_TOO_LARGE` and its own message. A query that reads neither meta
  * never loads a record.
  */
-const val MAX_QUERY_CONFORMANCE_RECORDS = 100_000
+const val MAX_QUERY_CONFORMANCE_RECORDS = 200_000
 
 /**
  * Stable diagnostic codes — the wire contract the SPA switches on. Every code is an ERROR:
