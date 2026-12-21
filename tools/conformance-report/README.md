@@ -75,10 +75,10 @@ one-sentence reason.
 | `NOT_IN_SCOPE` | The entity is not in the rule's scope (as of the last reconciliation). | 0 |
 | `RULE_NOT_ACTIVE` | The rule is not `ACTIVE`. | 0 |
 | `INVALID` | A bound was broken; the reason is printed. | 2 |
-| `UNKNOWN_RULE` | The rule was never pushed. | 2 |
+| `UNKNOWN_RULE` | The rule was never pushed. Only a key without bound check ids gets it (since Toadie 2.90.0). | 2 |
 | `UNKNOWN_ENTITY` | No active entity matches. | 2 |
 | `AMBIGUOUS_ENTITY` | More than one entity matches the repository address. | 2 |
-| `MODE_MISMATCH` | The rule is manual for this entity, or the check id is not the one in force for it (the rule's, or its override's). | 2 |
+| `MODE_MISMATCH` | The rule is manual for this entity, or the check id is not the one in force for it (the rule's, or its override's). With a key bound to check ids, since Toadie 2.90.0: also any rule that does not use the check, a mistyped rule key included. | 2 |
 
 | Exit | Meaning |
 |---|---|

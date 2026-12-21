@@ -16,6 +16,9 @@ S6's security reviews of both sides included (Toadie's fixes shipped in 2.42.1, 
   nothing Hammurabi sends and no body it reads.
 - A-CR-1 (a `NOT_APPLICABLE` verdict on a runner's result, deriving a seventh current status; 5.4, 6.6–6.11). Hammurabi accepts it in
   1.9.3 and Toadie stores, derives and serves it in 2.52.0 (2026-12-07); a runner sends it only once both have shipped.
+- T-CR-13 (one answer for every rule outside a bound `report` key's reach, 6.9) and T-CR-14 (no raw bidirectional control characters in
+  an `ACTIVE` rule's `scope.query`, 6.3 and 6.4). Toadie implements them in 2.90.0. T-CR-13 changes nothing Hammurabi sends or reads;
+  T-CR-14 narrows what a rule push may carry.
 
 **Mirrored byte-for-byte.** This file sits beside the contract fixtures in BOTH repositories, at
 `server/src/test/resources/conformance-contract/v1/CONTRACT.md` in `~/Sources/hammurabi` and in `~/Sources/toadie`, and the two copies are
@@ -250,6 +253,8 @@ Everywhere an entity is named, it is **one of** these:
 - Contention (no free query permit, or the ledger) is a plain `429` with `Retry-After` in whole seconds. Toadie may first hold the request
   for at most two seconds while it waits for a permit or for room (T-CR-12). The scope query language's caps all apply.
 - Nothing is stored, audited or logged, query text included.
+- A query with one of the characters T-CR-14 refuses (6.4) comes back as a `SYNTAX` diagnostic at that character's position. The message
+  does not repeat the character.
 
 ### 6.4 Push a rule (Hammurabi → Toadie, `rules`)
 
@@ -296,6 +301,10 @@ Everywhere an entity is named, it is **one of** these:
   (T-CR-11): U+061C, U+200E, U+200F, U+2028, U+2029, U+202A–U+202E and U+2066–U+2069, the set a waiver's texts are held to (6.5).
   A push that carries one is a `400` with the default problem type, closing pushes included, so Hammurabi keeps them out of what
   it sends. A rule stored before Toadie 2.45.0 keeps its text until its next push.
+- `scope.query` must be free of the same characters, written raw (T-CR-14). A push of an `ACTIVE` rule that carries one is a `400` with
+  the default problem type: it is not stored and not a `SCOPE_INVALID`. A closing push (any other status, `deleted` included) is not
+  judged on this, so a rule can always be closed. The escaped form (`\u200E` inside a string literal) is allowed, because a reviewer can
+  see it. A rule stored earlier keeps its query until its next push, the periodic resync included.
 - `deleted`: optional boolean, default `false` (H-CR-1).
   - Absent and `false` mean the same. Hammurabi leaves the field out unless it is `true`.
   - `true` is sent only on the soft-delete push, together with `status: "WITHDRAWN"`. Toadie handles it like any `WITHDRAWN` push
@@ -442,16 +451,23 @@ entity import's idiom.
 |---|---|
 | `ACCEPTED` | The result was stored. |
 | `DUPLICATE` | The same reporting key already stored a result with this `runId` on the entity's current record for the rule (T-CR-5). Nothing is written, so a retry is safe. Another key may reuse a run id; after the entity re-enters scope, a retry lands on the new record. |
-| `UNKNOWN_RULE` | No rule with that key has been pushed. |
+| `UNKNOWN_RULE` | No rule with that key has been pushed. Only an unbound key gets it (T-CR-13). |
 | `RULE_NOT_ACTIVE` | The rule is not `ACTIVE`. |
 | `UNKNOWN_ENTITY` | No active entity matches the identity, the repository address or the id. |
 | `AMBIGUOUS_ENTITY` | More than one entity matches the repository. |
 | `NOT_IN_SCOPE` | The entity is not in the rule's scope. |
-| `MODE_MISMATCH` | The entity's effective mode is `MANUAL`, or `checkId` differs from the effective one. |
+| `MODE_MISMATCH` | The entity's effective mode is `MANUAL`, or `checkId` differs from the effective one; or, for a bound key, the rule is outside its reach (T-CR-13). |
 | `INVALID` | The row's bounds or shape are wrong. |
 
 A row that is not `ACCEPTED` may carry `detail`: one fixed sentence naming the broken bound or the reason, never echoing a submitted
 value. `ACCEPTED` rows omit it (T-CR-4).
+
+**Rules outside a bound key's reach (T-CR-13).** For a key bound to check ids (6.1), a rule is within reach of a row when the row's
+`checkId` is the rule's own automated `checkId`, that of any override in its stored document, or the `checkId` of any record Toadie holds
+for that rule, closed records included. A valid row whose rule is not within reach, a rule that was never pushed included, is always
+`MODE_MISMATCH`, with no `entity` and the `detail` "No rule with that key uses this check id." The answer is the same whether or not the
+rule or the entity exists. It is judged after `INVALID` and before every other status. Rows within reach, and every row of an unbound
+key, are judged as before.
 
 **Bounds**
 - `verdict`: `PASS`, `FAIL`, `ERROR` or `NOT_APPLICABLE` (A-CR-1; say why in `message`).

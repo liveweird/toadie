@@ -1441,6 +1441,14 @@ itself is byte-immutable and keeps creating it). `ConformanceReopenSqlPlanTest` 
 settings over skewed data (300 rules x 6 entities x 40 closed rows): the probe reaches the closed rows through the index
 and never sequentially scans the table. The checksum is pinned in `MigrationChecksumTest`.
 
+#### V68 — closed records by check id (2.90.0)
+
+`idx_conformance_records_closed_check ON conformance_records(check_id, rule_id) WHERE left_at IS NOT NULL` serves the reach
+lookup of a bound `report` key's batch (T-CR-13, `conformance.md` "Reporting results"): "does this rule hold a closed
+record with this check id", asked for up to 200 pairs in one statement under `LOCK_CONFORMANCE_RULES`. V56's index
+finds a rule's closed records but does not carry `check_id`, so the probe would read all of them. Partial over closed
+rows, so updates of open records do not pay for it. No table and no data change. `ConformanceReachSqlPlanTest` pins the plan.
+
 #### V57 — the conformance revision reset (2.45.0)
 
 One nullable column, no data change: `conformance_rules.revision_reset_at BIGINT NULL`. NULL = the rule's revision floor

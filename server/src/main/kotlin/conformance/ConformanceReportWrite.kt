@@ -30,7 +30,8 @@ import org.jetbrains.exposed.v1.r2dbc.update
  * set-based: six reads, seven when a row names an id (the rules by key, the identity targets folded by PostgreSQL's `lower()` in one
  * constant statement, the entities by identity and by repository — at most two per address, two being enough to call it ambiguous —
  * the entities by id, only when a row names one, the open records of the exact (rule, entity) pairs, the stored results of this key's
- * run id), the multi-row insert
+ * run id; for a BOUND key one more, the reach lookup of [checkIdsInReach], skipped when every row names its rule's own check id, and then
+ * only the rows within reach are resolved), the multi-row insert
  * of the accepted rows (`insertRows`: the binary decomposition of at most 200 rows, so at most seven statements, and no `ON CONFLICT`),
  * and the discount flag read, the re-check flag read and the clear (three). Every `IN` list is chunked at [IN_CHUNK], the
  * reconciler's size, and padded to a power-of-two bucket ([quantizedForInList]): at most eleven statement texts per list, whatever
@@ -50,7 +51,7 @@ private class LiveEntity(val id: UInt, val blueprint: String, val identifier: St
     fun toWire() = ConformanceReportedEntity(id.toLong(), blueprint, identifier)
 }
 
-private class StoredRule(val id: UInt, val status: String)
+private class StoredRule(val id: UInt, val status: String, val checkId: String?)
 
 /** An OPEN record with the enforcement in force for its entity (V55): the rule's own, or the entity's override's. */
 private class OpenRecord(val id: UInt, val mode: ConformanceMode, val checkId: String?)
@@ -72,7 +73,15 @@ private class BatchFacts(
     val records: Map<Pair<UInt, UInt>, OpenRecord>,
     /** The records that already hold a result of this reporting key's run id. */
     val stored: Set<UInt>,
+    /**
+     * A BOUND key's reach (T-CR-13): the `(rule id, check id)` pairs of the batch that an override or a closed record of the rule names,
+     * beyond the rule's own check id. Null for an UNBOUND key, which is judged as before, `UNKNOWN_RULE` included.
+     */
+    val reach: Set<Pair<UInt, String>>? = null,
 ) {
+    /** Whether a bound key's row names a check id its rule uses: its own, an override's, or a record's (open or closed). True unbound. */
+    fun inReach(row: ValidRow): Boolean = reach == null || rowInReach(row, rules, reach)
+
     fun matching(target: EntityTarget): List<LiveEntity> = when (target) {
         is EntityTarget.Identity -> listOfNotNull(folded[target]?.let { byIdentity[it] })
         is EntityTarget.Repository -> byRepository[target.address].orEmpty()
@@ -84,6 +93,8 @@ private class BatchFacts(
  * `POST …/results` (6.9): judges every row of [request] in request order and stores the accepted ones. The request-level bounds
  * ([requireResultsRequest]) and every row's own bounds ([sanitizeResultRow]) are checked BEFORE the lock, so a batch of invalid rows never
  * takes it. The reporter is the key's service account ([reporterId]) and [reporterName] the client's name, snapshotted into each row.
+ * [bound] says the key is BOUND to check ids (T-CR-13): a valid row whose rule is outside its reach is answered `MODE_MISMATCH` with no
+ * entity, right after INVALID and before everything below, whether or not the rule or the entity exists ([BatchFacts.inReach]).
  * Status precedence (the contract's table): INVALID, UNKNOWN_RULE, RULE_NOT_ACTIVE, UNKNOWN_ENTITY, AMBIGUOUS_ENTITY, NOT_IN_SCOPE,
  * MODE_MISMATCH, DUPLICATE, ACCEPTED. DUPLICATE is per `(reporter, runId, record)` (T-CR-5, the unique index of V54); two rows of one batch
  * naming one record: the first that would be accepted is, the later is a DUPLICATE. A DISCOUNTED reporter (V59) is judged and stored
@@ -96,6 +107,7 @@ suspend fun ConformanceService.reportResults(
     request: ConformanceResultsRequest,
     reporterId: UInt,
     reporterName: String,
+    bound: Boolean,
 ): ConformanceResultsResponse {
     requireResultsRequest(request)
     val now = clock()
@@ -105,7 +117,7 @@ suspend fun ConformanceService.reportResults(
         emptyMap()
     } else {
         lockingTransaction(database, LOCK_CONFORMANCE_RULES) {
-            judgeAndStore(valid, request.runId, reporterId, reporterName, clock(), resultsKept)
+            judgeAndStore(valid, request.runId, reporterId, reporterName, clock(), resultsKept, bound)
         }
     }
     return ConformanceResultsResponse(
@@ -127,8 +139,9 @@ private suspend fun judgeAndStore(
     reporterName: String,
     createdAt: Long,
     resultsKept: Int,
+    bound: Boolean,
 ): Map<Int, Judgement> {
-    val facts = loadFacts(rows.map { it.second }, reporterId, runId)
+    val facts = loadFacts(rows.map { it.second }, reporterId, runId, bound)
     val claimed = HashSet<UInt>()
     val judgements = rows.associate { (index, row) -> index to judge(row, facts, claimed) }
     val accepted = rows.filter { judgements.getValue(it.first).status == ResultRowStatus.ACCEPTED }
@@ -139,6 +152,8 @@ private suspend fun judgeAndStore(
 
 /** The precedence ladder, over what the batch loaded: the first refusal that applies, else ACCEPTED (and the record is claimed). */
 private fun judge(row: ValidRow, facts: BatchFacts, claimed: MutableSet<UInt>): Judgement {
+    // T-CR-13: for a bound key a rule outside its reach answers ONE way, whether or not the rule or the entity exists: no entity echoed.
+    if (!facts.inReach(row)) return Judgement(ResultRowStatus.MODE_MISMATCH, null, ResultDetail.OUT_OF_REACH, null)
     val matches = facts.matching(row.target)
     val entity = matches.singleOrNull()
     val rule = facts.rules[row.rule]
@@ -166,8 +181,11 @@ private fun judge(row: ValidRow, facts: BatchFacts, claimed: MutableSet<UInt>): 
     }
 }
 
-private suspend fun loadFacts(rows: List<ValidRow>, reporterId: UInt, runId: String): BatchFacts {
-    val rules = storedRules(rows.map { it.rule }.toSet())
+private suspend fun loadFacts(allRows: List<ValidRow>, reporterId: UInt, runId: String, bound: Boolean): BatchFacts {
+    val rules = storedRules(allRows.map { it.rule }.toSet())
+    val reach = if (bound) reachOf(allRows, rules) else null
+    // A bound key's rows outside its reach are answered without resolving anything: their entities are never read.
+    val rows = if (reach == null) allRows else allRows.filter { rowInReach(it, rules, reach) }
     val targets = rows.map { it.target }
     val identities = targets.filterIsInstance<EntityTarget.Identity>().distinct()
     val folded = identities.zip(foldIdentities(identities.map { ConformanceEntityRef(it.blueprint, it.identifier) })).toMap()
@@ -176,7 +194,7 @@ private suspend fun loadFacts(rows: List<ValidRow>, reporterId: UInt, runId: Str
         .let { if (it.isEmpty()) emptyMap() else entitiesByRepository(it) }
     val byId = targets.filterIsInstance<EntityTarget.Id>().map { it.id }.toSet()
         .let { if (it.isEmpty()) emptyMap() else entitiesById(it) }
-    val resolved = BatchFacts(rules, byIdentity, folded, byRepository, byId, emptyMap(), emptySet())
+    val resolved = BatchFacts(rules, byIdentity, folded, byRepository, byId, emptyMap(), emptySet(), reach)
     // Only the (rule, entity) pairs the batch names AND that resolved to one rule and one entity: exact, never a cross product.
     val pairs = rows.mapNotNull { row ->
         val rule = rules[row.rule]
@@ -185,15 +203,42 @@ private suspend fun loadFacts(rows: List<ValidRow>, reporterId: UInt, runId: Str
     }.toSet()
     val records = if (pairs.isEmpty()) emptyMap() else openRecords(pairs)
     val stored = if (records.isEmpty()) emptySet() else recordsWithRun(reporterId, runId, records.values.mapTo(HashSet()) { it.id })
-    return BatchFacts(rules, byIdentity, folded, byRepository, byId, records, stored)
+    return BatchFacts(rules, byIdentity, folded, byRepository, byId, records, stored, reach)
 }
+
+private fun rowInReach(row: ValidRow, rules: Map<String, StoredRule>, reach: Set<Pair<UInt, String>>): Boolean {
+    val rule = rules[row.rule] ?: return false
+    return rule.checkId == row.checkId || (rule.id to row.checkId) in reach
+}
+
+/**
+ * T-CR-13: the `(rule id, check id)` pairs of a BOUND key's rows that an override or a record (closed ones included) of the rule names.
+ * A row whose check id is its rule's own is settled in memory and is not asked for; every other row is, in ONE statement
+ * ([checkIdsInReach]) that is skipped only when there is none. A row of a rule that was never pushed is asked for as well, under rule id
+ * [NO_RULE] (which no rule has, so it never hits): it runs the same statements as a row of an existing rule outside the reach. Rows are
+ * deduplicated by the KEY they name, never by the rule id, so a batch of unknown keys asks as many questions as one of existing rules.
+ */
+private suspend fun reachOf(rows: List<ValidRow>, rules: Map<String, StoredRule>): Set<Pair<UInt, String>> {
+    val unsettled = rows.map { it.rule to it.checkId }.distinct().mapNotNull { (key, checkId) ->
+        val rule = rules[key]
+        when {
+            rule == null -> NO_RULE to checkId
+            rule.checkId != checkId -> rule.id to checkId
+            else -> null
+        }
+    }
+    return if (unsettled.isEmpty()) emptySet() else checkIdsInReach(unsettled)
+}
+
+/** The rule id a never-pushed rule is asked for under ([reachOf]): sequence ids start at 1, so nothing is stored under it. */
+private const val NO_RULE = 0u
 
 private suspend fun storedRules(keys: Set<String>): Map<String, StoredRule> {
     val rules = ConformanceService.Rules
     return keys.chunked(IN_CHUNK).flatMap { chunk ->
-        rules.select(rules.id, rules.key, rules.status)
+        rules.select(rules.id, rules.key, rules.status, rules.checkId)
             .where { rules.key inList chunk.quantizedForInList(IN_CHUNK) }
-            .map { it[rules.key] to StoredRule(it[rules.id].value, it[rules.status]) }
+            .map { it[rules.key] to StoredRule(it[rules.id].value, it[rules.status], it[rules.checkId]) }
             .toList()
     }.toMap()
 }

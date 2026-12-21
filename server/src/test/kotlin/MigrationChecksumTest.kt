@@ -87,6 +87,7 @@ class MigrationChecksumTest {
         "V65__entity_review.sql" to 1685134699,
         "V66__entity_relation_targets.sql" to -1818758903,
         "V67__history_retention_indexes.sql" to -1271757799,
+        "V68__conformance_records_check_index.sql" to 1711335228,
     )
 
     @Test

@@ -75,16 +75,3 @@ promotes it. A finished item is removed, not ticked.
 - [new] **Attestations queue behind the reconciler's writer lock, each holding a pooled connection.** Every attestation waits for the
   `conformance_rules` writer lock while holding a pooled connection, so attestations queued behind a long reconciler write each pin
   one. Revisit if reconciliation of a large scope gets slow.
-- [new] **Answer a bound `report` key's out-of-reach rows uniformly.** Since 2.45.0 a key bound to its
-  check ids is refused for any other check id, but a row naming its OWN check id against any rule key
-  is still judged `UNKNOWN_RULE`, `UNKNOWN_ENTITY` or `NOT_IN_SCOPE` before `MODE_MISMATCH`, so the key
-  can still learn which rules exist and which entities are in their scope (accepted risk in
-  `.claude/docs/security.md`). Judge `MODE_MISMATCH` (the check id against the rule's effective one)
-  first, or answer every row outside the key's own rules with one status; a contract change request.
-
-- [new] **Refuse bidirectional marks in a rule's scope query (a contract CR).** T-CR-11 (2.45.0) refuses the
-  bidi controls in a rule's `name`, `url` and `instructions`, but `scope.query` (6.3/6.4) still accepts U+061C,
-  U+200E and U+200F inside comments, string literals and backtick identifiers, where a mark can make a query
-  display differently to a reviewer (`< ` rendered as `>`). Hammurabi 1.9.1 refuses them on its own write, so
-  only another `rules`-key client could still send them. Refusing them in Toadie is a conformance/v1 change
-  and needs the user's approval and Hammurabi's copy of CONTRACT.md.
