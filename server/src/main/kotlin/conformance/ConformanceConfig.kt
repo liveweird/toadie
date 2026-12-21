@@ -28,6 +28,14 @@ internal const val MAX_RESULT_ROWS_PER_MINUTE = 24_000
 internal const val MIN_RESULT_ROWS_PER_DAY = 1_000
 internal const val MAX_RESULT_ROWS_PER_DAY = 1_000_000
 
+/**
+ * `conformance.resultsKept` bounds: how many of the newest results of ONE record and ONE source stay (2.88.0). A trim also keeps the
+ * newest row of every `(check id, verdict, reporter)` group, so a record may hold more than this many.
+ */
+internal const val DEFAULT_RESULTS_KEPT = 50
+internal const val MIN_RESULTS_KEPT = 10
+internal const val MAX_RESULTS_KEPT = 1_000
+
 /** The entity property read as an entity's repository address unless `conformance.repositoryProperty` names another. */
 internal const val DEFAULT_REPOSITORY_PROPERTY = "repository"
 
@@ -55,6 +63,8 @@ data class ConformanceConfig(
     val resultRowsPerMinute: Int,
     /** The most result rows ONE `report` key may submit in 24 hours (1000..1000000, default 20000, at least the per-minute value). */
     val resultRowsPerDay: Int,
+    /** How many of the newest results of ONE record and ONE source stay (10..1000, default 50); see [DEFAULT_RESULTS_KEPT]. */
+    val resultsKept: Int,
 )
 
 /** Published by `configureConformance` so the integration module reads the one validated flag, not the raw string. */
@@ -89,6 +99,7 @@ fun readConformanceConfig(config: ApplicationConfig): ConformanceConfig {
         repositoryProperty = repositoryProperty(config),
         resultRowsPerMinute = resultRowsPerMinute,
         resultRowsPerDay = resultRowsPerDay,
+        resultsKept = boundedIntProperty(config, "conformance.resultsKept", min = MIN_RESULTS_KEPT, max = MAX_RESULTS_KEPT),
     )
 }
 

@@ -1030,7 +1030,8 @@ introduce that file when the count warrants it):
   map the SPA localizes (an UPDATED/SYNCED event's field-level diff: `changed` plus the per-field
   `<path>.from`/`.to`/`.added`/`.removed` companions — never free text), plus the owner-FK index. A **hard-delete
   table** whose CASCADE is vestigial: `catalog_files` soft-deletes, so a file's events outlive it and the DELETED event
-  lands in a history the API can no longer reach (deliberate — kept for the record). Its entity twin is V51 (below).
+  lands in a history the API can no longer reach (deliberate — kept for the record). Its entity twin is V51 (below). Since 2.88.0 only a file's newest
+  `HISTORY_ENTRIES_KEPT` entries stay ("Event logs and conformance results keep the newest N").
 
 - `V24__graph_layout_collapsed` — the Graph's collapsed nodes join V19's per-user layout document:
   `graph_layouts.collapsed TEXT NOT NULL DEFAULT '[]'`, the node ids the user folded as ONE JSON array in TEXT (the
@@ -1254,10 +1255,10 @@ One new table, `entity_events`, the column-for-column twin of V23's `catalog_fil
 level up the ontology: `id SERIAL`, `entity_id INTEGER NOT NULL REFERENCES entities(id) ON DELETE CASCADE`, `user_id INTEGER NOT NULL
 REFERENCES users(id) ON DELETE RESTRICT`, epoch-millis `created_at BIGINT`, `event_type VARCHAR(40)` (no CHECK — the Kotlin
 `EntityEventType` enum `CREATED`/`UPDATED`/`SYNCED`/`DELETED` is the whitelist), `params TEXT` (the structured JSON map) and
-`idx_entity_events_entity`. Declared as `object EntityEvents : EventLogTable("entity_events", "entity_id", EntityService.Entities)`
+`idx_entity_events_entity` (replaced by V67's `(entity_id, id)`). Declared as `object EntityEvents : EventLogTable("entity_events", "entity_id", EntityService.Entities)`
 (`entities/EntityEventService.kt`), minted through `entities/EntityEvents.kt`. A **hard-delete table** like V23's, with the same vestigial
-CASCADE (entities soft-delete, so a DELETED event outlives its entity); **no retention or pruning** — the history grows
-with use (a review of that is a BACKLOG item) and is immutable, except that an ADMIN can remove the recorded VALUES of an entry (2.79.0,
+CASCADE (entities soft-delete, so a DELETED event outlives its entity); **only the newest `HISTORY_ENTRIES_KEPT` entries
+of an entity stay** (2.88.0, "Event logs and conformance results keep the newest N"), the rest is immutable, except that an ADMIN can remove the recorded VALUES of an entry (2.79.0,
 `security.md` "Redacting a History entry"; `redactedAt=<epoch millis>` marks it, the row stays). No backfill: an entity that predates V51 simply has no CREATED event. The params vocabulary:
 `origin` (`import` for the import pipeline — REST import, the conversion import and every MCP write all go through `EntityImport.kt` —
 `import-deferred` for pass two's restoration of the references pass one withheld, `restore` with
@@ -1323,14 +1324,15 @@ is pinned in `MigrationChecksumTest`.
 
 #### V53 — conformance results (2.40.0)
 
-`conformance_results` is the append-only evidence of who judged what and when: `id SERIAL`, `record_id
+`conformance_results` is the evidence (appended to, and trimmed to the newest N since 2.88.0) of who judged what and when: `id SERIAL`, `record_id
 INTEGER REFERENCES conformance_records(id) ON DELETE RESTRICT`, `source VARCHAR(12)` (`ATTESTATION`; `RUNNER` in a later phase) and `verdict
 VARCHAR(10)` (`PASS`/`FAIL`) — neither with a CHECK, the Kotlin constants are the whitelist so a later phase adds a value without a constraint
 swap — `checked_at BIGINT`, `evidence_url`/`note VARCHAR(2000) NULL`, `reporter_id BIGINT REFERENCES users(id) ON DELETE RESTRICT`,
 `reporter_name VARCHAR(100)` (a SNAPSHOT of `users.name` at write time) and `created_at`, with `idx_conformance_results_record (record_id,
 source, checked_at DESC, id DESC)` for the "newest result of a record from one source" read. **It is on the hard-delete exceptions list** with
-the `entity_events` justification: rows are never updated (the redaction of 2.79.0 is `entity_events`' alone) or deleted, it has no `marked_as_deleted` and no retention (a `BACKLOG.md` review
-item), and a result stays with its record after the record closes — it IS the history. The runner-only members (`check_id`, `run_id`, the
+the `entity_events` justification: rows are never updated (the redaction of 2.79.0 is `entity_events`' alone), it has no `marked_as_deleted`, and since 2.88.0 the newest
+`CONFORMANCE_RESULTS_KEPT` per record and source stay, with what every status read needs ("Event logs and conformance results keep the newest N"). A result stays with its record
+after the record closes — it IS the history. The runner-only members (`check_id`, `run_id`, the
 unique `(run_id, record_id)`) are deliberately NOT here: they arrive with the migration of the phase that exercises them. The same file adds
 `conformance_rules.cadence_days INTEGER NULL`, backfilled from `document` (`enforcement.manual.cadenceDays`, for MANUAL rows only — a
 same-revision resync never rewrites a row, so a database holding phase-1 rules needs it) and guarded by the named
@@ -1702,15 +1704,15 @@ family also carries its raw ID token, which dies with the row), `revoked_tokens`
 latest-wins review record per source location, `entity_review_policy` (V65, the one-row settings table of the entity
 review thresholds, UPDATEd in place by an ADMIN like `ontology_revision`: not a business entity, nothing to
 soft-delete), `catalog_file_events` (V23) and its entity twin `entity_events` (V51), the audit trails
-themselves (immutable but for the redaction of an entity entry's values, 2.79.0), `entity_versions` (V64, bulky copies kept only to compare the recent states of an ACTIVE entity: they leave
+themselves (immutable but for the redaction of an entity entry's values, 2.79.0, and the newest-N trim of 2.88.0: "Event logs and conformance results keep the newest N"), `entity_versions` (V64, bulky copies kept only to compare the recent states of an ACTIVE entity: they leave
 in exactly three places, all by design — the retention window inside each version-making write, an ADMIN's permanent
 deletion of one old version, and the entity's own deletion; a soft-deleted copy would defeat the second, and the
-record of a change stays `entity_events`, which is never pruned), `conformance_rules` (V52, the mirror of
+record of a change stays `entity_events`, which keeps its newest `HISTORY_ENTRIES_KEPT` and every entry a kept version points to), `conformance_rules` (V52, the mirror of
 Hammurabi's rules — its soft delete is the pushed `deleted` flag, the row is kept) and `conformance_records` (V52,
 membership history closed by `left_at`: a closed row holding results is never rewritten, but one holding NO evidence is
 REOPENED by a returning entity since 2.42.1, which rewrites its `left_at`/`entered_at`/`team` and enforcement columns,
-so only evidence-bearing history is immutable — see "V56"), `conformance_results` (V53, append-only results of a record,
-the `entity_events` class), `conformance_repositories` (V54, a DERIVED index the reconciler keeps equal to the entities'
+so only evidence-bearing history is immutable — see "V56"), `conformance_results` (V53, the results of a record, the `entity_events` class:
+trimmed to the newest N since 2.88.0), `conformance_repositories` (V54, a DERIVED index the reconciler keeps equal to the entities'
 configured repository property, its rows dying with their entity — see "V54"), `conformance_overrides` (V55, a DERIVED
 mirror of the rule documents' `overrides`, replaced wholesale by every applied push) and `conformance_waivers` (V55, the
 LATEST waiver set Hammurabi pushed per rule, replaced wholesale by a push; its history is Hammurabi's — see "V55"),
@@ -1792,9 +1794,9 @@ value bounds) lives in `infra/db/EventChanges.kt`, shared so entity history can 
 STRUCTURALLY so the SPA localizes them: no rendered string is ever stored.** Two deliberate departures from Lettuce's
 copy: its opt-in `commentColumn` hook (an encrypted free-text column on `goal_events`) was left behind — Toadie's events
 store no free text at all, recording only the FACT that a free-text field changed — and `listFor` is PAGED
-(`EventLogPage`), because a catalog file's event count is unbounded while Lettuce's per-record counts are intrinsically
+(`EventLogPage`), because a catalog file's event count is large (capped per record since 2.88.0) while Lettuce's per-record counts are intrinsically
 tiny (see `.claude/docs/list-endpoints.md`). Rows are IMMUTABLE: minted as a side-effect of the mutations, with no
-create/update/delete API.
+create/update/delete API; since 2.88.0 the writes that mint them also trim a record's oldest ones ("Event logs and conformance results keep the newest N").
 
 #### Atomic catalog mutations and product history
 
@@ -2029,7 +2031,7 @@ including V42, are pinned in `MigrationChecksumTest`.
 - **Reads:** the timeline selects no `team` and no `document` column (no reservation); one version is admitted through the one read ledger
   (`ENTITY_VERSION_READ_RATIO` 8, the `readRuleBody` shape) and its response is encoded inside the reservation. Storage: about 550 bytes per
   version at a 400-byte document; the ceiling of normal use (10,000 entities each changed 50 times) is about 290 MB. Not bounded by the 16 MiB
-  workspace cap, which covers current rows only: an entity can hold `kept` x 256 KiB of old states, as `entity_events` is unbounded in the same way.
+  workspace cap, which covers current rows only: an entity can hold `kept` x 256 KiB of old states, and an entity's History is bounded by count in the same way (`HISTORY_ENTRIES_KEPT`, "Event logs and conformance results keep the newest N").
 - **Downgrade:** a build older than 2.70.0 that writes entities stores no version, so the newest version of such an entity differs from its
   row until its next change under 2.70.0; no boot repair exists. An entity an older build SOFT-DELETES keeps its versions (only 2.70.0's delete
   purges them): they are unreachable, because both reads join the entity and require it active, and an operator removes them with
@@ -2059,6 +2061,85 @@ including V42, are pinned in `MigrationChecksumTest`.
   `EntityVersionRoutesTest`, and for the field history `EntityVersionFieldHistoryTest` and `EntityVersionFieldSqlPlanTest` (`planTest`).
 - **Exception:** none; `TestEntities.plant`/`seedBare`/`removeInBulk` write entity rows directly and so create no versions (a planted
   entity's first write stores version 1).
+
+### Event logs and conformance results keep the newest N (V67)
+
+**Three tables used to grow without limit; since 2.88.0 each keeps a bounded window, and the trim never removes what a read depends on.**
+- **Applies when:** adding or changing ANY code path that inserts into `entity_events`, `catalog_file_events` or `conformance_results`, a read
+  that ranks or counts them, the `history.kept` or `conformance.resultsKept` setting, or a foreign key that points at an event.
+- **Requirement:**
+  - **History** (`infra/db/EventLog.kt`, one statement for both event tables): every write that mints an event trims its OWNER in the SAME
+    statement, under the owner's write lock (V28 for an entity, the catalog row lock for a file), so a failed write rolls the trim back and
+    a no-op save, which mints nothing, trims nothing. `EventLog.appendSql` is one constant-text `WITH ins AS (INSERT ... RETURNING id),
+    trimmed AS (DELETE ...) SELECT id FROM ins` (the shape of `RECORD_ENTITY_VERSION_SQL`: one round trip, one prepared statement). A
+    data-modifying CTE sees the snapshot from BEFORE the statement, so the `DELETE` cannot see the new row: its candidates are the owner's
+    OLD entries beyond `OFFSET kept - 1` by `id` (the order History reads in), the new entry being the `kept`-th. They are read as a
+    backwards index(-only) scan on V67's `(owner, id)` index (`idx_entity_events_entity_id`, `idx_catalog_file_events_file_id`): no sort when
+    the visibility map is fresh, otherwise a bitmap scan and a sort of about `kept` ids. An `OFFSET` with no `LIMIT` reads every entry of the
+    owner (about `kept` plus the protected ones) either way, so each write costs about `kept` index entries of its owner.
+    **Never removed:** the owner's `CREATED` entry (the only entry the code protects by type) and, for `entity_events` only, any entry a
+    row of `entity_versions` points to (`event_id`, `ON DELETE SET NULL`: removing it would silently unlink "the History entry this version
+    came from"). An entity therefore holds at most `kept` + 1 + `ENTITY_VERSIONS_KEPT` entries. A version-linked entry leaves one write
+    later than its version does (the trim runs before that write's version prune).
+  - **Conformance results** (`conformance/ConformanceResultsTrim.kt`, `trimResultsInTransaction`): after every attestation and after every
+    runner report batch, in the write's own transaction under `LOCK_CONFORMANCE_RULES`, ONE constant statement over the batch's distinct
+    `(record, source)` pairs reads, per pair, the rows beyond the newest `kept` (`checked_at DESC, id DESC`, the order every status read
+    ranks by; manual and automated count separately) through `idx_conformance_results_record` in index order (a `LATERAL ... OFFSET`, no
+    sort, no window function), and deletes one only if it is not this write's own row and a NEWER row of the same `(record_id, source,
+    check_id, verdict, reporter_id)` group exists. **Never removed:** the newest row of every such group, and the rows the write itself
+    just stored (an attestation's id, a runner batch's `(reporter, run id)`, exact by V54's unique index) — so `ACCEPTED` ("the result was
+    stored") and a retry's `DUPLICATE` hold for the batch itself, also for a back-dated `checkedAt` beyond the window. Every status read is
+    "the newest row of a record and source, filtered by a check id, a verdict set and, through the discount, the reporter" (the newest
+    attestation and runner heads, the discounted-reporter probe, the due probes, the three probes of the `$rules` facts), and the newest
+    row matching such a filter is the newest of some group — so a status, a due date and a `$rules` answer are EXACTLY what they were. A
+    record always keeps at least one result, so the reconciler's reopen-without-evidence rule is unchanged.
+  - **Settings:** `HISTORY_ENTRIES_KEPT` (`history.kept`, default 200, 50..10000) bounds BOTH event tables; `CONFORMANCE_RESULTS_KEPT`
+    (`conformance.resultsKept`, default 50, 10..1000) bounds results per record and source. Both are boot-checked
+    (`readHistoryEntriesKept`, `ConformanceConfig`) and refuse to start naming the key; ONE INFO line at boot names both values and nothing is
+    logged per trim. A lowered value applies per owner at its NEXT write, nothing is swept at boot, and a raised one restores nothing; an
+    owner never written again keeps its rows.
+  - **Before upgrading an owner with a very large pre-2.88 history, reclaim it first.** The first write after the upgrade deletes the owner's
+    WHOLE backlog inside that user's write, under the entity table lock and the statement timeout, so for an owner with tens of thousands
+    of entries or results run the reclaim SQL below (stop the app or pick a quiet moment; replace `<kept>`) BEFORE upgrading or before that
+    owner's first write: `DELETE FROM entity_events ev USING (SELECT id, row_number() OVER (PARTITION BY entity_id ORDER BY id DESC) AS rn
+    FROM entity_events) r WHERE ev.id = r.id AND r.rn > <kept> AND ev.event_type <> 'CREATED' AND NOT EXISTS (SELECT 1 FROM
+    entity_versions v WHERE v.entity_id = ev.entity_id AND v.event_id = ev.id)` (the `entity_versions` probe rides `pk_entity_versions`
+    or, from V67, `idx_entity_versions_event`) — the same for `catalog_file_events` with `catalog_file_id` and without the `NOT EXISTS` —
+    and for results `DELETE FROM conformance_results r USING (SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY record_id,
+    source ORDER BY checked_at DESC, id DESC) AS pair_rank, row_number() OVER (PARTITION BY record_id, source, check_id, verdict,
+    reporter_id ORDER BY checked_at DESC, id DESC) AS group_rank FROM conformance_results) x WHERE pair_rank > <kept> AND group_rank > 1)
+    d WHERE r.id = d.id` (it keeps the `CREATED` and version-linked entries and every group's newest, like the write's trim). The
+    statements are independent of the V67 index changes and work on the pre-V67 schema too.
+  - **A policy, not an action:** a trim emits no `audit(...)` event (it is no user's act and mints nothing to trim again).
+  - **Accepted edges** (`conformance.md` "Results are trimmed"): a back-dated result that ranks beyond the window may be trimmed by a LATER
+    write (the trim ranks by `checked_at`), after which a retry of that run is judged new, not `DUPLICATE`, and stores its rows again; a head
+    superseded and trimmed between two statements of one read shows without its details for that request.
+- **Migration (V67, `V67__history_retention_indexes.sql`):** no table, no data change. `idx_entity_events_entity_id ON
+  entity_events(entity_id, id)` and `idx_catalog_file_events_file_id ON catalog_file_events(catalog_file_id, id)` REPLACE V51's
+  `idx_entity_events_entity` and V23's `idx_catalog_file_events_file` (dropped in the same migration): the candidate read of the trim is
+  "this owner's rows, newest id first, skipping N", an index-only backwards scan with no sort on the composite while the visibility map is fresh (otherwise a bitmap scan
+  and a sort of about `kept` ids), where the owner index alone read the owner's rows and sorted them. The read is an `OFFSET` with no
+  `LIMIT`, so it touches every entry of the owner either way. The composite serves every query the single-column ones served, because each filters on the owner first (the paged
+  `listFor`, the redaction walk `entity_id = ? AND id > ? ORDER BY id`, `activeEventParams`'s id + owner lookup, the cascade of an owner's
+  delete, V65's one-off backfill); telemetry only counts rows. `idx_entity_versions_event ON entity_versions(event_id) WHERE event_id IS NOT
+  NULL`: the `ON DELETE SET NULL` action of V64's foreign key runs `UPDATE entity_versions SET event_id = NULL WHERE event_id = <deleted
+  id>` for every entry the trim deletes, and without an index it read the whole of `entity_versions` once per deleted entry (partial: a
+  version that lost its entry, or a BASELINE one, holds NULL, which the action never looks for). The checksum is pinned in
+  `MigrationChecksumTest`. `entity_events`, `catalog_file_events` and `conformance_results` stay on the hard-delete exceptions list; their
+  justification now reads "audit trail trimmed to the newest N".
+- **Reference:** `infra/db/EventLog.kt`, `entities/EntityEventService.kt`, `catalog/CatalogFileEventService.kt`,
+  `conformance/ConformanceResultsTrim.kt`, `infra/db/Database.kt` (`readHistoryEntriesKept`, the boot line), `V67__history_retention_indexes.sql`,
+  `configuration.md` "History and conformance results kept".
+- **Enforcement:** `HistoryRetentionTest` (N + 5 writes keep N plus `CREATED`, a version-linked entry survives, a catalog file trims the same
+  way, a failed write rolls the trim back, the boot check), `ConformanceResultsRetentionTest` (a `COMPLIANT` survives 60 runner
+  `ERROR`s and every read answers as before, a discounted key keeps its last counted result, a changed check id keeps the old check's newest row
+  (same verdict and reporter, so only the check id separates the groups), a back-dated ACCEPTED row survives its own batch and its retry is
+  `DUPLICATE`, the sources count apart, a batch trims only the records it stored), `ConformanceConfigTest` (the boot check), `EventLogTrimSqlPlanTest` and
+  `ConformanceResultsTrimSqlPlanTest` (`planTest`: each trim reads its candidates in index order, no `Sort`/`WindowAgg`, no sequential scan,
+  over tables marked vacuumed, as a live table is, `PlanSession.markVacuumed`: the best case; a second EXPLAIN of each History statement
+  without it pins the realistic floor, no sequential scan and the owner index used, bitmap or index scans accepted), `MigrationChecksumTest`.
+- **Exception:** none; tests seed a window directly (a plain insert into the events table) and let ONE real write trim it, because the floor of
+  `history.kept` is deliberately not lowered for tests.
 
 ### V65: entity review
 

@@ -207,6 +207,7 @@
     "aria": "Historia wyników {{key}}",
     "title": "Historia wyników {{key}}",
     "empty": "Żadne narzędzie nie zgłosiło jeszcze wyniku dla tej encji i reguły.",
+    "retention": "Przechowywane są tylko najnowsze wyniki; starsze są usuwane automatycznie. Ostatni werdykt każdego rodzaju zawsze pozostaje.",
     "loadFailed": "Nie udało się wczytać historii wyników",
     "column": {
       "verdict": "Werdykt",

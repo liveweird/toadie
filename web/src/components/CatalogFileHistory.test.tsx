@@ -63,6 +63,7 @@ describe("CatalogFileHistory", () => {
     expect(screen.getByText("File created by import.")).toBeInTheDocument();
     expect(screen.getByText("File created.")).toBeInTheDocument();
     expect(screen.getAllByText(/Mona Maintainer ·/)).toHaveLength(6);
+    expect(screen.getByText("Only the newest entries are kept; older ones are removed automatically.")).toBeInTheDocument();
   });
 
   test("a valued change gets its own line; a name-only one leaves the sentence to say it", async () => {

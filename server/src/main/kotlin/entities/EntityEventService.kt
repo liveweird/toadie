@@ -1,5 +1,6 @@
 package ch.nokillswit.entities
 
+import ch.nokillswit.infra.db.DEFAULT_HISTORY_ENTRIES_KEPT
 import ch.nokillswit.infra.db.EventLog
 import ch.nokillswit.infra.db.EventLogTable
 import ch.nokillswit.infra.db.decodeParams
@@ -31,24 +32,42 @@ data class EntityEventListResult(
  * (`infra/db/EventLog.kt`), the `catalog/CatalogFileEventService.kt` twin; only the typed DTO
  * mapping lives here. Entity writes append through [recordInTransaction], so each event commits
  * or rolls back with its owning write (`.claude/docs/persistence.md` "Entity mutations and
- * product history"). No row is ever deleted, and [redact] is the only thing that updates one: it
- * removes the recorded values of an entry, never the entry.
+ * product history"). Only the newest [kept] entries of an entity stay (`history.kept`, `HISTORY_ENTRIES_KEPT`, 2.88.0): each write
+ * trims its own entity in the same transaction, never the `CREATED` entry and never an entry a stored version points to
+ * (`entity_versions.event_id` is `ON DELETE SET NULL`, a trim would silently unlink it). [redact] is the only thing that updates a
+ * row: it removes the recorded values of an entry, never the entry.
  */
-class EntityEventService(private val database: R2dbcDatabase) {
+class EntityEventService(private val database: R2dbcDatabase, kept: Int = DEFAULT_HISTORY_ENTRIES_KEPT) {
 
     object EntityEvents : EventLogTable("entity_events", "entity_id", EntityService.Entities) {
         /** Feature-named alias for direct DSL use (the same Column instance). */
         val entityId get() = ownerId
     }
 
-    private val log = EventLog(database, EntityEvents)
+    private val log = EventLog(
+        database, EntityEvents, createdType = EntityEventType.CREATED.name, kept = kept,
+        // An index probe (pk_entity_versions or V67's idx_entity_versions_event): never a read of the whole versions table.
+        keepWhen = "NOT EXISTS (SELECT 1 FROM entity_versions v WHERE v.entity_id = ev.entity_id AND v.event_id = ev.id)",
+    )
 
-    /** Appends one event in the entity write's current transaction. */
+    /** How many of an entity's newest entries stay (`history.kept`). */
+    val kept: Int get() = log.kept
+
+    /**
+     * The shipped append-and-trim statement (`?`: five event fields, the entity id, the number kept less one): internal so a plan test
+     * EXPLAINs exactly its text.
+     */
+    internal val appendSql: String get() = log.appendSql
+
+    /**
+     * Appends one event in the entity write's current transaction and trims the entity's older ones in the same transaction (the
+     * entity's write lock serializes both).
+     */
     internal suspend fun recordInTransaction(
         entityId: UInt,
         byUserId: UInt,
         descriptor: EntityEventDescriptor,
-    ): UInt = log.createInTransaction(entityId, byUserId, descriptor.type.name, descriptor.params)
+    ): UInt = log.appendInTransaction(entityId, byUserId, descriptor.type.name, descriptor.params)
 
     /** The entity's history, newest first (id descending as the same-instant tiebreaker). */
     suspend fun listForEntity(entityId: UInt, paging: PageRequest): EntityEventListResult {

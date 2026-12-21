@@ -511,8 +511,14 @@ object TestCatalogFiles {
     fun tunedService(
         readLedger: ch.nokillswit.infra.concurrency.ReadLedger = ch.nokillswit.infra.concurrency.ReadLedger(),
         readWaitMillis: Long = 0,
-    ): ch.nokillswit.catalog.CatalogFileService =
-        ch.nokillswit.catalog.CatalogFileService(sharedTestDatabase, readLedger = readLedger, readWaitMillis = readWaitMillis)
+        // 2.88.0: how many History entries of one file stay (`history.kept`, 50..10000).
+        historyKept: Int = ch.nokillswit.infra.db.DEFAULT_HISTORY_ENTRIES_KEPT,
+    ): ch.nokillswit.catalog.CatalogFileService = ch.nokillswit.catalog.CatalogFileService(
+        sharedTestDatabase,
+        eventService = ch.nokillswit.catalog.CatalogFileEventService(sharedTestDatabase, historyKept),
+        readLedger = readLedger,
+        readWaitMillis = readWaitMillis,
+    )
 
     /**
      * Direct content overwrite bypassing the write path's validation (the TestUsers.softDelete
@@ -1220,6 +1226,8 @@ object TestEntities {
         narrowLimits: ch.nokillswit.entities.NarrowReadLimits = ch.nokillswit.entities.NarrowReadLimits(),
         // 2.70.0: how many versions of one entity stay (`entityVersions.kept`); a small window makes the prune cases cheap.
         versionsKept: Int = ch.nokillswit.entities.DEFAULT_ENTITY_VERSIONS_KEPT,
+        // 2.88.0: how many History entries of one entity stay (`history.kept`); the floor is 50, so the cases seed rows directly.
+        historyKept: Int = ch.nokillswit.infra.db.DEFAULT_HISTORY_ENTRIES_KEPT,
     ): ch.nokillswit.entities.EntityService = ch.nokillswit.entities.EntityService(
         sharedTestDatabase,
         jq = jq,
@@ -1231,6 +1239,7 @@ object TestEntities {
         onWriteCommitted = onWriteCommitted,
         readSettings = ch.nokillswit.entities.EntityReadSettings(readWaits, sharedWorkspace, narrowReads, narrowLimits),
         versionService = ch.nokillswit.entities.EntityVersionService(sharedTestDatabase, versionsKept, readLedger),
+        eventService = ch.nokillswit.entities.EntityEventService(sharedTestDatabase, historyKept),
     )
 
     /** Twenty years before now: a row last reviewed then is OVERDUE under every valid review policy (the thresholds stop at ten years). */
@@ -1427,10 +1436,15 @@ object TestEntityEvents {
         t.selectAll().where { t.ownerId eq entityId }.count()
     }
 
+    // The planting log keeps the most the setting allows (2.88.0): a planted history longer than the default window must not trim itself.
+    private val planter: ch.nokillswit.entities.EntityEventService by lazy {
+        ch.nokillswit.entities.EntityEventService(sharedTestDatabase, ch.nokillswit.infra.db.MAX_HISTORY_ENTRIES_KEPT)
+    }
+
     /** Appends UPDATED events with these params straight to the table, for a history longer than a test wants to write. */
     suspend fun plant(entityId: UInt, byUserId: UInt, params: List<Map<String, String>>): Unit = suspendTransaction(sharedTestDatabase) {
         val type = ch.nokillswit.entities.EntityEventType.UPDATED
-        params.forEach { service.recordInTransaction(entityId, byUserId, ch.nokillswit.entities.EntityEventDescriptor(type, it)) }
+        params.forEach { planter.recordInTransaction(entityId, byUserId, ch.nokillswit.entities.EntityEventDescriptor(type, it)) }
     }
 }
 

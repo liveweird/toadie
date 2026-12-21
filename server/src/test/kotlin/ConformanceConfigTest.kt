@@ -30,6 +30,7 @@ class ConformanceConfigTest {
         assertEquals("repository", config.repositoryProperty)
         assertEquals(1200, config.resultRowsPerMinute)
         assertEquals(20_000, config.resultRowsPerDay)
+        assertEquals(50, config.resultsKept)
     }
 
     @Test
@@ -48,6 +49,8 @@ class ConformanceConfigTest {
         assertEquals(1_000_000, parsed("conformance.resultRowsPerDay" to "1000000").resultRowsPerDay)
         // The day cap may equal the minute cap but never sit below it.
         assertEquals(1_000, parsed("conformance.resultRowsPerDay" to "1000", "conformance.resultRowsPerMinute" to "1000").resultRowsPerDay)
+        assertEquals(10, parsed("conformance.resultsKept" to "10").resultsKept)
+        assertEquals(1_000, parsed("conformance.resultsKept" to "1000").resultsKept)
         for (property in listOf("a", "repo_url", "Repo9", "x".repeat(100))) {
             assertEquals(property, parsed("conformance.repositoryProperty" to property).repositoryProperty)
         }
@@ -63,6 +66,7 @@ class ConformanceConfigTest {
             "conformance.attestationsPerMinute" to listOf("0", "601", "-5", "abc", ""),
             "conformance.resultRowsPerMinute" to listOf("0", "199", "24001", "-5", "abc", ""),
             "conformance.resultRowsPerDay" to listOf("0", "999", "1000001", "-5", "abc", ""),
+            "conformance.resultsKept" to listOf("0", "9", "1001", "-5", "abc", ""),
             "conformance.enabled" to listOf("yes", "1", "", "TRUE "),
             // The `jsonTextAt` path-segment guard: letters, digits and `_`, 1..100.
             "conformance.repositoryProperty" to listOf("", "repo-url", "repo.url", "repo url", "x".repeat(101), "a'b", "ünïcode"),

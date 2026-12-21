@@ -248,6 +248,9 @@ export default function ConformanceAttestModal({
                   {t("conformance.attest.history.more", { count: earlier.total - earlier.items.length })}
                 </Text>
               )}
+              <Text component="li" size="xs" c="dimmed">
+                {t("conformance.results.retention")}
+              </Text>
             </Stack>
           ) : (
             <Text size="sm" c="dimmed">

@@ -728,7 +728,8 @@ document edits.
   `relations.<id>` and the `sourceUrl` pseudo-field, never computed values — with document text
   (`yaml`/`markdown`/`proto` formats, an inline `spec`, a property the blueprint no longer declares)
   recorded as the bare fact of a change. A rename's cascade rewrites mint one UPDATED
-  (`origin=cascade`) per referrer. Rules and bounds: `persistence.md` V51 and "Entity mutations and
+  (`origin=cascade`) per referrer. Only the newest `HISTORY_ENTRIES_KEPT` (200) entries stay, besides the first and any a kept version points to (2.88.0).
+  Rules and bounds: `persistence.md` V51, "Event logs and conformance results keep the newest N" and "Entity mutations and
   product history"; the wire shape is `EntityEventResponse` in `documentation.yaml`.
 
 ## System blueprints (V31)

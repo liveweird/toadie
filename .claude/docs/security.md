@@ -1203,8 +1203,10 @@ more than the heap can actually hold.
   entity with no source link has no such copy); PostgreSQL keeps dead rows until vacuum and earlier backups still hold them. So a password or
   token must be changed at its origin: rotating the secret remains the real fix.
   **The size bound is a count, not bytes:** the newest `ENTITY_VERSIONS_KEPT` (default 50, 2..100) versions per entity, so one entity can hold up
-  to `ENTITY_VERSIONS_KEPT` x 256 KiB of old states (the 16 MiB workspace cap covers current rows only); there is no byte budget (a `[new]`
-  BACKLOG item), and `k8s/BACKUP-RESTORE.md` sizes it.
+  to `ENTITY_VERSIONS_KEPT` x 256 KiB of old states (the 16 MiB workspace cap covers current rows only); there is no byte budget, and
+  `k8s/BACKUP-RESTORE.md` sizes it. An entity's History is bounded by count too since 2.88.0 (`HISTORY_ENTRIES_KEPT`, `persistence.md` "Event
+  logs and conformance results keep the newest N"), so a value a History entry recorded leaves with the entry once 200 newer ones exist
+  (its creation entry and an entry a kept version points to stay).
   **Restoring (2.78.0):** `GET`/`POST …/{version}/restore` take no content from the caller (the server reads it from the store), admit the
   version through the same read ledger (`429` + `Retry-After`; the GET also the target rows when it has to judge against whole blueprints), and the GET, whose answer holds a copy of the content, is `no-store`. A
   restore brings back whatever the version holds, a pasted secret included, so step (2) above stays necessary after step (1).

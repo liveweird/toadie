@@ -14,6 +14,16 @@ internal class PlanSession(val tx: R2dbcTransaction) {
         tx.exec("EXPLAIN $sql", explicitStatementType = StatementType.SELECT) { it.get(0, String::class.java).orEmpty() }
             ?.toList().orEmpty().filterNotNull().joinToString("\n")
 
+    /**
+     * Tells the planner these tables are fully VACUUMed (every page all-visible), as autovacuum keeps a live table: the plan test's
+     * container has no autovacuum and `ANALYZE` does not set the visibility map, so without this an index-only scan is costed as if every
+     * entry needed a heap fetch. Rolled back with the rest of the plan transaction. It gives the BEST case (index-only scans, no sort); a
+     * plan test that also wants the realistic floor EXPLAINs once more without it.
+     */
+    suspend fun markVacuumed(vararg tables: String) = tables.forEach {
+        tx.exec("UPDATE pg_class SET relallvisible = relpages WHERE oid = '$it'::regclass")
+    }
+
     /** A single integer cell, for ids the seed created. */
     suspend fun int(sql: String): Int =
         tx.exec(sql, explicitStatementType = StatementType.SELECT) { it.get(0, Int::class.javaObjectType) }

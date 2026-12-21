@@ -91,6 +91,9 @@ export default function ConformanceResultsModal({
                 />
               </Group>
             )}
+            <Text size="xs" c="dimmed">
+              {t("conformance.results.retention")}
+            </Text>
           </>
         )}
       </Stack>

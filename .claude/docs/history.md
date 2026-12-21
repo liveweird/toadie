@@ -178,6 +178,14 @@ carry-over and a failing rule a backoff ("Reconciliation"). Since 2.87.0 the que
 per entity), a query whose every `$rules`/`$violations` mention is an `IN` against a string literal reads only the named
 rules' records, and the cap is 200,000 current records (was 100,000; `.claude/docs/entity-query-language.md`).
 
+Since 2.88.0 history stops growing without limit: an entity's History and a Backstage file's history keep their newest
+`HISTORY_ENTRIES_KEPT` entries (200, 50..10000; the creation entry and, for an entity, any entry a kept version points to also
+stay), and a conformance record keeps its newest `CONFORMANCE_RESULTS_KEPT` results per source (50, 10..1000; manual and automated
+counted apart, plus the newest result of every check id, verdict and reporter, so a status, a due date and a `$rules` answer are
+unchanged). Each write trims its own record in its own transaction, nothing is swept at boot and no audit event is emitted;
+V67 adds the `(owner, id)` indexes the trim reads through (replacing the single-column ones) and the index its foreign-key action needs — `.claude/docs/persistence.md` "Event logs and conformance results keep
+the newest N", `.claude/docs/configuration.md` "History and conformance results kept".
+
 Since 2.46.0 an ADMIN marks up to ten PUBLIC saved entity queries as **checks** (V60) whose matched entities the Port
 Errors report lists as `CHECK_MATCHED` rows (one shared, cached evaluation; a failing check is a row of its own), the
 Attest dialog's earlier reviews and a new runner result history (`GET …/conformance/{key}/results`) read every record of

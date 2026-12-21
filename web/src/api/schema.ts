@@ -1221,6 +1221,10 @@ export interface paths {
          *     update or delete operation. A save that changed nothing records nothing; a sync is
          *     recorded even when the repo copy matched.
          *
+         *     Only the newest entries are kept: 200 per file by default (`HISTORY_ENTRIES_KEPT`, 50 to 10000, the same setting as the entity
+         *     history). The write that records a newer entry removes the older ones beyond the limit, never the file's `CREATED` entry, so a
+         *     file may list one more than the limit; a file nobody writes again keeps what it has.
+         *
          *     Sortable fields: `timestamp`, `id`. Unlike the other lists this one defaults to
          *     `-timestamp,-id`.
          */
@@ -3268,7 +3272,12 @@ export interface paths {
          *     recorded VALUES of an entry (`POST …/events/{eventId}/redact`); the entry stays. A save that
          *     changed nothing records nothing; a sync is
          *     recorded even when the remote copy matched. Entities that predate change history
-         *     simply have no `CREATED` entry. There is no retention: the history is never pruned.
+         *     simply have no `CREATED` entry.
+         *
+         *     Only the newest entries are kept: 200 per entity by default (`HISTORY_ENTRIES_KEPT`, 50 to 10000, the same setting as the
+         *     catalog file history). The write that records a newer entry removes the older ones beyond the limit, never the entity's
+         *     `CREATED` entry and never an entry a kept version points to (`eventId` of the versions list), so an entity may list more than
+         *     the limit; an entity nobody writes again keeps what it has.
          *
          *     Sortable fields: `timestamp`, `id`. Unlike the other lists this one defaults to
          *     `-timestamp,-id`.
@@ -3567,6 +3576,10 @@ export interface paths {
          *     outside its scope, answers its closed records' attestations (an empty page when it has none). `404` for an unknown or
          *     soft-deleted entity, a key that was never pushed, and any request while conformance is not enabled. A pure read: no audit event.
          *
+         *     Only the newest results are kept: 50 per record and source by default (`CONFORMANCE_RESULTS_KEPT`, 10 to 1000), and the newest
+         *     row of every combination of check id, verdict and reporter is never removed, so the status, the due date and the `$rules` answers
+         *     are the same as before a removal. The write that stores a newer result removes the older ones beyond the limit.
+         *
          *     Sortable fields: `checkedAt`, `id`. Defaults to `-checkedAt,-id`.
          */
         get: operations["listEntityConformanceAttestations"];
@@ -3655,6 +3668,10 @@ export interface paths {
          *     its closed records' rows. `404` for an unknown or soft-deleted entity, a key that was never pushed, and any request while
          *     conformance is not enabled. A pure read: no audit event, no rate limit.
          *
+         *     Only the newest results are kept: 50 per record and source by default (`CONFORMANCE_RESULTS_KEPT`, 10 to 1000), and the newest
+         *     row of every combination of check id, verdict and reporter is never removed, so the status, the due date and the `$rules` answers
+         *     are the same as before a removal. The write that stores a newer result removes the older ones beyond the limit.
+         *
          *     Sortable fields: `checkedAt`, `id`. Defaults to `-checkedAt,-id`.
          */
         get: operations["listEntityConformanceResults"];
@@ -3742,7 +3759,7 @@ export interface paths {
          *     container limit, in percent. Each `pressure` count is the value at the latest sample; the `*Refusals` and `ledgerPeakBytes`
          *     describe the latest sample interval. `limits` carries the capacities those figures are measured against (read live from the
          *     server, not sampled). `workspace` is the newest database / table-group size and row-count measurement (null before the first
-         *     one); `rows` counts the active rows of each table (all rows of the append-only history). `requests` is the latest sample
+         *     one); `rows` counts the active rows of each table (all rows of the event history, which keeps its newest `HISTORY_ENTRIES_KEPT` entries per record). `requests` is the latest sample
          *     interval of the live processes: the `*` total (every `/api/` and `/integration/` route but the telemetry's own) and the 15
          *     busiest labelled routes. The interval is the newest bucket every contributing live process has written (the oldest of their
          *     newest buckets); a live process more than one interval behind the newest does not contribute. With several processes the

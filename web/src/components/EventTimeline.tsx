@@ -27,7 +27,8 @@ export type TimelineItem = {
  *
  * A failed load must never masquerade as an empty history, so the Alert wins over the note.
  * The optional `footer` renders last, under the timeline and its pagination (and under the
- * empty note), for an area-specific remark such as "history starts here".
+ * empty note), for an area-specific remark such as "history starts here". A non-empty timeline
+ * always ends with the quiet retention note (the server keeps only the newest entries).
  */
 export default function EventTimeline({
   items,
@@ -107,6 +108,9 @@ export default function EventTimeline({
         </Group>
       )}
       {footer}
+      <Text size="xs" c="dimmed">
+        {t("common.history.retention")}
+      </Text>
     </Stack>
   );
 }

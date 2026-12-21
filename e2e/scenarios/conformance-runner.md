@@ -9,7 +9,7 @@
   scope), two throwaway integration clients and one AUTOMATED rule under a unique `ADR-<nine digits>` key
   with a unique check id — all created and removed (the rule pushed as `WITHDRAWN` and `deleted`, both
   clients revoked) by the one scenario. The runner results the journey reports stay with their (by then
-  closed) record by design: results are append-only evidence and are never deleted. Skips locally when
+  closed) record by design: the test deletes no result (the retention trim only acts beyond `CONFORMANCE_RESULTS_KEPT`, so the few it makes stay). Skips locally when
   the stack runs without `CONFORMANCE_ENABLED`; fails under `CI` (the workflow sets the flag).
 - **Runs the real kit**: `tools/conformance-report/report.sh` (POSIX `sh` plus `curl`) through Node's
   `execFile`, with `TOADIE_URL` set to the Playwright origin. The spec runs on the machine that drives

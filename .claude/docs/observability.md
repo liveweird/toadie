@@ -331,6 +331,9 @@ document content — is the same kind of operational signal; the `400`/`429` it 
 nothing (`.claude/docs/security.md` "Entity read memory budget"). The entity bulk change's (2.38.0) ONE WARN on
 `ch.nokillswit.entities.EntityBulk` per `ERROR` row — the entity id, the run's `bulkId` and the exception CLASS name, never the document,
 the value or the exception message — is the same kind of operational signal (the row is reported `ERROR`, nothing is audited for it).
+The History and results retention (2.88.0, `persistence.md` "Event logs and conformance results keep the newest N") logs ONE INFO line at
+boot on the application logger naming `history.kept` and `conformance.resultsKept`, and nothing per trim: a trim is a policy, not an
+action, so it emits no `audit(...)` event.
 The response deadline's ONE WARN on
 `ch.nokillswit.infra.db` per discarded connection — the kind of exchange (statement, commit, rollback, …) and
 the bound (seconds, or milliseconds for a sub-second bound), never SQL, parameters or a caller (`infra/db/ResponseDeadline.kt`, `.claude/docs/persistence.md`
@@ -528,7 +531,9 @@ cluster section is retried in the next bucket, not the same one), because its in
   (`catalog`, `ontology`, `registries`, `views`, `accounts`, `telemetry`: the sum of `pg_total_relation_size`, heap + TOAST +
   indexes, of its tables) and `ws.rows` per table (`catalog_files`, `blueprints`, `entities`, `conversion_mappings`, `lenses`,
   `entity_queries`: `NOT marked_as_deleted`; `catalog_file_events`, `entity_events` (V51), `entity_versions` (V64,
-  2.70.0: every row, in the `ontology` group — rows are bounded by the active entities x `ENTITY_VERSIONS_KEPT`),
+  2.70.0: every row, in the `ontology` group — rows are bounded by the active entities x `ENTITY_VERSIONS_KEPT`; since 2.88.0
+  `catalog_file_events`, `entity_events` and `conformance_results` are bounded by count too, `HISTORY_ENTRIES_KEPT` per record and
+  `CONFORMANCE_RESULTS_KEPT` per record and source),
   `conformance_results` (V53, 2.40.0) and `conformance_records` (V52, 2.59.0; no soft delete, so a closed record still
   counts, and the series shows whether the table stays bounded by rules x entities plus the evidence-bearing closed
   rows, see `conformance.md`), the last three in the `ontology` group: every row). The only identifiers interpolated

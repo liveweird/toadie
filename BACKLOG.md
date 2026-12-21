@@ -72,15 +72,9 @@ promotes it. A finished item is removed, not ticked.
 
 ## Ontology
 
-- [new] **Decide how long history, versions and results are kept.** Three tables only grow, and one retention decision should
-  cover them, once the telemetry Workspace section shows real numbers. `entity_events` (2.37.0) is kept forever: every event is
-  bounded (40 paths, 4,000 characters of values) and a no-op save mints nothing, but write loops, repeated syncs and team
-  renames (one event per referrer) add rows. `entity_versions` (2.70.0) is bounded by COUNT only (the newest
-  `ENTITY_VERSIONS_KEPT` per entity, 50 by default): 10,000 entities changed 50 times each reach about 290 MB, outside the
-  16 MiB workspace cap. `conformance_results` (2.40.0) is append-only evidence, throttled per user and per `report` key but
-  never pruned. Options: the newest N per entity or record, an age prune, a byte budget, or only a telemetry warning.
-  Related: every attestation waits for the `conformance_rules` writer lock holding a pooled connection, so attests queued
-  behind a long reconciler write each pin one; revisit if reconciliation of a large scope gets slow.
+- [new] **Attestations queue behind the reconciler's writer lock, each holding a pooled connection.** Every attestation waits for the
+  `conformance_rules` writer lock while holding a pooled connection, so attestations queued behind a long reconciler write each pin
+  one. Revisit if reconciliation of a large scope gets slow.
 - [new] **Answer a bound `report` key's out-of-reach rows uniformly.** Since 2.45.0 a key bound to its
   check ids is refused for any other check id, but a row naming its OWN check id against any rule key
   is still judged `UNKNOWN_RULE`, `UNKNOWN_ENTITY` or `NOT_IN_SCOPE` before `MODE_MISMATCH`, so the key

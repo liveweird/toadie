@@ -131,7 +131,7 @@ data class TelemetryWorkspace(
     val databaseBytes: Long,
     /** The table groups' sizes (heap, TOAST and indexes), by name. */
     val groups: List<TelemetryGroupSize>,
-    /** The rows of the counted tables (active rows; all rows of the append-only history), by table name. */
+    /** The rows of the counted tables (active rows; all rows of the event history, which is trimmed per record), by table name. */
     val rows: List<TelemetryRowCount>,
 )
 

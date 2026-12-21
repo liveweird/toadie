@@ -146,6 +146,13 @@ entityQuery:
 entityVersions:
   kept: "$ENTITY_VERSIONS_KEPT:50"
 
+# History retention (2.88.0, .claude/docs/persistence.md "Event logs and conformance results keep the newest N"): only the newest `kept` History
+# entries of ONE entity and of ONE catalog file stay (the same setting for both). Each write trims its own record in the same transaction; the
+# record's CREATED entry and, for an entity, any entry a stored version points to are never removed. A lowered value applies per record at its
+# next write (a record never written again keeps its rows), a raised one restores nothing. 50..10000, boot-checked.
+history:
+  kept: "$HISTORY_ENTRIES_KEPT:200"
+
 # Heavy reads wait briefly before a 429 (2.48.0, .claude/docs/security.md "Heavy reads wait briefly before a 429"): a whole-workspace
 # read refused for want of a query permit or of read-ledger room waits up to this long for one, queued (at most 16 readers), before the
 # same 429, which carries Retry-After: 1. waitMillis is a user's /api/v1 read (entity graph, Errors, list, read; 0..10000, 0 = refuse at
@@ -347,6 +354,10 @@ conformance:
   # The most result rows ONE `report` key may submit in a 24-hour window (1000..1000000, never below resultRowsPerMinute): spent together with the
   # per-minute budget, ALL OR NOTHING; a batch over the remainder is a whole-batch 429 + Retry-After. Per process, like the minute window.
   resultRowsPerDay: "$CONFORMANCE_RESULT_ROWS_PER_DAY:20000"
+  # How many of the newest results of ONE record and ONE source (attestation or runner) stay (10..1000, 2.88.0): each result write trims
+  # the pairs it touched in the same transaction. A trim also keeps the newest row of every (check id, verdict, reporter) group, so no status,
+  # due date or $rules answer changes. A lowered value applies per record at its next result; a raised one restores nothing.
+  resultsKept: "$CONFORMANCE_RESULTS_KEPT:50"
 
 # OIDC single sign-on (auth/sso/, `.claude/docs/security.md` "SSO login (OIDC)"): authorization code + PKCE S256, confidential client.
 # OFF by default — the flow routes are not registered and GET /api/v1/login/options answers {"sso":null}. When enabled the app REFUSES to

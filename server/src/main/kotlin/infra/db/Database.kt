@@ -370,7 +370,8 @@ suspend fun Application.configureDatabase() {
     // ONE process-wide read ledger for every whole-workspace content read (catalog + entities).
     val readLedger = ReadLedger()
     attributes.put(ReadLedgerKey, readLedger)
-    val catalogFileEventService = CatalogFileEventService(database)
+    val historyKept = readHistoryEntriesKept(environment.config) // one setting for both History logs (2.88.0)
+    val catalogFileEventService = CatalogFileEventService(database, historyKept)
     val catalogFileService = CatalogFileService(database, catalogFileEventService, readLedger, readCatalogWaitMillis(environment.config))
     attributes.put(CatalogFileServiceKey, catalogFileService)
     attributes.put(CatalogFileEventServiceKey, catalogFileEventService)
@@ -384,6 +385,7 @@ suspend fun Application.configureDatabase() {
     // A committed entity or blueprint write wakes the conformance reconciler (2.43.0), resolved on every call: the reconciler is built on
     // ApplicationStarted, after this module. Off, no hook exists at all and a write pays nothing.
     val conformanceConfig = readConformanceConfig(environment.config)
+    logRetention(historyKept, conformanceConfig.resultsKept)
     val wakeReconciler: (() -> Unit)? =
         if (conformanceConfig.enabled) ({ attributes.getOrNull(ConformanceReconcilerKey)?.requestReconcileAll() }) else null
     val blueprintService = BlueprintService(database, wakeReconciler)
@@ -399,7 +401,7 @@ suspend fun Application.configureDatabase() {
             }
         }
     // ONE shared event service: every entity write mints its history event through it, and the events route reads it.
-    val entityEventService = EntityEventService(database)
+    val entityEventService = EntityEventService(database, historyKept)
     // ONE shared version store (V64, 2.70.0): every entity write stores its version through it, and the versions routes read it.
     val entityVersionService = EntityVersionService(database, readEntityVersionsKept(environment.config), readLedger)
     val entityService = EntityService(
@@ -428,14 +430,11 @@ suspend fun Application.configureDatabase() {
     attributes.put(EntityReviewPolicyServiceKey, EntityReviewPolicyService(database))
     publishSourceRemoteState()
     // Always published (cheap, no I/O of its own); the routes and the reconciler that use it exist only when conformance.enabled.
-    val conformanceMaxRules = conformanceConfig.maxRules
-    attributes.put(
-        ConformanceServiceKey,
-        ConformanceService(
-            database, entityService, clock = conformanceClock(), maxRules = conformanceMaxRules,
-            maxWaiverBytes = conformanceWaiverByteCap(),
-        ),
+    val conformanceService = ConformanceService(
+        database, entityService, clock = conformanceClock(), maxRules = conformanceConfig.maxRules,
+        maxWaiverBytes = conformanceWaiverByteCap(), resultsKept = conformanceConfig.resultsKept,
     )
+    attributes.put(ConformanceServiceKey, conformanceService)
     attributes.put(
         ConversionExportServiceKey,
         ConversionExportService(conversionMappingService, entityService, catalogFileService, readLedger),
@@ -460,6 +459,26 @@ internal fun readEntityVersionsKept(config: ApplicationConfig): Int {
     val kept = raw.toIntOrNull()
     require(kept != null && kept in MIN_ENTITY_VERSIONS_KEPT..MAX_ENTITY_VERSIONS_KEPT) {
         "$key must be an integer between $MIN_ENTITY_VERSIONS_KEPT and $MAX_ENTITY_VERSIONS_KEPT (was \"$raw\")"
+    }
+    return kept
+}
+
+/** The one boot line of the retention policy (2.88.0); nothing is logged per trim. */
+private fun Application.logRetention(historyKept: Int, resultsKept: Int) = log.info(
+    "Retention: the newest $historyKept History entries per record and the newest $resultsKept conformance results per record " +
+        "and source are kept",
+)
+
+/**
+ * `history.kept` (`HISTORY_ENTRIES_KEPT`, 2.88.0): how many of a record's newest History entries stay, boot-checked to
+ * [MIN_HISTORY_ENTRIES_KEPT]..[MAX_HISTORY_ENTRIES_KEPT]; anything else (including a non-integer) refuses the boot, naming the key.
+ */
+internal fun readHistoryEntriesKept(config: ApplicationConfig): Int {
+    val key = "history.kept"
+    val raw = config.property(key).getString()
+    val kept = raw.toIntOrNull()
+    require(kept != null && kept in MIN_HISTORY_ENTRIES_KEPT..MAX_HISTORY_ENTRIES_KEPT) {
+        "$key must be an integer between $MIN_HISTORY_ENTRIES_KEPT and $MAX_HISTORY_ENTRIES_KEPT (was \"$raw\")"
     }
     return kept
 }
