@@ -2,9 +2,14 @@
 
 ## Sources of Truth
 
-This file is the Codex entry point. Before changing code, also read the relevant sections of
-`CLAUDE.md`; when working under `web/`, read `web/CLAUDE.md` as well. Both are short on purpose: the cross-cutting conventions are in `.claude/docs/` (persistence, list endpoints, security, authorization, observability, testing), each page's rules in `.claude/docs/web/`, environment variables in `.claude/docs/configuration.md` and the feature story in `.claude/docs/history.md`. Open the applicable files directly. Together those files contain the detailed, actively maintained domain, security,
-persistence, UI, and testing conventions shared by the project. For REST API work,
+This file is the Codex entry point. Keep it within 32 KiB: Codex does not read past that by default
+(`web/src/test/docs.test.js` pins the size).
+Before changing code, also read the relevant sections of `CLAUDE.md`; when working under `web/`, read
+`web/CLAUDE.md` as well. Both are short on purpose: the cross-cutting conventions are in
+`.claude/docs/` (persistence, list endpoints, security, authorization, observability, testing), each
+page's rules in `.claude/docs/web/`, environment variables in `.claude/docs/configuration.md` and what
+each feature does, and since when, in `.claude/docs/history.md`. Open the applicable files directly:
+they hold the detailed, actively maintained conventions this file only summarizes. For REST API work,
 `api-guidelines/API-GUIDELINES.md` is authoritative and its stable rule IDs should be cited in
 reviews. `CLAUDE.md`'s "Where to read, by task" table near its top is the map into all of this;
 consult it before searching by hand. If documentation and executable configuration disagree, the
@@ -22,9 +27,12 @@ curated registries, Errors/live checks, hierarchy/graph views, saved filter lens
 import/export and dry run, repository-source synchronization, and per-file history. Port includes
 blueprints, entities, system teams/users, direct/inherited ownership, computed properties,
 parallel named hierarchies, JSON import/export and dry run, entity graph/hierarchy views, a
-bounded entity query language, saved queries, and query-generating canvas actions; behind `CONFORMANCE_ENABLED`
-(off by default) it also mirrors Hammurabi's ADR rules, reconciles their scope into per-entity records, shows them and (since 2.40.0) takes manual attestations on MANUAL
-rules and (since 2.41.0) automated results from a CI runner with a `report` key, with freshness and re-check requests, and (since 2.42.0) mirrors Hammurabi's waivers (the Exempt status), honours per-entity overrides and reads `$rules`/`$violations` in the query language and three MCP read tools (`list_rules` since 2.43.0, `rules_for_entity`, `rule_summary`; `.claude/docs/conformance.md`, `tools/conformance-report/`). Since 2.45.0 `report` keys can be bound to their check ids, an ADMIN can discount a key's runner results or reset a rule's revision floors, and runners may name an entity by `id`. Since 2.46.0 an ADMIN can mark up to ten PUBLIC saved queries as checks listed on the Port Errors report, the conformance history reads closed records and a re-created identity's, a bulk change can clear a key the blueprint no longer declares, and MCP gains `get_entity_history` and `bulk_change_entities`. Since 2.47.0 the Entity graph, the Errors report and queries that read no properties are admitted to the read ledger at 3x the workspace instead of 8x (properties decoded in passing, the response built inside the reservation), so the read line (about 18 MiB at 10,000 entities; about 13.5 MiB for predominantly non-Latin-1 text) sits above the 16 MiB write cap for ASCII data. Since 2.48.0 those reads, the entity list and read, the GraphQL/MCP entity reads and the conformance scope preview wait briefly (3 s on `/api/v1`, 2 s for machine clients) for a query permit or ledger room before answering `429` with `Retry-After: 1`. Since 2.49.0 the Entity graph, the REST Errors report, entity queries and the conformance scope reads share one decoded workspace per ontology revision, booked in the read ledger and evicted under pressure (`ENTITY_SHARED_WORKSPACE`, default `true`; `.claude/docs/security.md`). Since 2.44.0 every entity has a read-only page at `/entities/<blueprint>/<identifier>` (or `/entities/view?blueprint=…&identifier=…`) with Copy link, resolved by the new exact `identifier` filter on `GET /api/v1/entities` — `/entities/:id/edit` stays the editor. Since 2.50.0 the entity editor's reference pickers (relation, team, `format: team|user`, and the bulk-change value editor) load lazily: nothing is requested until a picker is opened, then one server-searched page of 50 (`q`, debounced) — `.claude/docs/web/entity-sources.md` "Entity reference pickers". Since 2.51.0 the Entity graph opens on its top-level view even when flat roots (users, orphans) would keep it over the large-graph limit — one synthetic, never-persisted group node per blueprint folds them — and "Show everything" above the gate lays out only the hierarchy tree (one cluster, hierarchy edges; every edge still drawn), with a clear "too large to lay out" message if that still fails — `.claude/docs/web/graph.md` "Group roots and the tree-only layout". Since 2.52.0 a runner may report the verdict `NOT_APPLICABLE` (its check does not apply to the asset; contract change request A-CR-1, V62), which derives a seventh current conformance status `NOT_APPLICABLE` — decisive like PASS/FAIL, held inside the grace period, stale after the freshness window, never a waiver or a `$violations` entry; attestations stay PASS/FAIL (`.claude/docs/conformance.md` "Not applicable").
+bounded entity query language, saved queries, and query-generating canvas actions. Behind
+`CONFORMANCE_ENABLED` (off by default) it also mirrors Hammurabi's ADR rules and waivers, reconciles
+their scope into per-entity records, and takes manual attestations and CI runner results: read
+`.claude/docs/conformance.md` before touching it. The machine APIs (GraphQL and MCP) are in
+`.claude/docs/integration-api.md`, the read budgets every whole-workspace read goes through in
+`.claude/docs/security.md`.
 
 Toadie deliberately mirrors [Lettuce](https://github.com/liveweird/lettuce) for shared capabilities.
 When adding a capability Lettuce already has (encryption at rest, notifications…), inspect and
@@ -59,19 +67,11 @@ This is a Kotlin/Gradle backend plus a separate React frontend:
 - `core/` is Kotlin Multiplatform (currently JVM-targeted) and owns the shared OpenTelemetry SDK
   bootstrap.
 - `server/` is the Kotlin/JVM Ktor application. Feature packages live directly under
-  `server/src/main/kotlin/`: `auth`, `users`, `catalog`, `dictionaries`, `labels`, `annotations`,
-  `tags`, `types`, `lenses`, `blueprints`, `entities`, `entityquery`, and `integration`. `catalog` is the feature
-  reference implementation: seven Backstage kinds (Component, API, System, Domain, Resource,
-  Group, User), full CRUD + paginated
-  list, validation/checking, the workspace Errors report, graph, import/export and dry-run import,
-  SSRF-guarded URL fetch/repo sync, and immutable per-file events. `blueprints` owns the schema
-  registry; `entities` owns instances, ownership/computation, graph data, and entity import;
-  `entityquery` owns the pure query engine and persisted saved queries. `integration` owns
-  the read-only Port GraphQL adapter and separate admin-managed machine clients. `dictionaries` also
-  owns the Port `HIERARCHY` dictionary. `users` owns synced language and separate per-user
-  Backstage/Port graph layouts. Cross-cutting wiring and policy live in `plugins/`,
+  `server/src/main/kotlin/`; `catalog` is the feature reference implementation (CRUD + paginated
+  list, validation, import and dry run, events). Cross-cutting wiring and policy live in `plugins/`,
   `audit/`, and `authz/`; database, mail, paging, and shared validation infrastructure live in
-  `infra/`.
+  `infra/`. What each package owns, and why, is in `.claude/docs/package-layout.md`: read it before
+  adding, splitting, or relocating a server feature.
 - `server/src/main/resources/application.yaml` declaratively registers application modules.
   `main.kt` only starts `EngineMain`; do not wire features from it. Module order matters because
   modules publish and consume Ktor application attributes.
@@ -83,18 +83,12 @@ This is a Kotlin/Gradle backend plus a separate React frontend:
 - `server/src/main/resources/openapi/documentation.yaml` is the hand-maintained API contract.
 - `web/` is a standalone Vite + React 19 + TypeScript SPA. Gradle does not build it. Source is
   organized into `pages/`, `components/`, `hooks/`, `utils/`, `api/`, `changelog/`, and bilingual
-  resources under `locales/{en,pl}/`. It includes catalog editing, quick view, import/export and
-  source sync, hierarchy/graph/Errors views, lenses, all six catalog registries, catalog history,
-  user/feature administration, MFA, password reset, command palette, and changelog, plus the
-  Port blueprint/entity editors, hierarchy registry, ontology import, and query-enabled canvases.
-- `sample-data/backstage/commerce-payments/catalog-info.yaml` is the Backstage
-  demo (generated from the Port sample through the default conversion mapping); `sample-data/port/commerce-payments/blueprints/` contains the fifteen-blueprint baseline
-  and its sibling `entities/` directory contains the Port instances. Use the Port `load.sh`
-  scripts or each paradigm's matching import UI. Migrations never
-  seed catalog files or entity instances. V31 seeds only the protected `_team`/`_user` system
-  blueprints, which the sample blueprint import extends.
-  Start with the [sample-data guide](sample-data/README.md) for each demo
-  and its prerequisites, loading instructions, expected results, and cleanup.
+  resources under `locales/{en,pl}/`.
+- `sample-data/` holds one demo per world: the Port one (the fifteen-blueprint baseline and its
+  entities) and the Backstage one generated from it through the default conversion mapping. Start
+  with the [sample-data guide](sample-data/README.md) for loading, expected results, and cleanup.
+  Migrations never seed catalog files or entity instances, only the protected `_team`/`_user`
+  system blueprints (V31).
 - Backend tests are in `server/src/test/kotlin/`, colocated frontend tests use `*.test.ts(x)`, and
   Playwright journeys are in `e2e/tests/*.spec.ts` with their design artifacts in
   `e2e/scenarios/*.md`.
@@ -210,14 +204,11 @@ sync through the SSRF-guarded fetch path. Ordinary PUT is a full replace, so cli
 Every catalog mutation also maintains the immutable structural event history; free-text changes
 record only the fact of change, not the sensitive text itself.
 
-Outbound catalog fetches use one 10-second deadline including validation/DNS and the full
-response body, with a 1 MB cap and no redirects. Propagate caller cancellation; translate only
-the fetch's own expiry and upstream failures to safe 502 problems. Pin direct connections to
-one validated DNS snapshot, preserving hostname/certificate verification; never resolve again,
-use a proxy, or reuse another fetch's connection. Bound the entire exchange's worker pool and
-queue. Native DNS may ignore interruption and retain a bounded worker until the OS returns;
-cancelled work must never initiate a late HTTP request. See `.claude/docs/security.md` for the
-transport invariants and remaining native-DNS limitation.
+Outbound fetches of a user-supplied URL go only through `infra/fetch/UrlFetch.kt`: one 10-second
+deadline over DNS and the whole body, a 1 MB cap, no redirects, one validated DNS snapshot that is
+never resolved again, no proxy, and a bounded worker pool. Propagate caller cancellation; translate
+only the fetch's own expiry and upstream failures to safe 502 problems. Read the transport
+invariants in `.claude/docs/security.md` before changing any of it.
 
 Use four-space indentation, preserve existing package boundaries, PascalCase for Kotlin types,
 and camelCase for functions and variables. Name backend test classes `*Test`.
@@ -287,15 +278,13 @@ Preserve the language's three-valued comparisons and level-set BFS semantics; do
 them with Port aggregation-filter semantics. Hierarchy identifiers also resolve as virtual
 child-to-parent edge types; consult the language reference for precedence and direction rules.
 
-Parse/validate outside database transactions before reading the entity workspace. Evaluation
-runs outside the transaction on the dedicated `entity-query` pool with four permits, a
-cooperative deadline (default 2 seconds), and binding/hop/input budgets. Saturation returns 429;
-semantic/budget refusals return 400 with diagnostics; caller cancellation propagates. The live
-`POST /api/v1/entities/query/check` validates without evaluation. Keep diagnostics, grammar,
-completion, generated query templates, OpenAPI, and tests synchronized; there is no cross-request
-query snapshot cache. Saved queries (`/api/v1/entity-queries`, V35) follow lenses' PRIVATE/PUBLIC
-visibility and creator-only mutations, soft deletion, and authorization-before-validation.
-Save requires syntactic validity; schema validity is checked when applied against current data.
+Parse/validate outside database transactions before reading the entity workspace; evaluate outside
+the transaction on the bounded `entity-query` pool, within its deadline and binding/hop/input
+budgets. Saturation returns 429, semantic/budget refusals return 400 with diagnostics, and caller
+cancellation propagates. Keep diagnostics, grammar, completion, generated query templates, OpenAPI,
+and tests synchronized. Saved queries (`/api/v1/entity-queries`) follow lenses' PRIVATE/PUBLIC
+visibility and creator-only mutations, soft deletion, and authorization-before-validation. Save
+requires syntactic validity; schema validity is checked when applied against current data.
 
 ## Frontend Conventions
 
@@ -327,31 +316,24 @@ shown; Errors interprets them as files reported while resolving references works
 quick-view drawer is URL-carried via `?file=<id>`; ordinary view filters remain per-view local
 storage. Whole-file operations are centralized and PUT callers must preserve full-replace fields.
 
-Repo sync and Overwrite with YAML share `utils/yamlDiff.ts`/`components/YamlDiffView.tsx`.
-Bound detailed LCS work and rendered row count before allocating the matrix. Large documents
-fall back to complete stored/replacement YAML panes, never truncated content. Preserve canonical
-equality, side attribution, explicit confirmation, and the exact mutation payload; see
-`.claude/docs/web/catalog-files.md` for the budgets and fallback accessibility rules.
+Repo sync and Overwrite with YAML share `utils/yamlDiff.ts`/`components/YamlDiffView.tsx`: the diff
+work is bounded before it starts and a large document falls back to two complete panes, never to
+truncated content (`.claude/docs/web/catalog-files.md`).
 
 The `/graph` and `/entity-graph` pages keep React Flow/dagre in lazy chunks and use shared
-layout, cluster-frame, fold, and persistence machinery. They have separate per-user server-side
-`{mode, positions, collapsed}` documents selected by `useGraphLayout(userId, view)`. A successful
-baseline load must precede writes. The persistence controller serializes saves, coalesces queued
-edits, and retains failed local changes for explicit retry across ordinary SPA navigation.
-Preserve account/view isolation and full documents, including filtered-out node IDs. React Flow
-owns live drag state; persist drag positions only after drag end. Do not refit on drags/mode/reset
-or let a drag navigate; keep fold controls outside the node's interactive face. Filtering precedes
-folding. See `.claude/docs/web/graph.md` for the Backstage namespace frames and `.claude/docs/web/entity-canvases.md` for the Port hierarchy frames.
+layout, cluster-frame, fold, and persistence machinery, with separate per-user server-side documents
+selected by `useGraphLayout(userId, view)`. A successful baseline load must precede writes; saves are
+serialized, full documents, filtered-out node IDs included. Persist drag positions only after drag
+end, and do not refit on drags/mode/reset. Filtering precedes folding. Read
+`.claude/docs/web/graph.md` (Backstage namespace frames, layout) and
+`.claude/docs/web/entity-canvases.md` (Port hierarchy frames, the query bar) first.
 
-The entity graph and hierarchy share `HierarchyPicker`, the query bar, and the graph API.
-Hierarchy selection is stored per view; an obsolete selection falls back to the first dictionary
-value, or no hierarchy when empty. The selected hierarchy controls folding, hierarchy edge
-styling, and membership in the Port graph's frames. The persisted collapsed-node list is shared
-across hierarchy selections. Relation chips remain unpersisted.
-`useEntityQuery` shares one account-scoped draft/applied query between both canvases; validation is debounced,
-but evaluation occurs on Run/Mod+Enter, saved-query selection, or a canvas query action. Reuse
-`queryTemplates.ts` for Expand/Ancestors/Descendants/Owned-by actions; preserve the anchor via
-OPTIONAL MATCH and use the selected hierarchy for ancestor/descendant traversal.
+The entity graph and hierarchy share `HierarchyPicker`, the query bar, and the graph API. The
+selected hierarchy controls folding, hierarchy edge styling, and frame membership. `useEntityQuery`
+shares one account-scoped draft/applied query between both canvases; validation is debounced, but
+evaluation occurs only on an explicit run. Reuse `queryTemplates.ts` for the canvas query actions;
+preserve the anchor via OPTIONAL MATCH and use the selected hierarchy for ancestor/descendant
+traversal.
 
 Follow `web/CLAUDE.md`'s "Responsive data layouts" rules for full-width tables, locally
 contained scrolling, readable dynamic columns, and narrow-screen controls.
@@ -374,23 +356,18 @@ the Gradle snapshot version is unrelated. A release adds the newest bilingual ma
 
 ## Testing and Verification
 
-Authentication uses database-backed session families (`auth/AuthSessionService.kt`, V25).
-Every bearer must match a live family and the active user's monotonic credential epoch; never
-cache a successful account/session verdict. Password, email, and role changes
-invalidate existing sessions, deletion blocks them, and logout revokes every token generation
-from that login. Renewal must not recreate a revoked family. MFA challenges capture the epoch
-verified with the password; self password changes compare-and-set it and require re-login.
-Deploying V25 requires everyone to sign in again. V26 adds expiring reset grants stored only as
-SHA-256 digests. Reset requests preserve credentials; only POST `/api/v1/password-reset/confirm`
-consumes the grant and changes the password/epoch atomically, invalidating sibling links,
-sessions, and pending MFA challenges without disabling MFA. Never consume a grant on GET,
-email passwords, log raw reset tokens, or persist them in browser storage. The confirmation
-page reads a URL fragment and removes it from history. Reset requests need configured outbound
-mail and a valid `MAIL_APP_URL` origin (HTTPS in production); otherwise they return 503.
+Authentication uses database-backed session families (`auth/AuthSessionService.kt`). Every bearer
+must match a live family and the active user's credential epoch; never cache a successful
+account/session verdict. Password, email, and role changes invalidate existing sessions; renewal
+must not recreate a revoked family; self password changes compare-and-set the epoch. Reset grants are
+stored only as SHA-256 digests and consumed only by the confirming POST: never consume one on GET,
+email a password, log a raw token, or persist it in browser storage. Read the session and
+password-reset sections of `.claude/docs/security.md` before changing any of this.
 
 Pushes, PRs, and merge groups run `.github/workflows/ci.yml`. Require its **Quality gate**
 status in the repository ruleset after pushing: backend (strict dependency verification),
-frontend/contract, the Gradle advisory scan, and reusable E2E jobs must all succeed. E2E owns a disposable `toadie-ci` project on a fresh hosted runner;
+frontend/contract, the Gradle advisory scan, and reusable E2E jobs must all succeed. E2E owns a
+disposable `toadie-ci` project on a fresh hosted runner;
 cleanup removes only its data. Local E2E preserves the dev volume. CI fails flaky browser
 tests and missing Mailpit rather than silently reducing coverage.
 

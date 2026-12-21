@@ -6,13 +6,14 @@ import { describe, expect, it } from "vitest";
 
 // The project documentation is read by people AND loaded into every coding session, so its size is a cost: CLAUDE.md is paid by
 // every session, web/CLAUDE.md by every session that touches the SPA. Text that only some tasks need belongs in .claude/docs/.
+// AGENTS.md has a hard limit instead: Codex reads the first 32 KiB of it by default, so whatever is past that is silently never read.
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const read = (file) => readFileSync(resolve(repoRoot, file), "utf8");
 const tracked = execFileSync("git", ["ls-files", "-co", "--exclude-standard"], { cwd: repoRoot, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 })
   .split("\n")
   .filter(Boolean);
 
-const BUDGETS = { "CLAUDE.md": 24 * 1024, "web/CLAUDE.md": 76 * 1024 };
+const BUDGETS = { "CLAUDE.md": 24 * 1024, "web/CLAUDE.md": 76 * 1024, "AGENTS.md": 32 * 1024 };
 const MAX_LINE = 400;
 const projectDocs = tracked.filter((file) => file in BUDGETS || /^\.claude\/docs\/.*\.md$/.test(file));
 
