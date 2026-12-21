@@ -344,7 +344,7 @@ exceeded the 500 ms paint observation window. At the Service level, pan took 64 
 Deployment's worker took 335 ms and **Show everything** reached the full canvas in 3.5 s.
 It mounted 40 frames (two in view) with all levels and 35 (one in view) with only Cluster.
 Both settings exceeded the 500 ms paint observation window. The placement and paint costs
-remain open in [the backlog](../BACKLOG.md#capacity-2026-12-04-load-test).
+were addressed by 2.84.0 and 2.86.0 (`.claude/docs/history.md`).
 
 Artefacts: append-only `events.jsonl` plus `manifest.json` under `--out`, default
 `capacity-results/<id>/` (git-ignored), flushed after every record so a failed run keeps what it
@@ -1048,9 +1048,11 @@ the same commit** — this list is the coverage map, the scenario file is the de
   nested block quotes read as plain text and the dialog stays responsive (typing, Cancel), while link tricks (a
   right-to-left override in a label, an autolink inside a link, a hard break and `<br>` in a label) give exactly
   one anchor per link, none nested, and host hints that are the real hosts in an isolated left-to-right `bdi`.
-  A third test (2.45.0): a rule pushed at revision 100 ignores a push at revision 5 (`applied: false`); the admin opens its page, **Reset revision**
-  confirms (`POST …/revision-reset` `200`, the waiting badge, the stored rule still at 100), the next push at revision 5 applies and a push at 4
-  does not (the floor is back), a reload drops the badge; the rule is withdrawn, the client revoked and the blueprint deleted in a `finally`.
+  A third test (2.45.0, extended 2.89.0): a rule pushed at revision 100 ignores a push at revision 5 (`applied: false`); the admin opens its page,
+  **Reset revision** with the choice **Rule only** (`POST …/revision-reset` `200` with body `{floor: "RULE"}`, the waiting badge, the stored rule
+  still at 100), **Cancel reset** (`DELETE …/revision-reset` `204`, the badge gone, a push at 5 refused again, still gone after a reload), a second
+  reset with the default choice (body `{floor: "BOTH"}`), then the next push at revision 5 applies and a push at 4 does not (the floor is back),
+  a reload drops the badge; the rule is withdrawn, the client revoked and the blueprint deleted in a `finally`.
   A fourth test (2.46.0): an attestation made, the entity edited out of the rule's scope and back (observed by bounded polls of its conformance
   rows), the Attest dialog still lists the first review labelled "From an earlier membership, closed" and, after a second review, both newest first.
 - [`conformance-runner.spec.ts`](scenarios/conformance-runner.md) — ADR conformance, automated rules (2.41.0): a throwaway

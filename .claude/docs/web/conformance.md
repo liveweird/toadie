@@ -118,8 +118,15 @@ rendered as plain text through React; the `url` is used ONLY as the `href` of an
   revision" header action opening `ConfirmActionModal`, whose body names the stored revision; the POST answer is written
   back with `setQueryData` to `["conformance","revisionReset",key]` (read with `enabled: isAdmin()` and `retry: false`),
   which drives a gray "waiting for the next push" badge while `resetAt` is set; success toast, refusals inline through
-  `saveErrorMessage`; keys `conformance.reset.*`. Tests: the revision-reset block of `ConformanceRule.test.tsx`,
-  `api/conformance.test.ts`, and the third test of `e2e/tests/conformance.spec.ts`.
+  `saveErrorMessage`; keys `conformance.reset.*`. Since 2.89.0 the dialog asks which floor to lift (a `Radio.Group`:
+  rule and waivers, the default and reset on every open; rule only; waivers only) and names the stored waiver revision
+  (or that there is none), and the UI always sends `{floor}`; the cached state's `waiversRevision` is set to null after a
+  `WAIVERS`/`BOTH` reset (the POST answers the CLEARED one). While a reset waits, the local `CancelRevisionReset` puts a
+  "Cancel reset" button beside the badge: `ConfirmActionModal` → `DELETE` → `setQueryData` with `resetAt: null`, then
+  invalidates the reset state and the rule (a cancel that lost the race to an applied push is a no-op `204`, so the
+  page refetches the real stored revision), success toast, refusals inline. `ConfirmActionModal`'s message wrapper is a `div` so a form control can sit inside it. Tests:
+  the revision-reset block of `ConformanceRule.test.tsx`, `api/conformance.test.ts`, and the third test of
+  `e2e/tests/conformance.spec.ts` (rule-only reset, cancel, then a default reset).
 - **Attest dialog** (`components/ConformanceAttestModal.tsx`, mounted only while open): title "Attest {key}"; its **Earlier
   reviews** list (2.46.0) is the newest five of ALL the entity's records of the rule: a review of a closed membership or
   of a deleted entity with the same identifier carries a dimmed `ConformanceRecordOrigin` line ("From an earlier

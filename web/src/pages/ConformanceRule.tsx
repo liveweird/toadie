@@ -1,16 +1,20 @@
 import { useState, type MouseEvent } from "react";
-import { Alert, Anchor, Badge, Button, Group, Paper, Select, Stack, Table, Text, Title } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Group, Paper, Radio, Select, Stack, Table, Text, Title } from "@mantine/core";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconShieldCheck } from "@tabler/icons-react";
+import type { ParseKeys } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink, useParams } from "react-router-dom";
 import {
+  cancelConformanceRevisionReset,
   getConformanceRevisionReset,
   getConformanceRule,
   getConformanceSummary,
   listConformanceRecords,
   resetConformanceRevision,
   type ConformanceRecordStatus,
+  type ConformanceRevisionFloor,
+  type ConformanceRevisionReset,
 } from "../api/conformance";
 import { ApiError } from "../api/http";
 import { isAdmin } from "../api/session";
@@ -39,6 +43,13 @@ import { loadErrorMessage, saveErrorMessage } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
 
 const RECORD_COLUMN_COUNT = 7;
+// Literal keys (not a template string) so `unusedKeys.test.ts` sees every one of them used.
+const FLOORS: readonly { value: ConformanceRevisionFloor; label: ParseKeys; hint: ParseKeys }[] = [
+  { value: "BOTH", label: "conformance.reset.floor.BOTH.label", hint: "conformance.reset.floor.BOTH.hint" },
+  { value: "RULE", label: "conformance.reset.floor.RULE.label", hint: "conformance.reset.floor.RULE.hint" },
+  { value: "WAIVERS", label: "conformance.reset.floor.WAIVERS.label", hint: "conformance.reset.floor.WAIVERS.hint" },
+];
+const revisionResetKey = (ruleKey: string) => ["conformance", "revisionReset", ruleKey];
 const INITIAL_PAGE_SIZE = 20;
 
 /**
@@ -449,15 +460,17 @@ function Tile({ label, value, color, hint }: { label: string; value: number; col
 
 /**
  * The ADMIN revision reset (2.45.0, V57): a default-variant "Reset revision" button behind a confirm dialog that names the stored
- * revision, and a gray badge while a reset waits for its next push. Rendered by admins only (the reads are `403` otherwise), so the
- * state query never fires for anyone else. A refusal stays inline in the open dialog; success toasts and closes.
+ * revision, and a gray badge while a reset waits for its next push. Since 2.89.0 the dialog asks WHICH floor to lift (rule and
+ * waivers by default, rule only, waivers only) and the badge carries a "Cancel reset" action. Rendered by admins only (the reads are
+ * `403` otherwise), so the state query never fires for anyone else. A refusal stays inline in the open dialog; success toasts and closes.
  */
 function RevisionReset({ ruleKey, revision }: { ruleKey: string; revision: number }) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const [opened, setOpened] = useState(false);
+  const [floor, setFloor] = useState<ConformanceRevisionFloor>("BOTH");
   const [error, setError] = useState<string | null>(null);
-  const queryKey = ["conformance", "revisionReset", ruleKey];
+  const queryKey = revisionResetKey(ruleKey);
   const state = useQuery({
     queryKey,
     queryFn: () => getConformanceRevisionReset(ruleKey),
@@ -465,9 +478,13 @@ function RevisionReset({ ruleKey, revision }: { ruleKey: string; revision: numbe
     retry: false,
   });
   const reset = useMutation({
-    mutationFn: () => resetConformanceRevision(ruleKey),
-    onSuccess: (data) => {
-      queryClient.setQueryData(queryKey, data);
+    mutationFn: (lifted: ConformanceRevisionFloor) => resetConformanceRevision(ruleKey, lifted),
+    onSuccess: (data, lifted) => {
+      // The POST names the waiver revision the reset CLEARED; the cached state is the CURRENT one, so a lifted waiver floor reads null.
+      queryClient.setQueryData<ConformanceRevisionReset>(queryKey, {
+        ...data,
+        waiversRevision: lifted === "RULE" ? data.waiversRevision : null,
+      });
       setOpened(false);
       showSuccessToast(t("conformance.reset.toast"));
     },
@@ -480,19 +497,24 @@ function RevisionReset({ ruleKey, revision }: { ruleKey: string; revision: numbe
         }),
       ),
   });
+  const waiversRevision = state.data?.waiversRevision;
 
   return (
     <>
       {state.data?.resetAt != null && (
-        <Badge variant="light" color="gray" size="sm" tt="none" title={formatDateTime(state.data.resetAt, i18n.language)}>
-          {t("conformance.reset.pending")}
-        </Badge>
+        <>
+          <Badge variant="light" color="gray" size="sm" tt="none" title={formatDateTime(state.data.resetAt, i18n.language)}>
+            {t("conformance.reset.pending")}
+          </Badge>
+          <CancelRevisionReset ruleKey={ruleKey} revision={revision} />
+        </>
       )}
       <Button
         variant="default"
         size="xs"
         onClick={() => {
           setError(null);
+          setFloor("BOTH");
           setOpened(true);
         }}
       >
@@ -503,8 +525,94 @@ function RevisionReset({ ruleKey, revision }: { ruleKey: string; revision: numbe
         onClose={() => setOpened(false)}
         title={t("conformance.reset.title", { key: ruleKey })}
         message={
+          <Stack gap="sm">
+            <Text>{t("conformance.reset.body", { key: ruleKey, revision })}</Text>
+            <Radio.Group
+              label={t("conformance.reset.floor.label")}
+              value={floor}
+              onChange={(next) => setFloor(next as ConformanceRevisionFloor)}
+            >
+              <Stack gap="xs" mt="xs">
+                {FLOORS.map((option) => (
+                  <Radio key={option.value} value={option.value} label={t(option.label)} description={t(option.hint)} />
+                ))}
+              </Stack>
+            </Radio.Group>
+            {waiversRevision !== undefined && (
+              <Text size="sm" c="dimmed">
+                {waiversRevision === null
+                  ? t("conformance.reset.waiversNone")
+                  : t("conformance.reset.waiversStored", { revision: waiversRevision })}
+              </Text>
+            )}
+            {error && (
+              <Text c="red" role="alert">
+                {error}
+              </Text>
+            )}
+          </Stack>
+        }
+        cancelLabel={t("common.action.cancel")}
+        confirmLabel={t("conformance.reset.confirm")}
+        confirmColor="orange"
+        onConfirm={() => reset.mutate(floor)}
+        loading={reset.isPending}
+      />
+    </>
+  );
+}
+
+/**
+ * The "Cancel reset" action beside the waiting badge (2.89.0): withdraws a pending rule reset behind its own confirm and, on success,
+ * clears `resetAt` in the cached state, then refetches the rule and the reset state: a cancel that races an applied push is a no-op
+ * 204, so the DELETE alone cannot say what is stored now. A cleared waiver floor stays cleared, which the dialog says. A refusal
+ * stays inline in the open dialog.
+ */
+function CancelRevisionReset({ ruleKey, revision }: { ruleKey: string; revision: number }) {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const [opened, setOpened] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const cancel = useMutation({
+    mutationFn: () => cancelConformanceRevisionReset(ruleKey),
+    onSuccess: () => {
+      queryClient.setQueryData<ConformanceRevisionReset>(revisionResetKey(ruleKey), (state) =>
+        state ? { ...state, resetAt: null } : state,
+      );
+      void queryClient.invalidateQueries({ queryKey: revisionResetKey(ruleKey) });
+      void queryClient.invalidateQueries({ queryKey: ["conformance", "rule", ruleKey] });
+      setOpened(false);
+      showSuccessToast(t("conformance.reset.cancel.toast"));
+    },
+    onError: (err) =>
+      setError(
+        saveErrorMessage(err, t, {
+          notFound: "conformance.reset.cancel.error.notFound",
+          failedStatus: "common.error.actionFailedStatus",
+          failed: "conformance.reset.cancel.error.failed",
+        }),
+      ),
+  });
+
+  return (
+    <>
+      <Button
+        variant="subtle"
+        size="compact-xs"
+        onClick={() => {
+          setError(null);
+          setOpened(true);
+        }}
+      >
+        {t("conformance.reset.cancel.action")}
+      </Button>
+      <ConfirmActionModal
+        opened={opened}
+        onClose={() => setOpened(false)}
+        title={t("conformance.reset.cancel.title", { key: ruleKey })}
+        message={
           <>
-            {t("conformance.reset.body", { key: ruleKey, revision })}
+            {t("conformance.reset.cancel.body", { key: ruleKey, revision })}
             {error && (
               <Text span c="red" display="block" mt="sm" role="alert">
                 {error}
@@ -512,11 +620,11 @@ function RevisionReset({ ruleKey, revision }: { ruleKey: string; revision: numbe
             )}
           </>
         }
-        cancelLabel={t("common.action.cancel")}
-        confirmLabel={t("conformance.reset.confirm")}
+        cancelLabel={t("conformance.reset.cancel.keep")}
+        confirmLabel={t("conformance.reset.cancel.confirm")}
         confirmColor="orange"
-        onConfirm={() => reset.mutate()}
-        loading={reset.isPending}
+        onConfirm={() => cancel.mutate()}
+        loading={cancel.isPending}
       />
     </>
   );

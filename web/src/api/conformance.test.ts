@@ -10,6 +10,7 @@ import {
   listEntityConformanceAttestations,
   listEntityConformanceResults,
   requestEntityConformanceRecheck,
+  cancelConformanceRevisionReset,
   getConformanceRevisionReset,
   resetConformanceRevision,
 } from "./conformance";
@@ -123,5 +124,30 @@ describe("conformance API", () => {
     expect(postUrl).toBe("/api/v1/conformance/rules/ADR-0042%2F..%2Fx/revision-reset");
     expect(postInit.method).toBe("POST");
     expect(postInit.body).toBeUndefined();
+  });
+
+  test("a named floor rides the POST body as {floor}", async () => {
+    const state = { key: "ADR-1", revision: 100, waiversRevision: 7, resetAt: 1700000000000, floor: "RULE" };
+    const fetchMock = vi.fn(() => Promise.resolve(jsonResponse(200, state)));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(resetConformanceRevision("ADR-1", "RULE")).resolves.toEqual(state);
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/v1/conformance/rules/ADR-1/revision-reset");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({ floor: "RULE" });
+  });
+
+  test("cancelling a pending reset is a DELETE on the encoded key that resolves on 204", async () => {
+    const fetchMock = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(cancelConformanceRevisionReset("ADR-0042/../x")).resolves.toBeUndefined();
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/v1/conformance/rules/ADR-0042%2F..%2Fx/revision-reset");
+    expect(init.method).toBe("DELETE");
+    expect(init.body).toBeUndefined();
   });
 });

@@ -3889,8 +3889,9 @@ export interface paths {
         };
         /**
          * Whether a rule's revision floors are waiting for a reset push
-         * @description ADMIN only. `resetAt` is the instant of an ADMIN reset that has not met its next push yet (`null`: the floors are in force);
-         *     `revision` is the stored rule revision and `waiversRevision` the stored waiver-set revision (`null`: none, or reset). Order of
+         * @description ADMIN only. `resetAt` is the instant of an ADMIN `RULE`/`BOTH` reset that has not met its next push yet (`null`: the rule floor is
+         *     in force); `revision` is the stored rule revision and `waiversRevision` the stored waiver-set revision (`null`: none was pushed,
+         *     or a `WAIVERS`/`BOTH` reset lifted it, so the next waiver-set push applies whatever its revision). Order of
          *     answers: `401`, `403` (not an admin), `404` while conformance is not enabled, `400` for a malformed path key, `404` for a key
          *     that was never pushed.
          */
@@ -3899,16 +3900,28 @@ export interface paths {
         /**
          * Reset a rule's revision floors
          * @description ADMIN only. The rule mirror is last-writer-wins on `revision` and so is the waiver set: a push at or below the stored revision
-         *     changes nothing. A rule once pushed at a far-too-high revision therefore ignores every later push; this lifts BOTH floors so the
-         *     next rule push of any revision applies (and writes the floor back) and the next waiver-set push of any revision applies. The
+         *     changes nothing. A rule once pushed at a far-too-high revision therefore ignores every later push; this lifts the floor named by
+         *     `floor` (since 2.89.0; default `BOTH`, which is also what a POST without a body does): `RULE` lets the next rule push of any
+         *     revision apply (and write the floor back), `WAIVERS` lets the next waiver-set push of any revision apply, `BOTH` does both. The
          *     stored rule, its records, overrides and waivers stay exactly as they are; the rule read keeps answering the stored revision until
          *     that push. Stop the source of the high revision first: a stale in-flight push may apply once after the reset, and the next
-         *     higher revision then corrects it. Any stored rule qualifies, a deleted or closed one included. Repeating it re-stamps `resetAt`.
-         *     No request body is read. The answer is the state it left: `revision` (kept), `waiversRevision` (the one it cleared; `null`
-         *     when there was none) and `resetAt`. Same order of answers as the GET. Audited as `conformance.rule_revision_reset`.
+         *     higher revision then corrects it. Any stored rule qualifies, a deleted or closed one included. Repeating a `RULE`/`BOTH` reset
+         *     re-stamps `resetAt`; a `WAIVERS` reset leaves `resetAt` as it was. The answer is the state it left: `revision` (kept),
+         *     `waiversRevision` (the one a `WAIVERS`/`BOTH` reset cleared, `null` when there was none; the current one after a `RULE` reset),
+         *     `resetAt` and `floor`. Order of answers: the GET's up to the `400` for a malformed path key, then `400` for a malformed body
+         *     (not JSON, an unknown member, an unknown `floor`; an empty body is `BOTH`), `413` for a body over 1 KiB, then `404` for a key
+         *     that was never pushed (the body is judged first, like the attestation POST). Audited as `conformance.rule_revision_reset`
+         *     (with `floor`).
          */
         post: operations["resetConformanceRuleRevision"];
-        delete?: never;
+        /**
+         * Cancel a rule reset that is waiting for its push
+         * @description ADMIN only (since 2.89.0). Puts the rule's revision floor back in force by clearing a pending `RULE`/`BOTH` reset, so a push at or
+         *     below the stored revision is refused again. Idempotent: with no reset waiting it changes nothing and still answers `204`. A
+         *     cleared waiver-set floor cannot be restored (its old revision is gone); the next waiver-set push sets the new floor. Same order of
+         *     answers as the GET. Audited as `conformance.rule_revision_reset_cancelled` only when a reset was waiting.
+         */
+        delete: operations["cancelConformanceRuleRevisionReset"];
         options?: never;
         head?: never;
         patch?: never;
@@ -7362,14 +7375,45 @@ export interface components {
             revision: number;
             /**
              * Format: int64
-             * @description The stored waiver-set revision. On the POST the one the reset cleared (`null` when no set was ever pushed), on the GET the current one (`null` after a reset or when none was pushed).
+             * @description The stored waiver-set revision; `null` when none was pushed or a `WAIVERS`/`BOTH` reset lifted the waiver floor (the next waiver-set push then applies whatever its revision).
              */
             waiversRevision: number | null;
             /**
              * Format: int64
-             * @description Epoch millis of a reset still waiting for its next push; `null` when the floors are in force.
+             * @description Epoch millis of a `RULE`/`BOTH` reset still waiting for its next rule push; `null` when the rule floor is in force (the waiver floor is read from `waiversRevision`).
              */
             resetAt: number | null;
+        };
+        ConformanceRevisionResetDone: {
+            key: string;
+            /**
+             * Format: int64
+             * @description The stored rule revision (a reset keeps it).
+             */
+            revision: number;
+            /**
+             * Format: int64
+             * @description For `WAIVERS`/`BOTH` the waiver-set revision the reset cleared (`null` when there was none); for `RULE` the current one, which the reset left in force.
+             */
+            waiversRevision: number | null;
+            /**
+             * Format: int64
+             * @description The rule reset waiting for its next push after this call: the new stamp for `RULE`/`BOTH`; for `WAIVERS` whatever was pending before (`null` when none).
+             */
+            resetAt: number | null;
+            /**
+             * @description The floor this reset lifted (since 2.89.0).
+             * @enum {string}
+             */
+            floor: "RULE" | "WAIVERS" | "BOTH";
+        };
+        ConformanceRevisionResetRequest: {
+            /**
+             * @description Which floor to lift: `RULE` (the rule's revision, until its next push), `WAIVERS` (the waiver set's revision), or `BOTH`.
+             * @default BOTH
+             * @enum {string}
+             */
+            floor: "RULE" | "WAIVERS" | "BOTH";
         };
         ConformanceRecheckResponse: {
             /**
@@ -12077,7 +12121,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ConformanceRevisionResetRequest"];
+            };
+        };
         responses: {
             /** @description The state after the reset */
             200: {
@@ -12085,8 +12133,35 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ConformanceRevisionReset"];
+                    "application/json": components["schemas"]["ConformanceRevisionResetDone"];
                 };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["PayloadTooLarge"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    cancelConformanceRuleRevisionReset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The rule's key — Hammurabi's ADR key. */
+                key: components["parameters"]["ConformanceRuleKey"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No reset is waiting any more */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];

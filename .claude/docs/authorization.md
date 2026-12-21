@@ -294,10 +294,12 @@ throttling, and delivery policy. This does not change the authenticated ADMIN pa
     — any authenticated user, recorded in the audit event, never gated, the attestation's per-user bucket — with the
     mode test inverted (`409` for a MANUAL rule); see `.claude/docs/conformance.md` "Re-check". The machine twins are
     scope-gated: `rules` for the rule routes, `report` for `GET …/due` and `POST …/results` (`requireIntegrationScope`). **The
-    one ADMIN action (2.45.0): `GET`/`POST /api/v1/conformance/rules/{key}/revision-reset`** (lifts a rule's revision
-    floor and its waiver set's, V57) is `requireAdmin` — guard-before-read, `401` then `403` then the disabled `404`
-    then the key `400` then the unknown-key `404` (`.claude/docs/conformance.md` "Revision reset"); the POST is audited
-    as `conformance.rule_revision_reset`. `ConformanceRoutesTest`.
+    one ADMIN action (2.45.0): `GET`/`POST`/`DELETE /api/v1/conformance/rules/{key}/revision-reset`** (the POST lifts the
+    floor its body's `floor` names — the rule's, the waiver set's or both, V57/2.89.0 — and the DELETE, 2.89.0, cancels a
+    pending rule reset) is `requireAdmin` — guard-before-read, `401` then `403` then the disabled `404` then the key `400`
+    then (POST only) the body `400`/`413` then the unknown-key `404` (`.claude/docs/conformance.md` "Revision reset");
+    the POST is audited as `conformance.rule_revision_reset`, the DELETE as `conformance.rule_revision_reset_cancelled`
+    only when a reset was waiting. `ConformanceRoutesTest`.
   - `/api/v1/blueprints` → `GET` list + `GET {id}` **any authenticated user** (the Port-style blueprint registry backs
     the SPA's Blueprints pages, unpaged — at most 200 rows); `POST` + `PUT`/`DELETE /api/v1/blueprints/{id}` **ADMIN
     only**, with `requireAdmin` BEFORE the receive/lookup (guard-before-read: a non-admin probe gets a uniform 403

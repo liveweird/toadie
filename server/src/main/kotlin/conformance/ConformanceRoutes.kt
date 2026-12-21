@@ -23,6 +23,7 @@ import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.call
 import io.ktor.server.auth.authenticate
+import io.ktor.server.resources.delete
 import io.ktor.server.resources.get
 import io.ktor.server.resources.href
 import io.ktor.server.resources.post
@@ -58,7 +59,7 @@ class ConformanceRoute {
             @Resource("records")
             class Records(val parent: Key)
 
-            /** ADMIN-only (V57): lifts the rule's revision floor and its waiver set's until the next push. */
+            /** ADMIN-only (V57): lifts a revision floor (rule, waivers or both) until the next push; DELETE withdraws a waiting one. */
             @Serializable
             @Resource("revision-reset")
             class RevisionReset(val parent: Key)
@@ -110,6 +111,24 @@ private suspend fun ApplicationCall.receiveAttestation(): AttestationRequest {
         Json.decodeFromString(AttestationRequest.serializer(), raw)
     } catch (_: SerializationException) {
         throw BadRequestException("Request body is missing or not valid JSON")
+    }
+}
+
+/** The reset body is `{"floor": "BOTH"}` at most: 1 KiB is generous, and a bigger body is a `413`. */
+private const val MAX_REVISION_RESET_BODY_BYTES = 1024L
+
+/**
+ * The reset's OPTIONAL body: an empty one (no `Content-Type` needed) is the default `BOTH`, exactly what the body-less POST has always
+ * meant. Anything else must be `application/json` and decode strictly (an unknown member or `floor` is refused); the text is never echoed.
+ */
+private suspend fun ApplicationCall.receiveRevisionReset(): ConformanceRevisionResetRequest {
+    val raw = receiveBoundedBody(MAX_REVISION_RESET_BODY_BYTES)
+    if (raw.isBlank()) return ConformanceRevisionResetRequest()
+    requireJsonContentType()
+    return try {
+        Json.decodeFromString(ConformanceRevisionResetRequest.serializer(), raw)
+    } catch (_: SerializationException) {
+        throw BadRequestException("Request body must be empty or {\"floor\": \"RULE\" | \"WAIVERS\" | \"BOTH\"}")
     }
 }
 
@@ -190,7 +209,10 @@ fun Application.configureConformanceRoutes() {
                 call.respond(HttpStatusCode.OK, service.recordsForPeople(route.parent.key, status, team, paging).orNotFound("Rule"))
             }
             // The ADMIN reset of a rule's revision floors (V57). Order of answers: 401, 403 (not an admin), the disabled 404, 400 (the path
-            // key), 404 (unknown key). The GET is the pending state the page's badge reads; the POST audits and answers it.
+            // key), 404 (unknown key). The GET is the pending state the page's badge reads; the POST audits and answers it. The POST's
+            // OPTIONAL body (2.89.0, `floor`) is judged right after the path key and BEFORE the unknown-key 404, the attestation POST's
+            // order in this file (400 path, 400 body, 404): a malformed body is the caller's own, whatever the key. The DELETE (2.89.0)
+            // withdraws a waiting reset: the GET's order, `204` whether or not one was waiting, audited only when one was.
             get<ConformanceRoute.Rules.Key.RevisionReset> { route ->
                 requireAdmin(call.caller())
                 call.requireEnabled()
@@ -202,16 +224,36 @@ fun Application.configureConformanceRoutes() {
                 requireAdmin(caller)
                 call.requireEnabled()
                 requireRuleKey(route.parent.key, "path key")
-                val reset = service.resetRevisionFloors(route.parent.key).orNotFound("Rule")
-                // `revision` is the stored one the reset left in place, `waiversRevision` the one it cleared (null = none).
+                val floor = call.receiveRevisionReset().floor
+                val reset = service.resetRevisionFloors(route.parent.key, floor).orNotFound("Rule")
+                // `revision` is the stored one the reset left in place, `waiversRevision` the one it cleared (null = none; the current
+                // one for a RULE reset, which leaves the waiver floor alone).
                 audit(
                     "conformance.rule_revision_reset",
                     "byUserId" to caller.userId.toLong(),
                     "key" to reset.key,
                     "revision" to reset.revision,
                     "waiversRevision" to reset.waiversRevision,
+                    "floor" to floor.name,
                 )
-                call.respond(HttpStatusCode.OK, reset)
+                call.respond(HttpStatusCode.OK, reset.done(floor))
+            }
+            delete<ConformanceRoute.Rules.Key.RevisionReset> { route ->
+                val caller = call.caller()
+                requireAdmin(caller)
+                call.requireEnabled()
+                requireRuleKey(route.parent.key, "path key")
+                val cancel = service.cancelRevisionReset(route.parent.key).orNotFound("Rule")
+                // Only a withdrawn reset is a mutation: with none waiting nothing was written, so nothing is audited.
+                cancel.cancelledResetAt?.let { resetAt ->
+                    audit(
+                        "conformance.rule_revision_reset_cancelled",
+                        "byUserId" to caller.userId.toLong(),
+                        "key" to route.parent.key,
+                        "resetAt" to resetAt,
+                    )
+                }
+                call.respond(HttpStatusCode.NoContent)
             }
             get<EntityConformanceRoute.Attestations> { route ->
                 call.caller()

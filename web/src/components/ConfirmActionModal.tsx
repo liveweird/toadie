@@ -38,7 +38,7 @@ export default function ConfirmActionModal({
       centered
     >
       <Stack gap="md">
-        <Text>{message}</Text>
+        <Text component="div">{message}</Text>
         <Group justify="flex-end" gap="sm">
           <Button variant="default" onClick={onClose} disabled={loading}>
             {cancelLabel}

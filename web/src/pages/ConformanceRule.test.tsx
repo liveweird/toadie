@@ -580,6 +580,7 @@ describe("ConformanceRule page", () => {
       const fetchStub = renderRule([stuck]);
       await screen.findByText("Services expose a health endpoint");
       expect(screen.queryByRole("button", { name: "Reset revision" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Cancel reset" })).not.toBeInTheDocument();
       expect(fetchStub.mock.calls.some(([url]) => String(url).includes("revision-reset"))).toBe(false);
     });
 
@@ -611,6 +612,154 @@ describe("ConformanceRule page", () => {
       const posts = fetchStub.mock.calls.filter(([, init]) => init?.method === "POST");
       expect(posts).toHaveLength(1);
       expect(posts[0][0]).toBe(RESET);
+      expect(JSON.parse(String(posts[0][1]?.body))).toEqual({ floor: "BOTH" });
+    });
+
+    test("the choice defaults to rule and waivers and the chosen floor is what is sent", async () => {
+      const user = userEvent.setup();
+      const fetchStub = renderRule([
+        stuck,
+        { method: "POST", match: RESET, respond: { status: 200, body: { ...pending, waiversRevision: 7, floor: "RULE" } } },
+        { match: RESET, respond: { status: 200, body: idle } },
+      ]);
+      await user.click(await screen.findByRole("button", { name: "Reset revision" }));
+      const dialog = await screen.findByRole("dialog", { name: "Reset the revision of ADR-0042" });
+      expect(within(dialog).getByRole("radio", { name: "Rule and waivers" })).toBeChecked();
+      expect(within(dialog).getByRole("radio", { name: "Rule only" })).not.toBeChecked();
+      expect(within(dialog).getByRole("radio", { name: "Waivers only" })).not.toBeChecked();
+      await user.click(within(dialog).getByRole("radio", { name: "Rule only" }));
+      await user.click(within(dialog).getByRole("button", { name: "Reset revision" }));
+
+      await waitFor(() => expect(toast).toHaveBeenCalledWith("Revision reset"));
+      const posts = fetchStub.mock.calls.filter(([, init]) => init?.method === "POST");
+      expect(JSON.parse(String(posts[0][1]?.body))).toEqual({ floor: "RULE" });
+
+      // A rule-only reset keeps the waiver floor, so the reopened dialog still names it, and the choice starts over at the default.
+      await user.click(await screen.findByRole("button", { name: "Reset revision" }));
+      const again = await screen.findByRole("dialog", { name: "Reset the revision of ADR-0042" });
+      expect(within(again).getByText(/Stored waiver revision: 7\./)).toBeInTheDocument();
+      expect(within(again).getByRole("radio", { name: "Rule and waivers" })).toBeChecked();
+    });
+
+    test("the dialog names the stored waiver revision and says a cleared floor cannot be restored", async () => {
+      const user = userEvent.setup();
+      renderRule([stuck, { match: RESET, respond: { status: 200, body: idle } }]);
+      await user.click(await screen.findByRole("button", { name: "Reset revision" }));
+      const dialog = await screen.findByRole("dialog", { name: "Reset the revision of ADR-0042" });
+      expect(await within(dialog).findByText(/Stored waiver revision: 7\. A cleared waiver floor cannot be restored/)).toBeInTheDocument();
+    });
+
+    test("with no stored waiver revision the dialog says there is no waiver floor", async () => {
+      const user = userEvent.setup();
+      renderRule([stuck, { match: RESET, respond: { status: 200, body: { ...idle, waiversRevision: null } } }]);
+      await user.click(await screen.findByRole("button", { name: "Reset revision" }));
+      const dialog = await screen.findByRole("dialog", { name: "Reset the revision of ADR-0042" });
+      expect(await within(dialog).findByText(/No waiver floor is stored/)).toBeInTheDocument();
+      expect(within(dialog).queryByText(/Stored waiver revision/)).not.toBeInTheDocument();
+    });
+
+    test("a reset that clears the waiver floor leaves the cached state without it", async () => {
+      const user = userEvent.setup();
+      renderRule([
+        stuck,
+        { method: "POST", match: RESET, respond: { status: 200, body: { ...pending, waiversRevision: 7, floor: "BOTH" } } },
+        { match: RESET, respond: { status: 200, body: idle } },
+      ]);
+      await user.click(await screen.findByRole("button", { name: "Reset revision" }));
+      const dialog = await screen.findByRole("dialog", { name: "Reset the revision of ADR-0042" });
+      await user.click(within(dialog).getByRole("button", { name: "Reset revision" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+      await user.click(screen.getByRole("button", { name: "Reset revision" }));
+      const again = await screen.findByRole("dialog", { name: "Reset the revision of ADR-0042" });
+      expect(within(again).getByText(/No waiver floor is stored/)).toBeInTheDocument();
+    });
+
+    test("Cancel reset: a confirm sends the DELETE, toasts, closes and the waiting badge goes", async () => {
+      const user = userEvent.setup();
+      let cancelled = false;
+      const fetchStub = renderRule([
+        stuck,
+        { method: "DELETE", match: RESET, respond: () => ((cancelled = true), new Response(null, { status: 204 })) },
+        { match: RESET, respond: () => jsonResponse(200, cancelled ? idle : pending) },
+      ]);
+      expect(await screen.findByText("Revision reset — waiting for the next push")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Cancel reset" }));
+      const dialog = await screen.findByRole("dialog", { name: "Cancel the reset of ADR-0042" });
+      expect(within(dialog).getByText(/a push at or below revision 100 is refused again/)).toBeInTheDocument();
+      await user.click(within(dialog).getByRole("button", { name: "Cancel reset" }));
+
+      await waitFor(() => expect(toast).toHaveBeenCalledWith("Reset cancelled"));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(screen.queryByText("Revision reset — waiting for the next push")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Cancel reset" })).not.toBeInTheDocument();
+      const deletes = fetchStub.mock.calls.filter(([, init]) => init?.method === "DELETE");
+      expect(deletes).toHaveLength(1);
+      expect(deletes[0][0]).toBe(RESET);
+    });
+
+    test("Cancel reset is not offered while no reset is waiting", async () => {
+      const user = userEvent.setup();
+      const fetchStub = renderRule([stuck, { match: RESET, respond: { status: 200, body: idle } }]);
+      await screen.findByRole("button", { name: "Reset revision" });
+      // The state read has to have been answered and rendered before an absence means anything: a dialog line that only the
+      // loaded state produces (the stored waiver revision) proves it.
+      await user.click(screen.getByRole("button", { name: "Reset revision" }));
+      const dialog = await screen.findByRole("dialog", { name: "Reset the revision of ADR-0042" });
+      expect(await within(dialog).findByText(/Stored waiver revision: 7\./)).toBeInTheDocument();
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(fetchStub.mock.calls.some(([url]) => String(url) === RESET)).toBe(true);
+      expect(screen.queryByRole("button", { name: "Cancel reset" })).not.toBeInTheDocument();
+      expect(screen.queryByText("Revision reset — waiting for the next push")).not.toBeInTheDocument();
+    });
+
+    test("a cancel refetches the rule and the reset state, so a cancel that raced an applied push shows what is stored", async () => {
+      const user = userEvent.setup();
+      let cancelled = false;
+      const fetchStub = renderRule([
+        {
+          match: "/api/v1/conformance/rules/ADR-0042",
+          respond: () => jsonResponse(200, conformanceRule({ key: "ADR-0042", revision: cancelled ? 5 : 100 })),
+        },
+        { method: "DELETE", match: RESET, respond: () => ((cancelled = true), new Response(null, { status: 204 })) },
+        {
+          match: RESET,
+          respond: () => jsonResponse(200, cancelled ? { ...idle, revision: 5, waiversRevision: null } : pending),
+        },
+      ]);
+      const reads = (url: string) => fetchStub.mock.calls.filter(([u, init]) => String(u) === url && (init?.method ?? "GET") === "GET").length;
+      await screen.findByText("Revision reset — waiting for the next push");
+      expect(reads(RESET)).toBe(1);
+      expect(reads("/api/v1/conformance/rules/ADR-0042")).toBe(1);
+
+      await user.click(screen.getByRole("button", { name: "Cancel reset" }));
+      const dialog = await screen.findByRole("dialog", { name: "Cancel the reset of ADR-0042" });
+      await user.click(within(dialog).getByRole("button", { name: "Cancel reset" }));
+
+      await waitFor(() => expect(toast).toHaveBeenCalledWith("Reset cancelled"));
+      await waitFor(() => expect(reads(RESET)).toBe(2));
+      await waitFor(() => expect(reads("/api/v1/conformance/rules/ADR-0042")).toBe(2));
+      // The refetched state is what the next dialog shows: the stored revision moved on to 5 and no waiver floor remains.
+      await user.click(await screen.findByRole("button", { name: "Reset revision" }));
+      const reopened = await screen.findByRole("dialog", { name: "Reset the revision of ADR-0042" });
+      expect(await within(reopened).findByText(/stored at revision 5/)).toBeInTheDocument();
+      expect(within(reopened).getByText(/No waiver floor is stored/)).toBeInTheDocument();
+    });
+
+    test("a refused cancel stays inline in its dialog, keeps the badge and shows no toast", async () => {
+      const user = userEvent.setup();
+      renderRule([
+        stuck,
+        { method: "DELETE", match: RESET, respond: { status: 404, body: { title: "Not Found", status: 404 } } },
+        { match: RESET, respond: { status: 200, body: pending } },
+      ]);
+      await user.click(await screen.findByRole("button", { name: "Cancel reset" }));
+      const dialog = await screen.findByRole("dialog", { name: "Cancel the reset of ADR-0042" });
+      await user.click(within(dialog).getByRole("button", { name: "Cancel reset" }));
+      expect(await within(dialog).findByRole("alert")).toHaveTextContent(/its reset cannot be cancelled/);
+      expect(toast).not.toHaveBeenCalled();
+      expect(screen.getByText("Revision reset — waiting for the next push")).toBeInTheDocument();
     });
 
     test("the badge shows while the state read says a reset is waiting", async () => {

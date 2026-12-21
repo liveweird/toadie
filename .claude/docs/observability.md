@@ -286,10 +286,15 @@ trail; callers pass values as they are. Emitted today:
   `revision` is the PUSHED waiver-set revision, `count` the number of waivers in the push, `byUserId` the key's service
   account; counts and ids only — NEVER a reason, an approver, a URL or an entity — and a rejected `400`, `404` or `413`
   push emits nothing; the waiver in force on a row is a read and emits nothing),
-- `conformance.rule_revision_reset` (byUserId/key/revision/waiversRevision — every
+- `conformance.rule_revision_reset` (byUserId/key/revision/waiversRevision/floor — every
   `POST /api/v1/conformance/rules/{key}/revision-reset` that reached the service and found the rule, 2.45.0, ADMIN only:
   `revision` is the stored rule revision the reset left in place, `waiversRevision` the waiver-set revision it cleared
-  (null when there was none); a refused call (`401`/`403`/`400`/`404`) and the GET emit nothing),
+  (null when there was none; the current one after a `RULE` reset), `floor` the floor it lifted (`RULE`, `WAIVERS` or
+  `BOTH`, since 2.89.0); a refused call (`401`/`403`/`400`/`404`) and the GET emit nothing),
+- `conformance.rule_revision_reset_cancelled` (byUserId/key/resetAt — a
+  `DELETE /api/v1/conformance/rules/{key}/revision-reset` that found the rule AND cleared a reset that was waiting for its
+  push, 2.89.0, ADMIN only: `resetAt` is the instant of the cancelled reset; a cancel with nothing waiting changes nothing
+  and emits nothing, nor does a refused call),
 - `conformance.rule_pushed` (key/revision/status/deleted/applied/completed/clientId/byUserId — every
   `PUT /integration/conformance/v1/rules/{key}` that reaches the service, applied or a stale resend alike, 2.39.0; since
   2.42.0 also when the service deadline or a disconnect cut the call around the commit (`completed=false`, `applied`

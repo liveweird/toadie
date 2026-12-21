@@ -186,6 +186,12 @@ unchanged). Each write trims its own record in its own transaction, nothing is s
 V67 adds the `(owner, id)` indexes the trim reads through (replacing the single-column ones) and the index its foreign-key action needs — `.claude/docs/persistence.md` "Event logs and conformance results keep
 the newest N", `.claude/docs/configuration.md` "History and conformance results kept".
 
+Since 2.89.0 the ADMIN revision reset names the floor it lifts (`floor`: `RULE`, `WAIVERS` or `BOTH`, the default and the
+2.45.0 behaviour), so lifting a stuck rule revision no longer clears the waiver set's floor and lets a stale waiver push
+re-apply a revoked waiver; a rule reset waiting for its push can be cancelled (`DELETE …/revision-reset`, audited
+`conformance.rule_revision_reset_cancelled`); a cleared waiver floor cannot be restored. Toadie-only: CONTRACT.md does not
+cover the reset. `.claude/docs/conformance.md` "Revision reset (V57, 2.45.0)".
+
 Since 2.46.0 an ADMIN marks up to ten PUBLIC saved entity queries as **checks** (V60) whose matched entities the Port
 Errors report lists as `CHECK_MATCHED` rows (one shared, cached evaluation; a failing check is a row of its own), the
 Attest dialog's earlier reviews and a new runner result history (`GET …/conformance/{key}/results`) read every record of

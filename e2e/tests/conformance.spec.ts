@@ -454,7 +454,7 @@ test("hostile rule instructions render safely in the Attest dialog", async ({ pa
   }
 });
 
-test("an administrator resets a rule stuck on a high revision and the next push applies", async ({ page, request }) => {
+test("an administrator resets a rule stuck on a high revision, cancels the reset, and after a new reset the next push applies", async ({ page, request }) => {
   await login(page);
   const adminToken = await page.evaluate(() => localStorage.getItem("toadie.auth.token"));
   expect(adminToken !== null, "the admin login must provide setup/cleanup authorization").toBe(true);
@@ -518,20 +518,52 @@ test("an administrator resets a rule stuck on a high revision and the next push 
     lastRevision = 100;
     expect(await push(rule(5, "Ignored"))).toMatchObject({ applied: false, revision: 100 });
 
-    // The admin resets it from the rule's page.
+    // The admin resets only the rule floor from the rule's page (the default choice is both floors).
     await page.goto(`/ontology/conformance/${key}`);
     await expect(page.getByRole("heading", { level: 2, name: key })).toBeVisible();
     await expect(page.getByText("Revision reset — waiting for the next push")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Cancel reset", exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "Reset revision", exact: true }).click();
     const dialog = await readyDialog(page, `Reset the revision of ${key}`);
     await expect(dialog).toContainText("stored at revision 100");
+    await expect(dialog.getByRole("radio", { name: "Rule and waivers" })).toBeChecked();
+    await dialog.getByRole("radio", { name: "Rule only" }).check();
     const reset = waitForApi(page, { method: "POST", path: `/api/v1/conformance/rules/${key}/revision-reset` });
     await dialog.getByRole("button", { name: "Reset revision", exact: true }).click();
-    expect((await reset).status()).toBe(200);
+    const resetResponse = await reset;
+    expect(resetResponse.status()).toBe(200);
+    expect(resetResponse.request().postDataJSON()).toEqual({ floor: "RULE" });
     await expect(dialog).toBeHidden();
     await expect(page.getByText("Revision reset — waiting for the next push")).toBeVisible();
     // The stored rule is untouched until a push applies.
     expect(await storedRule()).toMatchObject({ revision: 100, name: "Stuck rule" });
+
+    // Cancelling the waiting reset puts the floor back: a lower push is refused again.
+    await page.getByRole("button", { name: "Cancel reset", exact: true }).click();
+    const cancelDialog = await readyDialog(page, `Cancel the reset of ${key}`);
+    const cancelled = waitForApi(page, { method: "DELETE", path: `/api/v1/conformance/rules/${key}/revision-reset` });
+    await cancelDialog.getByRole("button", { name: "Cancel reset", exact: true }).click();
+    expect((await cancelled).status()).toBe(204);
+    await expect(cancelDialog).toBeHidden();
+    await expect(page.getByText("Revision reset — waiting for the next push")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Cancel reset", exact: true })).toHaveCount(0);
+    expect(await push(rule(5, "Refused after the cancel"))).toMatchObject({ applied: false, revision: 100 });
+    const stateRead = waitForApi(page, { method: "GET", path: `/api/v1/conformance/rules/${key}/revision-reset` });
+    await page.reload();
+    expect((await stateRead).status()).toBe(200);
+    await expect(page.getByRole("button", { name: "Reset revision", exact: true })).toBeVisible();
+    await expect(page.getByText("Revision reset — waiting for the next push")).toHaveCount(0);
+
+    // Resetting again (both floors, the default) lets the next push apply.
+    await page.getByRole("button", { name: "Reset revision", exact: true }).click();
+    const again = await readyDialog(page, `Reset the revision of ${key}`);
+    const resetAgain = waitForApi(page, { method: "POST", path: `/api/v1/conformance/rules/${key}/revision-reset` });
+    await again.getByRole("button", { name: "Reset revision", exact: true }).click();
+    const againResponse = await resetAgain;
+    expect(againResponse.status()).toBe(200);
+    expect(againResponse.request().postDataJSON()).toEqual({ floor: "BOTH" });
+    await expect(again).toBeHidden();
+    await expect(page.getByText("Revision reset — waiting for the next push")).toBeVisible();
 
     // The next push applies whatever its revision, and the floor is back at that revision.
     expect(await push(rule(5, "After the reset"))).toMatchObject({ applied: true, revision: 5 });

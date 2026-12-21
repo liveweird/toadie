@@ -183,14 +183,16 @@ admission, so a stalled body never holds a permit past it); the service call has
 The mirror is last-writer-wins on `revision`, and the waiver set on its own `revision`: a rule once pushed at a
 far-too-high revision (a typo, a counter reset at the source) ignores every later, correct push for ever, and so does a
 waiver set. The way out is an **ADMIN-only, audited action on the rule's Conformance page**
-(`/api/v1/conformance/rules/{key}/revision-reset`): `POST` resets, `GET` reads whether a reset is waiting. Order of
-answers (both): `401`, `403` (not an admin — before the disabled `404`, like every admin route), `404` while conformance
-is not enabled, `400` for a malformed path key, `404` for a key that was never pushed. Any stored rule qualifies, a
+(`/api/v1/conformance/rules/{key}/revision-reset`): `POST` resets the floor its body names (2.89.0, "Naming the floor"
+below), `GET` reads whether a reset is waiting, `DELETE` cancels one (2.89.0, "Cancelling" below). Order of answers (all
+three): `401`, `403` (not an admin — before the disabled `404`, like every admin route), `404` while conformance is not
+enabled, `400` for a malformed path key, (POST only) the body `400`/`413`, `404` for a key that was never pushed. Any stored rule qualifies, a
 deleted or closed one included.
 
 - **What it does** (`ConformanceService.resetRevisionFloors`, one `LOCK_CONFORMANCE_RULES` transaction, so it orders
-  against a push): stamps `conformance_rules.revision_reset_at` with the clock and sets `waivers_revision` to NULL.
-  Nothing else is touched: the stored rule, its records, overrides, waivers and results stay exactly as they were, and
+  against a push): for `RULE` stamps `conformance_rules.revision_reset_at` with the clock, for `WAIVERS` sets
+  `waivers_revision` to NULL, for `BOTH` (the default, and the only action before 2.89.0) does both. Nothing else is
+  touched: the stored rule, its records, overrides, waivers and results stay exactly as they were, and
   `GET /integration/conformance/v1/rules/{key}` keeps answering the STORED revision (the high one) until a push applies.
 - **The rule floor:** both floor checks of `pushRule` (the pre-lock stale answer and the one under the lock) hold only
   while `revision_reset_at` is NULL (`StoredRuleHead.holds`). The next push of ANY revision applies, and every applied
@@ -199,11 +201,12 @@ deleted or closed one included.
 - **The waiver floor:** `waivers_revision = NULL` already means "no set was ever pushed, so a first push of any revision
   applies" (V55, `WaiverHead.supersedes`), so `replaceWaivers` needs no change; the set pushed after a reset sets the
   new floor.
-- **Answers:** the POST answers
-  `{key, revision (kept), waiversRevision (the one it CLEARED, null when there was none), resetAt}`; the GET
-  `{key, revision, waiversRevision (current), resetAt}` with `resetAt` non-null exactly while a reset waits for its
-  push. A second reset while one is pending re-stamps `resetAt`. Audited as `conformance.rule_revision_reset`
-  (`byUserId`, `key`, `revision`, `waiversRevision`), once per POST that FOUND the rule (an unknown key answers `404`
+- **Answers:** the POST answers (`ConformanceRevisionResetDone`)
+  `{key, revision (kept), waiversRevision (the one a WAIVERS/BOTH reset CLEARED, null when there was none; the current
+  one after RULE), resetAt, floor}`; the GET `{key, revision, waiversRevision (current), resetAt}` with `resetAt`
+  non-null exactly while a rule reset waits for its push. A second `RULE`/`BOTH` reset while one is pending re-stamps
+  `resetAt`. Audited as `conformance.rule_revision_reset` (`byUserId`, `key`, `revision`, `waiversRevision`, `floor`),
+  once per POST that FOUND the rule (an unknown key answers `404`
   and is not audited).
 - **Operating it:** stop the source of the high revision first (fix Hammurabi's counter), then reset, then let the next
   push land. A stale in-flight push that was already on the wire may apply ONCE after the reset; the next higher
@@ -214,6 +217,24 @@ deleted or closed one included.
 - **Tests:** `ConformanceServiceTest` (stuck at 100, reset, push 5 applies and clears the marker, push 4 no longer
   applies; the waiver set likewise; unknown key; a deleted rule; a second reset), `ConformanceRoutesTest` (403/404/400,
   the audit event), `AnonymousAccessTest`, `MigrationChecksumTest`, the e2e journey in `conformance.spec.ts`.
+- **Naming the floor (2.89.0):** the POST takes an optional JSON body `{"floor": "RULE" | "WAIVERS" | "BOTH"}`
+  (`ConformanceRevisionResetRequest`; no body, an empty or blank one, or an omitted member = `BOTH`, exactly the 2.45.0
+  action).
+  `RULE` only stamps `revision_reset_at` (the waiver floor stays, so a stale waiver push in Hammurabi's retry queue is
+  still refused); `WAIVERS` only sets `waivers_revision` to NULL and leaves `resetAt` as it was (a pending `RULE` reset
+  included); `BOTH` does both. A non-empty body must be `application/json` and decode strictly: an unknown `floor`, an
+  unknown member or malformed JSON is a `400` with a fixed message that never echoes the body, and a body over 1 KiB is a
+  `413` (read before the content type is checked). Order: `401`, `403`, the disabled `404`, the path-key `400`, the body `400`/`413`, then the unknown-key `404`
+  (the attestation POST's order: no existence read before the body is valid). The answer
+  (its own schema, `ConformanceRevisionResetDone`, `floor` required) adds `floor`; its `waiversRevision` is the one a `WAIVERS`/`BOTH` reset cleared and the
+  current one after `RULE`; the GET keeps its 2.45.0 shape with no `floor` member at all. The audit event gains `floor`.
+- **Cancelling (2.89.0):** `DELETE …/revision-reset` (`ConformanceService.cancelRevisionReset`, the same lock) clears a
+  pending `revision_reset_at`, so the rule floor is back at the stored revision and a push at or below it is refused
+  again. It answers `204` whether or not a reset was waiting (same guard order as the GET; unknown key `404`; deleted and
+  closed rules qualify) and is audited as `conformance.rule_revision_reset_cancelled` only when one was. A cleared waiver
+  floor cannot be put back: its old revision is gone, and the next waiver-set push sets the new floor. There is no
+  expiry; cancel is the way out of a forgotten reset. Tests: the floor and cancel cases of `ConformanceServiceTest` and
+  `ConformanceRoutesTest` (exact JSON of the POST and GET answers), and the extended e2e journey.
 
 ## Reconciliation
 

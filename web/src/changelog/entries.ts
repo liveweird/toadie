@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.89.0",
+    date: "2026-12-21",
+    en: `**An administrator's revision reset can now lift just one floor, and a waiting reset can be cancelled.** On a rule's Conformance page, **Reset revision** asks which floor to lift: the rule's revision, the waiver set's revision, or both (as before). Lifting only the rule's floor keeps the waiver set's, so a late waiver push from Hammurabi can no longer bring back a revoked waiver. While a rule reset waits for its next push, **Cancel reset** puts the rule's floor back. A waiver set's floor that was lifted cannot be put back; the next waiver push sets it again.`,
+    pl: `**Reset rewizji może teraz zdjąć tylko jeden próg, a oczekujący reset możesz anulować.** Na stronie zgodności reguły **Zresetuj rewizję** pyta, który próg zdjąć: rewizję reguły, rewizję zestawu zwolnień albo oba (jak dotąd). Gdy zdejmujesz tylko próg reguły, próg zestawu zwolnień zostaje, więc spóźnione przekazanie zwolnień z Hammurabi nie przywróci już cofniętego zwolnienia. Dopóki reset reguły czeka na następne przekazanie, **Anuluj reset** przywraca próg reguły. Zdjętego progu zestawu zwolnień nie przywrócisz; ustawi go ponownie następne przekazanie zwolnień.`,
+  },
+  {
     version: "2.88.0",
     date: "2026-12-21",
     en: `**History and conformance results stop growing without limit.** An entity's History and a Backstage file's history now keep their newest 200 entries, and a conformance record keeps its newest 50 results per source (manual and automated counted separately). The oldest go as new ones arrive. What a record's status depends on always stays — the newest result of every kind — so statuses, due dates and \`$rules\` queries answer exactly as before. An entity's creation entry and any entry a kept version points to also stay. Both limits are settings: \`HISTORY_ENTRIES_KEPT\` and \`CONFORMANCE_RESULTS_KEPT\`.`,
