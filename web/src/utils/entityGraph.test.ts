@@ -12,9 +12,7 @@ import {
   relationsOf,
   stampReviewStatus,
   toFoldable,
-  toTreeLayoutRequest,
 } from "./entityGraph";
-import { layoutOptions, layoutPositions } from "./graphLayout";
 
 let nextEntityId = 1;
 function node(blueprint: string, identifier: string, title = identifier, findings = 0): EntityGraphNode {
@@ -330,67 +328,6 @@ describe("ownership edges fold like other relations", () => {
     });
   });
 });
-
-describe("toTreeLayoutRequest", () => {
-  const team = node("team", "t");
-  const a = node("service", "a");
-  const b = node("service", "b");
-  const graph: EntityGraph = {
-    nodes: [team, a, b],
-    edges: [
-      edge(a.id, team.id, "team", ["composition"]),
-      edge(b.id, a.id, "parent", ["composition"]),
-      edge(a.id, b.id, "peer"),
-      edge(a.id, team.id, "$team", [], true),
-    ],
-  };
-
-  test("keeps the nodes in ONE cluster and only the selected hierarchy's child-to-parent edges", () => {
-    const request = toTreeLayoutRequest(toFoldable(graph), hierarchyEdgeKeys(graph, "composition"), { ranker: "tight-tree" });
-    expect(new Set(request.nodes.map((n) => n.cluster)).size).toBe(1);
-    expect(request.nodes.map((n) => n.id)).toEqual([team.id, a.id, b.id]);
-    // Drawn orientation: the child is the source, the parent the target.
-    expect(request.edges).toEqual([
-      { sourceId: a.id, targetId: team.id },
-      { sourceId: b.id, targetId: a.id },
-    ]);
-    expect(request.options).toEqual({ ranker: "tight-tree" });
-    // The compact placement (2.84.0), with each node's blueprint as its grid.
-    expect(request.compact).toBe(true);
-    expect(request.nodes.map((n) => n.band)).toEqual(["team", "service", "service"]);
-  });
-
-  test("another hierarchy, or none, leaves no layout edge at all", () => {
-    expect(toTreeLayoutRequest(toFoldable(graph), hierarchyEdgeKeys(graph, "cost-center")).edges).toEqual([]);
-    expect(toTreeLayoutRequest(toFoldable(graph), hierarchyEdgeKeys(graph, "")).edges).toEqual([]);
-  });
-
-  test("a 3,000-node tree with $team and relation edges lays out as the tree", () => {
-    const root = node("team", "root");
-    const kids = Array.from({ length: 2999 }, (_, i) => node(i % 2 === 0 ? "service" : "user", `k${i}`));
-    const big: EntityGraph = {
-      nodes: [root, ...kids],
-      edges: kids.flatMap((k, i) => [
-        edge(k.id, i < 50 ? root.id : kids[Math.floor(i / 3)].id, "parent", ["composition"]),
-        edge(k.id, root.id, "$team", [], true),
-        edge(k.id, kids[(i * 7) % kids.length].id, "peer"),
-      ]),
-    };
-    // The options EntityGraph.tsx sends on this path: the tree-only request is used only by Show
-    // everything above the gate, where layoutOptions drops the crossing-order heuristic.
-    const options = layoutOptions(big.nodes.length, true);
-    expect(options.disableOptimalOrderHeuristic).toBe(true);
-    const positions = layoutPositions(toTreeLayoutRequest(toFoldable(big), hierarchyEdgeKeys(big, "composition"), options));
-    expect(Object.keys(positions)).toHaveLength(3000);
-    // Compact, not the pre-2.84.0 column: near square.
-    const xs = Object.values(positions).map((p) => p.x);
-    const ys = Object.values(positions).map((p) => p.y);
-    const ratio = (Math.max(...ys) - Math.min(...ys) + 64) / (Math.max(...xs) - Math.min(...xs) + 200);
-    expect(ratio).toBeGreaterThan(0.2);
-    expect(ratio).toBeLessThan(3);
-  });
-});
-
 
 describe("stampReviewStatus", () => {
   type StubNode = { id: string; type: string; data: { apiNode: { entityId: number }; review?: unknown } };

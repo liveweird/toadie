@@ -297,16 +297,17 @@ scopes. The `browser-scenario` records include the row and column windows, nonem
 and dependency group size so the timings can be compared on the same workload.
 
 F13 and F14 are opt-in Entity graph experiments for Composition and Deployment, each in a fresh
-Chromium context. Above 300 nodes, the app normally omits frames and keeps the hierarchy-only
-layout. The probe enables frame generation in each experiment's context
-while retaining the same worker request and the real frame controls and renderer. It refuses to
-run against an asset whose compiled frame gate cannot be located unambiguously. Compare mounted
+Chromium context. Before 2.86.0 the app omitted frames above 300 nodes, and the probe enabled frame
+generation in each experiment's context while retaining the same worker request and the real frame
+controls and renderer; since 2.86.0 the app frames that layout itself, and the probe serves the asset
+unchanged. It refuses to run against an asset in which it can locate neither one compiled frame gate
+nor one unconditional frame model. Compare mounted
 and viewport-intersecting frames, worker compute and round-trip time, and pan and zoom with all
 frame levels and with one. Each experiment centers both samples on the same Service or Cluster
 frame root. Pan and zoom are matched, unanimated viewport changes timed inside Chromium
 through two animation-frame callbacks. A sample records when it cannot reach those callbacks
-within the observation window. Frame elements mount in React Flow's viewport portal, including
-ones outside the viewport.
+within the observation window. Frame elements mount in React Flow's viewport portal; before 2.86.0
+that included ones outside the viewport, since 2.86.0 only those in view (with half a screen of margin).
 
 ```bash
 cd e2e

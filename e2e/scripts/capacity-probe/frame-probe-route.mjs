@@ -5,8 +5,13 @@ const VIEWPORT_INIT = /onInit:(?<initialize>[\w$]+)(?=,onNodesChange:[\w$]+,onNo
 const GRAPH_ASSET = /^\/assets\/EntityGraph-[\w-]+\.js$/
 const WORKER_ASSET = /^\/assets\/graphLayoutWorker-[\w-]+\.js$/
 
+// Since 2.86.0 the app frames the tree-only layout itself: the frame model is built
+// unconditionally, so there is no gate to lift and the asset is served as it is.
+const NATIVE_FRAMES = /(?<layout>[\w$]+)=[\w$]+\([\w$]+,[\w$]+\)(?=;return\{folded:[\w$]+,frameLayout:\k<layout>,selectedHierarchyEdges:[\w$]+,treeOnly:[\w$]+,request:)/g
+
 export function enableFrameLayout(script) {
   const gates = [...script.matchAll(FRAME_GATE)].length
+  if (gates === 0 && [...script.matchAll(NATIVE_FRAMES)].length === 1) return script
   if (gates !== 1) throw new Error(`expected exactly one compiled frame-model gate, found ${gates} frame-model gates`)
   return script.replace(FRAME_GATE, '$<layout>=$<createFrames>')
 }

@@ -60,7 +60,7 @@ export default function EntityGraphCanvas({
         edgesFocusable={false}
         proOptions={{ hideAttribution: false }}
       >
-        <ClusterFrames frames={frames} variant="hierarchy" />
+        <ClusterFrames frames={frames} variant="hierarchy" cull={isVirtualized(drawnCount)} />
         <Background />
         <Controls showInteractive={false} />
       </ReactFlow>

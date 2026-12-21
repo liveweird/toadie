@@ -278,3 +278,10 @@ export const Position = { Left: "left", Right: "right" };
 export function ViewportPortal({ children }: { children: React.ReactNode }) {
   return <div>{children}</div>;
 }
+
+// The viewport-culled frames (2.86.0) read the viewport store; the stub's canvas is never
+// measured (no size), which `framesInView` answers with every frame.
+const STUB_VIEWPORT = { paneDragging: false, transform: [0, 0, 1] as [number, number, number], width: 0, height: 0 };
+export function useViewportStore<T>(selector: (state: typeof STUB_VIEWPORT) => T): T {
+  return selector(STUB_VIEWPORT);
+}

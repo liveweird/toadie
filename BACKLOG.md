@@ -81,10 +81,6 @@ promotes it. A finished item is removed, not ticked.
   never pruned. Options: the newest N per entity or record, an age prune, a byte budget, or only a telemetry warning.
   Related: every attestation waits for the `conformance_rules` writer lock holding a pooled connection, so attests queued
   behind a long reconciler write each pin one; revisit if reconciliation of a large scope gets slow.
-- [new] **Bulk change over more than 200 entities.** 2.38.0 caps one bulk change at 200
-  entities in one request (the import's cap) and disables Confirm above it. Larger selections would
-  need client-side chunking into 200-entity requests with progress and partial-failure reporting.
-
 - [new] **Raise the `$rules`/`$violations` cap.** 2.42.0 refuses a query reading either field when
   the workspace holds more than 100,000 current records across ACTIVE rules (a
   `WORKSPACE_TOO_LARGE` diagnostic), because the facts are loaded whole for every record. Either
@@ -118,10 +114,4 @@ up to the 10,000-entity cap: typical payloads (~517 B per entity), rich (~1.1 KB
 on, 2 CPUs, and sources none and all. Each item quotes the probe figure that confirmed it.
 Measured again on 2026-12-19 with 2.74.4 (typical and rich, reads, queries and writes; no browser
 phase, conformance off): no server error. The limit is 640 MiB since 2.74.5.
-
-- [new] **Bound hierarchy frame placement on the Entity graph's large canvas.** The F13
-  experiment at 9,941 nodes mounted 1,517 Composition frames and placed one Service root about
-  167 million layout pixels from the origin. With all levels on, the matched viewport changes
-  exceeded the paint observation window. Profile frame separation and off-screen frame mounting,
-  then repeat F13 and F14 before enabling frames above the current 300-node gate.
 

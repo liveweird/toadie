@@ -3,6 +3,7 @@ import type { ParseKeys } from "i18next";
 import { useTranslation } from "react-i18next";
 import type { EntityBulkResult, EntityBulkStatus } from "../api/entities";
 import { bulkCounts, formatBulkValue } from "../utils/entityBulk";
+import type { BulkPendingRow } from "../utils/entityBulkRun";
 import DataTable from "./DataTable";
 
 // The app-wide colour vocabulary: teal = stored (or would be), gray = nothing to do, red = nothing stored.
@@ -31,6 +32,38 @@ const STATUS_LABEL: Record<"check" | "apply", Record<EntityBulkStatus, ParseKeys
     ERROR: "entityBulk.status.ERROR",
   },
 };
+
+// A run's entities that finished without a verdict: orange = may have been written, gray = nothing was sent.
+const PENDING_COLOR: Record<BulkPendingRow["kind"], string> = { unknown: "orange", notSent: "gray" };
+const PENDING_LABEL: Record<BulkPendingRow["kind"], ParseKeys> = {
+  unknown: "entityBulk.status.UNKNOWN",
+  notSent: "entityBulk.status.NOT_SENT",
+};
+const PENDING_DETAIL: Record<BulkPendingRow["kind"], ParseKeys> = {
+  unknown: "entityBulk.pending.unknown",
+  notSent: "entityBulk.pending.notSent",
+};
+
+/** A selection can now be thousands of rows: the table mounts at most this many (the summary still counts every one). */
+const MAX_DISPLAYED_ROWS = 500;
+
+type DisplayRow = { kind: "result"; row: EntityBulkResult } | { kind: "pending"; row: BulkPendingRow };
+
+/** Over the cap the rows with no verdict come first (unknown, then not sent), then the failed ones, then the done ones. */
+function attentionRank(entry: DisplayRow): number {
+  if (entry.kind === "pending") return entry.row.kind === "unknown" ? 0 : 1;
+  return entry.row.status === "INVALID" || entry.row.status === "STALE" || entry.row.status === "ERROR" ? 2 : 3;
+}
+
+/** The rows to mount: in request order while they fit, else by `attentionRank` (stable: request order within a rank). */
+function displayRows(rows: readonly EntityBulkResult[], pending: readonly BulkPendingRow[]): DisplayRow[] {
+  const all: DisplayRow[] = [
+    ...rows.map((row): DisplayRow => ({ kind: "result", row })),
+    ...pending.map((row): DisplayRow => ({ kind: "pending", row })),
+  ];
+  if (all.length <= MAX_DISPLAYED_ROWS) return all;
+  return all.toSorted((a, b) => attentionRank(a) - attentionRank(b)).slice(0, MAX_DISPLAYED_ROWS);
+}
 
 /** A result row's entity as plain text (identifier, then title; `#id` when it is gone) — shared with the bulk review's table. */
 export function BulkResultEntity({ row }: { row: { id: number; identifier?: string; title?: string } }) {
@@ -92,13 +125,19 @@ function ChangeCell({ row }: { row: EntityBulkResult }) {
 export default function EntityBulkResults({
   rows,
   mode,
+  pending = [],
 }: {
   rows: readonly EntityBulkResult[];
   mode: "check" | "apply";
+  /** 2.85.0: the entities a stopped or failed chunked run left without a verdict. */
+  pending?: readonly BulkPendingRow[];
 }) {
   const { t } = useTranslation();
   const counts = bulkCounts(rows);
   const failed = counts.INVALID + counts.STALE + counts.ERROR;
+  const unknown = pending.filter((row) => row.kind === "unknown").length;
+  const shown = displayRows(rows, pending);
+  const total = rows.length + pending.length;
   return (
     <Stack gap="xs">
       <Text size="sm" fw={500}>
@@ -108,6 +147,16 @@ export default function EntityBulkResults({
           failed,
         })}
       </Text>
+      {pending.length > 0 && (
+        <Text size="sm" fw={500}>
+          {t("entityBulk.summary.pending", { unknown, notSent: pending.length - unknown })}
+        </Text>
+      )}
+      {shown.length < total && (
+        <Text size="xs" c="dimmed">
+          {t("entityBulk.results.limited", { shown: shown.length, total })}
+        </Text>
+      )}
       <Table.ScrollContainer minWidth={640}>
         <DataTable label={t("entityBulk.resultsTableLabel")}>
           <Table.Thead>
@@ -119,26 +168,45 @@ export default function EntityBulkResults({
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody>
-            {rows.map((row) => (
-              <Table.Tr key={row.id}>
-                <Table.Td>
-                  <BulkResultEntity row={row} />
-                </Table.Td>
-                <Table.Td>
-                  <Badge variant="light" size="sm" color={STATUS_COLOR[row.status]}>
-                    {t(STATUS_LABEL[mode][row.status])}
-                  </Badge>
-                </Table.Td>
-                <Table.Td>
-                  <ChangeCell row={row} />
-                </Table.Td>
-                <Table.Td>
-                  <Text size="sm" c="dimmed">
-                    {row.message ?? ""}
-                  </Text>
-                </Table.Td>
-              </Table.Tr>
-            ))}
+            {shown.map((entry) =>
+              entry.kind === "pending" ? (
+                <Table.Tr key={entry.row.id}>
+                  <Table.Td>
+                    <BulkResultEntity row={entry.row} />
+                  </Table.Td>
+                  <Table.Td>
+                    <Badge variant="light" size="sm" color={PENDING_COLOR[entry.row.kind]}>
+                      {t(PENDING_LABEL[entry.row.kind])}
+                    </Badge>
+                  </Table.Td>
+                  <Table.Td />
+                  <Table.Td>
+                    <Text size="sm" c="dimmed">
+                      {t(PENDING_DETAIL[entry.row.kind])}
+                    </Text>
+                  </Table.Td>
+                </Table.Tr>
+              ) : (
+                <Table.Tr key={entry.row.id}>
+                  <Table.Td>
+                    <BulkResultEntity row={entry.row} />
+                  </Table.Td>
+                  <Table.Td>
+                    <Badge variant="light" size="sm" color={STATUS_COLOR[entry.row.status]}>
+                      {t(STATUS_LABEL[mode][entry.row.status])}
+                    </Badge>
+                  </Table.Td>
+                  <Table.Td>
+                    <ChangeCell row={entry.row} />
+                  </Table.Td>
+                  <Table.Td>
+                    <Text size="sm" c="dimmed">
+                      {entry.row.message ?? ""}
+                    </Text>
+                  </Table.Td>
+                </Table.Tr>
+              ),
+            )}
           </Table.Tbody>
         </DataTable>
       </Table.ScrollContainer>

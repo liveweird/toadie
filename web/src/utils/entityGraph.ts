@@ -1,7 +1,6 @@
 import type { CSSProperties } from "react";
 import type { EntityGraph, EntityGraphEdge, EntityGraphNode } from "../api/entities";
 import type { Blueprint } from "../api/blueprints";
-import { toTreeRequest, type LayoutOptions, type LayoutRequest } from "./graphLayout";
 import type { HierarchyNode } from "./hierarchy";
 import { relationTier, withinFocus, type Tier } from "./tiers";
 
@@ -77,34 +76,6 @@ export function hierarchyEdgeKeys(graph: EntityGraph, hierarchyId: string): Read
     graph.edges
       .filter((edge) => !edge.ownership && edge.hierarchies.includes(hierarchyId))
       .map(entityGraphEdgeKey),
-  );
-}
-
-/**
- * The layout request of "Show everything" above the large-graph gate (2.51.0): ONLY the selected
- * hierarchy's tree reaches dagre — every node in ONE cluster (so no compound graph and no blueprint
- * frames), and just the child→parent hierarchy edges, in the orientation they are drawn in. Every
- * relation and `$team` edge is still DRAWN (`materializeLayout` takes the full folded graph); they
- * merely do not take part in the layout. dagre 3.1.4 spreads chunks of up to 65,535 values into
- * `Math.max(...)`, which a Chromium worker's argument limit (about 63.5k) refuses once the
- * compound graph's internal node count passes it (a `RangeError` at about 990 entities with
- * blueprint clusters and `$team` edges); one cluster keeps the internal graph under twice the entities.
- */
-export function toTreeLayoutRequest(
-  graph: {
-    nodes: readonly { id: string; blueprint?: string }[];
-    edges: readonly { sourceId: string; targetId: string; field: string }[];
-  },
-  hierarchyEdges: ReadonlySet<string>,
-  options?: LayoutOptions,
-): LayoutRequest {
-  return toTreeRequest(
-    graph,
-    (e) => hierarchyEdges.has(entityGraphEdgeKey({ sourceId: e.sourceId, targetId: e.targetId, relation: e.field })),
-    options,
-    // The loose entities' grids: one per blueprint (by identifier, so two blueprints sharing a
-    // title never share a grid).
-    (node) => node.blueprint,
   );
 }
 

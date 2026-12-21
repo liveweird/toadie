@@ -8,6 +8,7 @@ import {
   edgeLabel,
   filterGraph,
   FOLDED_EDGE_STYLE,
+  framesInView,
   GRAPH_NODE_HEIGHT,
   GRAPH_NODE_WIDTH,
   isVirtualized,
@@ -681,3 +682,25 @@ describe("layoutPositions when dagre crashes", () => {
     expect(layout).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("framesInView", () => {
+  const frame = (key: string, x: number, y: number, width = 100, height = 100) => ({ key, label: key, x, y, width, height });
+  const frames = [frame("near", 0, 0), frame("far", 10_000, 10_000), frame("around", -5_000, -5_000, 20_000, 20_000)];
+
+  test("keeps the frames in view, with half a screen of margin, and those around the view", () => {
+    // A 1,000 x 500 canvas at zoom 1 showing flow (0,0)-(1000,500): with margin (-500,-250)-(1500,750).
+    expect(framesInView(frames, [0, 0, 1], 1000, 500).map((f) => f.key)).toEqual(["near", "around"]);
+    expect(framesInView([frame("margin", 1_400, 700)], [0, 0, 1], 1000, 500)).toHaveLength(1);
+    expect(framesInView([frame("beyond", 1_600, 0)], [0, 0, 1], 1000, 500)).toHaveLength(0);
+  });
+
+  test("follows the pan and the zoom", () => {
+    // Panned so flow (10000,10000) is the top-left corner at zoom 0.1: 10,000 x 5,000 of flow.
+    expect(framesInView(frames, [-1_000, -1_000, 0.1], 1000, 500).map((f) => f.key)).toEqual(["far", "around"]);
+  });
+
+  test("keeps every frame before the canvas is measured", () => {
+    expect(framesInView(frames, [0, 0, 1], 0, 0)).toBe(frames);
+  });
+});
+

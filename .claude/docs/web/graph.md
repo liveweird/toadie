@@ -218,8 +218,9 @@ level offered again. *Tree-only layout*: dagre 3.1.4's `applyWithChunking` sprea
 `Math.max(...)`, and a compound graph (blueprint clusters) with `$team` edges passes the roughly 63.5k arguments a
 Chromium worker accepts from about 970 entities (64,560 at 992 nodes), so **Show everything** above the gate threw a
 `RangeError` and showed the layout-failed Alert at every rung from 2,500. Above the gate (`showAll` with more than 300
-drawn nodes) `toTreeLayoutRequest` (`utils/entityGraph.ts`) lays out ONLY the selected hierarchy's tree: every node
-in ONE cluster key (a flat, unframed layout) and just the child→parent hierarchy edges in their drawn orientation, while
+drawn nodes) `framedTreeLayoutRequest` (`utils/entityHierarchyFrames.ts`, 2.86.0; `toTreeLayoutRequest` before) lays
+out ONLY the selected hierarchy's tree: every node in ONE cluster key (no dagre compound graph) and just the
+child→parent edges of the frame tree (below) in their drawn orientation, while
 every relation and `$team` edge is still DRAWN from the folded graph (`materializeLayout`); at or below the gate layout
 is unchanged. *Compact placement (2.84.0, both canvases):* the tree-only request carries `compact: true` and a `band`
 per node (the blueprint identifier on the Entity graph, the kind on the Graph page), and `layoutPositions` hands it to
@@ -237,7 +238,27 @@ It does NOT fit 10,000 entities on screen: on a 1,440 x 900 window the fit stays
 third of the canvas (the canvas zoom floor below). Measured in Chromium on the same data (three runs each): the first
 draw takes about 8.4 s instead of 6.4 s, because about half the graph is now in view at the floor (2,970 nodes and
 23,400 edges mounted, against 171 and 17,700 for the column), while a drag across the canvas blocks the page for
-about 12 s instead of 42 s; accepted by the user on 2026-12-21.
+about 12 s instead of 42 s; accepted by the user on 2026-12-21. *Frames above the gate (2.86.0, Entity graph only):*
+the tree-only layout is framed too. Its placement tree IS the frame tree (`hierarchyFrameLayout` over the folded
+graph): each frame's direct members hang under its entity and each nested frame under its parent's, so placement and
+frames can never disagree about a node with two parents. Each framed node is sent `framed: true`, and the compact
+layout reserves the frame's padding (16 px) and header (20 px) around that subtree's box, so the frame drawn around the
+members' live positions IS that box: frames nest inside their parent's and never overlap a sibling's, and the canvas
+skips the pairwise frame separation (`separateHierarchyFrameNodes`, `framesSeparated`) that the dagre path needs. That
+separation is what the F13 experiment had run on the pre-2.84.0 tree layout, pushing one Service root about 167
+million px from the origin; it is O(n²) in a group's units and cumulative down the tree. Above the virtualization
+threshold `ClusterFrames` mounts only the frames in view (`cull`, `framesInView` in `utils/graphLayout.ts`: half a
+screen of margin, a frame around the whole view counts), the way `onlyRenderVisibleElements` mounts the nodes; frame
+bounds are computed with loops, not a `Math.min(...)` spread a top frame's thousands of members would overflow.
+Measured 2026-12-21 on a throwaway stack of 9,959 entities: with "composition" all 2,761 frames nest and none
+overlap, the framed canvas is 36,562 x 30,728 px (31,276 x 25,608 unframed, so about a fifth larger each way) and the
+layout plus frame model take 31 ms; "deployment" has 6 frames on 18,748 x 15,148 (18,684 x 14,992 unframed). In
+Chromium (1,440 x 900, against 2.84.0 over the same database): the first draw is no slower (7.7-13.7 s against
+8.1-14.6 s, three runs each), with 2,360 frame elements mounted at the 0.05 floor (memoised, culled to the view plus
+half a screen); four zoom-in steps from the fit take about 18 s instead of about 14 s (13.7-21.6 s against 13.5-14.1
+s on a quiet machine), with 796 frames and about 13,300 edges mounted after them against about 7,800 edges; and
+turning a frame level off or on blocks the page for several seconds (about 5-10 s, against under 0.5-4 s without
+frames), because the canvas repaints every node.
 If the worker STILL fails (`error`, not `timeout`), the page shows
 `GraphLayoutGate kind="tooLarge"`: the SAME Alert title as the generic failure
 (`e2e/scripts/capacity-probe/browser-scenarios.mjs` matches it as `layout-failed`), the `common.graphLayout.tooLarge`
@@ -245,18 +266,20 @@ body, no Retry (it would fail identically) and a **Show top level** button (back
 `leaveShowAll` when no top level fits); timeouts and every other failure keep the generic Alert with Retry.
 `src/test/reactFlowStub.tsx` surfaces each node's `type` and `draggable` (`data-node-type`, `data-node-draggable`) for
 the group assertions. Enforcement: `graphGroups.test.ts`, `useLargeGraphGate.test.ts` ("with groups"),
-`entityGraph.test.ts` (`toTreeLayoutRequest`), `compactTreeLayout.test.ts`, `EntityGroupNode.test.tsx`, `EntityGraph.layout.test.tsx` ("group roots
+`entityHierarchyFrames.test.ts` (`framedTreeLayoutRequest`), `compactTreeLayout.test.ts`, `graphLayout.test.ts`
+(`framesInView`), `EntityGroupNode.test.tsx`, `EntityGraph.layout.test.tsx` ("group roots
 for flat entities") and e2e `entity-graph.spec.ts`. *The Graph page's twin (2.60.0).* `pages/Graph.tsx` applies the same
 rule above the gate (`showAll` with more than 300 drawn nodes): `toContainmentTreeLayoutRequest`
-(`utils/graphLayout.ts`, over the shared `toTreeRequest` that `entityGraph.ts#toTreeLayoutRequest` now also delegates
-to) lays out every node in ONE cluster with ONLY the drawn containment edges — those whose `field` passes
+(`utils/graphLayout.ts`, over the shared `toTreeRequest` that `entityHierarchyFrames.ts#framedTreeLayoutRequest` also
+delegates to) lays out every node in ONE cluster with ONLY the drawn containment edges — those whose `field` passes
 `isContainmentField` (`utils/hierarchy.ts`: the five single-parent fields plus
 `spec.children`/`spec.memberOf`/`spec.members`, the Hierarchy view's definition) — ALL pointing child to parent, like
 the Entity graph's tree (the parent-declared `spec.children`/`spec.members` edges, drawn parent to child, are REVERSED
 for the layout request only, and identical (source, target) pairs are sent once, so a Group's `spec.memberOf` plus the
 group's `spec.members` is one edge, never a two-node cycle); the drawn edges are untouched and every relation edge is
-still drawn from the folded graph. **Namespace frames are not drawn in this mode** (one cluster, a flat unframed layout,
-like the Entity graph's: the page passes no frames while the laid-out job was tree-only, `baseLayout.treeOnly`); at or
+still drawn from the folded graph. **Namespace frames are not drawn in this mode** (one cluster, a flat unframed layout:
+the page passes no frames while the laid-out job was tree-only, `baseLayout.treeOnly`; unlike the Entity graph's
+hierarchy frames since 2.86.0); at or
 below the gate the namespace clusters and frames are unchanged. A layout that still fails with `error` shows
 `GraphLayoutGate kind="tooLarge"` (same title, `common.graphLayout.tooLarge` body, no Retry, **Show top level** or, with
 no fitting top level, `leaveShowAll`); a timeout keeps the generic Alert with Retry. Enforcement: `graphLayout.test.ts`

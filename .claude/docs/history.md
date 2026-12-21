@@ -209,6 +209,12 @@ since 2.83.0 the GraphQL `errors` field and the MCP `ontology_errors` tool read 
 as before; list/read, export, bulk change, import merge and the GraphQL/MCP entity reads stay unshared — `.claude/docs/security.md` "A
 shared read holds only its own working set, beside the generation it leased").
 
+Since 2.85.0 the bulk change accepts any number of selected entities: the SPA sends the preview, the "no longer declared"
+discovery and the real run as consecutive requests of at most 200 (the server's cap, unchanged), with "N of M entities"
+progress, a Stop between requests and a partial-failure report (done, failed, result unknown, not sent); each request is a
+run of its own with its own `bulkId` — `.claude/docs/web/bulk-change.md` "Chunked runs". Mark as reviewed keeps its
+200-entity cap.
+
 Since 2.50.0 the entity editor's reference pickers (relation, team, `format: team|user`, and the bulk-change value
 editor) load lazily: nothing is requested until a picker is opened, then one server-searched page of 50 (`q`, debounced)
 — `.claude/docs/web/entity-sources.md` "Entity reference pickers".
@@ -218,7 +224,9 @@ large-graph limit — one synthetic, never-persisted group node per blueprint fo
 gate lays out only the hierarchy tree (one cluster, hierarchy edges; every edge still drawn), with a clear "too large to
 lay out" message if that still fails — `.claude/docs/web/graph.md` "Group roots and the tree-only layout". Since
 2.84.0 that layout, on both canvases, nests each subtree beside its parent and packs the trees and one grid per
-blueprint (or kind) of the unlinked nodes into a near-square canvas instead of one tall column.
+blueprint (or kind) of the unlinked nodes into a near-square canvas instead of one tall column. Since 2.86.0 the
+Entity graph's tree-only layout is framed too: the compact layout reserves each hierarchy frame's room around its
+branch, so frames nest and never overlap without separation, and only the frames in view are mounted.
 
 Since 2.60.0 an entity list page and a single read fetch (and reserve) only the rows their answer consults — the
 findings' existence checks, the effective team's ownership hops, mirror landings and forward aggregation candidates,

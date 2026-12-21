@@ -270,7 +270,7 @@ export type EntityBulkResult = components["schemas"]["EntityBulkResult"];
 export type EntityBulkStatus = components["schemas"]["EntityBulkStatus"];
 export type EntityBulkOperation = EntityBulkChangeRequest["operation"];
 
-/** The server's per-request cap on targets (`MAX_IMPORT_DOCUMENTS`). */
+/** The server's per-REQUEST cap on targets (`MAX_IMPORT_DOCUMENTS`): the chunk size of a bulk run, not a limit on the selection (2.85.0). */
 export const MAX_BULK_CHANGE_ENTITIES = 200;
 
 /** The dry-run: identical request rules and per-row classification, nothing stored or audited. */
