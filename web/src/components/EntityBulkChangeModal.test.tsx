@@ -5,6 +5,7 @@ import { renderWithProviders, screen, waitFor, within } from "../test/render";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
 import { blueprintResponse, entityResponse, pageOf } from "../test/fixtures";
 import type { EntityBulkChangeResponse } from "../api/entities";
+import { clearSession } from "../api/session";
 import EntityBulkChangeModal, { type BulkTarget } from "./EntityBulkChangeModal";
 
 const BLUEPRINT = blueprintResponse({
@@ -36,7 +37,9 @@ const PREVIEW: EntityBulkChangeResponse = {
 
 type Calls = { check: unknown[]; apply: unknown[]; stale: unknown[] };
 
-function setup(overrides: { check?: MockRoute["respond"]; apply?: MockRoute["respond"]; stale?: MockRoute["respond"] } = {}) {
+function setup(
+  overrides: { check?: MockRoute["respond"]; apply?: MockRoute["respond"]; stale?: MockRoute["respond"]; targets?: BulkTarget[] } = {},
+) {
   const calls: Calls = { check: [], apply: [], stale: [] };
   const fetchMock = mockFetch([
     {
@@ -76,10 +79,11 @@ function setup(overrides: { check?: MockRoute["respond"]; apply?: MockRoute["res
   const onApplied = vi.fn();
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const invalidate = vi.spyOn(queryClient, "invalidateQueries");
-  renderWithProviders(<EntityBulkChangeModal blueprint={BLUEPRINT} targets={TARGETS} onClose={onClose} onApplied={onApplied} />, {
-    queryClient,
-  });
-  return { calls, onClose, onApplied, invalidate };
+  const view = renderWithProviders(
+    <EntityBulkChangeModal blueprint={BLUEPRINT} targets={overrides.targets ?? TARGETS} onClose={onClose} onApplied={onApplied} />,
+    { queryClient },
+  );
+  return { calls, onClose, onApplied, invalidate, unmount: view.unmount };
 }
 
 async function pickField(user: ReturnType<typeof userEvent.setup>, label: string) {
@@ -435,5 +439,195 @@ describe("EntityBulkChangeModal", () => {
     await pickField(user, "Stage");
     expect(screen.getByRole("radio", { name: "Set" })).toBeEnabled();
     expect(screen.queryByText("No longer declared")).not.toBeInTheDocument();
+  });
+  describe("more than 200 entities (2.85.0)", () => {
+    const MANY: BulkTarget[] = Array.from({ length: 450 }, (_, i) => ({ id: i + 1, identifier: `e${i + 1}`, title: `E ${i + 1}` }));
+    const echo = (init: RequestInit | undefined, status: "UPDATED" | "UNCHANGED" = "UPDATED") => {
+      const body = JSON.parse(init?.body as string) as { entities: { id: number; updatedAt?: number }[] };
+      return jsonResponse(200, {
+        bulkId: "b",
+        results: body.entities.map(({ id }) => ({ id, identifier: `e${id}`, title: `E ${id}`, status, updatedAt: id * 10, before: "beta", after: "live" })),
+      });
+    };
+
+    test("the preview and the real run go out as 200 + 200 + 50, each row with its own stamp, and the discovery too", async () => {
+      const user = userEvent.setup();
+      const { calls, onApplied } = setup({
+        targets: MANY,
+        check: (_url, init) => echo(init),
+        apply: (_url, init) => echo(init),
+      });
+      await waitFor(() => expect(calls.stale.map((body) => (body as { entities: number[] }).entities.length)).toEqual([200, 200, 50]));
+      expect(screen.getByText(/450 entities|3 requests of at most 200/)).toBeInTheDocument();
+      await pickField(user, "Stage");
+      await setStage(user, "live");
+      await user.click(screen.getByRole("button", { name: "Preview" }));
+      expect(await screen.findByText("Will be updated: 450, unchanged: 0, cannot be changed: 0.")).toBeInTheDocument();
+      expect((calls.check as { entities: unknown[] }[]).map((body) => body.entities.length)).toEqual([200, 200, 50]);
+
+      await user.click(screen.getByRole("button", { name: "Apply to 450 entities" }));
+      expect(await screen.findByText("Updated: 450, unchanged: 0, not changed: 0.")).toBeInTheDocument();
+      const sent = calls.apply as { entities: { id: number; updatedAt?: number }[] }[];
+      expect(sent.map((body) => body.entities.length)).toEqual([200, 200, 50]);
+      expect(sent.flatMap((body) => body.entities).map((entity) => entity.id)).toEqual(MANY.map((target) => target.id));
+      expect(sent[2].entities[49]).toEqual({ id: 450, updatedAt: 4500 });
+      expect(onApplied).toHaveBeenCalledTimes(1);
+      expect(onApplied.mock.calls[0][0]).toHaveLength(450);
+    });
+
+    test("progress reads 'N of M entities' and Stop takes effect after the request in flight", async () => {
+      const user = userEvent.setup();
+      let releaseFirst: (response: Response) => void = () => {};
+      let call = 0;
+      const { calls, onApplied } = setup({
+        targets: MANY,
+        check: (_url, init) => echo(init),
+        apply: (_url, init) => {
+          call += 1;
+          if (call === 1) return new Promise<Response>((resolve) => (releaseFirst = resolve)) as unknown as Response;
+          return echo(init);
+        },
+      });
+      await pickField(user, "Stage");
+      await setStage(user, "live");
+      await user.click(screen.getByRole("button", { name: "Preview" }));
+      await user.click(await screen.findByRole("button", { name: "Apply to 450 entities" }));
+      expect(await screen.findByText("Applying: 0 of 450 entities")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Stop" }));
+      expect(screen.getByRole("button", { name: /Stopping after this request/ })).toBeDisabled();
+      releaseFirst(echo({ body: JSON.stringify(calls.apply[0]) } as RequestInit));
+
+      expect(await screen.findByText("You stopped the run after 200 of 450 entities. The rest was not sent.")).toBeInTheDocument();
+      expect(calls.apply).toHaveLength(1);
+      expect(screen.getByText("Updated: 200, unchanged: 0, not changed: 0.")).toBeInTheDocument();
+      expect(screen.getByText("Result unknown: 0, not sent: 250.")).toBeInTheDocument();
+      // Only the rows that went through leave the page's selection.
+      expect(onApplied.mock.calls[0][0]).toHaveLength(200);
+    });
+
+    test("a failed request stops the run: done rows keep their results, its rows are unknown, the rest not sent", async () => {
+      const user = userEvent.setup();
+      let call = 0;
+      const { calls, onApplied } = setup({
+        targets: MANY,
+        check: (_url, init) => echo(init),
+        apply: (_url, init) => {
+          call += 1;
+          if (call === 2) return jsonResponse(503, { title: "down", status: 503 });
+          return echo(init);
+        },
+      });
+      await pickField(user, "Stage");
+      await setStage(user, "live");
+      await user.click(screen.getByRole("button", { name: "Preview" }));
+      await user.click(await screen.findByRole("button", { name: "Apply to 450 entities" }));
+
+      expect(await screen.findByText("Updated: 200, unchanged: 0, not changed: 0.")).toBeInTheDocument();
+      expect(screen.getByText("Result unknown: 200, not sent: 50.")).toBeInTheDocument();
+      expect(screen.getByText(/The run stopped after 200 of 450 entities\./)).toBeInTheDocument();
+      expect(calls.apply).toHaveLength(2);
+      expect(onApplied.mock.calls[0][0]).toHaveLength(200);
+    });
+
+    test("a failure of the first request keeps the dialog on the preview with the old single-request message", async () => {
+      const user = userEvent.setup();
+      setup({ targets: MANY, check: (_url, init) => echo(init), apply: () => jsonResponse(503, { title: "down", status: 503 }) });
+      await pickField(user, "Stage");
+      await setStage(user, "live");
+      await user.click(screen.getByRole("button", { name: "Preview" }));
+      await user.click(await screen.findByRole("button", { name: "Apply to 450 entities" }));
+      expect(await screen.findByText(/The result is unknown/)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Apply to 450 entities" })).toBeDisabled();
+    });
+
+    test("leaving the page mid-run sends no further request", async () => {
+      const user = userEvent.setup();
+      let release: (response: Response) => void = () => {};
+      let call = 0;
+      const { calls, unmount } = setup({
+        targets: MANY,
+        check: (_url, init) => echo(init),
+        apply: (_url, init) => {
+          call += 1;
+          if (call === 1) return new Promise<Response>((resolve) => (release = resolve)) as unknown as Response;
+          return echo(init);
+        },
+      });
+      await pickField(user, "Stage");
+      await setStage(user, "live");
+      await user.click(screen.getByRole("button", { name: "Preview" }));
+      await user.click(await screen.findByRole("button", { name: "Apply to 450 entities" }));
+      await screen.findByText("Applying: 0 of 450 entities");
+      unmount();
+      release(echo({ body: JSON.stringify(calls.apply[0]) } as RequestInit));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(calls.apply).toHaveLength(1);
+    });
+
+    test("a login replaced mid-run stops it before the next request and reports the rest as not sent", async () => {
+      const user = userEvent.setup();
+      let call = 0;
+      const { calls, onApplied } = setup({
+        targets: MANY,
+        check: (_url, init) => echo(init),
+        apply: (_url, init) => {
+          call += 1;
+          clearSession();
+          return echo(init);
+        },
+      });
+      await pickField(user, "Stage");
+      await setStage(user, "live");
+      await user.click(screen.getByRole("button", { name: "Preview" }));
+      await user.click(await screen.findByRole("button", { name: "Apply to 450 entities" }));
+      expect(await screen.findByText("Result unknown: 0, not sent: 250.")).toBeInTheDocument();
+      expect(calls.apply).toHaveLength(1);
+      expect(call).toBe(1);
+      expect(onApplied.mock.calls[0][0]).toHaveLength(200);
+    });
+
+    test("an apply does not refire the discovery; coming back to the form after a refused apply refreshes it", async () => {
+      const user = userEvent.setup();
+      const done = setup({ targets: MANY, check: (_url, init) => echo(init), apply: (_url, init) => echo(init) });
+      await waitFor(() => expect(done.calls.stale).toHaveLength(3));
+      await pickField(user, "Stage");
+      await setStage(user, "live");
+      await user.click(screen.getByRole("button", { name: "Preview" }));
+      await user.click(await screen.findByRole("button", { name: "Apply to 450 entities" }));
+      await screen.findByText("Updated: 450, unchanged: 0, not changed: 0.");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(done.calls.stale).toHaveLength(3);
+    });
+
+    test("a refused first apply invalidates the discovery; Back refetches it", async () => {
+      const user = userEvent.setup();
+      const refused = setup({ targets: MANY, check: (_url, init) => echo(init), apply: () => jsonResponse(503, { title: "down", status: 503 }) });
+      await waitFor(() => expect(refused.calls.stale).toHaveLength(3));
+      await pickField(user, "Stage");
+      await setStage(user, "live");
+      await user.click(screen.getByRole("button", { name: "Preview" }));
+      await user.click(await screen.findByRole("button", { name: "Apply to 450 entities" }));
+      await screen.findByText(/The result is unknown/);
+      expect(refused.calls.stale).toHaveLength(3);
+      await user.click(screen.getByRole("button", { name: "Back" }));
+      await waitFor(() => expect(refused.calls.stale).toHaveLength(6));
+    });
+
+    test("a failed preview request shows the inline error and no half preview", async () => {
+      const user = userEvent.setup();
+      let call = 0;
+      setup({
+        targets: MANY,
+        check: (_url, init) => {
+          call += 1;
+          return call === 2 ? jsonResponse(429, { title: "busy", status: 429 }) : echo(init);
+        },
+      });
+      await pickField(user, "Stage");
+      await setStage(user, "live");
+      await user.click(screen.getByRole("button", { name: "Preview" }));
+      expect(await screen.findByText(/The server is busy/)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Preview" })).toBeInTheDocument();
+    });
   });
 });
