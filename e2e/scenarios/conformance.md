@@ -1,4 +1,4 @@
-# ADR conformance (Hammurabi rules, scope, records and manual attestation, 2.39.0, 2.40.0; hostile instructions, 2.43.0; revision reset, 2.45.0)
+# ADR conformance (Hammurabi rules, scope, records and manual attestation, 2.39.0, 2.40.0; hostile instructions, 2.43.0; revision reset, 2.45.0; floor choice and cancel, 2.89.0)
 
 - **Spec**: [tests/conformance.spec.ts](../tests/conformance.spec.ts)
 - **Actors**: the seed administrator (`admin@toadie.local`) and one throwaway integration client of
@@ -86,31 +86,39 @@ skips locally without `CONFORMANCE_ENABLED` and fails under `CI`.
      never painted beside `(hammurabi.example)`; typing a note works and **Cancel** closes the dialog.
 4. In a `finally` the journey withdraws both rules, revokes the client and deletes the entity and the blueprint.
 
-## Scenario: an administrator resets a rule stuck on a high revision and the next push applies
+## Scenario: an administrator resets a rule stuck on a high revision, cancels the reset, and after a new reset the next push applies
 
 The mirror is last-writer-wins on `revision`, so a rule once pushed at a far-too-high revision ignores every later
-push (2.45.0, V57). The journey uses its own throwaway blueprint `e2e-conf-reset-…`, one `rules`-scope integration
-client and ONE rule under a unique `ADR-<nine digits>` key; like the others it skips locally without
-`CONFORMANCE_ENABLED` and fails under `CI`.
+push (2.45.0, V57). Since 2.89.0 the reset names the floor it lifts and a waiting reset can be cancelled. The journey
+uses its own throwaway blueprint `e2e-conf-reset-…`, one `rules`-scope integration client and ONE rule under a unique
+`ADR-<nine digits>` key; like the others it skips locally without `CONFORMANCE_ENABLED` and fails under `CI`.
 
 1. The admin signs in, probes `GET /api/v1/conformance/status`, creates the blueprint and the client, and the
    key pushes the rule at revision 100, then again at revision 5.
    - *Expected*: `200`; the first push `applied: true` at revision 100; the second `applied: false` and still
      answering revision 100 (the rule is stuck).
 2. The admin opens the rule's page `/ontology/conformance/{key}`.
-   - *Expected*: the heading is the key; there is a **Reset revision** button and no "Revision reset — waiting
-     for the next push" badge.
-3. The admin clicks **Reset revision**, waits for the **Reset the revision of {key}** dialog and confirms (the `POST
-   /api/v1/conformance/rules/{key}/revision-reset` is registered before the click).
-   - *Expected*: the dialog names "stored at revision 100"; the `POST` is `200`; the dialog closes; the gray
-     "Revision reset — waiting for the next push" badge shows; the machine read of the rule still answers
-     revision 100 and the old name (the reset changes nothing stored).
-4. The key pushes revision 5 again with a new name, then revision 4.
+   - *Expected*: the heading is the key; there is a **Reset revision** button, and neither a "Revision reset —
+     waiting for the next push" badge nor a **Cancel reset** button.
+3. The admin clicks **Reset revision**, waits for the **Reset the revision of {key}** dialog, picks **Rule only** and
+   confirms (the `POST /api/v1/conformance/rules/{key}/revision-reset` is registered before the click).
+   - *Expected*: the dialog names "stored at revision 100" and offers **Rule and waivers** checked by default; the
+     `POST` is `200` and carries `{"floor":"RULE"}`; the dialog closes; the gray "Revision reset — waiting for the
+     next push" badge shows; the machine read of the rule still answers revision 100 and the old name (the reset
+     changes nothing stored).
+4. The admin clicks **Cancel reset** beside the badge, waits for the **Cancel the reset of {key}** dialog and confirms
+   (the `DELETE …/revision-reset` is registered before the click); the key pushes revision 5 again; the admin reloads.
+   - *Expected*: the `DELETE` is `204`; the dialog closes; the badge and the **Cancel reset** button are gone; the
+     push is `applied: false` and still answers revision 100 (the floor is back); after the reload there is still
+     no badge.
+5. The admin clicks **Reset revision** again and confirms with the default choice.
+   - *Expected*: the `POST` is `200` and carries `{"floor":"BOTH"}`; the dialog closes; the badge shows again.
+6. The key pushes revision 5 with a new name, then revision 4.
    - *Expected*: revision 5 is `applied: true` and the rule now reads revision 5 and the new name; revision 4 is
      `applied: false` and still answers 5 (the floor is back).
-5. The admin reloads the page.
+7. The admin reloads the page.
    - *Expected*: the new name is shown and the waiting badge is gone.
-6. In a `finally` the journey withdraws the rule (`WITHDRAWN`, `deleted: true`, the next revision), revokes the
+8. In a `finally` the journey withdraws the rule (`WITHDRAWN`, `deleted: true`, the next revision), revokes the
    client and deletes the blueprint.
 
 ## Scenario: earlier reviews survive leaving and re-entering a rule's scope

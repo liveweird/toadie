@@ -4,7 +4,7 @@
 // transport in ./http, types from ./schema. Every call but `status` answers a typed 404 while the
 // feature is off (`.claude/docs/conformance.md` "The people reads").
 
-import { buildQuery, jsonRequest } from "./http";
+import { buildQuery, jsonRequest, voidRequest } from "./http";
 import type { components, paths } from "./schema";
 
 export type ConformanceStatus = components["schemas"]["ConformanceStatus"];
@@ -27,6 +27,8 @@ export type ConformanceRunnerResultPage = components["schemas"]["ConformanceRunn
 export type ConformanceAttestationRequest = components["schemas"]["ConformanceAttestationRequest"];
 type ConformanceRecheckResponse = components["schemas"]["ConformanceRecheckResponse"];
 export type ConformanceRevisionReset = components["schemas"]["ConformanceRevisionReset"];
+export type ConformanceRevisionResetDone = components["schemas"]["ConformanceRevisionResetDone"];
+export type ConformanceRevisionFloor = NonNullable<components["schemas"]["ConformanceRevisionResetRequest"]["floor"]>;
 export type ConformanceRulesQuery = NonNullable<paths["/api/v1/conformance/rules"]["get"]["parameters"]["query"]>;
 
 const BASE = "/api/v1/conformance";
@@ -122,7 +124,18 @@ export async function getConformanceRevisionReset(key: string): Promise<Conforma
   return jsonRequest<ConformanceRevisionReset>(`${ruleBase(key)}/revision-reset`);
 }
 
-/** ADMIN (2.45.0): lifts the rule's revision floor and its waiver set's until the next push applies. No body; audited. */
-export async function resetConformanceRevision(key: string): Promise<ConformanceRevisionReset> {
-  return jsonRequest<ConformanceRevisionReset>(`${ruleBase(key)}/revision-reset`, { method: "POST" });
+/**
+ * ADMIN (2.45.0): lifts a revision floor of the rule until the next push applies; audited. `floor` (2.89.0) names which one: `RULE`,
+ * `WAIVERS` or `BOTH`. Omitted, no body is sent and the server's default (`BOTH`) applies.
+ */
+export async function resetConformanceRevision(key: string, floor?: ConformanceRevisionFloor): Promise<ConformanceRevisionResetDone> {
+  return jsonRequest<ConformanceRevisionResetDone>(`${ruleBase(key)}/revision-reset`, {
+    method: "POST",
+    ...(floor ? { body: JSON.stringify({ floor }) } : {}),
+  });
+}
+
+/** ADMIN (2.89.0): withdraws a rule reset that is still waiting for its push (`204`; idempotent). A cleared waiver floor stays cleared. */
+export async function cancelConformanceRevisionReset(key: string): Promise<void> {
+  return voidRequest(`${ruleBase(key)}/revision-reset`, { method: "DELETE" });
 }

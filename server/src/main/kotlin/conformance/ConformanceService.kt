@@ -368,21 +368,38 @@ class ConformanceService(
     private fun StoredRuleHead.unchanged(key: String) = PushResult(key, revision, applied = false, scopeHealth = scopeHealth)
 
     /**
-     * The ADMIN reset of [key]'s revision floors (V57, `.claude/docs/conformance.md` "Revision reset"): the rule's own floor is
-     * lifted until the next push applies (`revision_reset_at` is stamped with the clock), and the waiver set's floor is reset
-     * through `waivers_revision = NULL`. Nothing else is touched — the stored rule, its records, overrides and waivers stay as they were.
-     * Any stored rule qualifies, a deleted or closed one included. Under the one rules lock, so it orders against a concurrent push.
-     * Returns the revision it left, the waiver revision it cleared (null when there was none) and the instant, or null for an unknown key.
+     * The ADMIN reset of [key]'s revision floors (V57, `.claude/docs/conformance.md` "Revision reset"): [floor] names what is lifted.
+     * The rule's own floor is lifted until the next push applies (`revision_reset_at` is stamped with the clock) for `RULE`/`BOTH`; the
+     * waiver set's floor is reset through `waivers_revision = NULL` for `WAIVERS`/`BOTH`. The floor not named is left as it was, and
+     * a `WAIVERS` reset leaves `revision_reset_at` untouched (nothing waits for a push). Nothing else is touched — the stored rule, its
+     * records, overrides and waivers stay as they were. Any stored rule qualifies, a deleted or closed one included. Under the one rules
+     * lock, so it orders against a concurrent push. Returns the revision it left, the waiver revision (the one it cleared, null when
+     * there was none; for `RULE` the current one) and the row's `resetAt` after the write, or null for an unknown key.
      */
-    suspend fun resetRevisionFloors(key: String): ConformanceRevisionReset? = lockingTransaction(database, LOCK_CONFORMANCE_RULES) {
-        val row = Rules.select(Rules.id, Rules.revision, Rules.waiversRevision).where { Rules.key eq key }.singleOrNull()
-            ?: return@lockingTransaction null
-        val now = clock()
-        Rules.update({ Rules.id eq row[Rules.id].value }) {
-            it[revisionResetAt] = now
-            it[waiversRevision] = null
+    suspend fun resetRevisionFloors(key: String, floor: ConformanceResetFloor = ConformanceResetFloor.BOTH): ConformanceRevisionReset? =
+        lockingTransaction(database, LOCK_CONFORMANCE_RULES) {
+            val row = Rules.select(Rules.id, Rules.revision, Rules.waiversRevision, Rules.revisionResetAt)
+                .where { Rules.key eq key }.singleOrNull() ?: return@lockingTransaction null
+            val stamp = if (floor.liftsRule) clock() else null
+            Rules.update({ Rules.id eq row[Rules.id].value }) {
+                if (stamp != null) it[revisionResetAt] = stamp
+                if (floor.liftsWaivers) it[waiversRevision] = null
+            }
+            ConformanceRevisionReset(key, row[Rules.revision], row[Rules.waiversRevision], stamp ?: row[Rules.revisionResetAt])
         }
-        ConformanceRevisionReset(key, row[Rules.revision], row[Rules.waiversRevision], now)
+
+    /**
+     * Withdraws a reset still waiting for its push (2.89.0): `revision_reset_at` goes back to NULL, so the rule's revision floor is in
+     * force again. Idempotent — nothing waiting is a no-op ([ConformanceResetCancel.cancelledResetAt] null). A cleared waiver floor
+     * cannot come back (its old revision is gone). Any stored rule qualifies. Under the same lock as the reset and a push. Null for an
+     * unknown key.
+     */
+    internal suspend fun cancelRevisionReset(key: String): ConformanceResetCancel? = lockingTransaction(database, LOCK_CONFORMANCE_RULES) {
+        val row = Rules.select(Rules.id, Rules.revisionResetAt).where { Rules.key eq key }.singleOrNull()
+            ?: return@lockingTransaction null
+        val pending = row[Rules.revisionResetAt]
+        if (pending != null) Rules.update({ Rules.id eq row[Rules.id].value }) { it[revisionResetAt] = null }
+        ConformanceResetCancel(pending)
     }
 
     /** The reset state of [key]: `resetAt` is set while a reset waits for its next push. Null for an unknown key. */

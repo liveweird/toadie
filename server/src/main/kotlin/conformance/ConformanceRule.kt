@@ -109,12 +109,43 @@ data class ConformanceRuleResponse(
 )
 
 /**
- * `GET`/`POST /api/v1/conformance/rules/{key}/revision-reset` (V57): the stored [revision] (kept), the waiver set's
- * revision ([waiversRevision]: on the POST the one it CLEARED, on the GET the current one, null = none or reset) and
- * [resetAt], the instant of a reset still waiting for its next push (null = the floor is in force).
+ * `GET /api/v1/conformance/rules/{key}/revision-reset` (V57; the POST answers [ConformanceRevisionResetDone]): the stored
+ * [revision] (kept), the waiver set's revision ([waiversRevision]: on the POST the one it CLEARED, on the GET the current one,
+ * null = none or reset) and [resetAt], the instant of a reset still waiting for its next push (null = the floor is in force).
  */
 @Serializable
 data class ConformanceRevisionReset(val key: String, val revision: Long, val waiversRevision: Long?, val resetAt: Long?)
+
+/** Which floor a reset lifts (2.89.0): the rule's own, the waiver set's, or both (the default, and what a body-less POST means). */
+@Serializable
+enum class ConformanceResetFloor(val liftsRule: Boolean, val liftsWaivers: Boolean) {
+    RULE(liftsRule = true, liftsWaivers = false),
+    WAIVERS(liftsRule = false, liftsWaivers = true),
+    BOTH(liftsRule = true, liftsWaivers = true),
+}
+
+/** `POST …/revision-reset`'s optional body (2.89.0). Strict: an unknown member or an unknown [floor] is a `400`. */
+@Serializable
+data class ConformanceRevisionResetRequest(val floor: ConformanceResetFloor = ConformanceResetFloor.BOTH)
+
+/**
+ * The POST's answer: the [ConformanceRevisionReset] state plus the [floor] it lifted. A class of its own (not an optional member of
+ * the state) so the GET's JSON has no `floor` key at all: the app's encoder writes defaults and nulls, and the contract says "absent".
+ */
+@Serializable
+data class ConformanceRevisionResetDone(
+    val key: String,
+    val revision: Long,
+    val waiversRevision: Long?,
+    val resetAt: Long?,
+    val floor: ConformanceResetFloor,
+)
+
+internal fun ConformanceRevisionReset.done(floor: ConformanceResetFloor) =
+    ConformanceRevisionResetDone(key, revision, waiversRevision, resetAt, floor)
+
+/** What cancelling a reset did: [cancelledResetAt] is the instant of the reset it withdrew, null when none was waiting. */
+internal class ConformanceResetCancel(val cancelledResetAt: Long?)
 
 /** `POST /integration/conformance/v1/scope/preview`. */
 @Serializable

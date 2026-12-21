@@ -88,17 +88,3 @@ promotes it. A finished item is removed, not ticked.
   display differently to a reviewer (`< ` rendered as `>`). Hammurabi 1.9.1 refuses them on its own write, so
   only another `rules`-key client could still send them. Refusing them in Toadie is a conformance/v1 change
   and needs the user's approval and Hammurabi's copy of CONTRACT.md.
-
-- [new] **Let the revision reset name the floor it lifts.** 2.45.0's ADMIN reset always lifts BOTH the
-  rule's revision floor and its waiver-set floor, and a pending reset never expires or can be cancelled.
-  With only the rule floor stuck, a stale waiver push still in Hammurabi's retry queue can re-apply a
-  revoked waiver once. Let the POST name `rule`, `waivers` or both, and consider cancelling a pending reset.
-
-## Capacity (2026-12-04 load test)
-
-Measured with the capacity probe (`e2e/README.md`, "Capacity probe") on owned stacks at 512 MiB,
-up to the 10,000-entity cap: typical payloads (~517 B per entity), rich (~1.1 KB), conformance
-on, 2 CPUs, and sources none and all. Each item quotes the probe figure that confirmed it.
-Measured again on 2026-12-19 with 2.74.4 (typical and rich, reads, queries and writes; no browser
-phase, conformance off): no server error. The limit is 640 MiB since 2.74.5.
-

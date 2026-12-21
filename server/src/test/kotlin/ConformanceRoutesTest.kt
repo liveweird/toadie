@@ -8,6 +8,8 @@ import ch.nokillswit.conformance.ConformanceOverrides
 import ch.nokillswit.conformance.ConformanceOverridesKey
 import ch.nokillswit.conformance.ConformanceReconcilerKey
 import ch.nokillswit.conformance.ConformanceRulePush
+import ch.nokillswit.conformance.ConformanceWaiverSet
+import ch.nokillswit.conformance.replaceWaivers
 import ch.nokillswit.entities.EntityRequest
 import ch.nokillswit.entities.EntityResponse
 import ch.nokillswit.infra.concurrency.READ_BUDGET_BYTES
@@ -21,10 +23,13 @@ import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
 import io.ktor.server.application.Application
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.testing.ApplicationTestBuilder
@@ -45,6 +50,7 @@ import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -360,6 +366,10 @@ class ConformanceRoutesTest {
             assertEquals(HttpStatusCode.NotFound, admin.get(path).status)
             assertEquals("Conformance is not enabled", admin.post(path).body<ProblemDetail>().detail)
             assertEquals(HttpStatusCode.Unauthorized, jsonClient().post(path).status)
+            // The DELETE (2.89.0) has the GET's order: 401, 403 before the disabled 404.
+            assertEquals(HttpStatusCode.Forbidden, user.delete(path).status)
+            assertEquals("Conformance is not enabled", admin.delete(path).body<ProblemDetail>().detail)
+            assertEquals(HttpStatusCode.Unauthorized, jsonClient().delete(path).status)
         }
 
     @Test
@@ -387,17 +397,168 @@ class ConformanceRoutesTest {
                 assertEquals(JsonPrimitive(key), body["key"])
                 assertEquals(JsonPrimitive(100), body["revision"])
                 assertTrue(body.getValue("resetAt").jsonPrimitive.content.toLong() > 0)
+                assertEquals(JsonPrimitive("BOTH"), body["floor"], "a body-less POST means BOTH")
 
                 val event = assertNotNull(
                     capture.awaitEvent { it.message == "conformance.rule_revision_reset" && it.hasKeyValue("key", key) },
                 )
                 assertTrue(event.hasKeyValue("revision", 100L))
+                assertTrue(event.hasKeyValue("floor", "BOTH"))
                 assertTrue(event.keyValuePairs.any { it.key == "byUserId" })
             }
             val pending = admin.get("/api/v1/conformance/rules/$key/revision-reset").json()
             assertTrue(pending.getValue("resetAt").jsonPrimitive.content.toLong() > 0)
             val stored = admin.get("/api/v1/conformance/rules/$key").json()
             assertEquals(JsonPrimitive(100), stored["revision"], "the 6.4 read keeps the revision")
+        } finally {
+            TestConformance.purge(key)
+        }
+    }
+
+    @Test
+    fun `the revision reset names its floor - RULE and WAIVERS answer what they left, the GET never carries floor`() = testApplication {
+        enabledApp()
+        val admin = seededClient("cf-routes-floor", UserRole.ADMIN)
+        val key = uniqueRuleKey()
+        val path = "/api/v1/conformance/rules/$key/revision-reset"
+        val service = TestConformance.service()
+        try {
+            push(key, conformanceRule(key, revision = 100))
+            service.replaceWaivers(key, ConformanceWaiverSet(70, emptyList()))
+
+            withAuditCapture { capture ->
+                val rule = admin.post(path) {
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"floor":"RULE"}""")
+                }
+                assertEquals(HttpStatusCode.OK, rule.status)
+                val ruleText = rule.bodyAsText()
+                val resetAt = Json.parseToJsonElement(ruleText).jsonObject.getValue("resetAt").jsonPrimitive.content.toLong()
+                assertTrue(resetAt > 0)
+                assertEquals("""{"key":"$key","revision":100,"waiversRevision":70,"resetAt":$resetAt,"floor":"RULE"}""", ruleText)
+                val get = admin.get(path)
+                val getText = get.bodyAsText()
+                assertEquals("""{"key":"$key","revision":100,"waiversRevision":70,"resetAt":$resetAt}""", getText)
+                assertFalse("floor" in Json.parseToJsonElement(getText).jsonObject, "absent on the GET, not null")
+                val ruleEvent = assertNotNull(
+                    capture.awaitEvent {
+                        it.message == "conformance.rule_revision_reset" && it.hasKeyValue("floor", "RULE") && it.hasKeyValue("key", key)
+                    },
+                )
+                assertTrue(ruleEvent.hasKeyValue("waiversRevision", 70L))
+
+                // WAIVERS leaves the pending stamp and answers the waiver revision it cleared.
+                val waivers = admin.post(path) {
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"floor":"WAIVERS"}""")
+                }.json()
+                assertEquals(
+                    setOf("key", "revision", "waiversRevision", "resetAt", "floor"),
+                    waivers.keys,
+                )
+                assertEquals(JsonPrimitive(70), waivers["waiversRevision"])
+                assertEquals(JsonPrimitive(resetAt), waivers["resetAt"], "the earlier RULE stamp is untouched")
+                assertEquals(JsonPrimitive("WAIVERS"), waivers["floor"])
+                assertNotNull(capture.awaitEvent { it.hasKeyValue("floor", "WAIVERS") && it.hasKeyValue("key", key) })
+                assertEquals(JsonNull, admin.get(path).json()["waiversRevision"])
+
+                // An explicit BOTH, and an empty JSON object (the default), are the same lift.
+                assertEquals(JsonPrimitive("BOTH"), admin.post(path) {
+                    contentType(ContentType.Application.Json)
+                    setBody("{}")
+                }.json()["floor"])
+                assertEquals(JsonPrimitive("BOTH"), admin.post(path) {
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"floor":"BOTH"}""")
+                }.json()["floor"])
+                val emptyTyped = admin.post(path) { contentType(ContentType.Application.Json) }
+                assertEquals(HttpStatusCode.OK, emptyTyped.status, "an empty JSON-typed body")
+            }
+        } finally {
+            TestConformance.purge(key)
+        }
+    }
+
+    @Test
+    fun `a bad revision reset body is a 400 - unknown floor or member, malformed JSON, wrong content type - before the unknown-key 404`() =
+        testApplication {
+            enabledApp()
+            val admin = seededClient("cf-routes-floor-bad", UserRole.ADMIN)
+            val user = seededClient("cf-routes-floor-bad-u", UserRole.USER)
+            val key = uniqueRuleKey()
+            val path = "/api/v1/conformance/rules/$key/revision-reset"
+            suspend fun io.ktor.client.HttpClient.postBody(path: String, body: String, type: ContentType = ContentType.Application.Json) =
+                post(path) {
+                    contentType(type)
+                    setBody(body)
+                }
+            try {
+                push(key, conformanceRule(key, revision = 100))
+                withAuditCapture { capture ->
+                    val bad = listOf(
+                        """{"floor":"NEITHER"}""", """{"floor":"rule"}""", """{"floor":null}""", """{"floor":1}""",
+                        """{"floor":"RULE","x":1}""", "{", "[]", "null", "nope",
+                    )
+                    for (body in bad) {
+                        val answer = admin.postBody(path, body)
+                        assertEquals(HttpStatusCode.BadRequest, answer.status, body)
+                        assertFalse(answer.bodyAsText().contains("NEITHER"), "the body is never echoed")
+                    }
+                    assertEquals(HttpStatusCode.BadRequest, admin.postBody(path, """{"floor":"RULE"}""", ContentType.Text.Plain).status)
+                    // The body is judged before the unknown-key 404; the guards and the path key still come first.
+                    val unknown = "/api/v1/conformance/rules/${uniqueRuleKey()}/revision-reset"
+                    assertEquals(HttpStatusCode.BadRequest, admin.postBody(unknown, """{"floor":"NEITHER"}""").status)
+                    assertEquals(HttpStatusCode.NotFound, admin.post(unknown).status)
+                    assertEquals(HttpStatusCode.Forbidden, user.postBody(path, """{"floor":"NEITHER"}""").status)
+                    assertEquals(HttpStatusCode.BadRequest, admin.postBody("/api/v1/conformance/rules/nope/revision-reset", "{").status)
+                    assertEquals(HttpStatusCode.PayloadTooLarge, admin.postBody(path, "{\"floor\":\"RULE\"}" + " ".repeat(2_000)).status)
+                    assertTrue(capture.events.none { it.message == "conformance.rule_revision_reset" }, "a refused body is never audited")
+                }
+                assertNull(admin.get(path).json().getValue("resetAt").takeIf { it != JsonNull }, "nothing was stamped")
+            } finally {
+                TestConformance.purge(key)
+            }
+        }
+
+    @Test
+    fun `cancelling a revision reset answers 204, restores the floor and audits only a reset that was waiting`() = testApplication {
+        enabledApp()
+        val admin = seededClient("cf-routes-cancel", UserRole.ADMIN)
+        val user = seededClient("cf-routes-cancel-u", UserRole.USER)
+        val key = uniqueRuleKey()
+        val path = "/api/v1/conformance/rules/$key/revision-reset"
+        try {
+            push(key, conformanceRule(key, revision = 100))
+            assertEquals(HttpStatusCode.Forbidden, user.delete(path).status)
+            assertEquals(HttpStatusCode.BadRequest, admin.delete("/api/v1/conformance/rules/nope/revision-reset").status)
+
+            withAuditCapture { capture ->
+                assertEquals(HttpStatusCode.NotFound, admin.delete("/api/v1/conformance/rules/${uniqueRuleKey()}/revision-reset").status)
+                assertEquals(HttpStatusCode.NoContent, admin.delete(path).status, "idempotent with nothing waiting")
+                assertTrue(
+                    capture.events.none { it.message == "conformance.rule_revision_reset_cancelled" },
+                    "neither an unknown key nor a no-op cancel is audited",
+                )
+
+                val resetAt = admin.post(path) {
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"floor":"RULE"}""")
+                }.json().getValue("resetAt").jsonPrimitive.content.toLong()
+                assertEquals(HttpStatusCode.NoContent, admin.delete(path).status)
+                assertEquals(JsonNull, admin.get(path).json()["resetAt"])
+                assertFalse(push(key, conformanceRule(key, revision = 5)).applied, "the floor is back at 100")
+                val event = assertNotNull(
+                    capture.awaitEvent { it.message == "conformance.rule_revision_reset_cancelled" && it.hasKeyValue("key", key) },
+                )
+                assertTrue(event.hasKeyValue("resetAt", resetAt))
+                assertTrue(event.keyValuePairs.any { it.key == "byUserId" })
+
+                assertEquals(HttpStatusCode.NoContent, admin.delete(path).status, "a second cancel")
+                val cancels = capture.events.count {
+                    it.message == "conformance.rule_revision_reset_cancelled" && it.hasKeyValue("key", key)
+                }
+                assertEquals(1, cancels)
+            }
         } finally {
             TestConformance.purge(key)
         }

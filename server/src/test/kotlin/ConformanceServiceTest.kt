@@ -10,6 +10,7 @@ import ch.nokillswit.blueprints.RelationDefinition
 import ch.nokillswit.blueprints.SYSTEM_TEAM_BLUEPRINT
 import ch.nokillswit.conformance.ConformanceEnforcement
 import ch.nokillswit.conformance.ConformanceMode
+import ch.nokillswit.conformance.ConformanceResetFloor
 import ch.nokillswit.conformance.ConformanceWaiverSet
 import ch.nokillswit.conformance.ConformanceRegistryFullException
 import ch.nokillswit.conformance.ManualEnforcement
@@ -196,6 +197,136 @@ class ConformanceServiceTest {
             TestConformance.purge(key)
         }
     }
+
+    @Test
+    fun `a RULE reset keeps the waiver floor - a stale waiver push is still refused while a lower rule push now applies`() =
+        testApplication {
+            usePostgresTestcontainer()
+            var now = 1_000L
+            val service = TestConformance.service(clock = { now })
+            val by = TestUsers.seed(uniqueEmail("cf-reset-rule"), "pw")
+            val key = uniqueRuleKey()
+            try {
+                assertTrue(service.pushRule(key, conformanceRule(key, revision = 100), by).applied)
+                assertTrue(service.replaceWaivers(key, ConformanceWaiverSet(100, emptyList())).applied)
+
+                val reset = assertNotNull(service.resetRevisionFloors(key, ConformanceResetFloor.RULE))
+                assertEquals(100, reset.revision)
+                assertEquals(100, reset.waiversRevision, "the waiver revision a RULE reset leaves in place")
+                assertEquals(1_000L, reset.resetAt)
+                assertEquals(100, assertNotNull(service.revisionResetState(key)).waiversRevision, "the waiver floor is still stored")
+
+                assertFalse(service.replaceWaivers(key, ConformanceWaiverSet(100, emptyList())).applied, "a stale waiver push at the floor")
+                assertFalse(service.replaceWaivers(key, ConformanceWaiverSet(5, emptyList())).applied, "a stale waiver push below it")
+                val lower = service.pushRule(key, conformanceRule(key, revision = 5).copy(name = "Lower"), by)
+                assertTrue(lower.applied, "the rule floor is lifted")
+                assertEquals("Lower", assertNotNull(service.readRule(key)).name)
+                assertFalse(service.pushRule(key, conformanceRule(key, revision = 4), by).applied, "the rule floor is back at 5")
+                val stale = service.replaceWaivers(key, ConformanceWaiverSet(100, emptyList()))
+                assertFalse(stale.applied, "the waiver floor survived the push")
+                assertTrue(service.replaceWaivers(key, ConformanceWaiverSet(101, emptyList())).applied)
+            } finally {
+                TestConformance.purge(key)
+            }
+        }
+
+    @Test
+    fun `a WAIVERS reset keeps the rule floor and leaves resetAt as it was, an earlier pending RULE reset included`() = testApplication {
+        usePostgresTestcontainer()
+        var now = 1_000L
+        val service = TestConformance.service(clock = { now })
+        val by = TestUsers.seed(uniqueEmail("cf-reset-waivers"), "pw")
+        val key = uniqueRuleKey()
+        val pendingKey = uniqueRuleKey()
+        try {
+            assertTrue(service.pushRule(key, conformanceRule(key, revision = 100), by).applied)
+            assertTrue(service.replaceWaivers(key, ConformanceWaiverSet(100, emptyList())).applied)
+
+            val reset = assertNotNull(service.resetRevisionFloors(key, ConformanceResetFloor.WAIVERS))
+            assertEquals(100, reset.revision)
+            assertEquals(100, reset.waiversRevision, "the waiver revision it cleared")
+            assertNull(reset.resetAt, "nothing waits for a push")
+            assertNull(assertNotNull(service.revisionResetState(key)).resetAt)
+            assertNull(assertNotNull(service.revisionResetState(key)).waiversRevision)
+
+            assertFalse(service.pushRule(key, conformanceRule(key, revision = 5).copy(name = "Low"), by).applied, "the rule floor stays")
+            assertTrue(service.replaceWaivers(key, ConformanceWaiverSet(5, emptyList())).applied, "a lower waiver push applies")
+            assertFalse(service.replaceWaivers(key, ConformanceWaiverSet(4, emptyList())).applied, "and sets the new floor")
+
+            // An earlier RULE reset is still pending afterwards, with the stamp it had.
+            assertTrue(service.pushRule(pendingKey, conformanceRule(pendingKey, revision = 100), by).applied)
+            assertTrue(service.replaceWaivers(pendingKey, ConformanceWaiverSet(100, emptyList())).applied)
+            assertEquals(1_000L, assertNotNull(service.resetRevisionFloors(pendingKey, ConformanceResetFloor.RULE)).resetAt)
+            now = 2_000L
+            val after = assertNotNull(service.resetRevisionFloors(pendingKey, ConformanceResetFloor.WAIVERS))
+            assertEquals(1_000L, after.resetAt, "the pending stamp is untouched")
+            assertEquals(1_000L, assertNotNull(service.revisionResetState(pendingKey)).resetAt)
+        } finally {
+            TestConformance.purge(key)
+            TestConformance.purge(pendingKey)
+        }
+    }
+
+    @Test
+    fun `a BOTH reset, named or by default, lifts both floors`() = testApplication {
+        usePostgresTestcontainer()
+        val service = TestConformance.service(clock = { 3_000L })
+        val by = TestUsers.seed(uniqueEmail("cf-reset-both"), "pw")
+        val key = uniqueRuleKey()
+        try {
+            assertTrue(service.pushRule(key, conformanceRule(key, revision = 100), by).applied)
+            assertTrue(service.replaceWaivers(key, ConformanceWaiverSet(100, emptyList())).applied)
+            val named = assertNotNull(service.resetRevisionFloors(key, ConformanceResetFloor.BOTH))
+            assertEquals(100, named.waiversRevision)
+            assertEquals(3_000L, named.resetAt)
+            assertNull(assertNotNull(service.revisionResetState(key)).waiversRevision)
+            val default = assertNotNull(service.resetRevisionFloors(key))
+            assertNull(default.waiversRevision, "nothing left to clear")
+            assertEquals(3_000L, default.resetAt)
+            assertTrue(service.pushRule(key, conformanceRule(key, revision = 5), by).applied)
+            assertTrue(service.replaceWaivers(key, ConformanceWaiverSet(5, emptyList())).applied)
+        } finally {
+            TestConformance.purge(key)
+        }
+    }
+
+    @Test
+    fun `cancelling a reset puts the rule floor back, and is a no-op once the push applied, with nothing waiting or for an unknown key`() =
+        testApplication {
+            usePostgresTestcontainer()
+            val service = TestConformance.service(clock = { 4_000L })
+            val by = TestUsers.seed(uniqueEmail("cf-reset-cancel"), "pw")
+            val key = uniqueRuleKey()
+            val closedKey = uniqueRuleKey()
+            try {
+                assertNull(service.cancelRevisionReset(uniqueRuleKey()), "an unknown key")
+                assertTrue(service.pushRule(key, conformanceRule(key, revision = 100), by).applied)
+                assertNull(assertNotNull(service.cancelRevisionReset(key)).cancelledResetAt, "nothing waiting")
+
+                service.resetRevisionFloors(key, ConformanceResetFloor.RULE)
+                assertEquals(4_000L, assertNotNull(service.cancelRevisionReset(key)).cancelledResetAt)
+                assertNull(assertNotNull(service.revisionResetState(key)).resetAt)
+                assertFalse(service.pushRule(key, conformanceRule(key, revision = 5), by).applied, "the floor (100) is back")
+                assertEquals(100, assertNotNull(service.readRule(key)).revision)
+                assertNull(assertNotNull(service.cancelRevisionReset(key)).cancelledResetAt, "a second cancel is a no-op")
+
+                // After the push applied the reset is gone already: cancelling changes nothing.
+                service.resetRevisionFloors(key, ConformanceResetFloor.RULE)
+                assertTrue(service.pushRule(key, conformanceRule(key, revision = 3).copy(name = "Applied"), by).applied)
+                assertNull(assertNotNull(service.cancelRevisionReset(key)).cancelledResetAt)
+                assertEquals("Applied", assertNotNull(service.readRule(key)).name)
+
+                // A deleted rule qualifies, as it does for the reset.
+                val closed = conformanceRule(closedKey, revision = 50, status = "WITHDRAWN", deleted = true)
+                assertTrue(service.pushRule(closedKey, closed, by).applied)
+                service.resetRevisionFloors(closedKey, ConformanceResetFloor.RULE)
+                assertEquals(4_000L, assertNotNull(service.cancelRevisionReset(closedKey)).cancelledResetAt)
+                assertFalse(service.pushRule(closedKey, closed.copy(revision = 7), by).applied)
+            } finally {
+                TestConformance.purge(key)
+                TestConformance.purge(closedKey)
+            }
+        }
 
     @Test
     fun `concurrent pushes of one key leave one row at the highest revision`() = testApplication {

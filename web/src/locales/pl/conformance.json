@@ -223,13 +223,42 @@
   "reset": {
     "action": "Zresetuj rewizję",
     "title": "Zresetuj rewizję {{key}}",
-    "body": "{{key}} jest zapisana w rewizji {{revision}}. Reset zdejmuje dolny próg rewizji reguły i jej zestawu zwolnień: następne przekazanie z Hammurabi, DOWOLNEJ rewizji, zostanie zastosowane, a próg wróci na tę rewizję. Najpierw zatrzymaj to, co przekazało wysoką rewizję. Zapisana reguła zostaje bez zmian do tego przekazania.",
+    "body": "{{key}} jest zapisana w rewizji {{revision}}. Po resecie Toadie zastosuje następne przekazanie z Hammurabi DOWOLNEJ rewizji, a próg wróci na tę rewizję. Najpierw zatrzymaj to, co przekazało wysoką rewizję. Zapisana reguła zostaje bez zmian do tego przekazania.",
     "confirm": "Zresetuj rewizję",
     "pending": "Rewizja zresetowana — czeka na następne przekazanie",
     "toast": "Rewizja zresetowana",
     "error": {
       "notFound": "Ta reguła już nie istnieje albo zgodność z ADR jest wyłączona, więc nie można zresetować jej rewizji.",
       "failed": "Nie udało się zresetować rewizji. Sprawdź połączenie i spróbuj ponownie."
+    },
+    "floor": {
+      "label": "Co zdjąć",
+      "BOTH": {
+        "label": "Reguła i zwolnienia",
+        "hint": "Toadie zastosuje następne przekazanie reguły i następne przekazanie zestawu zwolnień, niezależnie od rewizji."
+      },
+      "RULE": {
+        "label": "Tylko reguła",
+        "hint": "Toadie zastosuje następne przekazanie reguły, niezależnie od rewizji. Próg zwolnień zostaje."
+      },
+      "WAIVERS": {
+        "label": "Tylko zwolnienia",
+        "hint": "Toadie zastosuje następne przekazanie zestawu zwolnień, niezależnie od rewizji. Próg reguły zostaje."
+      }
+    },
+    "waiversStored": "Zapisana rewizja zwolnień: {{revision}}. Zdjętego progu zwolnień nie przywrócisz; ustawi go dopiero następne przekazanie zestawu zwolnień.",
+    "waiversNone": "Toadie nie ma zapisanego progu zwolnień (Hammurabi nie przekazał jeszcze zestawu albo administrator/ka go zresetował/a), więc po tej stronie nie ma czego zdejmować.",
+    "cancel": {
+      "action": "Anuluj reset",
+      "title": "Anuluj reset {{key}}",
+      "body": "Próg rewizji {{key}} znów obowiązuje: Toadie odrzuci przekazanie z rewizją {{revision}} lub niższą. Zdjętego progu zwolnień nie przywrócisz; ustawi go dopiero następne przekazanie zestawu zwolnień.",
+      "confirm": "Anuluj reset",
+      "keep": "Zostaw reset",
+      "toast": "Reset anulowany",
+      "error": {
+        "notFound": "Ta reguła już nie istnieje albo zgodność z ADR jest wyłączona, więc nie anulujesz jej resetu.",
+        "failed": "Nie udało się anulować resetu. Sprawdź połączenie i spróbuj ponownie."
+      }
     }
   }
 }
