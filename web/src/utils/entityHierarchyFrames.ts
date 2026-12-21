@@ -5,8 +5,11 @@ import {
   FRAME_PADDING,
   GRAPH_NODE_HEIGHT,
   GRAPH_NODE_WIDTH,
+  toTreeRequest,
   type ClusterFrame,
   type LaidOutNode,
+  type LayoutOptions,
+  type LayoutRequest,
 } from "./graphLayout";
 import type { HierarchyNode } from "./hierarchy";
 
@@ -96,6 +99,35 @@ export function hierarchyFrameLayout(
   return { groups, clusterByNode };
 }
 
+/**
+ * "Show everything" above the large-graph gate WITH frames (2.86.0): the compact tree-only request
+ * whose placement tree IS the frame tree. Each frame's direct members hang under its entity and
+ * each nested frame under its parent's, so the compact layout nests every frame's subtree in one
+ * box and reserves the frame's room around it (`utils/compactTreeLayout.ts`, point 4); a visible
+ * node in no frame is loose and joins its blueprint's grid. Taking the edges from the frame
+ * tree, not from the hierarchy edges, keeps placement and frames from ever disagreeing about a
+ * node with two parents.
+ */
+export function framedTreeLayoutRequest(
+  nodes: readonly { id: string; blueprint?: string }[],
+  layout: HierarchyFrameLayout,
+  options?: LayoutOptions,
+): LayoutRequest {
+  const edges: { sourceId: string; targetId: string }[] = [];
+  for (const group of layout.groups) {
+    for (const member of group.members) {
+      if (member !== group.key) edges.push({ sourceId: member, targetId: group.key });
+    }
+    if (group.parent) edges.push({ sourceId: group.key, targetId: group.parent });
+  }
+  const framed = new Set(layout.groups.map((group) => group.key));
+  const request = toTreeRequest({ nodes, edges }, () => true, options, (node) => node.blueprint);
+  return {
+    ...request,
+    nodes: request.nodes.map((node) => (framed.has(node.id) ? { ...node, framed: true } : node)),
+  };
+}
+
 interface Bounds {
   left: number;
   top: number;
@@ -125,10 +157,15 @@ function nodeBounds(node: LaidOutNode<EntityGraphNode>): Bounds {
 
 function frameAround(group: HierarchyFrameGroup, bounds: readonly Bounds[]): ClusterFrame | undefined {
   if (bounds.length === 0) return undefined;
-  const left = Math.min(...bounds.map((bound) => bound.left));
-  const top = Math.min(...bounds.map((bound) => bound.top));
-  const right = Math.max(...bounds.map((bound) => bound.right));
-  const bottom = Math.max(...bounds.map((bound) => bound.bottom));
+  // A loop, not `Math.min(...)`: a top frame on the large canvas can hold more members than a
+  // spread call takes arguments.
+  let { left, top, right, bottom } = bounds[0];
+  for (const bound of bounds) {
+    left = Math.min(left, bound.left);
+    top = Math.min(top, bound.top);
+    right = Math.max(right, bound.right);
+    bottom = Math.max(bottom, bound.bottom);
+  }
   return {
     key: group.key,
     label: group.label,

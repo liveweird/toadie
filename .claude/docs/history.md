@@ -218,7 +218,9 @@ large-graph limit — one synthetic, never-persisted group node per blueprint fo
 gate lays out only the hierarchy tree (one cluster, hierarchy edges; every edge still drawn), with a clear "too large to
 lay out" message if that still fails — `.claude/docs/web/graph.md` "Group roots and the tree-only layout". Since
 2.84.0 that layout, on both canvases, nests each subtree beside its parent and packs the trees and one grid per
-blueprint (or kind) of the unlinked nodes into a near-square canvas instead of one tall column.
+blueprint (or kind) of the unlinked nodes into a near-square canvas instead of one tall column. Since 2.86.0 the
+Entity graph's tree-only layout is framed too: the compact layout reserves each hierarchy frame's room around its
+branch, so frames nest and never overlap without separation, and only the frames in view are mounted.
 
 Since 2.60.0 an entity list page and a single read fetch (and reserve) only the rows their answer consults — the
 findings' existence checks, the effective team's ownership hops, mirror landings and forward aggregation candidates,

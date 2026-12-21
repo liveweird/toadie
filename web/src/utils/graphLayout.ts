@@ -200,8 +200,9 @@ export function layoutOptions(drawnNodes: number, showAll: boolean): LayoutOptio
  * and cluster keys only, never the page's node payloads.
  */
 export interface LayoutRequest {
-  /** `band`: the grid a node joins in a [compact] layout when no layout edge touches it (2.84.0). */
-  nodes: { id: string; cluster?: string; band?: string }[];
+  /** `band`: the grid a node joins in a [compact] layout when no layout edge touches it (2.84.0);
+   *  `framed`: a [compact] layout reserves a hierarchy frame's room around its subtree (2.86.0). */
+  nodes: { id: string; cluster?: string; band?: string; framed?: boolean }[];
   edges: { sourceId: string; targetId: string }[];
   clusters?: { key: string; parent?: string }[];
   options?: LayoutOptions;
@@ -319,7 +320,12 @@ export function layoutPositions(request: LayoutRequest): GraphPositions {
   if (request.compact) {
     return compactTreePositions(
       { nodes: request.nodes, edges: request.edges },
-      { nodeWidth: GRAPH_NODE_WIDTH, nodeHeight: GRAPH_NODE_HEIGHT },
+      {
+        nodeWidth: GRAPH_NODE_WIDTH,
+        nodeHeight: GRAPH_NODE_HEIGHT,
+        framePadding: FRAME_PADDING,
+        frameHeader: FRAME_HEADER,
+      },
     );
   }
   const started = performance.now();
@@ -394,7 +400,7 @@ const PARENT_DECLARED_FIELDS: ReadonlySet<string> = new Set(["spec.children", "s
  * tree does): the parent-declared `spec.children`/`spec.members` edges are reversed, and identical
  * (source, target) pairs are sent once, so a Group's `spec.parent` plus the parent's `spec.children`
  * are one edge and never a two-node cycle. The drawn edges are untouched. The catalog twin of
- * `utils/entityGraph.ts#toTreeLayoutRequest`.
+ * `utils/entityHierarchyFrames.ts#framedTreeLayoutRequest`.
  */
 export function toContainmentTreeLayoutRequest(
   graph: { nodes: readonly { id: string; kind?: string }[]; edges: readonly { sourceId: string; targetId: string; field: string }[] },
@@ -502,6 +508,27 @@ export interface NamespaceFrame {
 export const FRAME_PADDING = 16;
 /** The strip above the members that carries the cluster's label. */
 export const FRAME_HEADER = 20;
+
+/**
+ * The [frames] a viewport shows: [transform] is React Flow's `[x, y, zoom]`, [width] x [height]
+ * the canvas in screen pixels. A frame that only CONTAINS the viewport still counts (its fill
+ * is what is on screen). Half a screen of margin on every side keeps a pan from showing a frame
+ * a moment late. Before the canvas is measured (no size yet) every frame is kept.
+ */
+export function framesInView(
+  frames: ClusterFrame[],
+  transform: readonly [number, number, number],
+  width: number,
+  height: number,
+): ClusterFrame[] {
+  const [tx, ty, zoom] = transform;
+  if (width <= 0 || height <= 0 || zoom <= 0) return frames;
+  const left = (-tx - width / 2) / zoom;
+  const top = (-ty - height / 2) / zoom;
+  const right = left + (width * 2) / zoom;
+  const bottom = top + (height * 2) / zoom;
+  return frames.filter((f) => f.x < right && f.x + f.width > left && f.y < bottom && f.y + f.height > top);
+}
 
 /**
  * The frames to draw behind [nodes] — one per cluster key, sized to the members' CURRENT

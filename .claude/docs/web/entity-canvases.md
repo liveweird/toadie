@@ -120,7 +120,7 @@ relation edges. Zoom selects only the chosen frame level. Its frames become visi
 nodes at that level. Individual fold changes in this view are temporary. Clearing zoom restores
 previous frame visibility and the underlying graph's fold. The large-graph gate still applies to
 the zoomed view. **Show everything** above the gate uses the existing tree-only layout, placed compactly
-since 2.84.0 (`graph.md` "Group roots and the tree-only layout").
+since 2.84.0 and framed since 2.86.0 (`graph.md` "Group roots and the tree-only layout").
 
 On the node card, the blueprint badge truncates long titles within its share of the row.
 The entity identifier keeps its own space. The node tooltip and entity page show the full text.
@@ -132,7 +132,8 @@ spaces sibling frames apart. Relation chips control edges independently of conta
 hierarchy recalculates both cluster layout and frame membership, which stays paired with the
 layout result while the worker computes a replacement. Frames use live node positions so manual
 drags resize the branch and its enclosing frames. **Show everything** above the large-graph gate
-uses the tree-only layout without frames.
+uses the compact tree-only layout, which since 2.86.0 reserves each frame's room around its branch,
+so its frames need no separation; only the frames in view are mounted.
 
 **Persistence.** The relation-family chips on both pages are deliberately UNPERSISTED plain `useState` (every relation
 starts shown — the Graph page's own posture, restated here), a separate dimension from the persisted filter state above.

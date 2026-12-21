@@ -20,8 +20,9 @@ export function useEntityGraphCanvas({
   positions,
   visibleFrameLevels,
 }: {
-  /** The decorated layout; its IDENTITY is the rebuild trigger, so the page memoises it. */
-  baseLayout: { nodes: EntityNode[]; edges: Edge[] };
+  /** The decorated layout; its IDENTITY is the rebuild trigger, so the page memoises it.
+   *  `framesSeparated`: the layout already keeps every frame clear (the compact tree-only one). */
+  baseLayout: { nodes: EntityNode[]; edges: Edge[]; framesSeparated?: boolean };
   mode: "auto" | "manual";
   /** The SAVED positions (a stable constant while there is no layout document). */
   positions: GraphPositions;
@@ -45,10 +46,11 @@ export function useEntityGraphCanvas({
   // SAVED positions change — never on every drag frame (mid-drag movement lives inside
   // useNodesState via the change set; rebuilding here mid-gesture was the flicker).
   useEffect(() => {
-    const separated = separateHierarchyFrameNodes(
-      baseLayout.nodes,
-      hierarchyFrameGroupsOf(baseLayout.nodes),
-    );
+    // The compact layout reserved every frame's room already; separating its thousands of units
+    // pairwise would only cost time (2.86.0).
+    const separated = baseLayout.framesSeparated
+      ? baseLayout.nodes
+      : separateHierarchyFrameNodes(baseLayout.nodes, hierarchyFrameGroupsOf(baseLayout.nodes));
     setNodes(
       stampReviewStatus(
         mode === "manual"

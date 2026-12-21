@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.86.0",
+    date: "2026-12-21",
+    en: `**"Show everything" on a large Entity graph now shows the hierarchy frames.** Above 300 entities, Show everything used to drop the frames that outline each branch of the hierarchy (a domain around its systems, a system around its services). Now they are drawn there too, nested and never overlapping, because the layout leaves room for each frame around its branch. With 10,000 entities and the Composition hierarchy that is about 2,800 frames, and the canvas grows by about a fifth each way. Only the frames in view are drawn, so the graph opens as fast as before, but zooming such a graph is slower (four zoom-in steps take about 18 seconds instead of 14), and switching a frame level on or off takes several seconds. Smaller graphs are unchanged.`,
+    pl: `**„Pokaż wszystko" na dużym grafie encji pokazuje teraz ramki hierarchii.** Powyżej 300 encji opcja Pokaż wszystko pomijała ramki, które obrysowują każdą gałąź hierarchii (domenę wokół jej systemów, system wokół jego serwisów). Teraz są rysowane także tam, zagnieżdżone i nigdy na siebie nie nachodzą, bo układ zostawia miejsce na ramkę wokół każdej gałęzi. Przy 10 000 encji i hierarchii Composition to około 2800 ramek, a płótno rośnie o mniej więcej jedną piątą w każdą stronę. Rysowane są tylko ramki w widoku, więc graf otwiera się tak samo szybko jak wcześniej, ale przybliżanie takiego grafu jest wolniejsze (cztery kroki przybliżenia trwają około 18 sekund zamiast 14), a włączenie lub wyłączenie poziomu ramek trwa kilka sekund. Mniejsze grafy się nie zmieniają.`,
+  },
+  {
     version: "2.84.0",
     date: "2026-12-21",
     en: `**"Show everything" on a large graph is no longer one thin column.** Above 300 entities, Show everything used to draw one very tall, thin column: with 10,000 entities it was about 740,000 pixels tall and only 1,400 wide, so even fully zoomed out you saw a sliver. Now each parent sits to the right of its children, which are packed in rows beside it. Entities that belong to no tree form one grid per blueprint (per kind on the Graph page). The whole canvas comes out roughly square, about 35,000 pixels each way for the same 10,000 entities, so zoomed out you see about a third of it at once. Moving around it is much faster, while the first drawing takes about 2 seconds longer, because far more of the graph is in view. Every entity and every line is still drawn, and smaller graphs look the same as before.`,
