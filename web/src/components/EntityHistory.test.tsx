@@ -104,6 +104,7 @@ describe("EntityHistory", () => {
     expect(screen.getByText("Entity created by import.")).toBeInTheDocument();
     expect(screen.getByText("Entity created.")).toBeInTheDocument();
     expect(screen.getAllByText(/Mona Maintainer ·/)).toHaveLength(12);
+    expect(screen.getByText("Only the newest entries are kept; older ones are removed automatically.")).toBeInTheDocument();
   });
 
   test("a mark as reviewed reads as its own sentence, names its reviewer, and a bulk mark says so (2.72.0)", async () => {

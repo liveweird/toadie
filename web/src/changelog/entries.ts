@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.88.0",
+    date: "2026-12-21",
+    en: `**History and conformance results stop growing without limit.** An entity's History and a Backstage file's history now keep their newest 200 entries, and a conformance record keeps its newest 50 results per source (manual and automated counted separately). The oldest go as new ones arrive. What a record's status depends on always stays — the newest result of every kind — so statuses, due dates and \`$rules\` queries answer exactly as before. An entity's creation entry and any entry a kept version points to also stay. Both limits are settings: \`HISTORY_ENTRIES_KEPT\` and \`CONFORMANCE_RESULTS_KEPT\`.`,
+    pl: `**Historia i wyniki zgodności przestają rosnąć bez końca.** Historia encji i historia pliku Backstage zachowują teraz 200 najnowszych wpisów, a rekord zgodności — 50 najnowszych wyników na źródło (ręczne i automatyczne liczone osobno). Najstarsze znikają, gdy przybywają nowe. Zawsze zostaje to, od czego zależy status rekordu — najnowszy wynik każdego rodzaju — więc statusy, terminy i zapytania \`$rules\` odpowiadają dokładnie tak jak wcześniej. Zostaje też wpis o utworzeniu encji i każdy wpis, na który wskazuje zachowana wersja. Oba limity są ustawieniami: \`HISTORY_ENTRIES_KEPT\` i \`CONFORMANCE_RESULTS_KEPT\`.`,
+  },
+  {
     version: "2.87.0",
     date: "2026-12-21",
     en: `**Entity queries over \`$rules\` and \`$violations\` reach twice as far, and a query naming its rules is no longer refused.** A query that reads which ADR rules an entity is in scope of (\`s.$rules\`) or violates (\`s.$violations\`) used to be refused once the workspace held 100,000 conformance records, and a \`$violations\` query was in practice refused well before that. Now the limit is 200,000, the records are read one by one instead of all at once, and a query that names its rules (\`WHERE 'ADR-0042' IN s.$violations\`) reads only those rules' records, so it answers in a fraction of a second however many records the workspace holds. Measured with 10,000 entities and 200,000 records: a query over every rule takes under 2 seconds, and four at once still answer.`,

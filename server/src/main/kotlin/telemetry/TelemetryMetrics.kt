@@ -107,7 +107,7 @@ object TelemetryMetrics {
     val DB_SIZE = gauge("db.size", MetricUnit.BYTES, MetricGroup.WORKSPACE)
     val DB_GROUP_SIZE = gauge("db.group.size", MetricUnit.BYTES, MetricGroup.WORKSPACE)
 
-    /** The rows of one workspace table (the label): active rows, or all rows for the append-only history. */
+    /** The rows of one workspace table (the label): active rows, or all rows for the event history (trimmed per record, 2.88.0). */
     val WS_ROWS = gauge("ws.rows", MetricUnit.COUNT, MetricGroup.WORKSPACE)
 
     /**

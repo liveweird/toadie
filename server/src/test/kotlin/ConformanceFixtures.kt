@@ -6,6 +6,7 @@ import ch.nokillswit.conformance.ConformanceMode
 import ch.nokillswit.conformance.ConformanceRulePush
 import ch.nokillswit.conformance.ConformanceScope
 import ch.nokillswit.conformance.ConformanceService
+import ch.nokillswit.conformance.DEFAULT_RESULTS_KEPT
 import ch.nokillswit.conformance.ManualEnforcement
 import ch.nokillswit.entities.EntityService
 import org.jetbrains.exposed.v1.core.and
@@ -78,8 +79,9 @@ object TestConformance {
         maxRules: Int = 1000,
         maxDocumentBytes: Long = 64L * 1024 * 1024,
         maxWaiverBytes: Long = 64L * 1024 * 1024,
+        resultsKept: Int = DEFAULT_RESULTS_KEPT,
     ): ConformanceService =
-        ConformanceService(sharedDatabaseForTests(), entities, clock, maxRules, maxDocumentBytes) { maxWaiverBytes }
+        ConformanceService(sharedDatabaseForTests(), entities, clock, maxRules, maxDocumentBytes, resultsKept) { maxWaiverBytes }
 
     suspend fun ruleId(key: String): UInt? = suspendTransaction(sharedDatabaseForTests()) {
         val t = ConformanceService.Rules

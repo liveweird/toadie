@@ -134,6 +134,14 @@ class EntityWriteStatementsTest {
         return reads && !byIdentity && "octet_length" !in text
     }
 
+    /**
+     * The 2.88.0 History append (`EventLog.appendSql`): the event insert and the trim of the older entries are ONE statement. Its
+     * keep-forever probe names `entity_versions`, so only the INSERT target tells it from the version recorder.
+     */
+    private fun String.isHistoryAppend() = "INSERT INTO entity_events" in this
+
+    private fun String.isVersionRecorder() = "INSERT INTO entity_versions" in this
+
     private fun shape(list: List<String>) = list.map { it.replace(Regex("\\s+"), " ").trim() }
 
     @Test
@@ -191,7 +199,8 @@ class EntityWriteStatementsTest {
                 // 2.70.0: the version of the new entity is ONE statement (the recorder CTE, its prune included), however large the
                 // workspace.
                 listOf(smallImport, largeImport, smallPublic, largePublic, wholeImport, wholePublic).forEach { list ->
-                    assertEquals(1, list.count { "entity_versions" in it }, "one version statement per create: $list")
+                    assertEquals(1, list.count { it.isVersionRecorder() }, "one version statement per create: $list")
+                    assertEquals(1, list.count { it.isHistoryAppend() }, "one History append-and-trim per create: $list")
                 }
                 assertEquals(smallImport, largeImport, "an import create executes the same statements whatever the workspace size")
                 assertEquals(smallPublic, largePublic, "a public create executes the same statements whatever the workspace size")
@@ -255,7 +264,8 @@ class EntityWriteStatementsTest {
                 println("COUNTS update narrow ${small.size}/${large.size}, whole ${wholeSmall.size}/${wholeLarge.size}")
 
                 listOf(small, large, wholeSmall, wholeLarge).forEach { list ->
-                    assertEquals(1, list.count { "entity_versions" in it }, "one version statement per changed update: $list")
+                    assertEquals(1, list.count { it.isVersionRecorder() }, "one version statement per update: $list")
+                    assertEquals(1, list.count { it.isHistoryAppend() }, "one History append-and-trim per update: $list")
                 }
                 assertEquals(small, large, "an update executes the same statements whatever the workspace size")
                 assertEquals(wholeSmall, wholeLarge, "the whole twin's statements do not depend on the size either: its COST does")

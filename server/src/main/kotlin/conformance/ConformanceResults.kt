@@ -325,8 +325,9 @@ private const val VERDICT_COLUMN_LENGTH = 16
 
 /**
  * The wire `latest` of each head in [heads], keyed by record id: the evidence URL and the reporter's name snapshot, read by result id
- * (an immutable row, so the read cannot disagree with the head). Called for a page's rows only, never for a whole scope: URLs are up to
- * 2000 characters. Runs inside the caller's transaction.
+ * (a row never updated, so the read cannot disagree with the head). Called for a page's rows only, never for a whole scope: URLs are up to
+ * 2000 characters. Runs inside the caller's transaction. Accepted (2.88.0): a head that a newer result superseded and the retention trim
+ * removed between the head read and this one is absent from the map, so that row shows without its details for that one request.
  */
 internal suspend fun latestDetails(heads: Collection<ResultHead>): Map<UInt, ConformanceLatest> {
     if (heads.isEmpty()) return emptyMap()
@@ -464,6 +465,7 @@ internal suspend fun ConformanceService.attest(
                     it[reporterName] = name
                     it[createdAt] = now
                 }[results.id].value
+                trimResultsInTransaction(listOf(resolved.recordId to SOURCE_ATTESTATION), resultsKept, ownResultId = id)
                 RecordOutcome.Done(
                     ConformanceAttestation(
                         id = id.toLong(),

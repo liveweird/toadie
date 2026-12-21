@@ -95,9 +95,20 @@ class ConformanceService(
     private val maxRules: Int = DEFAULT_MAX_RULES,
     /** The total stored-document cap — a test seam. */
     private val maxDocumentBytes: Long = MAX_RULE_DOCUMENT_BYTES,
+    /**
+     * `conformance.resultsKept` (2.88.0, boot-checked to [MIN_RESULTS_KEPT]..[MAX_RESULTS_KEPT]): how many of the newest results of one
+     * record and one source stay (`ConformanceResultsTrim.kt`). Before [maxWaiverBytes], which the test fixtures bind as a trailing lambda.
+     */
+    internal val resultsKept: Int = DEFAULT_RESULTS_KEPT,
     /** The total stored-waiver-text cap (D3, [waiverBytes]), resolved on every push — a test seam beside the constant. */
     internal val maxWaiverBytes: () -> Long = { MAX_WAIVER_BYTES },
 ) {
+    init {
+        require(resultsKept in MIN_RESULTS_KEPT..MAX_RESULTS_KEPT) {
+            "conformance.resultsKept must be between $MIN_RESULTS_KEPT and $MAX_RESULTS_KEPT"
+        }
+    }
+
     object Rules : UIntIdTable("conformance_rules") {
         val key = varchar("key", length = 40)
         val adrId = long("adr_id")
@@ -199,7 +210,9 @@ class ConformanceService(
     }
 
     /**
-     * The append-only evidence of a record (V53): one row per attestation or runner result. Never updated or deleted. `reporterName` is a
+     * The evidence of a record (V53): one row per attestation or runner result. Never updated; removed only by the retention trim
+     * ([trimResultsInTransaction], 2.88.0), which keeps the newest `conformance.resultsKept` of a record and source and the newest row of
+     * every (check id, verdict, reporter) group. `reporterName` is a
      * snapshot of the reporter's name at write time; `checkId` and `runId` (V54) are set together on a runner result and null otherwise.
      */
     object Results : UIntIdTable("conformance_results") {

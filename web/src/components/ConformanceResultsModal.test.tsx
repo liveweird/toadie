@@ -115,9 +115,19 @@ describe("ConformanceResultsModal", () => {
     expect(twin).toHaveTextContent("Of a deleted entity with the same identifier");
   });
 
+  test("a populated history ends with the retention note (2.88.0)", async () => {
+    setup(() => jsonResponse(200, pageOf([conformanceRunnerResult({ id: 1 })])));
+    expect(
+      await screen.findByText(
+        "Only the newest results are kept; older ones are removed automatically. The latest verdict of each kind always stays.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   test("an empty history reads as the empty note", async () => {
     setup(() => jsonResponse(200, pageOf([])));
     expect(await screen.findByText("No runner has reported a result for this entity and rule yet.")).toBeInTheDocument();
+    expect(screen.queryByText(/Only the newest results are kept/)).not.toBeInTheDocument();
   });
 
   test("a failed load is a red alert, never the empty note", async () => {

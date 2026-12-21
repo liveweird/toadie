@@ -7,8 +7,7 @@
   "Zone") with two entities, one throwaway integration client, and two mirrored rules under
   unique `ADR-<nine digits>` keys — all created and removed (rules pushed as `WITHDRAWN` and
   `deleted`, the client revoked) by the one scenario. The one attestation the journey records stays
-  with its (by then closed) record by design: attestations are append-only evidence and are never
-  deleted. Skips locally when the stack runs without
+  with its (by then closed) record by design: the test deletes no attestation (the retention trim only acts beyond `CONFORMANCE_RESULTS_KEPT`, so the few it makes stay). Skips locally when the stack runs without
   `CONFORMANCE_ENABLED`; fails under `CI` (the workflow sets the flag), the `sso.spec.ts` idiom.
 
 ## Scenario: pushed ADR rules reconcile into the Rules section and the Conformance page, and a manual rule is attested

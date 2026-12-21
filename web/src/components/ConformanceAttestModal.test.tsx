@@ -223,6 +223,31 @@ describe("ConformanceAttestModal", () => {
   test("no earlier review reads as the empty note", async () => {
     setup();
     expect(await screen.findByText("No earlier reviews.")).toBeInTheDocument();
+    expect(screen.queryByText(/Only the newest results are kept/)).not.toBeInTheDocument();
+  });
+
+  test("the earlier reviews end with the retention note (2.88.0)", async () => {
+    setup({ history: pageOf([conformanceAttestation({ id: 2, note: "x" })]) });
+    const list = await screen.findByRole("list", { name: "Earlier reviews" });
+    // The note follows the list; the list holds the reviews only.
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+    expect(list).not.toHaveTextContent(/Only the newest results are kept/);
+    expect(
+      screen.getByText(
+        "Only the newest results are kept; older ones are removed automatically. The latest verdict of each kind always stays.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  test("the retention note reads in Polish", async () => {
+    await i18n.changeLanguage("pl");
+    try {
+      setup({ history: pageOf([conformanceAttestation({ id: 2, note: "x" })]) });
+      await screen.findByRole("list", { name: "Wcześniejsze przeglądy" });
+      expect(screen.getByText(/^Przechowywane są tylko najnowsze wyniki; starsze są usuwane automatycznie\./)).toBeInTheDocument();
+    } finally {
+      await i18n.changeLanguage("en");
+    }
   });
 
   describe("an overridden row (2.42.0)", () => {

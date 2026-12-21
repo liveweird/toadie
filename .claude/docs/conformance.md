@@ -71,10 +71,10 @@ see "Reporting results").
   rule
   keys (a work list across every AUTOMATED rule of that check), and `results` answers, per row, whether
   an identity or a repository address exists, is ambiguous, is in a rule's scope and which of the rule's modes applies.
-  It writes append-only result rows, bounded
+  It writes result rows, bounded
   by the per-key request allowance and the per-key ROW budgets (`conformance.resultRowsPerMinute` and
-  `conformance.resultRowsPerDay`), so runner traffic is bounded in both windows; retention of the stored rows is still a
-  standing `BACKLOG.md` item.
+  `conformance.resultRowsPerDay`), so runner traffic is bounded in both windows; the stored rows are bounded per record and source
+  by `CONFORMANCE_RESULTS_KEPT` (2.88.0, "Results are trimmed").
   **Accepted risk: a `report` key's authority over statuses (2.41.0, decided by the user; narrowed in 2.45.0).** A
   `report` key may report a result for any AUTOMATED rule OF ITS OWN CHECK IDS (binding, above; an unrestricted key
   still any); its results stay in force after the key is revoked (a revoked key writes nothing more, but its stored rows
@@ -133,7 +133,7 @@ is asserted there only, 64 MiB over HTTP needing a dev-only seam) and `Conforman
 - **Ordering:** last-writer-wins on `revision`. A push with `revision` at or below the stored one changes nothing and answers
   `applied: false` with the STORED revision (the same-revision resend of a deleted rule included), so a retry is safe.
 - **Enforcing:** only `status == ACTIVE`. `status` is a token (`^[A-Z][A-Z0-9_]{0,31}$`), not a closed enum; anything else closes
-  every open record (`left_at`) and clears the scope health. Records and results are never deleted.
+  every open record (`left_at`) and clears the scope health. Records are never deleted, and a record's results only by the newest-N trim ("Results are trimmed").
 - **Deleted (H-CR-1):** an optional boolean, absent = `false`, accepted as `true` only with status `WITHDRAWN` (else `400`); handled
   like any `WITHDRAWN` push and kept, so Hammurabi's soft delete is visible.
 - **Scope health:** an ACTIVE rule whose scope query no longer validates is NOT a `400`: it is stored with `scopeHealth:
@@ -1153,8 +1153,8 @@ contract fixture's key sets). Re-entry into a scope opens a NEW record when the 
 an evidence-free earlier record is REOPENED instead, "Reconciliation"), so its review clock
 restarts either way and an earlier record's attestations stay with it; `dueOn` is derived from the CURRENT cadence, so
 an amendment moves every due date. A rule that goes MANUAL, then AUTOMATED, then MANUAL again revives its open records'
-earlier attestations: they set the verdict and `dueOn` again (an attestation is kept and ignored, never deleted, while
-the rule is AUTOMATED).
+earlier attestations: they set the verdict and `dueOn` again (an attestation is kept and ignored, never deleted by the rule being AUTOMATED;
+the newest-N trim keeps the newest of each kind, "Results are trimmed").
 
 ## Query metas (2.42.0)
 
@@ -1300,11 +1300,11 @@ documents' `overrides`, "Overrides"), the enforcement in force on `conformance_r
 `conformance_rules.waivers_revision` /
 `waivers_updated_at` / `waivers_bytes`, "Waivers"). Its backfills run verbatim in `ConformanceEnforcementBackfillTest`.
 
-`conformance_results` (V53, 2.40.0) is the append-only evidence of a record: `record_id`, `source` (`ATTESTATION` or `RUNNER` — no
+`conformance_results` (V53, 2.40.0) is the evidence of a record, appended to and, since 2.88.0, trimmed to the newest N (the next paragraph): `record_id`, `source` (`ATTESTATION` or `RUNNER` — no
 CHECK, the Kotlin constant is the whitelist), `verdict` (`PASS`/`FAIL`, and `ERROR` or, since V62, `NOT_APPLICABLE` for
 a runner; `VARCHAR(16)` since V62; no CHECK), `checked_at`, `evidence_url`, `note` (an attestation's text, a
 runner's message),
-`reporter_id` and the `reporter_name` SNAPSHOT, `created_at`. Never updated or deleted, no soft delete, both foreign keys RESTRICT, kept with
+`reporter_id` and the `reporter_name` SNAPSHOT, `created_at`. Never updated, no soft delete, both foreign keys RESTRICT, kept with
 its record after the record closes (`persistence.md` exceptions list, "V53"). V54 (2.41.0) adds the runner members `check_id` and `run_id` (both set on a runner
 result, both null otherwise: `ck_conformance_results_runner_members`), the partial unique `uq_conformance_results_run
 (reporter_id, run_id, record_id) WHERE run_id IS NOT
@@ -1322,6 +1322,20 @@ index"). V53 also adds
 `ck_conformance_rules_manual_cadence`: a MANUAL rule has one). `ConformanceCadenceBackfillTest` runs the migration's own UPDATE over wrong
 sentinels.
 
+**Results are trimmed (2.88.0).** `CONFORMANCE_RESULTS_KEPT` (`conformance.resultsKept`, default 50, 10..1000) is how many of the newest
+results of ONE record and ONE source (manual attestation or automated runner, counted separately) stay; every attestation and every runner
+report batch trims the `(record, source)` pairs it wrote, in its own transaction (`conformance/ConformanceResultsTrim.kt`). What a status
+depends on is never removed: the newest result, by `checked_at DESC, id DESC`, of every `(check id, verdict, reporter)` group, so every
+status, due date and `$rules` answer is exactly what it was, and a record always keeps at least one result (the reconciler's
+reopen-without-evidence rule is unchanged). The rows a write has just stored are never trimmed by that same write (an attestation's row, a
+runner batch's ACCEPTED rows, found by `(reporter, run id)`), so `ACCEPTED` (CONTRACT.md: "the result was stored") and a retry's `DUPLICATE`
+hold for the batch itself, also for a back-dated `checkedAt` that ranks beyond the window. The rule and its settings:
+`.claude/docs/persistence.md` "Event logs and conformance results keep the newest N". **Two accepted edges.** A back-dated result
+that ranks beyond the window may be trimmed by a LATER write (it is ranked by `checked_at`), after which a retry of that run is judged
+new, not `DUPLICATE`, and stores its rows again; the same holds for a run whose rows were pushed out by newer results. A result that is the
+head of a read and is superseded and trimmed between two statements of that one read shows without its details for that request. The
+contract's rule that history is never rewritten is read as: a record's verdicts are never edited, and the kept ones are not.
+
 `conformance_rules` (the mirror: one row per key, the scope/enforcement/overrides as one JSON text in `document`, the columns the
 reconciler and the reads need beside it) and `conformance_records` (membership history, kept by the reconciler: a row opens when an entity enters a
 scope, `left_at` closes it; a re-entry REOPENS the newest closed record that holds no result since 2.42.1 and is a NEW
@@ -1335,7 +1349,8 @@ are on `persistence.md`'s hard-delete exceptions list with their justification t
 `CONFORMANCE_ENABLED` (false), `CONFORMANCE_RECONCILE_INTERVAL_SECONDS` (900), `CONFORMANCE_MAX_SCOPE` (5000),
 `CONFORMANCE_MAX_RULES` (1000), `CONFORMANCE_ATTESTATIONS_PER_MINUTE` (30; the re-check shares it),
 `CONFORMANCE_REPOSITORY_PROPERTY` (`repository`), `CONFORMANCE_RESULT_ROWS_PER_MINUTE` (1200, per `report` key),
-`CONFORMANCE_RESULT_ROWS_PER_DAY` (20000, per `report` key, never below the minute value); `docker-compose.yaml`
-passes `CONFORMANCE_ENABLED` (default false), `k8s/app-deployment.yaml` reads all eight keys as optional `toadie-config`
+`CONFORMANCE_RESULT_ROWS_PER_DAY` (20000, per `report` key, never below the minute value), `CONFORMANCE_RESULTS_KEPT` (50, per record and
+source, 10..1000); `docker-compose.yaml`
+passes `CONFORMANCE_ENABLED` (default false), `k8s/app-deployment.yaml` reads all nine keys as optional `toadie-config`
 ConfigMap entries (`web/src/test/infrastructure.test.js` pins the list) and `.github/workflows/e2e.yml` turns the flag
 on for `e2e/tests/conformance.spec.ts` (`testing.md` "Conformance e2e").

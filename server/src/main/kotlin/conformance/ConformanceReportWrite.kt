@@ -105,7 +105,7 @@ suspend fun ConformanceService.reportResults(
         emptyMap()
     } else {
         lockingTransaction(database, LOCK_CONFORMANCE_RULES) {
-            judgeAndStore(valid, request.runId, reporterId, reporterName, clock())
+            judgeAndStore(valid, request.runId, reporterId, reporterName, clock(), resultsKept)
         }
     }
     return ConformanceResultsResponse(
@@ -126,13 +126,14 @@ private suspend fun judgeAndStore(
     reporterId: UInt,
     reporterName: String,
     createdAt: Long,
+    resultsKept: Int,
 ): Map<Int, Judgement> {
     val facts = loadFacts(rows.map { it.second }, reporterId, runId)
     val claimed = HashSet<UInt>()
     val judgements = rows.associate { (index, row) -> index to judge(row, facts, claimed) }
     val accepted = rows.filter { judgements.getValue(it.first).status == ResultRowStatus.ACCEPTED }
         .map { (index, row) -> row to checkNotNull(judgements.getValue(index).recordId) }
-    store(accepted, runId, reporterId, reporterName, createdAt)
+    store(accepted, runId, reporterId, reporterName, createdAt, resultsKept)
     return judgements
 }
 
@@ -310,6 +311,7 @@ private suspend fun store(
     reporterId: UInt,
     reporterName: String,
     createdAt: Long,
+    resultsKept: Int,
 ) {
     if (accepted.isEmpty()) return
     val results = ConformanceService.Results
@@ -326,6 +328,9 @@ private suspend fun store(
         this[results.checkId] = row.checkId
         this[results.runId] = runId
     }
+    // Retention (2.88.0): in the same transaction, over the batch's distinct records (every row of it is a RUNNER row). The batch's own
+    // rows stay whatever their checked_at, so ACCEPTED and a retry's DUPLICATE hold for the batch itself.
+    trimResultsInTransaction(accepted.map { it.second to SOURCE_RUNNER }, resultsKept, ownRun = reporterId to runId)
     // A DISCOUNTED key's rows are stored (the record heads skip them) but never answer a person's re-check request: that stays pending.
     val decisive = accepted.filter { it.first.verdict != ConformanceVerdict.ERROR }
     if (decisive.isNotEmpty() && !isDiscountedReporter(reporterId)) clearRechecks(decisive)

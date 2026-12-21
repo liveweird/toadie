@@ -106,7 +106,7 @@ of the list (it is a separate per-key read the SPA asks lazily for the rows on t
 **The entity errors report (2.5.0).** `GET /api/v1/entities/errors` answers an unpaged report bounded by the workspace
 cap, the `GET /api/v1/files/errors` posture one level up — not a list endpoint either.
 
-**Sub-collections.** A record's own collection is paged like any other when it is unbounded: the catalog file's change
+**Sub-collections.** A record's own collection is paged like any other when it can grow large: the catalog file's change
 history (`GET /api/v1/files/{id}/events`) and the entity's (`GET /api/v1/entities/{id}/events`, 2.37.0 — the same
 machinery, wrapped in `EntityEventService.listForEntity`) ride the shared machinery through `EventLog.listFor` with its
 own `-timestamp,-id` default sort and a `{timestamp, id}` whitelist. This is a deliberate deviation from Lettuce, whose

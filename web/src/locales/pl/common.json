@@ -130,6 +130,7 @@
   "history": {
     "title": "Historia",
     "empty": "Brak historii.",
+    "retention": "Przechowywane są tylko najnowsze wpisy; starsze są usuwane automatycznie.",
     "change": {
       "fromTo": "{{label}}: {{from}} → {{to}}",
       "set": "{{label}}: ustawiono na {{to}}",

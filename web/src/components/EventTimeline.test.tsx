@@ -80,6 +80,18 @@ describe("EventTimeline", () => {
     expect(screen.getByRole("button", { name: "2" })).toBeInTheDocument();
   });
 
+  test("a populated timeline ends with the retention note; the empty, loading and error states carry none", () => {
+    const note = "Only the newest entries are kept; older ones are removed automatically.";
+    const { unmount } = renderWithProviders(shell());
+    expect(screen.getByText(note)).toBeInTheDocument();
+    unmount();
+    const empty = renderWithProviders(shell({ items: [] }));
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
+    empty.unmount();
+    renderWithProviders(shell({ items: undefined, isError: true, error: new Error("x") }));
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
+  });
+
   test("the footer renders under a populated timeline and under the empty note", () => {
     const footer = <p>History starts here.</p>;
     const { unmount } = renderWithProviders(shell({ footer }));

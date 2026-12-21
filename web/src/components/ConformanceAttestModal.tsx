@@ -236,19 +236,25 @@ export default function ConformanceAttestModal({
               {t("conformance.attest.history.loadFailed")} {loadErrorMessage(history.error, t)}
             </Text>
           ) : earlier && earlier.items.length > 0 ? (
-            <Stack gap="xs" component="ul" m={0} p={0} style={{ listStyle: "none" }} aria-label={t("conformance.attest.history.title")}>
-              {earlier.items.map((item) => (
-                <li key={item.id}>
-                  <ConformanceReviewCell latest={item} note={item.note} />
-                  <ConformanceRecordOrigin recordClosedAt={item.recordClosedAt} entityDeleted={item.entityDeleted} />
-                </li>
-              ))}
-              {earlier.total > earlier.items.length && (
-                <Text component="li" size="xs" c="dimmed">
-                  {t("conformance.attest.history.more", { count: earlier.total - earlier.items.length })}
-                </Text>
-              )}
-            </Stack>
+            <>
+              <Stack gap="xs" component="ul" m={0} p={0} style={{ listStyle: "none" }} aria-label={t("conformance.attest.history.title")}>
+                {earlier.items.map((item) => (
+                  <li key={item.id}>
+                    <ConformanceReviewCell latest={item} note={item.note} />
+                    <ConformanceRecordOrigin recordClosedAt={item.recordClosedAt} entityDeleted={item.entityDeleted} />
+                  </li>
+                ))}
+                {earlier.total > earlier.items.length && (
+                  <Text component="li" size="xs" c="dimmed">
+                    {t("conformance.attest.history.more", { count: earlier.total - earlier.items.length })}
+                  </Text>
+                )}
+              </Stack>
+              {/* After the list, not an item of it: the list holds reviews only (e2e counts its listitems). */}
+              <Text size="xs" c="dimmed">
+                {t("conformance.results.retention")}
+              </Text>
+            </>
           ) : (
             <Text size="sm" c="dimmed">
               {t("conformance.attest.history.empty")}

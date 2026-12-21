@@ -26,6 +26,20 @@ to its key and default; a new variable gets its line here, and its rule in the d
   version, in the same transaction; `ENTITY_VERSIONS_KEPT` (`entityVersions.kept`, default 50, 2..100, anything else
   refuses to start) is how many of an entity's newest versions stay — `.claude/docs/persistence.md` "Entity versions".
 
+## History and conformance results kept
+
+- `HISTORY_ENTRIES_KEPT` (`history.kept`, 2.88.0, default 200, 50..10000, anything else refuses to start naming the key): how many of
+  an entity's newest History entries and of a Backstage file's newest history entries stay — one setting for both. The record's
+  creation entry (`CREATED`) and, for an entity, any entry a stored version points to are never removed.
+  Each write reads about this many index entries of its own owner, so raising it toward 10,000 makes every entity write (and a bulk
+  change, per entity) proportionally more expensive.
+- `CONFORMANCE_RESULTS_KEPT` (`conformance.resultsKept`, default 50, 10..1000, anything else refuses to start naming the key): how
+  many of a conformance record's newest results stay, per source (manual attestations and automated runner results counted
+  separately); the newest result of every check id, verdict and reporter also stays, so no status changes.
+- Each write trims its own record in its own transaction; a LOWERED value applies per record at its next write (nothing is swept at
+  boot, a record never written again keeps its rows) and a raised one restores nothing. One INFO line at boot names both values —
+  `.claude/docs/persistence.md` "Event logs and conformance results keep the newest N" (with the one-off SQL to reclaim at once).
+
 ## Limit on heavy reads
 
 - `HEAVY_READ_RATE_LIMIT_PER_MINUTE` (`security.rateLimit.heavyReadsPerMinute`): how many whole-workspace reads (graph,

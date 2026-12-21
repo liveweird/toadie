@@ -8,8 +8,7 @@
   integration client and one AUTOMATED rule under a unique `ADR-<nine digits>` key with a unique check id
   and one override (B, MANUAL, with its own instructions) — all created and removed (the waiver set pushed
   as `[]`, the rule pushed as `WITHDRAWN` and `deleted` with `overrides: []`, the client revoked) by the one
-  scenario. B's attestation stays with its (by then closed) record by design: attestations are append-only
-  evidence and are never deleted. Skips locally when the stack runs without `CONFORMANCE_ENABLED`; fails
+  scenario. B's attestation stays with its (by then closed) record by design: the test deletes no attestation (the retention trim only acts beyond `CONFORMANCE_RESULTS_KEPT`, so the few it makes stay). Skips locally when the stack runs without `CONFORMANCE_ENABLED`; fails
   under `CI` (the workflow sets the flag).
 
 ## Scenario: a pushed waiver turns an entity Exempt, an override is honoured, and the rule page opens its entities in the Entity graph
