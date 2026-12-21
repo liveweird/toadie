@@ -174,7 +174,9 @@ per-entity overrides are honoured (the enforcement in force is stored on each op
 node metas `$rules`/`$violations` (never in a scope), and three MCP read tools `list_rules`
 (2.43.0)/`rules_for_entity`/`rule_summary` exist while the flag is on — see `.claude/docs/conformance.md`; since 2.43.0
 a committed entity or blueprint write wakes the reconciler (conflated, spaced), a cycle has a wall-clock budget with
-carry-over and a failing rule a backoff ("Reconciliation").
+carry-over and a failing rule a backoff ("Reconciliation"). Since 2.87.0 the query metas stream their facts record by record (16 ledger bytes per kept key, 256
+per entity), a query whose every `$rules`/`$violations` mention is an `IN` against a string literal reads only the named
+rules' records, and the cap is 200,000 current records (was 100,000; `.claude/docs/entity-query-language.md`).
 
 Since 2.46.0 an ADMIN marks up to ten PUBLIC saved entity queries as **checks** (V60) whose matched entities the Port
 Errors report lists as `CHECK_MATCHED` rows (one shared, cached evaluation; a failing check is a row of its own), the

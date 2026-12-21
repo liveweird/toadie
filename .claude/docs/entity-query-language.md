@@ -200,25 +200,54 @@ by the editor's completion only while conformance is enabled.
   of `conformance/`). `conformance/ConformanceQueryFacts.kt` loads them once, inside the read's own transaction and after its
   `entity-query` permit, keyed by entity id and re-keyed by `(blueprint, identifier)` for the evaluator. Two entry points pass them, through
   the same `GraphQueryPlan`: the Entity graph and the conversion export; the scope reads never load facts. Only MEMBERSHIP is as fresh as
-  the last reconciliation; statuses, result heads and waivers are read live. **Snapshot:** the facts' four statements (the active
-  rules, the records, and the one or two head reads) run in the graph's own read-committed transaction, one snapshot per statement, and
-  its isolation level is deliberately unchanged — so a reconcile or a waiver push that commits in between can give a transient
-  mismatch (a record the heads never saw reads as having no result, a rule counted in `$rules` but not in `$violations`), never an error.
+  the last reconciliation; statuses, result heads and waivers are read live. **Snapshot:** the facts' statements (the active rules, the
+  bounded record count, and then ONE statement for the records with their waivers and newest results — or one membership statement
+  for `$rules` alone) run in the graph's own read-committed transaction, one snapshot per statement, and its isolation level is
+  deliberately unchanged — so a reconcile or a waiver push that commits between the statements can give a transient mismatch (a rule
+  that went inactive between the active-rule read and the records statement is skipped, a count that no longer matches the stream),
+  never an error; a record, its waiver and its result are always one snapshot.
   Since 2.49.0 a graph read over the shared workspace (`entities/EntitySharedRead.kt`) reads the facts in their OWN short
   read-committed transaction (T3), inside the read's reservation and after the generation is leased — read-committed against the
   workspace, the same tolerance; the workspace itself is then the generation's one snapshot, never older than the read's revision.
 - **`$violations` is the records pages' status.** Each record's status comes from the ONE `conformanceStatus` function with the enforcement in
-  force on the record and the waiver naming the entity (`exemptUntil`), built exactly as `currentView` builds it and judged against the two
-  workspace-wide head reads (`latestHeadsOfCurrentRecords`, `latestRunnerHeadsOfCurrentRecords`: one or two index-ordered probes per record,
-  independent of how many results any `report` key wrote). EXEMPT is in `$rules` and never in `$violations`.
-- **Cap and charge.** At most `MAX_QUERY_CONFORMANCE_RECORDS` (100 000) current records (open, of live entities, across every ACTIVE rule): above
-  it the query is refused with a query-shaped `400` carrying `WORKSPACE_TOO_LARGE` and its own message (no new code); a query that reads neither
-  meta is unaffected; the work is typically about one second at the cap, and each statement is bounded by the 30-second statement timeout.
-  Each record kept is booked on the read's own `ReadLedger` reservation BEFORE it is kept — 128 bytes for `$rules`, 512 when `$violations`
-  is read (12.8 MiB and 51.2 MiB at the cap), the re-keyed `(blueprint, identifier)` copy the evaluator needs being folded into that figure
-  rather than charged separately — so a miss is the ordinary read-budget refusal (the diagnostic for an own-request miss, `429` under
-  contention). Every statement text is constant (bound values only): nothing sized by the input reaches the connection's
-  statement cache.
+  force on the record and the waiver naming the entity (`exemptUntil`), built exactly as `currentView` builds it, judged against the newest
+  result of the head its OWN mode reads. ONE streamed statement (`conformanceQueryFactsSql()`, raw SQL built like `dueSql()`) returns a row
+  per current record with the waiver and three index-ordered top-1 probes — the newest attestation, the newest decisive runner result of
+  the record's own check id, and (only without one) the newest runner `ERROR` — each guarded by `r.mode`, so a record runs only the probe
+  its mode reads; the probes are exactly `newestAttestationSql`'s and `newestRunnerHeadSql`'s (discounted reporters skipped), and their
+  cost is independent of how many results any `report` key wrote. The head is chosen in Kotlin by the record's mode and the status by
+  `conformanceStatus`: no status logic in SQL. Rows are folded as they arrive and only the rule key of a verdict is kept — no
+  workspace-wide record list, no head map. EXEMPT is in `$rules` and never in `$violations`.
+- **A query naming its rules reads only their records.** `Query.conformanceReads()` also says, per meta, which rule keys it
+  can tell apart (`QueryConformanceReads.ruleKeys` / `violationKeys`; null = the whole array). A meta is narrowed ONLY when EVERY mention
+  of it is one operand of an `IN` whose other operand is a string literal, in either order, under `NOT`/`AND`/`OR`, inside `EXISTS` or an
+  `OPTIONAL MATCH`'s WHERE, on any variable: `'ADR-0042' IN s.$violations`, `s.$rules IN 'ADR-0042'`. That is sound because `IN` is exact
+  element equality (`inList`) and a meta is never `null`, so such a test cannot tell an entity's array from the same array restricted to
+  the named keys. ANY other mention leaves the meta whole: a comparison (`= []`, `<>`), `IS NULL`/`IS NOT NULL`, a bare operand, a string
+  operator, an inline-map key, an `IN` against a property, a number, `null`, a list literal or the other meta. The keys are resolved against
+  the ACTIVE rules by exact equality (a key naming none selects nothing and runs no statement), and the records are read with
+  `rule_id IN (…)` (padded, `.claude/docs/persistence.md` "Prepared statements"; `uq_conformance_records_open` drives it). `$violations` takes
+  the status pass over its selection; `$rules` rides that pass only when its selection is the SAME one (both whole, or the same keys), else it
+  has its own membership pass. `ConformanceQueryFactsTest` pins that a named read equals its forced-whole twin (append
+  `AND s.$rules IS NOT NULL AND s.$violations IS NOT NULL` to make both whole), and `QueryConformanceTest` the walk.
+- **Cap and charge.** At most `MAX_QUERY_CONFORMANCE_RECORDS` (200 000) current records (open, of live entities, across every ACTIVE rule — or
+  across the rules a narrowed meta names; the cap counts the records of ONE pass, so a query naming different rules in `$rules` and
+  `$violations` reads two passes of at most the cap each, and its refusal says "the rules the query names" and that naming the rules reads
+  fewer): above it the query is refused with a query-shaped `400` carrying `WORKSPACE_TOO_LARGE` and its own message (no new code); a query that reads neither
+  meta is unaffected; the work is about two seconds at the cap, and each statement is bounded by the 30-second statement timeout.
+  Measured 2026-12-21 on 9,959 entities with N ACTIVE rules (one current record per entity each, about 80% with a result, about 15% FAIL) on
+  the 640 MiB container: at 199,180 records `WHERE s.$rules = []` (a whole `$rules` read) took 1.9 s worst of five and
+  `WHERE s.$violations <> []` 1.9 s, four of the latter at once all answered 200 within 4.9 s, and the RSS stayed about 280 MiB; at 248,975 the
+  whole `$rules` read took 2.6 s and at 497,950 5.0 s (the cost is about 10 µs a record in the app, the slowest statement 172 ms), which is why
+  the cap is 200 000 and not more; a query naming its rules (`'K' IN s.$rules`) took 0.1-0.2 s at every level. Before this change a whole
+  `$violations` read was refused already at 89,631 records (512 B booked a record).
+  The refusal is cheap: a bounded count of the same records (no result probe) runs first, and the running count of the stream stays the
+  authority. What is KEPT is booked on the read's own `ReadLedger` reservation BEFORE it is kept — 16 bytes for each rule key kept under an
+  entity and 256 for each entity's entry in a map (`$rules` fills one map with every current record's key, `$violations` the other with only
+  the violating records' keys; at most about 26 MiB for one map at the cap, one key per entity), the re-keyed `(blueprint, identifier)`
+  `JsonArray` copy the evaluator needs being folded into those figures rather than charged separately — so a miss is the ordinary
+  read-budget refusal (the diagnostic for an own-request miss, `429` under contention). Every statement text is constant (bound values
+  only): nothing sized by the input reaches the connection's statement cache.
 - **A scope query may not read either meta**: a scope must not depend on conformance. Three layers: the validator under `QueryUse.SCOPE`
   reports `UNSUPPORTED` positioned on the operand (an inline-map key's node, for a map); the three sites that validate a scope pass
   `QueryUse.SCOPE` — the push stores the rule `SCOPE_INVALID` and keeps its membership (never a `400`), the preview answers the diagnostic in
@@ -306,7 +335,7 @@ SET, never rows: two bindings of the same entity count once.
 | `MAX_CONCURRENT_ENTITY_QUERIES` | 4 in-flight evaluations per instance; since 2.48.0 a further query waits up to `ENTITY_READ_WAIT_MILLIS` (3 s) for one, at most 16 waiting | `429 Too Many Requests` with `Retry-After: 1` (plain problem, no diagnostics) |
 | `MAX_ERROR_CHECKS` / `MAX_CHECK_ENTITIES` / 5 s phase (2.46.0) | 10 checks marked and evaluated per Errors report / 1000 entities one check may return / the wall-clock after which no further check is started | `400` on an 11th mark / `CHECK_TOO_BROAD` / `CHECK_NOT_EVALUATED` (rows on the check, never a refusal of the report) |
 | `MAX_SUGGESTION_INPUT_CHARS` | 128 — an unknown name longer than any identifier gets no suggestion | (no refusal) |
-| `MAX_QUERY_CONFORMANCE_RECORDS` (2.42.0) | 100 000 current conformance records across the ACTIVE rules, read only when a query reads `$rules` or `$violations` (128 / 512 ledger bytes a record) | `WORKSPACE_TOO_LARGE` with its own message |
+| `MAX_QUERY_CONFORMANCE_RECORDS` (2.42.0) | 200 000 current conformance records across the ACTIVE rules, read only when a query reads `$rules` or `$violations` (16 ledger bytes a kept key, 256 an entity entry) | `WORKSPACE_TOO_LARGE` with its own message |
 | `READ_BUDGET_BYTES` (2.4.0, `infra/concurrency/ReadLedger.kt`) | 64 MiB process-wide, shared with every `list`/`read`/`create`/`update`/`graph` read (`.claude/docs/security.md` "Entity read memory budget"); on the unshared path (`ENTITY_SHARED_WORKSPACE=false`, or a `team` filter) the graph reserves 3 x W plus about 1 KiB a row (an ASCII workspace of 10,000 rows up to about 18 MiB, above the 16 MiB write cap; a mostly non-Latin-1 one has a lower line, `security.md` "Entity read memory budget"), a query that reads a property adds what it keeps of the rows of the blueprints it reads (unlabelled variables: every blueprint): since 2.81.0 only the values of the properties it names, 320 B a row for one short value, longer values at their size; since 2.49.0 a query over the shared workspace reserves 1 KiB a row plus the same BESIDE the held generation (`security.md` "A shared read holds only its own working set, beside the generation it leased") | `WORKSPACE_TOO_LARGE` (own request) or `429 Too Many Requests` (contention) — with or without a `query`; a query that can never fit beside the generation runs on the unshared path instead |
 | Shared-workspace build (2.49.0) | a read arriving while another builds the generation of its revision waits for that build within the same `ENTITY_READ_WAIT_MILLIS` deadline (at most `SHARED_BUILD_MAX_WAITERS` = 64 waiting) and shares the result | `429 Too Many Requests` with `Retry-After: 1` when the build does not finish in time |
 
@@ -628,11 +657,13 @@ files above: every UNSUPPORTED message, the order rule, scoping, null anchor, sh
 (2.42.0: `$violations` equals the records pages' NON_COMPLIANT and STALE rows for the same clock incl. an
 override judged in its own mode, EXEMPT in `$rules` and never in `$violations`, only ACTIVE rules, nothing read for a
 query that reads neither meta, the conversion export, the cap's `400`,
-the 128/512-byte ledger charge released after, the cap's refusal giving the reservation back and refused when one byte
-short, conformance off answers `[]`) `ConformanceQueryFactsSqlPlanTest` (the two workspace-wide head statements' EXPLAIN
-pins under the DEFAULT planner over skewed, ANALYZEd data: results only through their partial indexes, no sequential
-scan or `checked_at` sort, the runner probe on the record's own check id, the outer records access an index over the
-OPEN records) and `ConformanceScopeMetasTest` (the three refusal layers and the source pin). Route-level, in
+the 16-byte-a-key and 256-byte-an-entity ledger charge exact and released after, the cap's refusal giving the reservation back
+and booking nothing, refused when one byte short, a record judged by the head its own mode reads, a query naming its rules equal to its forced-whole twin and admitted under a cap its whole twin
+breaks, the cap counted per pass, an unknown key reading nothing, conformance off answers `[]`)
+`ConformanceQueryFactsSqlPlanTest` (the one facts statement's EXPLAIN pins under the DEFAULT planner over skewed, ANALYZEd data:
+results only through the three probe indexes, no sequential scan or `checked_at` sort, each probe a one-time filter on the
+record's mode, the runner probes on the record's own check id, the outer records access an index over the OPEN records, and a read
+naming its rules driven by `uq_conformance_records_open`'s `rule_id = ANY`) and `ConformanceScopeMetasTest` (the three refusal layers and the source pin). Route-level, in
 `EntityQueryRouteTest`:
 the query narrowing the graph under the both-ends rule, traversal THROUGH a hidden entity, `$team`
 with an Inherited team, a hierarchy virtual edge across two blueprints, `UNKNOWN_LABEL` with

@@ -385,7 +385,7 @@ export function conformanceSection(runs) {
     for (const setup of run.setup.conformance) lines.push('', `${run.name}: rule pack "${setup.label}": ${setup.rules} rules pushed in ${setup.seconds} s, scope health ${JSON.stringify(setup.health)} (${setup.automated} automated, ${setup.manual} manual).`)
     if (run.setup.labelLess) lines.push(`${run.name}: a label-less scope (\`MATCH (n) RETURN n\`) was ${run.setup.labelLess.accepted ? 'accepted' : 'REFUSED; the alternation of every label was used instead'}.`)
   }
-  lines.push('', 'Reads refused during the import (the O6 evidence) are not recorded by the probe; the scope cap and the 100,000-record cap show as `SCOPE_TOO_LARGE` / record-cap health on the rules above.')
+  lines.push('', 'Reads refused during the import (the O6 evidence) are not recorded by the probe; the scope cap and the 200,000-record cap show as `SCOPE_TOO_LARGE` / record-cap health on the rules above.')
   return lines
 }
 
@@ -489,7 +489,7 @@ export function capsSection(runs) {
     ['Write cap (workspace document bytes)', '16 MiB of W', maxW ? `largest W ${mibText(maxW)} (${pctText(maxW / WRITE_CAP_BYTES)})` : NOT_MEASURED, maxW ? (maxW > WRITE_CAP_BYTES ? 'exceeded' : 'not reached') : NOT_MEASURED],
     ['Concurrent whole-workspace reads (ledger 64 MiB)', `floor(${READ_LINE_LABEL} / W) at once`, 'see P1 and the 429 columns of B10, B12', 'see Back end'],
     ['Scope cap (conformance, per rule scope)', '5,000 entities', scopeRows.length ? scopeRows.join('; ') : NOT_MEASURED, scopeRows.length ? (scopeRows.some((row) => !row.endsWith(' 0 SCOPE_TOO_LARGE')) ? 'binds' : 'not reached') : NOT_MEASURED],
-    ['Record cap (`$rules` / `$violations`)', '100,000 records', largestReconcile(runs), 'only the 90-rule stress pack can reach it'],
+    ['Record cap (`$rules` / `$violations`)', '200,000 records', largestReconcile(runs), 'not reached by the 90-rule stress pack (about 100,000 records)'],
     ['Aggregation / mirror fan-out', '1,000', runs.flatMap((run) => run.rungList.flatMap((rung) => rung.knownAnswers.filter((answer) => answer.check === 'aggregation'))).some((answer) => answer.cappedAtFanOut) ? 'a hub was capped' : (rungs.some((rung) => rung.knownAnswers.some((answer) => answer.check === 'aggregation' && answer.expected > 1000)) ? 'a hub above 1,000 matched its truth' : 'no hub above 1,000 at these rungs'), 'see O12'],
     ['Relation picker pool (2,000 per blueprint in pages of 100)', '2,000', f3.length ? f3.map((entry) => `rung ${num(entry.rung.rung)}: ${entry.count} list requests`).join('; ') : NOT_MEASURED, f3.length ? 'see O2' : NOT_MEASURED],
     ['Graph gate', '300 nodes', f4.length ? f4.map((entry) => `rung ${num(entry.rung.rung)}: ${entry.repetition.marker === 'gate' ? 'gate shown' : `${entry.repetition.extra?.drawn} drawn at open`}`).join('; ') : NOT_MEASURED, f4.length ? 'see O9, O10' : NOT_MEASURED],

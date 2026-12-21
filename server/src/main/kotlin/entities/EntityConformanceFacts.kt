@@ -3,6 +3,8 @@ package ch.nokillswit.entities
 import ch.nokillswit.entityquery.QueryConformanceReads
 import ch.nokillswit.entityquery.QueryConformance
 import ch.nokillswit.infra.concurrency.ReadLedger
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * The seam through which an entity query reads conformance (`$rules`, `$violations`; `.claude/docs/entity-query-language.md`
@@ -28,7 +30,7 @@ class ConformanceFacts(val rulesByEntity: Map<UInt, List<String>>, val violation
  * The facts of one query read, re-keyed to the evaluator's row identity (its rows carry no entity id): none while the feature is off
  * (no source) or when [reads] is empty — the rule keys come back ascending, never `null`. [rows] is the workspace the query evaluates
  * over, so a fact about an entity outside it (deleted since the facts were read) is dropped. The re-keyed copy's heap is already part of
- * the per-record figure `ConformanceQueryFacts` books on the read's reservation, so nothing is charged here.
+ * the per-key and per-entity figures `ConformanceQueryFacts` books on the read's reservation, so nothing is charged here.
  */
 internal suspend fun EntityService.loadQueryConformance(
     reads: QueryConformanceReads,
@@ -44,9 +46,15 @@ internal suspend fun EntityService.loadQueryConformance(
     )
 }
 
-private fun byIdentity(rows: List<WorkspaceRow>, byId: Map<UInt, List<String>>): Map<Pair<String, String>, List<String>> {
+private fun byIdentity(rows: List<WorkspaceRow>, byId: Map<UInt, List<String>>): Map<Pair<String, String>, JsonArray> {
     if (byId.isEmpty()) return emptyMap()
-    val keyed = HashMap<Pair<String, String>, List<String>>(byId.size * 2)
-    rows.forEach { row -> byId[row.id]?.let { keyed[row.blueprint to row.identifier] = it.sorted() } }
+    // One JsonPrimitive per distinct rule key, shared by every entity's array (the keys themselves are the rules' own Strings).
+    val primitives = HashMap<String, JsonPrimitive>()
+    val keyed = HashMap<Pair<String, String>, JsonArray>(byId.size * 2)
+    rows.forEach { row ->
+        byId[row.id]?.let { keys ->
+            keyed[row.blueprint to row.identifier] = JsonArray(keys.sorted().map { key -> primitives.getOrPut(key) { JsonPrimitive(key) } })
+        }
+    }
     return keyed
 }

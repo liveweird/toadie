@@ -81,13 +81,6 @@ promotes it. A finished item is removed, not ticked.
   never pruned. Options: the newest N per entity or record, an age prune, a byte budget, or only a telemetry warning.
   Related: every attestation waits for the `conformance_rules` writer lock holding a pooled connection, so attests queued
   behind a long reconciler write each pin one; revisit if reconciliation of a large scope gets slow.
-- [new] **Raise the `$rules`/`$violations` cap.** 2.42.0 refuses a query reading either field when
-  the workspace holds more than 100,000 current records across ACTIVE rules (a
-  `WORKSPACE_TOO_LARGE` diagnostic), because the facts are loaded whole for every record. Either
-  narrow the read to the rule keys the query names (a pure AST walk already finds the `IN`
-  operands) or stream the facts instead of holding them, and measure the ledger charge and the
-  statement time at the new ceiling before raising it.
-
 - [new] **Answer a bound `report` key's out-of-reach rows uniformly.** Since 2.45.0 a key bound to its
   check ids is refused for any other check id, but a row naming its OWN check id against any rule key
   is still judged `UNKNOWN_RULE`, `UNKNOWN_ENTITY` or `NOT_IN_SCOPE` before `MODE_MISMATCH`, so the key
