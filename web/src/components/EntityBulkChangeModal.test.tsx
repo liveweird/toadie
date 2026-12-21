@@ -479,8 +479,10 @@ describe("EntityBulkChangeModal", () => {
       const user = userEvent.setup();
       let releaseFirst: (response: Response) => void = () => {};
       let call = 0;
+      // 250 rows (200 + 50), not 450: Stop fires after the first request either way, and the preview and result tables
+      // render half as many rows, which keeps the test inside the five-second budget on a hosted runner.
       const { calls, onApplied } = setup({
-        targets: MANY,
+        targets: MANY.slice(0, 250),
         check: (_url, init) => echo(init),
         apply: (_url, init) => {
           call += 1;
@@ -491,16 +493,16 @@ describe("EntityBulkChangeModal", () => {
       await pickField(user, "Stage");
       await setStage(user, "live");
       await user.click(screen.getByRole("button", { name: "Preview" }));
-      await user.click(await screen.findByRole("button", { name: "Apply to 450 entities" }));
-      expect(await screen.findByText("Applying: 0 of 450 entities")).toBeInTheDocument();
+      await user.click(await screen.findByRole("button", { name: "Apply to 250 entities" }));
+      expect(await screen.findByText("Applying: 0 of 250 entities")).toBeInTheDocument();
       await user.click(screen.getByRole("button", { name: "Stop" }));
       expect(screen.getByRole("button", { name: /Stopping after this request/ })).toBeDisabled();
       releaseFirst(echo({ body: JSON.stringify(calls.apply[0]) } as RequestInit));
 
-      expect(await screen.findByText("You stopped the run after 200 of 450 entities. The rest was not sent.")).toBeInTheDocument();
+      expect(await screen.findByText("You stopped the run after 200 of 250 entities. The rest was not sent.")).toBeInTheDocument();
       expect(calls.apply).toHaveLength(1);
       expect(screen.getByText("Updated: 200, unchanged: 0, not changed: 0.")).toBeInTheDocument();
-      expect(screen.getByText("Result unknown: 0, not sent: 250.")).toBeInTheDocument();
+      expect(screen.getByText("Result unknown: 0, not sent: 50.")).toBeInTheDocument();
       // Only the rows that went through leave the page's selection.
       expect(onApplied.mock.calls[0][0]).toHaveLength(200);
     });
