@@ -210,7 +210,8 @@ function BulkSelection({
   const shown = useMemo(() => targetsUnder(roots, blueprint.identifier), [roots, blueprint.identifier]);
   const shownIds = useMemo(() => shown.map((node) => node.entityId), [shown]);
   const chosen = shown.filter((node) => selected.has(node.entityId));
-  const overCap = chosen.length > MAX_BULK_CHANGE_ENTITIES;
+  // 2.85.0: a bulk CHANGE of any size runs as chunked requests; "Mark as reviewed" is still ONE request, so it keeps the cap.
+  const reviewOverCap = chosen.length > MAX_BULK_CHANGE_ENTITIES;
   const allState = checkState(shownIds, selected);
 
   function select(ids: readonly number[], on: boolean) {
@@ -274,9 +275,9 @@ function BulkSelection({
                 <Text size="sm" fw={500}>
                   {t("entityBulk.selected", { count: chosen.length })}
                 </Text>
-                {overCap && (
+                {reviewOverCap && (
                   <Text size="xs" c="red" role="alert">
-                    {t("entityBulk.overCap", { max: MAX_BULK_CHANGE_ENTITIES })}
+                    {t("entityBulk.reviewOverCap", { max: MAX_BULK_CHANGE_ENTITIES })}
                   </Text>
                 )}
               </Stack>
@@ -284,12 +285,12 @@ function BulkSelection({
                 <Button
                   variant="default"
                   leftSection={<IconClockCheck size={16} />}
-                  disabled={chosen.length === 0 || overCap}
+                  disabled={chosen.length === 0 || reviewOverCap}
                   onClick={() => setReviewTargets(chosenTargets())}
                 >
                   {t("entityReview.bulk.title")}
                 </Button>
-                <Button disabled={chosen.length === 0 || overCap} onClick={() => setModalTargets(chosenTargets())}>
+                <Button disabled={chosen.length === 0} onClick={() => setModalTargets(chosenTargets())}>
                   {t("entityBulk.confirm")}
                 </Button>
               </Group>

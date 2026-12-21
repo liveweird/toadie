@@ -197,7 +197,7 @@ describe("EntityBulkChange page", () => {
     expect(screen.getByRole("checkbox", { name: "Select SOLO" })).toBeChecked();
   });
 
-  test("more than 200 selected disables Confirm with a hint", async () => {
+  test("more than 200 selected still opens the bulk change; only Mark as reviewed keeps its one-request cap", async () => {
     graph = {
       nodes: Array.from({ length: 201 }, (_, i) => node("service", `s${i}`, 100 + i)),
       edges: [],
@@ -206,10 +206,11 @@ describe("EntityBulkChange page", () => {
     renderPage();
     await user.click(await screen.findByRole("checkbox", { name: "Select all 201 entities" }));
     expect(screen.getByText("Selected: 201")).toBeInTheDocument();
-    expect(screen.getByText("Select at most 200 entities per bulk change.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Change a field" })).toBeDisabled();
-    await user.click(screen.getByRole("checkbox", { name: "Select S0" }));
     expect(screen.getByRole("button", { name: "Change a field" })).toBeEnabled();
+    expect(screen.getByText("Mark as reviewed takes at most 200 entities at a time. Select fewer to use it.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Mark as reviewed" })).toBeDisabled();
+    await user.click(screen.getByRole("checkbox", { name: "Select S0" }));
+    expect(screen.getByRole("button", { name: "Mark as reviewed" })).toBeEnabled();
     // 201 rows re-render on every selection click; ~1.4 s alone, over the 5 s default on a loaded runner.
   }, 30_000);
 

@@ -900,7 +900,9 @@ every actual write still goes through the ordinary V27/V28 lock per row regardle
 ## Bulk change (2.38.0)
 
 `POST /api/v1/entities/bulk-change` (+ `/check`, the dry-run) changes ONE field of up to 200 entities of ONE blueprint in a single
-request — any authenticated user, no admin gate (`.claude/docs/authorization.md`). Files: `entities/EntityBulk.kt` (wire types, the
+request (a larger selection is the SPA's concern since 2.85.0: it sends consecutive requests of at most 200, each a run of its
+own with its own `bulkId`, stopping at the first failed request — `.claude/docs/web/bulk-change.md` "Chunked runs"; the server
+is unchanged) — any authenticated user, no admin gate (`.claude/docs/authorization.md`). Files: `entities/EntityBulk.kt` (wire types, the
 request-level rules, the operation semantics), `entities/EntityBulkPlan.kt` (the PURE per-row planner, the `classifyOne` of the import)
 and `entities/EntityBulkService.kt` (the `EntityService.bulkChange`/`bulkChangeCheck` extensions: the read ledger and the writes).
 

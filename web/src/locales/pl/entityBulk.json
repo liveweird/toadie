@@ -19,7 +19,7 @@
   "selectAllAria_other": "Zaznacz wszystkie {{count}} encji",
   "shown": "Wyświetlone encje: {{count}}",
   "selected": "Zaznaczono: {{count}}",
-  "overCap": "Zaznacz co najwyżej {{max}} encji w jednej zmianie zbiorczej.",
+  "reviewOverCap": "Opcja „Oznacz jako przejrzane” obejmuje najwyżej {{max}} encji naraz. Zaznacz mniej, aby jej użyć.",
   "confirm": "Zmień pole",
   "back": "Wstecz",
   "valuesOmitted": "Wartości nie są pokazywane (zbyt długie lub klucz nie jest już deklarowany)",
@@ -34,7 +34,8 @@
   },
   "summary": {
     "check": "Zostanie zaktualizowanych: {{updated}}, bez zmian: {{unchanged}}, nie można zmienić: {{failed}}.",
-    "apply": "Zaktualizowano: {{updated}}, bez zmian: {{unchanged}}, nie zmieniono: {{failed}}."
+    "apply": "Zaktualizowano: {{updated}}, bez zmian: {{unchanged}}, nie zmieniono: {{failed}}.",
+    "pending": "Wynik nieznany: {{unknown}}, nie wysłano: {{notSent}}."
   },
   "checkStatus": {
     "UPDATED": "Zostanie zaktualizowana",
@@ -48,7 +49,9 @@
     "UNCHANGED": "Bez zmian",
     "INVALID": "Niepoprawna",
     "STALE": "Nieaktualna",
-    "ERROR": "Błąd"
+    "ERROR": "Błąd",
+    "UNKNOWN": "Wynik nieznany",
+    "NOT_SENT": "Nie wysłano"
   },
   "modal": {
     "title": "Zmiana zbiorcza",
@@ -99,11 +102,29 @@
     "failedHint": "Encje, które nie zostały zmienione, pozostają zaznaczone — możesz je poprawić i spróbować ponownie."
   },
   "error": {
-    "invalid": "Serwer odrzucił tę zmianę. Sprawdź pole i wartość albo zaznacz mniej encji i spróbuj ponownie.",
+    "invalid": "Serwer odrzucił tę zmianę. Sprawdź pole i wartość i spróbuj ponownie.",
     "busy": "Serwer jest zajęty odczytem innych danych. Spróbuj ponownie za chwilę.",
     "applyUnknown": "Wynik jest nieznany: żądanie nie powiodło się lub przekroczyło limit czasu, więc część encji mogła już zostać zmieniona. Wróć i wykonaj podgląd ponownie, zanim zrobisz cokolwiek innego."
   },
   "toast": {
     "applied": "Zastosowano zmianę zbiorczą"
+  },
+  "pending": {
+    "unknown": "Żądanie nie powiodło się lub przekroczyło limit czasu; ta encja mogła zostać zmieniona albo nie.",
+    "notSent": "Dla tej encji nie wysłano żadnego żądania."
+  },
+  "results": {
+    "limited": "Wyświetlono {{shown}} z {{total}} wierszy, najpierw te wymagające uwagi. Podsumowanie uwzględnia wszystkie."
+  },
+  "run": {
+    "chunkNote": "Ta zmiana zostanie wysłana w {{requests}} żądaniach po najwyżej {{max}} encji, jedno po drugim. Jeśli któreś żądanie się nie powiedzie, przebieg zatrzyma się, a reszta nie zostanie wysłana.",
+    "progressCheck": "Podgląd: {{done}} z {{total}} encji",
+    "progressApply": "Stosowanie: {{done}} z {{total}} encji",
+    "stop": "Zatrzymaj",
+    "stopping": "Zatrzymywanie po tym żądaniu…",
+    "previewStopped": "Podgląd zatrzymany. Nic nie zostało zmienione.",
+    "stoppedByUser": "Zatrzymałeś/zatrzymałaś przebieg po {{done}} z {{total}} encji. Reszta nie została wysłana.",
+    "stoppedAfter": "Przebieg zatrzymał się po {{done}} z {{total}} encji.",
+    "failedUnknown": "Żądanie nie powiodło się lub przekroczyło limit czasu, więc część encji z tego żądania mogła już zostać zmieniona. Zamknij to okno i wykonaj podgląd ponownie, zanim spróbujesz jeszcze raz."
   }
 }

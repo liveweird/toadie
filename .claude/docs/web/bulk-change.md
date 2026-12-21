@@ -4,7 +4,8 @@ Part of the frontend guide; the rules every page shares are in [`web/CLAUDE.md`]
 
 ## Bulk change (`pages/EntityBulkChange.tsx`, 2.38.0)
 
-One operation on ONE field of up to 200 entities of ONE blueprint, over `POST /api/v1/entities/bulk-change` (+ `/check`,
+One operation on ONE field of ANY number of entities of ONE blueprint (since 2.85.0 — the server still takes at most 200 per
+request, so the SPA chunks, see "Chunked runs"), over `POST /api/v1/entities/bulk-change` (+ `/check`,
 the dry-run) — server rules in `.claude/docs/port-data-model.md` "Bulk change". Any authenticated user (no `isAdmin()`
 gate, like every entity feature); no bulk log and no undo; computed properties, `identifier`, `title`, `icon`,
 `sourceUrl` and an Inherited blueprint's `team` are never offered.
@@ -36,7 +37,9 @@ gate, like every entity feature); no bulk log and no undo; computed properties, 
   (they render INSIDE it), so the selection — and an open dialog with its result — survive the tree going empty (a
   no-match search, a transient load error, a refetch after the change emptied a filter or query) and come back with it.
   The sticky `.stickyActions` bar (inside a padded `Paper`, outside the `overflow-x` tree surface) shows "Selected: N", **Mark
-  as reviewed** and **Change a field**, both disabled at 0 or above 200 (`MAX_BULK_CHANGE_ENTITIES`) with a red hint.
+  as reviewed** and **Change a field**, both disabled at 0; since 2.85.0 only **Mark as reviewed** is also disabled above
+  200 (`MAX_BULK_CHANGE_ENTITIES`, still ONE request) with the red `entityBulk.reviewOverCap` hint — **Change a field**
+  has no size gate.
 - **Modal** (`components/EntityBulkChangeModal.tsx`, mounted only while open with a snapshot of the targets). Step 1:
   the field `Select` (properties, relations, Team — grouped, plus, since 2.46.0, a "No longer declared" group: the keys
   `POST …/bulk-change/stale-fields` found on the selection — `fetchEntityBulkStaleFields` under
@@ -66,12 +69,36 @@ gate, like every entity feature); no bulk log and no undo; computed properties, 
   saved; any 4xx was refused before the first write) shows "the result is unknown… go back and preview again" and **disables
   Apply**, so the old preview's stamps are never re-sent; Back and a fresh Preview re-arm it. While a check or apply is
   in flight Esc, the overlay and the X are ignored.
+- **Chunked runs (2.85.0, `utils/entityBulkRun.ts`).** `MAX_BULK_CHANGE_ENTITIES` (200, `api/entities.ts`) is now the PER-REQUEST
+  size: the preview (`checkInChunks`), the real run (`applyInChunks`) and the "no longer declared" discovery
+  (`staleFieldsInChunks`) each go out as consecutive requests of at most 200 ids (`chunked` from `utils/ontologyImport.ts`),
+  strictly one after another, rows merged in the original order. A run also stops after the request in flight when the
+  dialog unmounts (leaving the page) or the login it started under is gone (`ownsCurrentSession` over a `sessionBoundary()`
+  snapshot, `.claude/docs/security.md` "SPA session boundaries"): the rest is "not sent". Each row keeps its OWN stamp (nothing merges) and a per-row
+  outcome (INVALID/STALE/ERROR…) never stops a run. A failed REQUEST does: on the real run the rows of the completed requests
+  keep their results, the failed request's rows are **unknown** when it may have written (timeout, network failure, 5xx —
+  `isOutcomeUnknown`) or **not sent** when the server refused it outright (any 4xx, 429 included), and every later row is **not
+  sent**; the result step lists them (orange "Result unknown", gray "Not sent") under a second summary line, and the page
+  keeps exactly the not-done rows selected (`onApplied` gets the completed rows only). A failure of the FIRST request throws
+  like the old single request (the dialog stays on the preview with its inline message, and an unknown outcome disables
+  Apply). A failed PREVIEW request rejects the whole preview (no half preview). **Progress** — "Previewing/Applying: N of M
+  entities" with a bar — shows only above one request's worth; **Stop** is read BETWEEN requests (the one in flight always
+  completes): on the real run it ends the run with the rest "not sent", on the preview it drops the preview. The discovery's
+  merge adds counts per key and cuts at the server's 100-key cap (`truncated`; the listed counts stay exact). It runs only on
+  the form step (`enabled`, `staleTime: Infinity`, no retry): an apply's `["entities"]` invalidation never refires its up-to-50
+  reads and a failure never restarts from chunk 0; returning to the form refetches an invalidated one. It stops on an aborted
+  query or a replaced login. The result table mounts at most 500 rows (unknown, not-sent, then failed rows first, a dimmed
+  "Showing N of M" note; the summary counts all).
+  **A run of N requests mints N `bulkId`s** (each real request does; only history events and audit lines carry one and nothing
+  groups by it), and the entities cache is refreshed once, when the whole run settles. No server change: the bulk endpoints
+  sit behind no rate bucket (the per-user heavy-read bucket mounts only the graph and export reads), so a 10,000-entity run
+  (50 requests per phase) meets only the read-ledger `429` of real contention, which stops the run like any failed request.
 - **After the run** `["entities"]` is invalidated (list, graph, options, history) from the apply mutation's OWN
   `onSettled` (success AND failure, so it survives the dialog unmounting; toast and `onApplied` stay success-only) and
   the page keeps ONLY the not-done rows selected (everything but UPDATED/UNCHANGED), so the failed ones can be retried;
   a success toast shows when anything was updated. A source-bound entity reads as locally changed afterwards (the server
   keeps its source reference). History shows the change as `entities.event.updatedBulk` (origin `bulk`,
   `EntityHistory.tsx`).
-- **i18n** area `entityBulk` (EN/PL, literal keys incl. the status/operation `Record<…, ParseKeys>` maps; Polish plurals
+- **i18n** area `entityBulk` (the `run.*` keys name the chunked run) (EN/PL, literal keys incl. the status/operation `Record<…, ParseKeys>` maps; Polish plurals
   one/few/many/other on the count-bearing keys). **Tests**: co-located for `utils/entityBulk.ts`, `BlueprintPickPills`,
   `EntityBulkResults`, `EntityBulkChangeModal`, `BulkChangeButton`, the page, and the three entry surfaces.
