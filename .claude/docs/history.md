@@ -209,6 +209,12 @@ since 2.83.0 the GraphQL `errors` field and the MCP `ontology_errors` tool read 
 as before; list/read, export, bulk change, import merge and the GraphQL/MCP entity reads stay unshared — `.claude/docs/security.md` "A
 shared read holds only its own working set, beside the generation it leased").
 
+Since 2.85.0 the bulk change accepts any number of selected entities: the SPA sends the preview, the "no longer declared"
+discovery and the real run as consecutive requests of at most 200 (the server's cap, unchanged), with "N of M entities"
+progress, a Stop between requests and a partial-failure report (done, failed, result unknown, not sent); each request is a
+run of its own with its own `bulkId` — `.claude/docs/web/bulk-change.md` "Chunked runs". Mark as reviewed keeps its
+200-entity cap.
+
 Since 2.50.0 the entity editor's reference pickers (relation, team, `format: team|user`, and the bulk-change value
 editor) load lazily: nothing is requested until a picker is opened, then one server-searched page of 50 (`q`, debounced)
 — `.claude/docs/web/entity-sources.md` "Entity reference pickers".

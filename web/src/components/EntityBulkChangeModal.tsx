@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Alert, Button, Group, Modal, SegmentedControl, Select, Stack, Text } from "@mantine/core";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Alert, Button, Group, Modal, Progress, SegmentedControl, Select, Stack, Text } from "@mantine/core";
 import { useForm, type UseFormReturnType } from "@mantine/form";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ParseKeys } from "i18next";
@@ -8,7 +8,7 @@ import type { Blueprint } from "../api/blueprints";
 import {
   applyEntityBulkChange,
   checkEntityBulkChange,
-  fetchEntityBulkStaleFields,
+  MAX_BULK_CHANGE_ENTITIES,
   type EntityBulkChangeRequest,
   type EntityBulkOperation,
   type EntityBulkResult,
@@ -26,6 +26,7 @@ import {
   valuePaths,
   type BulkField,
 } from "../utils/entityBulk";
+import { applyInChunks, checkInChunks, staleFieldsInChunks, type BulkApplyRun, type RunHooks } from "../utils/entityBulkRun";
 import { NO_ENTITY_FINDINGS } from "../utils/entityFieldFindings";
 import { blankEntityForm, entityFieldError, toEntityRequest, type EntityFormValues } from "../utils/entityForm";
 import { showSuccessToast } from "../utils/toast";
@@ -53,6 +54,39 @@ const OPERATION_HINT: Record<EntityBulkOperation, ParseKeys> = {
   ADD: "entityBulk.operationHint.ADD",
   REMOVE: "entityBulk.operationHint.REMOVE",
 };
+
+type RunPhase = "check" | "apply";
+
+/** "N of M entities" while a run of several requests is going, with the Stop that takes effect after the request in flight. */
+function RunProgress({
+  phase,
+  done,
+  total,
+  stopping,
+  onStop,
+}: {
+  phase: RunPhase;
+  done: number;
+  total: number;
+  stopping: boolean;
+  onStop: () => void;
+}) {
+  const { t } = useTranslation();
+  const label = t(phase === "check" ? "entityBulk.run.progressCheck" : "entityBulk.run.progressApply", { done, total });
+  return (
+    <Stack gap={4}>
+      <Group justify="space-between" gap="sm">
+        <Text size="sm" role="status">
+          {label}
+        </Text>
+        <Button size="xs" variant="default" onClick={onStop} disabled={stopping}>
+          {t(stopping ? "entityBulk.run.stopping" : "entityBulk.run.stop")}
+        </Button>
+      </Group>
+      <Progress value={(done / total) * 100} aria-label={label} />
+    </Stack>
+  );
+}
 
 /** The editor's own widget for the picked field, over the throwaway form (never `required`:
  *  the bulk value is an input to an operation, and the server judges the AFTER document). */
@@ -115,17 +149,46 @@ export default function EntityBulkChangeModal({
   const [previewed, setPreviewed] = useState<{ request: EntityBulkChangeRequest; rows: EntityBulkResult[] } | null>(
     null,
   );
-  const [outcome, setOutcome] = useState<EntityBulkResult[] | null>(null);
+  const [outcome, setOutcome] = useState<BulkApplyRun | null>(null);
+  // 2.85.0: a selection above one request's cap runs as consecutive requests; Stop is read between them, never mid-request.
+  const [progress, setProgress] = useState<{ phase: RunPhase; done: number; total: number } | null>(null);
+  const [stopping, setStopping] = useState(false);
+  const stopRequested = useRef(false);
+  // Leaving the page (or closing the dialog) ends a run after the request in flight: no UI is left to report its later requests.
+  const unmounted = useRef(false);
+  useEffect(() => {
+    unmounted.current = false;
+    return () => {
+      unmounted.current = true;
+    };
+  }, []);
+  const hooksFor = (phase: RunPhase): RunHooks => ({
+    onProgress: (done, total) => setProgress({ phase, done, total }),
+    shouldStop: () => stopRequested.current || unmounted.current,
+  });
+  function beginRun() {
+    stopRequested.current = false;
+    setStopping(false);
+  }
 
   // No `validate`/blur rules on the throwaway form: Mantine captures a rule set once, while ADD/REMOVE
   // need per-item-only list rules, so Preview validates the picked field itself (`entityFieldError`).
   const form = useForm<EntityFormValues>({ initialValues: blankEntityForm(blueprint) });
-  const check = useMutation({ mutationFn: checkEntityBulkChange });
+  const check = useMutation({
+    mutationFn: (request: EntityBulkChangeRequest) => checkInChunks(request, checkEntityBulkChange, hooksFor("check")),
+    onSettled: () => {
+      setProgress(null);
+      setStopping(false);
+    },
+  });
   // The refresh lives in the mutation's OWN options (not the call-site callbacks): it must run on
   // success AND on a failure whose outcome is unknown, even if the dialog is gone by then.
   const apply = useMutation({
-    mutationFn: applyEntityBulkChange,
+    mutationFn: ({ request, rows }: { request: EntityBulkChangeRequest; rows: readonly EntityBulkResult[] }) =>
+      applyInChunks(request, rows, applyEntityBulkChange, hooksFor("apply")),
     onSettled: () => {
+      setProgress(null);
+      setStopping(false);
       void queryClient.invalidateQueries({ queryKey: ["entities"] });
     },
   });
@@ -135,10 +198,18 @@ export default function EntityBulkChangeModal({
 
   // 2.46.0: the keys the selection stores that the blueprint no longer declares (CLEAR only). A failed discovery
   // never blocks the declared fields: it is one dimmed note.
-  const targetIds = targets.map((target) => target.id).sort((a, b) => a - b);
+  const targetIds = useMemo(() => targets.map((target) => target.id).sort((a, b) => a - b), [targets]);
   const stale = useQuery({
     queryKey: ["entities", "bulk", "staleFields", blueprint.identifier, targetIds],
-    queryFn: () => fetchEntityBulkStaleFields(blueprint.identifier, targetIds),
+    queryFn: ({ signal }) => staleFieldsInChunks(blueprint.identifier, targetIds, signal),
+    // Up to 50 sequential reads on a large selection: run only while the form can show them, never refire on an apply's
+    // ["entities"] invalidation (a disabled query is not refetched; coming back to the form refetches an invalidated one),
+    // and never restart from the first chunk on a failure.
+    enabled: step === "configure",
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+    refetchOnMount: false,
+    retry: false,
   });
   const fields = [
     ...bulkFields(blueprint, blueprint.ownership?.title ?? t("entities.field.team")),
@@ -214,9 +285,12 @@ export default function EntityBulkChangeModal({
       value,
       entities: targets,
     });
+    beginRun();
     check.mutate(request, {
-      onSuccess: (response) => {
-        setPreviewed({ request, rows: response.results });
+      onSuccess: (run) => {
+        // A stopped preview is dropped whole: half of one would hide what the rest does.
+        if (run.stopped) return;
+        setPreviewed({ request, rows: run.rows });
         setStep("preview");
       },
     });
@@ -226,25 +300,39 @@ export default function EntityBulkChangeModal({
     if (!previewed) return;
     // EVERY selected entity goes with the write-version stamp the preview read (none for a row the
     // preview returned no stamp for), so one edited since the preview is reported STALE by the
-    // server instead of being overwritten; the server classifies each row again.
+    // server instead of being overwritten; the server classifies each row again. Requests of at most 200, one after another.
+    beginRun();
     apply.mutate(
+      { request: previewed.request, rows: previewed.rows },
       {
-        ...previewed.request,
-        entities: previewed.rows.map((row) => (row.updatedAt === undefined ? { id: row.id } : { id: row.id, updatedAt: row.updatedAt })),
-      },
-      {
-        onSuccess: (response) => {
-          setOutcome(response.results);
+        onSuccess: (run) => {
+          setOutcome(run);
           setStep("result");
-          if (bulkCounts(response.results).UPDATED > 0) showSuccessToast(t("entityBulk.toast.applied"));
-          onApplied(response.results);
+          if (bulkCounts(run.rows).UPDATED > 0) showSuccessToast(t("entityBulk.toast.applied"));
+          onApplied(run.rows);
         },
       },
     );
   }
 
+  function stop() {
+    stopRequested.current = true;
+    setStopping(true);
+  }
+
+  /** Why a chunked run stopped on a failed request: the request's own fixed vocabulary, then how far it got. */
+  function runFailureMessage(run: BulkApplyRun): string {
+    const reason = run.failure
+      ? isOutcomeUnknown(run.failure.error)
+        ? t("entityBulk.run.failedUnknown")
+        : bulkErrorMessage(run.failure.error, t, "check")
+      : "";
+    return `${reason} ${t("entityBulk.run.stoppedAfter", { done: run.rows.length, total: run.total })}`.trim();
+  }
+
   const wouldUpdate = previewed ? bulkCounts(previewed.rows).UPDATED : 0;
-  const failedAfter = outcome ? bulkCounts(outcome) : null;
+  const failedAfter = outcome ? bulkCounts(outcome.rows) : null;
+  const multiRequest = progress !== null && progress.total > MAX_BULK_CHANGE_ENTITIES;
 
   return (
     <Modal opened onClose={close} title={t("entityBulk.modal.title")} size="xl" centered>
@@ -253,6 +341,14 @@ export default function EntityBulkChangeModal({
           <Text size="sm" c="dimmed">
             {t("entityBulk.modal.intro", { count: targets.length, blueprint: blueprint.title })}
           </Text>
+          {targets.length > MAX_BULK_CHANGE_ENTITIES && (
+            <Text size="xs" c="dimmed">
+              {t("entityBulk.run.chunkNote", {
+                requests: Math.ceil(targets.length / MAX_BULK_CHANGE_ENTITIES),
+                max: MAX_BULK_CHANGE_ENTITIES,
+              })}
+            </Text>
+          )}
           <Select
             label={t("entityBulk.field.label")}
             placeholder={t("entityBulk.field.placeholder")}
@@ -318,6 +414,14 @@ export default function EntityBulkChangeModal({
               {bulkErrorMessage(check.error, t, "check")}
             </Alert>
           )}
+          {check.data?.stopped && (
+            <Text size="xs" c="dimmed">
+              {t("entityBulk.run.previewStopped")}
+            </Text>
+          )}
+          {multiRequest && check.isPending && progress && (
+            <RunProgress phase={progress.phase} done={progress.done} total={progress.total} stopping={stopping} onStop={stop} />
+          )}
           <Group justify="flex-end" gap="sm">
             <Button variant="default" onClick={close} disabled={busy}>
               {t("common.action.cancel")}
@@ -339,6 +443,9 @@ export default function EntityBulkChangeModal({
             <Alert color="red" variant="light">
               {bulkErrorMessage(apply.error, t, "apply")}
             </Alert>
+          )}
+          {multiRequest && apply.isPending && progress && (
+            <RunProgress phase={progress.phase} done={progress.done} total={progress.total} stopping={stopping} onStop={stop} />
           )}
           <Group justify="space-between" gap="sm">
             <Button
@@ -365,8 +472,18 @@ export default function EntityBulkChangeModal({
 
       {step === "result" && outcome && failedAfter && (
         <Stack gap="md">
-          <EntityBulkResults rows={outcome} mode="apply" />
-          {failedAfter.INVALID + failedAfter.STALE + failedAfter.ERROR > 0 && (
+          <EntityBulkResults rows={outcome.rows} mode="apply" pending={outcome.pending} />
+          {outcome.stopped && (
+            <Alert color="orange" variant="light">
+              {t("entityBulk.run.stoppedByUser", { done: outcome.rows.length, total: outcome.total })}
+            </Alert>
+          )}
+          {outcome.failure && (
+            <Alert color="red" variant="light">
+              {runFailureMessage(outcome)}
+            </Alert>
+          )}
+          {failedAfter.INVALID + failedAfter.STALE + failedAfter.ERROR + outcome.pending.length > 0 && (
             <Alert color="orange" variant="light">
               {t("entityBulk.result.failedHint")}
             </Alert>

@@ -81,10 +81,6 @@ promotes it. A finished item is removed, not ticked.
   never pruned. Options: the newest N per entity or record, an age prune, a byte budget, or only a telemetry warning.
   Related: every attestation waits for the `conformance_rules` writer lock holding a pooled connection, so attests queued
   behind a long reconciler write each pin one; revisit if reconciliation of a large scope gets slow.
-- [new] **Bulk change over more than 200 entities.** 2.38.0 caps one bulk change at 200
-  entities in one request (the import's cap) and disables Confirm above it. Larger selections would
-  need client-side chunking into 200-entity requests with progress and partial-failure reporting.
-
 - [new] **Raise the `$rules`/`$violations` cap.** 2.42.0 refuses a query reading either field when
   the workspace holds more than 100,000 current records across ACTIVE rules (a
   `WORKSPACE_TOO_LARGE` diagnostic), because the facts are loaded whole for every record. Either

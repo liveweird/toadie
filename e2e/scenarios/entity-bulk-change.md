@@ -97,6 +97,12 @@
   two journeys that prove the wiring end to end.
 - **The entry buttons on the Entity graph and Entity hierarchy toolbars** — unit-tested
   (`EntityGraph.test.tsx`, `EntityHierarchy.test.tsx`); the Entities page entry is the journey's.
-- **A 200-entity apply against the SPA's 30 s request timeout** — a timing question for the
-  capacity probe, not a browser journey.
+- **A selection above 200 entities (2.85.0)** — the SPA sends the preview, the "no longer declared"
+  discovery and the real run as consecutive requests of at most 200, with an "N of M entities"
+  progress, a Stop that takes effect after the request in flight, and a partial-failure report
+  (done / failed / result unknown / not sent). Seeding 201+ entities for a browser run buys nothing
+  over the unit tests (`entityBulkRun.test.ts`, `EntityBulkChangeModal.test.tsx`,
+  `EntityBulkResults.test.tsx`), which drive the sequence against stubbed requests; the server's
+  200-per-request cap is unchanged and pinned by the server suite. Also not a browser journey: a
+  200-entity apply against the SPA's 30 s request timeout, a timing question for the capacity probe.
 - **Accessibility** — the view is swept (with a blueprint chosen) in `accessibility.spec.ts`.

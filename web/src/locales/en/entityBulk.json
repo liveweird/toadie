@@ -15,7 +15,7 @@
   "selectAllAria_other": "Select all {{count}} entities",
   "shown": "Entities shown: {{count}}",
   "selected": "Selected: {{count}}",
-  "overCap": "Select at most {{max}} entities per bulk change.",
+  "reviewOverCap": "Mark as reviewed takes at most {{max}} entities at a time. Select fewer to use it.",
   "confirm": "Change a field",
   "back": "Back",
   "valuesOmitted": "Values not shown (too long, or the key is no longer declared)",
@@ -30,7 +30,8 @@
   },
   "summary": {
     "check": "Will be updated: {{updated}}, unchanged: {{unchanged}}, cannot be changed: {{failed}}.",
-    "apply": "Updated: {{updated}}, unchanged: {{unchanged}}, not changed: {{failed}}."
+    "apply": "Updated: {{updated}}, unchanged: {{unchanged}}, not changed: {{failed}}.",
+    "pending": "Result unknown: {{unknown}}, not sent: {{notSent}}."
   },
   "checkStatus": {
     "UPDATED": "Will update",
@@ -44,7 +45,9 @@
     "UNCHANGED": "Unchanged",
     "INVALID": "Invalid",
     "STALE": "Stale",
-    "ERROR": "Error"
+    "ERROR": "Error",
+    "UNKNOWN": "Result unknown",
+    "NOT_SENT": "Not sent"
   },
   "modal": {
     "title": "Bulk change",
@@ -89,11 +92,29 @@
     "failedHint": "Entities that were not changed stay selected, so you can fix them and try again."
   },
   "error": {
-    "invalid": "The server refused this change. Check the field and value, or select fewer entities, and try again.",
+    "invalid": "The server refused this change. Check the field and value and try again.",
     "busy": "The server is busy reading other data. Try again in a moment.",
     "applyUnknown": "The result is unknown: the request failed or timed out, so some entities may already have been changed. Go back and preview again before trying anything else."
   },
   "toast": {
     "applied": "Bulk change applied"
+  },
+  "pending": {
+    "unknown": "The request failed or timed out; this entity may or may not have been changed.",
+    "notSent": "No request was sent for this entity."
+  },
+  "results": {
+    "limited": "Showing {{shown}} of {{total}} rows, those needing attention first. The summary counts all of them."
+  },
+  "run": {
+    "chunkNote": "This change goes out in {{requests}} requests of at most {{max}} entities each, one after another. If a request fails, the run stops and the rest is not sent.",
+    "progressCheck": "Previewing: {{done}} of {{total}} entities",
+    "progressApply": "Applying: {{done}} of {{total}} entities",
+    "stop": "Stop",
+    "stopping": "Stopping after this request…",
+    "previewStopped": "Preview stopped. Nothing was changed.",
+    "stoppedByUser": "You stopped the run after {{done}} of {{total}} entities. The rest was not sent.",
+    "stoppedAfter": "The run stopped after {{done}} of {{total}} entities.",
+    "failedUnknown": "A request failed or timed out, so some entities in it may already have been changed. Close this dialog and preview again before retrying."
   }
 }
