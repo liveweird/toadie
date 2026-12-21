@@ -888,8 +888,8 @@ re-curation, sits beside V32; V47, a data-only annotation-key seed, follows V43'
 System-type re-curation, follows V47's; V48, the SSO identity columns, follows V50's; V49, the session's ID token
 column, follows V48's; V51, the entity history table, follows V49's; V44, an additive column, follows V51's; V45, a new
 registry table, follows V44's; V46, the telemetry tables, has its own section at the end of this file, "Telemetry
-(V46)") — small enough that this section is the catalog (Lettuce splits it into `.claude/docs/features/migrations.md`;
-introduce that file when the count warrants it):
+(V46)") — small enough that this section is the catalog (Lettuce splits its
+catalog into a file of its own; do the same here when the count warrants it):
 
 - `V1__init` — the `users` table: `name` (≤50), `email` (≤254), `password_hash`, `role` with
   `CHECK ("role" IN ('ADMIN', 'USER'))` (single-column role storage; the wire shape stays a `roles` set, see
