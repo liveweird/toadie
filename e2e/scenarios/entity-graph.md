@@ -104,7 +104,8 @@
    - *Expected*: all 320 nodes are laid out (the dagre layout ran off the main thread; the
      canvas wrapper reports 320 drawn nodes) and only those in view are mounted (at least
      one) — above the gate's 300-node limit React Flow mounts just the visible nodes. The
-     panel, badge and hierarchy frames are gone.
+     panel and badge are gone; the hierarchy frames are drawn around the chains (2.86.0),
+     nested down to the deepest branch.
    - *Expected (whole journey)*: no `PUT` of `entity-graph-layout` was ever sent — the gate's
      choices, the default overlay included, are transient view state, never persisted.
 6. Cleanup (API): every entity newest first (a referrer before its target), then the blueprint.
