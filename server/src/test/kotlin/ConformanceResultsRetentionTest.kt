@@ -274,7 +274,7 @@ class ConformanceResultsRetentionTest {
             val rows = (0..1).map {
                 resultRow(fixture.key, fixture.check, now, "ERROR", blueprint = fixture.bp, identifier = fixture.identifiers[it])
             }
-            service.reportResults(ConformanceResultsRequest(unique("run"), rows), reporter, "ci-retention")
+            service.reportResults(ConformanceResultsRequest(unique("run"), rows), reporter, "ci-retention", bound = false)
 
             for (index in 0..1) {
                 val stored = resultIds(records[index])
@@ -306,11 +306,11 @@ class ConformanceResultsRetentionTest {
             val fiveDaysAgo = now - 5 * 86_400_000L
             val backDated = resultRow(fixture.key, fixture.check, fiveDaysAgo, "ERROR", blueprint = fixture.bp, identifier = identifier)
 
-            val first = service.reportResults(ConformanceResultsRequest(run, listOf(backDated)), reporter, "ci-retention")
+            val first = service.reportResults(ConformanceResultsRequest(run, listOf(backDated)), reporter, "ci-retention", bound = false)
             assertEquals(listOf("ACCEPTED"), first.results.map { it.status })
             assertEquals(1, runRows(record, run).size, "ACCEPTED means the result was stored, in its own batch")
 
-            val retry = service.reportResults(ConformanceResultsRequest(run, listOf(backDated)), reporter, "ci-retention")
+            val retry = service.reportResults(ConformanceResultsRequest(run, listOf(backDated)), reporter, "ci-retention", bound = false)
             assertEquals(listOf("DUPLICATE"), retry.results.map { it.status })
 
             // The accepted edge: a LATER write ranks it like any other row and trims it, and the retry is then judged new.
@@ -319,10 +319,12 @@ class ConformanceResultsRetentionTest {
                     unique("run"),
                     listOf(resultRow(fixture.key, fixture.check, now, "ERROR", blueprint = fixture.bp, identifier = identifier)),
                 ),
-                reporter, "ci-retention",
+                reporter, "ci-retention", bound = false,
             )
             assertEquals(emptyList(), runRows(record, run), "a later write trimmed the back-dated row")
-            val judgedNew = service.reportResults(ConformanceResultsRequest(run, listOf(backDated)), reporter, "ci-retention")
+            val judgedNew = service.reportResults(
+                ConformanceResultsRequest(run, listOf(backDated)), reporter, "ci-retention", bound = false,
+            )
             assertEquals(listOf("ACCEPTED"), judgedNew.results.map { it.status })
         } finally {
             cleanup(fixture)
@@ -375,7 +377,9 @@ class ConformanceResultsRetentionTest {
                     automated.key, automated.check, System.currentTimeMillis(), "ERROR",
                     blueprint = automated.bp, identifier = automated.identifiers.single(),
                 )
-                assertFails { service.reportResults(ConformanceResultsRequest(unique("run"), listOf(row)), runner, "ci-retention") }
+                assertFails {
+                    service.reportResults(ConformanceResultsRequest(unique("run"), listOf(row)), runner, "ci-retention", bound = false)
+                }
                 assertEquals(beforeMine, resultIds(mine), "neither the attestation nor its trim survived")
                 assertEquals(beforeTheirs, resultIds(theirs), "neither the runner row nor its trim survived")
             } finally {

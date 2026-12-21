@@ -3994,7 +3994,11 @@ export interface paths {
          *     reads). A query that fails validation or its evaluation budget (`DEADLINE_EXCEEDED`,
          *     `BINDING_LIMIT`, `WORKSPACE_TOO_LARGE`) is still a `200`: `diagnostics` carries the
          *     `QueryDiagnostic` list, every count is `0` and `sample` is `[]`. Contention (no free query permit,
-         *     or other reads holding the read ledger) is a plain `429`. Nothing is stored, audited or logged,
+         *     or other reads holding the read ledger) is a plain `429`. A query that carries a raw bidirectional control or line/paragraph
+         *     separator character (U+061C, U+200E, U+200F, U+2028, U+2029, U+202A-U+202E, U+2066-U+2069; T-CR-14) is also a `200` with
+         *     exactly one `SYNTAX` diagnostic at the first such character (1-based line and column, the end exclusive), the message never
+         *     repeating the character; it takes no query permit and no ledger room, and the escaped form inside a string literal is
+         *     not refused. Nothing is stored, audited or logged,
          *     query text included. The key's scope is checked after authentication and before the body is read,
          *     so a key of another scope gets `403` whatever it sends.
          */
@@ -4038,7 +4042,12 @@ export interface paths {
          *     cap, is a `400` naming the cap. Reconciliation is asynchronous: an applied push wakes the reconciler for this rule and the
          *     `200` never waits for it. A push that amends an ACTIVE rule's `scope.query` (or reactivates the rule) resets
          *     `lastReconciledAt` to `null` and the undetermined count to 0 and clears a stale `scopeHealth` other than `SCOPE_INVALID`,
-         *     so a read never reports the previous scope's reconciliation. A full mirror is a `400` with the problem `type`
+         *     so a read never reports the previous scope's reconciliation. The push of an `ACTIVE` rule whose `scope.query` carries any
+         *     raw bidirectional control or line/paragraph separator character (U+061C, U+200E, U+200F, U+2028, U+2029, U+202A-U+202E and
+         *     U+2066-U+2069; T-CR-14, the set the rule's `name`, `url` and `instructions` are held to) is a `400` with the default problem type,
+         *     never stored and never a `SCOPE_INVALID`, and it is judged before the stale-revision check (a resync of an already stored
+         *     revision included); a closing push (any other status, `deleted` included) is not judged on it, the escaped form
+         *     (`\u200E` inside a string literal) is allowed, and a rule stored earlier keeps its query until its next push. A full mirror is a `400` with the problem `type`
          *     `urn:toadie:conformance-registry-full` (a deployment alarm, not a fault in the document); every other `400` keeps
          *     the default type.
          */
@@ -4210,7 +4219,8 @@ export interface paths {
          *     a wrong type) is that row's `INVALID`.
          *
          *     Statuses, in the precedence a row is judged by: `INVALID`, `UNKNOWN_RULE`, `RULE_NOT_ACTIVE`, `UNKNOWN_ENTITY`,
-         *     `AMBIGUOUS_ENTITY`, `NOT_IN_SCOPE`, `MODE_MISMATCH` (the rule is MANUAL for this entity, or `checkId` is not the check id in force for it: the rule's, or its override's),
+         *     `AMBIGUOUS_ENTITY`, `NOT_IN_SCOPE`, `MODE_MISMATCH` (the rule is MANUAL for this entity, or `checkId` is not the check id in force for it: the rule's, or its override's;
+         *     or, for a key bound to check ids, the rule is outside its reach, see below),
          *     `DUPLICATE`, `ACCEPTED`. `DUPLICATE` means THIS key already stored a result with this `runId` on the entity's current record of the
          *     rule (another key may reuse a run id; after the entity re-enters scope a retry lands on the new record; of two rows of one batch
          *     naming one record the first is judged and the later is a duplicate), so a retry of a whole batch is safe. An entity named by
@@ -4221,6 +4231,13 @@ export interface paths {
          *     row's reference resolved to, else `null` (an `INVALID` row is never resolved, so its `entity` is always `null`). A row naming its
          *     entity by `id` echoes it only when `ACCEPTED` or `DUPLICATE`: ids are sequential, so echoing a refused id row would let any
          *     `report` key page the entity directory. Identity and repository rows echo the entity they resolved to on any status.
+         *
+         *     Rules outside a bound key's reach (T-CR-13): for a key bound to check ids, a rule is within reach of a row when the row's `checkId`
+         *     is the rule's own automated `checkId`, that of any override in its stored document, or the `checkId` of any record held for the
+         *     rule, closed records included. A valid row whose rule is not within reach, a rule that was never pushed included, is always
+         *     `MODE_MISMATCH` with `entity: null` and the `detail` "No rule with that key uses this check id.", whether or not the rule or the
+         *     entity exists; it is judged after `INVALID` and before every other status. `UNKNOWN_RULE` is therefore only ever answered to an
+         *     unbound key. Rows within reach, and every row of an unbound key, are judged as before.
          *
          *     A decisive result (`PASS`, `FAIL` or `NOT_APPLICABLE`) clears a pending re-check request of its record when its `checkedAt` is at or after the request; an `ERROR`
          *     never judges a record (it stays UNKNOWN, or keeps its older verdict) and never clears the request. The evidence link is stored
@@ -7223,7 +7240,7 @@ export interface components {
             manual?: components["schemas"]["ConformanceManual"] | null;
         };
         ConformanceScopeQuery: {
-            /** @description Entity query text, stored as text inside the rule — never a reference to a saved query. */
+            /** @description Entity query text, stored as text inside the rule — never a reference to a saved query. An `ACTIVE` push refuses a raw bidirectional control or line/paragraph separator character in it (`400`, T-CR-14); a closing push does not. */
             query: string;
         };
         ConformanceRulePush: {

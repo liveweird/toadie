@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.90.0",
+    date: "2026-12-21",
+    en: `**Runner keys and rule pushes are held to tighter rules.** A runner key bound to its checks now gets the same answer for every rule that does not use the check it reports, whether or not that rule or entity exists, so a leaked key can no longer find out about rules that other checks serve. **With such a key, a pipeline step that reports a check its rule does not use now fails**; before, it could pass when the entity was out of scope or the rule was not active. Toadie also refuses an active rule whose scope query contains hidden characters that change the direction of text, because such a query can read differently from what it selects. The scope preview shows where the character is.`,
+    pl: `**Klucze runnerów i przekazywane reguły podlegają ostrzejszym zasadom.** Klucz runnera powiązany ze swoimi sprawdzeniami dostaje teraz tę samą odpowiedź dla każdej reguły, która nie używa zgłaszanego sprawdzenia, niezależnie od tego, czy ta reguła lub encja istnieje, więc wykradziony klucz nie ujawni już niczego o regułach obsługiwanych przez inne sprawdzenia. **Krok pipeline'u z takim kluczem, który zgłasza sprawdzenie nieużywane przez regułę, teraz kończy się błędem**; wcześniej mógł przejść, gdy encja była poza zakresem albo reguła nie była aktywna. Toadie odrzuca też aktywną regułę, której zapytanie o zakres zawiera ukryte znaki zmieniające kierunek tekstu, bo takie zapytanie może wyglądać inaczej, niż działa. Podgląd zakresu pokazuje miejsce takiego znaku.`,
+  },
+  {
     version: "2.89.0",
     date: "2026-12-21",
     en: `**An administrator's revision reset can now lift just one floor, and a waiting reset can be cancelled.** On a rule's Conformance page, **Reset revision** asks which floor to lift: the rule's revision, the waiver set's revision, or both (as before). Lifting only the rule's floor keeps the waiver set's, so a late waiver push from Hammurabi can no longer bring back a revoked waiver. While a rule reset waits for its next push, **Cancel reset** puts the rule's floor back. A waiver set's floor that was lifted cannot be put back; the next waiver push sets it again.`,

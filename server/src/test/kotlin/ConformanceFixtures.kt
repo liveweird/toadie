@@ -360,6 +360,13 @@ object TestConformance {
         t.selectAll().where { (t.ruleId eq id) and (t.entityId eq entityId) and t.leftAt.isNotNull() }.map { it[t.mode] }.toList()
     }
 
+    /** The `check_id` column of every CLOSED record of the entity under the rule: a closed record keeps the check id it had in force. */
+    suspend fun closedRecordCheckIds(ruleKey: String, entityId: UInt): List<String?> = suspendTransaction(sharedDatabaseForTests()) {
+        val id = checkNotNull(ruleId(ruleKey)) { "rule $ruleKey was never pushed" }
+        val t = ConformanceService.Records
+        t.selectAll().where { (t.ruleId eq id) and (t.entityId eq entityId) and t.leftAt.isNotNull() }.map { it[t.checkId] }.toList()
+    }
+
     /** The rule's stored `undetermined_count`. */
     suspend fun undetermined(ruleKey: String): Int = suspendTransaction(sharedDatabaseForTests()) {
         val t = ConformanceService.Rules

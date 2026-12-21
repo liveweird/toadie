@@ -479,6 +479,8 @@ class ConformanceService(
      */
     suspend fun previewScope(request: ScopePreviewRequest): ScopePreviewResponse {
         requirePreviewRequest(request)
+        // T-CR-14: refused before any permit or ledger room is taken, and for this path only.
+        rawBidiControlDiagnostic(request.query)?.let { return emptyPreview(listOf(it)) }
         return when (val attempt = entities.evaluateScopeText(request.query, entities.integrationReadWait())) {
             is ScopeAttempt.Refused -> emptyPreview(attempt.diagnostics)
             is ScopeAttempt.Evaluated -> {

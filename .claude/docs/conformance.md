@@ -80,9 +80,9 @@ see "Reporting results").
   still any); its results stay in force after the key is revoked (a revoked key writes nothing more, but its stored rows
   keep deciding statuses until a fresher result arrives or the freshness window passes, unless an administrator
   DISCOUNTS the key: "Discounted results"); and a `checkedAt` up to 5 minutes ahead of the server clock ranks above
-  honest results of the same moment. A bound key naming its own check id against any rule key or entity can still learn
-  `UNKNOWN_RULE`, `UNKNOWN_ENTITY` or `NOT_IN_SCOPE` before `MODE_MISMATCH` (the judgement order): that residual oracle
-  is accepted ("Reporting results", `security.md`). The mitigation stays operational: ONE key per runner, so a result is
+  honest results of the same moment. Since 2.90.0 a bound key gets one answer for every rule outside its reach (T-CR-13,
+  "Reporting results"); within its own rules it still tells an unknown entity from one out of scope, which stays
+  accepted (`security.md`). The mitigation stays operational: ONE key per runner, so a result is
   attributable, a bound list that is as short as the runner's checks, and prompt revocation (or discounting) of a leaked
   or retired key.
   A runner's evidence link and message are stored and shown to every signed-in Toadie user and to Hammurabi ("Reporting results").
@@ -137,7 +137,8 @@ is asserted there only, 64 MiB over HTTP needing a dev-only seam) and `Conforman
 - **Deleted (H-CR-1):** an optional boolean, absent = `false`, accepted as `true` only with status `WITHDRAWN` (else `400`); handled
   like any `WITHDRAWN` push and kept, so Hammurabi's soft delete is visible.
 - **Scope health:** an ACTIVE rule whose scope query no longer validates is NOT a `400`: it is stored with `scopeHealth:
-  SCOPE_INVALID` and keeps its membership. A push that is not ACTIVE stores no health. The other codes
+  SCOPE_INVALID` and keeps its membership. The one exception is a raw bidirectional control in the query (T-CR-14, "Rule
+  bounds"), a `400`. A push that is not ACTIVE stores no health. The other codes
   (`SCOPE_EMPTY`, `SCOPE_TOO_LARGE`, `SCOPE_DROPPED`, `SCOPE_EVALUATION_FAILED`) are the reconciler's ("Reconciliation").
 - **Amending a scope:** an applied ACTIVE push that changes `scope.query` (or reactivates a rule whose records were all closed)
   resets `last_reconciled_at` to null and `undetermined_count` to 0 and clears a stale health other than `SCOPE_INVALID`, so a read
@@ -171,7 +172,14 @@ separators (`hasBidiControl`, the attestation note's check): `400` "<field> must
 characters" (a `url` holding a separator is refused by the URL parser first, as a `400` naming `url`), the default
 problem type, nothing stored, a closing (`deleted`) push included (`ConformanceRuleValidationTest`,
 `ConformanceIntegrationTest`). **Upgrade edge:** a rule stored before 2.45.0 keeps its text until it is pushed again,
-and that re-push is now a `400` if the text holds such a character; Hammurabi must clean the text first. Bodies: 256 KiB
+and that re-push is now a `400` if the text holds such a character; Hammurabi must clean the text first.
+**`scope.query` (T-CR-14, 2.90.0)** refuses the same set, written raw, on a push with status `ACTIVE` only: a `400`,
+nothing stored, never a `SCOPE_INVALID`. A closing push (any other status, `deleted` included) is not judged on it, because
+Hammurabi sends the stored query as it is and a rule must always be closable. The escape (`\u200E` typed inside a string
+literal) stays legal: a reviewer can see it. The check runs in `sanitizeRulePush`, before the stale-revision answer, so
+the periodic resync of a rule stored earlier is a `400` too, until the query is amended; the stored rule itself is not
+re-judged and keeps reconciling. The preview answers `200` with one `SYNTAX` diagnostic at the first such character,
+without repeating it. Only the scope path refuses them: people's, GraphQL and MCP entity queries do not. Bodies: 256 KiB
 for the
 preview, 4 MiB for a push (`413` beyond); the body read and decode have the integration's five-second deadline (`408`, inside
 admission, so a stalled body never holds a permit past it); the service call has its own 30-second deadline inside admission
@@ -699,7 +707,7 @@ operation `reportConformanceResults`, scope `report`).
   `integration-api.md`): a breach is a request-level `400` before any tree is built.
 
   **Row statuses, in the order they are judged** (the first that applies wins): `INVALID`, `UNKNOWN_RULE` (never
-  pushed), `RULE_NOT_ACTIVE`, `UNKNOWN_ENTITY`, `AMBIGUOUS_ENTITY`
+  pushed; an unbound key only), `RULE_NOT_ACTIVE`, `UNKNOWN_ENTITY`, `AMBIGUOUS_ENTITY`
   (a repository naming more than one live entity of ANY blueprint declaring the property, in scope or not),
   `NOT_IN_SCOPE` (no OPEN record of the rule), `MODE_MISMATCH` (the rule
   is MANUAL for the entity, or `checkId` is not the check id in force for it — the rule's current one, or its
@@ -709,9 +717,22 @@ operation `reportConformanceResults`, scope `report`).
   whole-batch retry is safe; another key may reuse a run id; after
   the entity re-enters scope the retry lands on the new record; of two rows of one batch naming one record the first
   that can be accepted is, the later is a DUPLICATE (a row
-  refused for another reason never claims the record). `entity` is `{id, blueprint, identifier}` in STORED spelling
+  refused for another reason never claims the record). **Rules outside a bound key's reach (T-CR-13, 2.90.0):** for a key
+  bound to check ids, a valid row is first asked whether its rule uses the row's `checkId`: as the rule's own automated
+  check id, as an override's, or as the check id of any record of the rule, open or closed. If not, the answer is always
+  `MODE_MISMATCH`, `entity` null, "No rule with that key uses this check id.", whether or not the rule or the entity
+  exists. Overrides count because an override whose entity has no record yet appears nowhere else; closed records count
+  because a closing push carries `overrides: []`, and without them an override's runner would go from `RULE_NOT_ACTIVE`
+  (kit exit `0`) to `MODE_MISMATCH` (exit `2`) when the rule is withdrawn. That change of answer remains only for an override
+  whose entity never had a record under it (none at all, or only ones that closed before the override was added). A row within reach, and every row of an unbound key, is judged
+  by the ladder above. The lookup (`ConformanceReportReach.kt`, `CHECK_IDS_IN_REACH_SQL`) is ONE constant-text statement per
+  batch, skipped when every row names its rule's own check id; a never-pushed rule is asked for too (under id 0), so the
+  number of statements does not tell whether a rule exists. It probes overrides and closed records only (V68), because
+  `syncRecordEnforcement` keeps an open record's check id equal to one of the other two. Tests: `ConformanceReachTest`,
+  `ConformanceReachSqlPlanTest`; for T-CR-14 `ConformanceScopeBidiTest`. `entity` is `{id, blueprint, identifier}` in STORED spelling
   whenever the row's reference resolves to exactly one live entity,
-  whatever the status of a row that passed its own bounds, else an explicit `null` — **except a row naming its entity by
+  whatever the status of a row that passed its own bounds, else an explicit `null` — **except a row outside a bound key's
+  reach (above), and except a row naming its entity by
   `{id}`, which echoes it only when `ACCEPTED` or `DUPLICATE`** (2.45.0, CONTRACT.md 6.2): ids are sequential, so
   echoing a refused id row would let any `report` key page the entity directory; **an `INVALID` row ALWAYS has
   `entity: null`** (it is never resolved). **`detail`** (T-CR-4) is present on every row that is not `ACCEPTED` and
@@ -741,7 +762,7 @@ operation `reportConformanceResults`, scope `report`).
   of the accepted rows (a plain insert, never `ON CONFLICT DO NOTHING`: under the lock a conflict cannot happen and must
   fail loudly rather than report `ACCEPTED` for a row that was
   not stored), and the re-check flag's read and clear — a CONSTANT number of statements whatever the batch size (six
-  reads, seven when a row names an id, at most seven insert chunks — `insertRows`, the binary decomposition of at most
+  reads, one more when a row names an id and one more for a bound key's reach lookup, at most seven insert chunks — `insertRows`, the binary decomposition of at most
   200 rows — and two flag statements; never one per row; `ConformanceReportTest` pins the chunk bound). The repository
   read resolves at most TWO entities per address (a window function) and the identity and record reads are exact
   row-value `IN` lists (no cross product), every list chunked at 1000. A rule withdrawn, or a record closed, while the
@@ -770,9 +791,9 @@ operation `reportConformanceResults`, scope `report`).
   scaling constraint). **Order of answers:** `401`, the per-key `429`, `403` scope, the runner-slot and admission `429`,
   the non-identity `Content-Encoding` `400`, the body `408`/`413`/`400`, `403` check id (a bound key naming a check id
   outside its list in ANY row, 2.45.0: "Keys"), the request-level `400`, the row-budget `429`, the service `408`, `200`.
-  **A bound key's residual oracle (accepted, 2.45.0):** the gate checks only the check id, so a bound key naming ITS OWN
-  check id against any rule key or entity still learns `UNKNOWN_RULE`, `UNKNOWN_ENTITY` or `NOT_IN_SCOPE` (judged before
-  `MODE_MISMATCH`); the per-key request and row budgets bound how fast, and `security.md` records the decision. **A
+  **A bound key's residual oracle (accepted; narrowed in 2.90.0):** a rule outside the key's reach answers one way
+  (T-CR-13, above), but against a rule within it the key still tells `UNKNOWN_ENTITY` from `NOT_IN_SCOPE`, which a runner
+  needs to spot a typo; the per-key request and row budgets bound how fast, and `security.md` records the decision. **A
   discounted key** is judged and stored like any other (`ACCEPTED`, the same statements) but never clears a re-check
   request ("Discounted results").
   **Audit:** one `conformance.results_reported` per batch that reaches the service, emitted in a `finally` (counts only

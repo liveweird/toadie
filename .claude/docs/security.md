@@ -759,7 +759,8 @@ timeout and be retried each minute).
   and line separators are refused, and an internationalised HOST is refused (it parses as no host).
 - **Requirement, continued (2.45.0):** a pushed rule's own text (`name`, `url`, every `instructions` block, overrides
   included) is shown to every signed-in user, so it refuses bidirectional controls and line separators exactly like an
-  attestation's note (`hasBidiControl`; `sanitizeRulePush`); a rule stored earlier keeps its text until re-pushed.
+  attestation's note (`hasBidiControl`; `sanitizeRulePush`); a rule stored earlier keeps its text until re-pushed. Since
+  2.90.0 (T-CR-14) an ACTIVE rule's `scope.query` refuses them too; a closing push is not judged on it.
   `name` and `url` are plain text; `instructions` is the one MARKDOWN-RENDERED field (hardened: raw HTML shown
   literally, an allow-list of elements, links isolated and labelled with their real host, depth and label bounds,
   `utils/ruleInstructionsTree.ts`), and a Markdown parser DECODES character references (`&#x202E;`, `&#8238;`, `&rlm;`)
@@ -797,12 +798,12 @@ can lie only about the checks it was minted for. What stays accepted, decided by
 Integration clients page flags it "Unrestricted"; (2) a `checkedAt` up to 5 minutes ahead of the server clock ranks
 above honest results of the same moment; (3) the check-id gate leaves a residual existence oracle — a bound key that is
 refused learns only that an id is not in ITS list, so the gate reveals nothing about other keys' bindings or about which
-check ids are in use; but a bound key that names ITS OWN check id still learns, per row, whether a rule key exists and
-whether an entity is in that rule's scope: `UNKNOWN_RULE` / `RULE_NOT_ACTIVE` / `UNKNOWN_ENTITY` / `NOT_IN_SCOPE` are
-judged BEFORE `MODE_MISMATCH` (the one status that depends on the key's own checks), and a row naming its entity by
-`{id}` is judged the same way, all bounded by the row budgets; a refused row of an identity or repository form still
-echoes the entity it resolved to (an `{id}` row echoes it only when `ACCEPTED` or `DUPLICATE`). This is accepted and
-tracked in `BACKLOG.md` as "Answer a bound `report` key's out-of-reach rows uniformly"; (4) a revoked key's stored rows
+check ids are in use; and since 2.90.0 (T-CR-13) a row about a rule that does not use its check id gets ONE answer, whether
+or not the rule or the entity exists (`MODE_MISMATCH`, no entity, one fixed sentence; `.claude/docs/conformance.md`
+"Reporting results"), so a leaked key cannot list rules or map their scopes. Against a rule WITHIN its reach the key
+still tells `UNKNOWN_ENTITY` from `NOT_IN_SCOPE` (an `{id}` row included), and a refused row of an identity or repository
+form echoes the entity it resolved to (an `{id}` row only when `ACCEPTED` or `DUPLICATE`), all bounded by the row budgets:
+accepted, because a runner needs it to spot a typo; (4) a revoked key's stored rows
 keep deciding statuses until fresher results arrive or the freshness window passes — UNLESS an admin DISCOUNTS the key's
 results (V59 `results_discounted_at`, `PUT …/results-discount`, reversible, valid on a revoked key too): then every
 status, the due-work read and the records views ignore the key's rows at READ time (the rows are never updated or

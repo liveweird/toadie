@@ -192,6 +192,11 @@ re-apply a revoked waiver; a rule reset waiting for its push can be cancelled (`
 `conformance.rule_revision_reset_cancelled`); a cleared waiver floor cannot be restored. Toadie-only: CONTRACT.md does not
 cover the reset. `.claude/docs/conformance.md` "Revision reset (V57, 2.45.0)".
 
+Since 2.90.0 a runner key bound to its check ids gets one answer (`MODE_MISMATCH`, no entity) for every rule that does not
+use the check it reports, whether or not the rule or the entity exists (T-CR-13), and a push of an ACTIVE rule whose scope query
+holds a raw bidirectional control character is a `400`, a closing push excepted (T-CR-14). `.claude/docs/conformance.md`
+"Reporting results", "Rule bounds".
+
 Since 2.46.0 an ADMIN marks up to ten PUBLIC saved entity queries as **checks** (V60) whose matched entities the Port
 Errors report lists as `CHECK_MATCHED` rows (one shared, cached evaluation; a failing check is a row of its own), the
 Attest dialog's earlier reviews and a new runner result history (`GET …/conformance/{key}/results`) read every record of

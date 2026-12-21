@@ -3,7 +3,10 @@ package ch.nokillswit.conformance
 import ch.nokillswit.blueprints.requireIdentifierGrammar
 import ch.nokillswit.entities.requireEntityIdentifier
 import ch.nokillswit.entityquery.MAX_QUERY_LENGTH
+import ch.nokillswit.entityquery.QueryDiagnostic
+import ch.nokillswit.entityquery.QueryDiagnosticCodes
 import ch.nokillswit.infra.validation.hasBidiControl
+import ch.nokillswit.infra.validation.isBidiControlOrSeparator
 import ch.nokillswit.infra.validation.sanitizeMultiLine
 import ch.nokillswit.infra.validation.sanitizeSingleLine
 import io.ktor.server.plugins.BadRequestException
@@ -82,6 +85,9 @@ internal fun sanitizeRulePush(pathKey: String, push: ConformanceRulePush): Confo
     if (push.scope.query.isBlank() || push.scope.query.length > MAX_QUERY_LENGTH) {
         throw BadRequestException("scope.query must be 1-$MAX_QUERY_LENGTH characters")
     }
+    // T-CR-14: an ACTIVE rule's query carries none of these characters RAW (an escape inside a string literal stays legal). A closing
+    // push is not judged, so a rule can always be closed, and a stored rule is never re-judged (the reconciler does not come through here).
+    if (push.status == ACTIVE_STATUS) requireNoBidiControl(push.scope.query, "scope.query")
     return push.copy(
         name = name,
         enforcement = sanitizeEnforcement(push.enforcement),
@@ -193,6 +199,33 @@ private fun sanitizeOverrides(overrides: List<ConformanceOverride>): List<Confor
         val (automated, manual) = sanitizeModeBody(override.mode, override.automated, override.manual, field)
         override.copy(automated = automated, manual = manual)
     }
+}
+
+private const val RAW_BIDI_MESSAGE =
+    "A scope query must not contain a raw bidirectional control character; write it as an escape inside a string literal."
+
+/**
+ * T-CR-14, the preview's side: the ONE `SYNTAX` diagnostic of a [query] that carries a raw bidirectional control or line/paragraph
+ * separator character (the push's set, `hasBidiControl`), positioned at the FIRST such character in the query lexer's own convention
+ * (1-based; only `\n` advances the line, every other character, U+2028 and U+2029 included, advances the column; the end is exclusive).
+ * The message never repeats the character. Null when the query has none. Judged for the scope path only: a person's entity query, a saved
+ * query, GraphQL and MCP keep accepting what they accept.
+ */
+internal fun rawBidiControlDiagnostic(query: String): QueryDiagnostic? {
+    var line = 1
+    var column = 1
+    for (c in query) {
+        if (c.isBidiControlOrSeparator()) {
+            return QueryDiagnostic(QueryDiagnosticCodes.SYNTAX, RAW_BIDI_MESSAGE, line, column, line, column + 1)
+        }
+        if (c == '\n') {
+            line++
+            column = 1
+        } else {
+            column++
+        }
+    }
+    return null
 }
 
 /** The preview body's only bound: `sampleSize` 0..50. The query text is judged by the query validator (its diagnostics are a `200`). */

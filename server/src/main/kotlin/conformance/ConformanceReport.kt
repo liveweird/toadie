@@ -78,6 +78,7 @@ internal object ResultDetail {
     const val CHECKED_AT = "checkedAt must be at most 5 minutes ahead and at most 30 days old."
     const val EVIDENCE_URL = "evidenceUrl must be an absolute https URL of at most 2000 ASCII characters without credentials."
     const val MESSAGE = "message must be at most 500 characters of single-line text without control or bidirectional characters."
+    const val OUT_OF_REACH = "No rule with that key uses this check id."
     const val UNKNOWN_RULE = "No rule with this key has been pushed."
     const val RULE_NOT_ACTIVE = "The rule is not active."
     const val UNKNOWN_ENTITY = "No active entity matches (a repository address is matched as of the last reconciliation)."
