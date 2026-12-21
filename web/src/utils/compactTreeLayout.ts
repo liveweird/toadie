@@ -14,6 +14,11 @@
  * 3. The trees and one grid per band (blueprint or kind) of the LOOSE nodes — those no layout edge
  *    touches — are packed the same way, tallest first, into the canvas.
  *
+ * 4. A FRAMED node (2.86.0: an expanded hierarchy entity with a visible child) gets its frame's
+ *    padding and header reserved around its subtree's box, so the frame drawn around its members'
+ *    live positions (`utils/entityHierarchyFrames.ts#hierarchyFrames`) is exactly that box: frames
+ *    nest inside their parent's and never overlap a sibling's, with nothing to push apart after.
+ *
  * Every packing aims at rows [PACK_ASPECT] times as wide as the result is tall. Pure,
  * deterministic and iterative (no recursion, so a long chain cannot overflow the stack).
  */
@@ -22,6 +27,8 @@ interface CompactNode {
   id: string;
   /** The grid a loose node joins; nodes without one share a single unnamed grid. */
   band?: string;
+  /** Its subtree is drawn inside a frame (see the file comment, point 4). */
+  framed?: boolean;
 }
 
 export interface CompactRequest {
@@ -33,6 +40,9 @@ export interface CompactRequest {
 interface CompactSizes {
   nodeWidth: number;
   nodeHeight: number;
+  /** A frame's room beside its members on every side, and above them for its label. */
+  framePadding?: number;
+  frameHeader?: number;
 }
 
 type Point = { x: number; y: number };
@@ -110,10 +120,17 @@ function placementParents(request: CompactRequest): Map<string, string> {
 }
 
 /** Each subtree's box, bottom-up: its size, the node's x inside it, its children's offsets. */
-function subtreeBoxes(roots: readonly string[], childrenOf: ReadonlyMap<string, string[]>, sizes: CompactSizes) {
+function subtreeBoxes(
+  roots: readonly string[],
+  childrenOf: ReadonlyMap<string, string[]>,
+  framed: ReadonlySet<string>,
+  sizes: CompactSizes,
+) {
   const box = new Map<string, Box>();
-  const selfX = new Map<string, number>();
+  const self = new Map<string, Point>();
   const childOffset = new Map<string, Point>();
+  const padding = sizes.framePadding ?? 0;
+  const header = sizes.frameHeader ?? 0;
   for (const root of roots) {
     const stack: { id: string; expanded: boolean }[] = [{ id: root, expanded: false }];
     while (stack.length > 0) {
@@ -136,15 +153,20 @@ function subtreeBoxes(roots: readonly string[], childrenOf: ReadonlyMap<string, 
         allLeaves ? CELL_GAP : NEST_GAP,
         sizes,
       );
-      items.forEach((item, i) => childOffset.set(item.id, packed.offsets[i]));
-      selfX.set(top.id, packed.box.width + RANK_GAP);
+      // The frame's room: the members start `padding` in from its left and `padding + header` down.
+      const isFramed = framed.has(top.id);
+      const inset = isFramed ? { x: padding, y: padding + header } : { x: 0, y: 0 };
+      const below = isFramed ? padding : 0;
+      items.forEach((item, i) =>
+        childOffset.set(item.id, { x: inset.x + packed.offsets[i].x, y: inset.y + packed.offsets[i].y }));
+      self.set(top.id, { x: inset.x + packed.box.width + RANK_GAP, y: inset.y });
       box.set(top.id, {
-        width: packed.box.width + RANK_GAP + sizes.nodeWidth,
-        height: Math.max(packed.box.height, sizes.nodeHeight),
+        width: inset.x * 2 + packed.box.width + RANK_GAP + sizes.nodeWidth,
+        height: inset.y + Math.max(packed.box.height, sizes.nodeHeight) + below,
       });
     }
   }
-  return { box, selfX, childOffset };
+  return { box, self, childOffset };
 }
 
 /** One packed piece of the canvas: a tree (its root) or a band's grid (its cells' offsets). */
@@ -166,7 +188,8 @@ export function compactTreePositions(request: CompactRequest, sizes: CompactSize
     if (parent !== undefined) push(childrenOf, parent, id);
   }
   const roots = request.nodes.filter((n) => !parentOf.has(n.id) && childrenOf.has(n.id)).map((n) => n.id);
-  const { box, selfX, childOffset } = subtreeBoxes(roots, childrenOf, sizes);
+  const framed = new Set(request.nodes.filter((n) => n.framed).map((n) => n.id));
+  const { box, self, childOffset } = subtreeBoxes(roots, childrenOf, framed, sizes);
 
   const pieces: Piece[] = roots.map((root) => ({ root, box: box.get(root) ?? { width: 0, height: 0 } }));
   const bands = new Map<string, string[]>();
@@ -201,7 +224,8 @@ export function compactTreePositions(request: CompactRequest, sizes: CompactSize
     const stack: { id: string; origin: Point }[] = [{ id: piece.root, origin: at }];
     while (stack.length > 0) {
       const { id, origin } = stack.pop() as { id: string; origin: Point };
-      positions[id] = { x: origin.x + (selfX.get(id) ?? 0), y: origin.y };
+      const at = self.get(id) ?? { x: 0, y: 0 };
+      positions[id] = { x: origin.x + at.x, y: origin.y + at.y };
       for (const kid of childrenOf.get(id) ?? []) {
         const offset = childOffset.get(kid) ?? { x: 0, y: 0 };
         stack.push({ id: kid, origin: { x: origin.x + offset.x, y: origin.y + offset.y } });

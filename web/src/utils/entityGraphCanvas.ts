@@ -5,9 +5,9 @@ import type { useEntityGraphLevelView } from "../hooks/useEntityGraphLevelView";
 import type { LayoutResult } from "../hooks/useGraphLayoutWorker";
 import type { useLargeGraphGate } from "../hooks/useLargeGraphGate";
 import {
+  framedTreeLayoutRequest,
   hierarchyFrameLayout,
   type HierarchyFrameGroup,
-  type HierarchyFrameLayout,
 } from "./entityHierarchyFrames";
 import {
   buildEntityHierarchy,
@@ -17,7 +17,6 @@ import {
   hierarchyEdgeKeys,
   OWNERSHIP_EDGE_STYLE,
   toFoldable,
-  toTreeLayoutRequest,
 } from "./entityGraph";
 import type { FoldedGraph } from "./graphFold";
 import { groupNodeId, isGroupId, type GroupSpec } from "./graphGroups";
@@ -110,10 +109,6 @@ export function styleEdges(edges: Edge[], selectedHierarchyEdges: ReadonlySet<st
 }
 
 const EMPTY_HIERARCHY_FRAME_GROUPS: HierarchyFrameGroup[] = [];
-const EMPTY_HIERARCHY_FRAME_LAYOUT: HierarchyFrameLayout = {
-  groups: EMPTY_HIERARCHY_FRAME_GROUPS,
-  clusterByNode: new Map<string, string>(),
-};
 
 export function hierarchyFrameGroupsOf(
   nodes: readonly LaidOutNode<EntityGraphNodeApi>[],
@@ -149,12 +144,11 @@ export function structuralJob(
   // laid out for, even while a newer layout is pending.
   const selectedHierarchyEdges = hierarchyEdgeKeys(graph, hierarchyId);
   const options = layoutOptions(folded.nodes.length, showAll);
-  // "Show everything" above the gate lays out the selected hierarchy's TREE only (one cluster, no
-  // frames, hierarchy edges alone); every edge is still drawn from `folded` by `materializeLayout`.
+  // "Show everything" above the gate lays out the selected hierarchy's TREE only, compactly (no
+  // dagre, hierarchy edges alone); every edge is still drawn from `folded` by `materializeLayout`.
+  // Since 2.86.0 it is framed too: the compact layout nests each frame's subtree in its own box.
   const treeOnly = showAll && folded.nodes.length > LARGE_GRAPH_NODES;
-  // The capacity escape hatch is deliberately unframed, so do not walk a potentially 10,000-
-  // entity forest just to discard its memberships after layout.
-  const frameLayout = treeOnly ? EMPTY_HIERARCHY_FRAME_LAYOUT : hierarchyFrameLayout(forest, folded);
+  const frameLayout = hierarchyFrameLayout(forest, folded);
   const hierarchyCluster: ClusterAccessor<EntityGraphNodeApi> = {
     keyOf: (node) => frameLayout.clusterByNode.get(node.id),
     nodeType: "entity",
@@ -165,7 +159,7 @@ export function structuralJob(
     selectedHierarchyEdges,
     treeOnly,
     request: treeOnly
-      ? toTreeLayoutRequest(folded, selectedHierarchyEdges, options)
+      ? framedTreeLayoutRequest(folded.nodes, frameLayout, options)
       : {
           ...toLayoutRequest(folded, hierarchyCluster, options),
           clusters: frameLayout.groups
@@ -206,6 +200,7 @@ export function decorateEntityLayout(
       nodes: [] as LaidOutNode<EntityGraphNodeApi>[],
       edges: [] as Edge[],
       anyCollapsed: false,
+      framesSeparated: false,
     };
   }
   // The folded graph the positions were computed FOR (not the newest one, which may be pending).
@@ -236,7 +231,8 @@ export function decorateEntityLayout(
     })
     .map((n) => withGroupFace(n, topLevelActive));
   const anyCollapsed = [...folded.info.values()].some((info) => info.collapsed);
-  return { nodes, edges, anyCollapsed };
+  // A compact (tree-only) layout already keeps every frame clear of its neighbours.
+  return { nodes, edges, anyCollapsed, framesSeparated: laid.source.treeOnly };
 }
 
 /** Which fold the canvas draws: the Zoom level's preset view when one is chosen, else the large-graph gate's. */

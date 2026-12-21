@@ -115,9 +115,3 @@ on, 2 CPUs, and sources none and all. Each item quotes the probe figure that con
 Measured again on 2026-12-19 with 2.74.4 (typical and rich, reads, queries and writes; no browser
 phase, conformance off): no server error. The limit is 640 MiB since 2.74.5.
 
-- [new] **Bound hierarchy frame placement on the Entity graph's large canvas.** The F13
-  experiment at 9,941 nodes mounted 1,517 Composition frames and placed one Service root about
-  167 million layout pixels from the origin. With all levels on, the matched viewport changes
-  exceeded the paint observation window. Profile frame separation and off-screen frame mounting,
-  then repeat F13 and F14 before enabling frames above the current 300-node gate.
-

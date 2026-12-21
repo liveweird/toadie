@@ -539,7 +539,7 @@ describe("EntityGraph layout", () => {
       expect(screen.queryByText("Top level")).not.toBeInTheDocument();
       const request = vi.mocked(layoutPositions).mock.calls.at(-1)?.[0];
       expect(request?.options).toEqual({ ranker: "tight-tree", disableOptimalOrderHeuristic: true });
-      // Above the gate only the hierarchy tree reaches dagre: one cluster (no frames), all 299 hierarchy edges.
+      // Above the gate only the hierarchy tree reaches the layout: one cluster, all 299 hierarchy edges.
       expect(new Set(request?.nodes.map((n) => n.cluster)).size).toBe(1);
       expect(request?.edges).toHaveLength(299);
       expect(screen.getAllByTestId(/^edge:/)).toHaveLength(299);
@@ -713,7 +713,7 @@ describe("EntityGraph layout", () => {
       expect(layoutPuts(mockFetch)).toEqual([]);
     });
 
-    test("Show everything lays out the hierarchy tree only: one cluster, hierarchy edges, no frames, every edge drawn", async () => {
+    test("Show everything lays out the hierarchy tree only: one cluster, the frame tree's edges, its frames, every edge drawn", async () => {
       open();
       const user = userEvent.setup();
       renderPage();
@@ -729,6 +729,8 @@ describe("EntityGraph layout", () => {
       expect(request?.edges).toEqual(
         ["s0", "s1", "s2"].map((id) => ({ sourceId: `service|${id}`, targetId: "team|alpha" })),
       );
+      // Framed since 2.86.0: the team owning the services is sent framed, the rest is not.
+      expect(request?.nodes.filter((n) => n.framed).map((n) => n.id)).toEqual(["team|alpha"]);
       // Every relation and ownership edge is still drawn, though dagre never saw them.
       expect(screen.getByTestId("edge:user|u0->team|alpha:owner")).toBeInTheDocument();
       expect(screen.getByTestId("edge:user|u1->team|alpha:$team")).toBeInTheDocument();
@@ -736,9 +738,9 @@ describe("EntityGraph layout", () => {
       // No blueprint frames: the layout was not clustered (the stub renders a frame as its label).
       expect(screen.queryByText("Service")).not.toBeInTheDocument();
       expect(screen.queryByText("User")).not.toBeInTheDocument();
-      // The real nodes only, none of the groups.
+      // The real nodes only, none of the groups; the team is the one hierarchy frame's root.
       expect(screen.queryByTestId("node:group:user")).not.toBeInTheDocument();
-      expect(screen.getByTestId("node:team|alpha")).toHaveAttribute("data-frame-root", "false");
+      expect(screen.getByTestId("node:team|alpha")).toHaveAttribute("data-frame-root", "true");
     });
 
     test("a Show everything layout that still throws says the graph is too large: same title, no Retry, a way back", async () => {

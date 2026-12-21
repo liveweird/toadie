@@ -1,5 +1,6 @@
-import { ViewportPortal } from "@xyflow/react";
-import type { ClusterFrame } from "../utils/graphLayout";
+import { memo } from "react";
+import { ViewportPortal, useViewportStore } from "@xyflow/react";
+import { framesInView, type ClusterFrame } from "../utils/graphLayout";
 import classes from "../theme.module.css";
 
 /**
@@ -20,34 +21,57 @@ import classes from "../theme.module.css";
 export default function ClusterFrames({
   frames,
   variant = "namespace",
+  cull = false,
 }: {
   frames: ClusterFrame[];
   variant?: "namespace" | "hierarchy";
+  /** Mount only the frames in view, as `onlyRenderVisibleElements` does for the nodes (2.86.0:
+   *  the large canvas has frames by the thousand). */
+  cull?: boolean;
 }) {
   if (frames.length === 0) return null;
+  return cull ? <FramesInView frames={frames} variant={variant} /> : <Frames frames={frames} variant={variant} />;
+}
+
+/** The viewport-culled frames: re-filtered whenever the viewport or the canvas size changes. */
+function FramesInView({ frames, variant }: { frames: ClusterFrame[]; variant: "namespace" | "hierarchy" }) {
+  const transform = useViewportStore((state) => state.transform);
+  const width = useViewportStore((state) => state.width);
+  const height = useViewportStore((state) => state.height);
+  return <Frames frames={framesInView(frames, transform, width, height)} variant={variant} />;
+}
+
+function Frames({ frames, variant }: { frames: ClusterFrame[]; variant: "namespace" | "hierarchy" }) {
   return (
     <ViewportPortal>
       {frames.map((frame) => (
-        <div
-          key={frame.key}
-          className={variant === "hierarchy" ? classes.hierarchyFrame : classes.namespaceFrame}
-          data-depth={frame.depth}
-          style={{
-            position: "absolute",
-            transform: `translate(${frame.x}px, ${frame.y}px)`,
-            width: frame.width,
-            height: frame.height,
-            zIndex: -1,
-          }}
-        >
-          <span
-            className={variant === "hierarchy" ? classes.hierarchyFrameLabel : classes.namespaceFrameLabel}
-            title={frame.label}
-          >
-            {frame.label}
-          </span>
-        </div>
+        <FrameBox key={frame.key} frame={frame} variant={variant} />
       ))}
     </ViewportPortal>
   );
 }
+
+/** One frame. Memoised: a pan re-filters the culled list on every viewport change, but the frame
+ *  objects themselves only change with the layout, so the frames that stay in view do not re-render. */
+const FrameBox = memo(function FrameBox({ frame, variant }: { frame: ClusterFrame; variant: "namespace" | "hierarchy" }) {
+  return (
+    <div
+      className={variant === "hierarchy" ? classes.hierarchyFrame : classes.namespaceFrame}
+      data-depth={frame.depth}
+      style={{
+        position: "absolute",
+        transform: `translate(${frame.x}px, ${frame.y}px)`,
+        width: frame.width,
+        height: frame.height,
+        zIndex: -1,
+      }}
+    >
+      <span
+        className={variant === "hierarchy" ? classes.hierarchyFrameLabel : classes.namespaceFrameLabel}
+        title={frame.label}
+      >
+        {frame.label}
+      </span>
+    </div>
+  );
+});

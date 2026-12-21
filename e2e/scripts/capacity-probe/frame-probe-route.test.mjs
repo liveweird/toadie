@@ -10,6 +10,10 @@ test('the frame probe replaces only the frame-model gate and keeps the tree layo
 
 test('the frame probe refuses an unrecognized or ambiguous compiled asset', () => {
   assert.throws(() => enableFrameLayout('c=s?Z:mt(n,e)'), /found 0 frame-model gates/)
+  // 2.86.0 builds the frame model unconditionally: served unchanged, but only when unambiguous.
+  const native = 'c=mt(n,e);return{folded:e,frameLayout:c,selectedHierarchyEdges:a,treeOnly:s,request:s?ft(e.nodes,c,o):other}'
+  assert.equal(enableFrameLayout(native), native)
+  assert.throws(() => enableFrameLayout(`${native}\n${native}`), /found 0 frame-model gates/)
   assert.throws(() => enableFrameLayout(`${graph}\n${graph}`), /found 2 frame-model gates/)
 })
 

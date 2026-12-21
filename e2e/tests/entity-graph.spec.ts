@@ -615,10 +615,12 @@ test("a large entity graph opens folded to its top level and shows everything on
     // 3. Show everything lays all 320 out (the worker; the main thread stays responsive). Above
     // the gate's limit the canvas mounts only the nodes in view (`onlyRenderVisibleElements`), so
     // the DOM holds a subset; the canvas wrapper's `data-drawn-nodes` carries the laid-out count.
+    // Since 2.86.0 the hierarchy frames are drawn here too, nested, down to the deepest branch
+    // (the whole fitted canvas is in view, so the frames culled to the view include it).
     await gate.getByRole("button", { name: "Show everything" }).click();
     await expect(wrapper).toHaveAttribute("data-drawn-nodes", String(total), { timeout: 60_000 });
     await expect(page.locator(".react-flow__node").first()).toBeVisible();
-    await expect(deepestFrame).toHaveCount(0);
+    await expect(deepestFrame).toHaveCount(1);
     await expect(gate).toHaveCount(0);
     await expect(page.getByText("Top level", { exact: true })).toHaveCount(0);
 

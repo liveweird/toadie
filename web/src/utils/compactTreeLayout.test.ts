@@ -207,3 +207,38 @@ function extentOf(positions: Record<string, { x: number; y: number }>, include: 
   const bottom = Math.max(...picked.map(([, p]) => p.y)) + SIZES.nodeHeight;
   return { left, top, right, bottom };
 }
+
+describe("compactTreePositions with frames (2.86.0)", () => {
+  test("a framed node keeps its frame's room around its subtree", () => {
+    // Two parents of one leaf each, side by side; `a` framed (padding 16, header 20), `b` not.
+    const framedSizes = { ...SIZES, framePadding: 16, frameHeader: 20 };
+    const request: CompactRequest = {
+      nodes: [{ id: "a", framed: true }, { id: "a1" }, { id: "b" }, { id: "b1" }],
+      edges: [edge("a1", "a"), edge("b1", "b")],
+    };
+    const framed = compactTreePositions(request, framedSizes);
+    const plain = compactTreePositions(request, SIZES);
+    // Inside its frame the node still sits beside its leaf, top-aligned.
+    expect(framed.a.x - framed.a1.x).toBe(plain.a.x - plain.a1.x);
+    expect(framed.a.y).toBe(framed.a1.y);
+    // The unframed tree is untouched relative to its own leaf.
+    expect(framed.b.x - framed.b1.x).toBe(plain.b.x - plain.b1.x);
+    expect(overlaps(framed)).toEqual([]);
+    // The frame drawn around a's members (16 beside, 36 above, 16 below) clears b's subtree.
+    const frame = {
+      left: Math.min(framed.a.x, framed.a1.x) - 16,
+      top: framed.a.y - 36,
+      right: Math.max(framed.a.x, framed.a1.x) + SIZES.nodeWidth + 16,
+      bottom: framed.a.y + SIZES.nodeHeight + 16,
+    };
+    for (const id of ["b", "b1"]) {
+      const p = framed[id];
+      const clear = p.x >= frame.right || p.x + SIZES.nodeWidth <= frame.left
+        || p.y >= frame.bottom || p.y + SIZES.nodeHeight <= frame.top;
+      expect(clear, id).toBe(true);
+    }
+    // And the frame starts inside the canvas: nothing is drawn above or left of the origin.
+    expect(frame.left).toBeGreaterThanOrEqual(0);
+    expect(frame.top).toBeGreaterThanOrEqual(0);
+  });
+});
