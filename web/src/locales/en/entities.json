@@ -64,7 +64,7 @@
     "team": "Every value must resolve to an active team (a \"_team\" entity).",
     "teamInherited": "Computed automatically from the \"{{path}}\" relation chain — not editable here.",
     "computed": "Computed automatically on the server — not editable here.",
-    "sourceUrl": "The https address of this entity's copy at its source (a Port export or catalog-info.yaml) — enables Sync from source."
+    "sourceUrl": "The https address of the file that holds this entity (a Port export or catalog-info.yaml) — enables Sync from source. Several entities can use one file: pick an address already in use, or type a new one."
   },
   "finding": {
     "teamTargetMissing": "This team no longer exists."
@@ -121,7 +121,15 @@
     "noMatch": "The source document no longer contains this entity.",
     "blueprintMismatch": "The source document names a different blueprint than \"{{blueprint}}\".",
     "refusedBody": "Syncing would fail — the source copy does not satisfy the blueprint's current rules. Fix it at the source before syncing again.",
-    "overwriteWarning": "Syncing overwrites the stored copy with the source version shown above. Changes made only in Toadie will be lost."
+    "overwriteWarning": "Syncing overwrites the stored copy with the source version shown above. Changes made only in Toadie will be lost.",
+    "scope": {
+      "groupLabel": "What to sync",
+      "entityHint": "Compare this entity with its copy in the file.",
+      "sourceHint_one": "Compare the whole file and review every change before applying it. In Toadie {{count}} entity uses it; the file may hold others.",
+      "sourceHint_other": "Compare the whole file and review every change before applying it. In Toadie {{count}} entities use it; the file may hold others."
+    },
+    "notYetInFile": "The source file does not contain this entity yet. Export all entities of this source and commit the file to add it.",
+    "otherEntity": "The file holds one entity, and it is not this one. Other entities use the same source, so Toadie does not treat this as a rename."
   },
   "validation": {
     "required": "Required",
@@ -202,5 +210,24 @@
     "removed_one": "Values removed from {{count}} entry",
     "removed_other": "Values removed from {{count}} entries",
     "nothing": "There were no recorded values left to remove"
+  },
+  "scope": {
+    "entity": "Just this entity",
+    "source": "All entities in the source file",
+    "unavailable": "Toadie could not read which other entities use this source, so only this entity is available. Close this dialog and try again for all of them."
+  },
+  "export": {
+    "title": "Export JSON — {{identifier}}",
+    "groupLabel": "What to export",
+    "entityHint": "One entity in the file. Do not commit it over the shared source file: the other entities would be lost from it.",
+    "sourceHint": "Every entity Toadie links to this source, in one file you can commit in its place. Entities that were never imported into Toadie are not in it.",
+    "source_one": "All {{count}} entity of this source",
+    "source_other": "All {{count}} entities of this source"
+  },
+  "source": {
+    "usedBy_one": "{{count}} entity",
+    "usedBy_other": "{{count}} entities",
+    "joins_one": "{{count}} entity already uses this source. If its file does not hold this entity yet, export all entities of the source after saving and commit the file.",
+    "joins_other": "{{count}} entities already use this source. If its file does not hold this entity yet, export all entities of the source after saving and commit the file."
   }
 }

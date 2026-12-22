@@ -36,7 +36,9 @@ import kotlinx.serialization.json.JsonPrimitive
  *    `CONFLICT` (both differ from B and from each other) or `CONVERGED` (both differ from B, L = R); with no usable baseline
  *    `UNTRACKED_SAME` (L = R) or `UNTRACKED_DIFFERENT`;
  * 5. `NEW` — no active entity has that identity; `UNLINKED` — it has no source; `LINKED_ELSEWHERE` — it is linked to another address;
- * 6. `MISSING` — a linked entity no document names (an entity a broken, ambiguous or duplicated document might name is NOT missing);
+ * 6. `MISSING` — a linked entity no document names (an entity a broken, ambiguous or duplicated document might name is NOT missing),
+ *    or `NOT_YET_IN_FILE` (2.91.0) when it has no usable baseline: it was linked in Toadie and never synced with this file, so the file
+ *    did not lose it — it was never there;
  * 7. `STALE` — only if the stored side vanished between the snapshot and the stored read (a check; the apply is the service's).
  *
  * The remote identifier is compared in the STORED spelling (the match is the database's case folding), so a case-only difference is never
@@ -58,6 +60,7 @@ enum class EntitySourceSyncStatus {
     UNTRACKED_DIFFERENT,
     NEW,
     MISSING,
+    NOT_YET_IN_FILE,
     UNLINKED,
     LINKED_ELSEWHERE,
     STALE,
@@ -65,10 +68,11 @@ enum class EntitySourceSyncStatus {
 
 /**
  * What a user may decide for a row. [SKIP] writes nothing — it is also what "keep" means where there is nothing to record (a
- * `LOCAL_CHANGED` row's baseline already equals the file, a `MISSING` row is kept as it is); [KEEP_LOCAL] is the one that RECORDS the
- * declined remote document as the baseline (`CONFLICT`, `UNTRACKED_DIFFERENT`); [TAKE_REMOTE] writes the file's document, baseline
- * and stamp (for `CONVERGED`/`UNTRACKED_SAME` it only records, the document being equal; for `UNLINKED`/`LINKED_ELSEWHERE` it is
- * "overwrite and link/move here"); [DECIDE_LATER] is the undecided default, which an apply never sends.
+ * `LOCAL_CHANGED` row's baseline already equals the file, a `MISSING` or `NOT_YET_IN_FILE` row is kept as it is); [KEEP_LOCAL]
+ * is the one that RECORDS the declined remote document as the baseline (`CONFLICT`, `UNTRACKED_DIFFERENT`); [TAKE_REMOTE]
+ * writes the file's document, baseline and stamp (for `CONVERGED`/`UNTRACKED_SAME` it only records, the document being equal;
+ * for `UNLINKED`/`LINKED_ELSEWHERE` it is "overwrite and link/move here"); [DECIDE_LATER] is the undecided default, which an
+ * apply never sends.
  */
 @Serializable
 enum class EntitySourceSyncChoice { TAKE_REMOTE, CREATE, KEEP_LOCAL, UNLINK, DELETE, SKIP, DECIDE_LATER }
@@ -87,6 +91,7 @@ fun EntitySourceSyncStatus.defaultChoice(): EntitySourceSyncChoice? = when (this
     -> EntitySourceSyncChoice.TAKE_REMOTE
     EntitySourceSyncStatus.LOCAL_CHANGED,
     EntitySourceSyncStatus.MISSING,
+    EntitySourceSyncStatus.NOT_YET_IN_FILE,
     EntitySourceSyncStatus.UNLINKED,
     EntitySourceSyncStatus.LINKED_ELSEWHERE,
     -> EntitySourceSyncChoice.SKIP
@@ -116,7 +121,9 @@ fun EntitySourceSyncStatus.choices(): List<EntitySourceSyncChoice> = when (this)
     EntitySourceSyncStatus.UNTRACKED_DIFFERENT,
     -> listOf(EntitySourceSyncChoice.DECIDE_LATER, EntitySourceSyncChoice.KEEP_LOCAL, EntitySourceSyncChoice.TAKE_REMOTE)
     EntitySourceSyncStatus.NEW -> listOf(EntitySourceSyncChoice.CREATE, EntitySourceSyncChoice.SKIP)
-    EntitySourceSyncStatus.MISSING -> listOf(EntitySourceSyncChoice.SKIP, EntitySourceSyncChoice.UNLINK, EntitySourceSyncChoice.DELETE)
+    EntitySourceSyncStatus.MISSING,
+    EntitySourceSyncStatus.NOT_YET_IN_FILE,
+    -> listOf(EntitySourceSyncChoice.SKIP, EntitySourceSyncChoice.UNLINK, EntitySourceSyncChoice.DELETE)
 }
 
 /**
@@ -132,7 +139,8 @@ data class SyncStoredEntity(
 )
 
 /**
- * One row of the check — a document of the file ([index] set) or a linked entity no document names (`MISSING`, [index] null). [order] is
+ * One row of the check — a document of the file ([index] set) or a linked entity no document names (`MISSING` or
+ * `NOT_YET_IN_FILE`, [index] null). [order] is
  * the position of a valid document in the apply order (dependencies first; null for a row that is not a valid document); [sameContent]
  * says L = R wherever both exist. Never a document: the client already holds the file.
  */
@@ -152,8 +160,8 @@ data class EntitySourceSyncRow(
 )
 
 /**
- * [rows]: the file's documents in file order, then the `MISSING` entities (blueprint, identifier); [order]: the valid documents' indexes,
- * dependencies first.
+ * [rows]: the file's documents in file order, then the unnamed linked entities (blueprint, identifier); [order]: the valid documents'
+ * indexes, dependencies first.
  */
 data class EntitySourceSyncPlan(val rows: List<EntitySourceSyncRow>, val order: List<Int>)
 
@@ -311,7 +319,8 @@ private fun duplicateRow(index: Int, document: JsonObject): EntitySourceSyncRow 
 
 private fun missingRow(entity: SyncStoredEntity) = EntitySourceSyncRow(
     id = entity.id, blueprint = entity.document.blueprint, identifier = entity.document.identifier,
-    status = EntitySourceSyncStatus.MISSING, updatedAt = entity.updatedAt,
+    status = if (entity.baseline == null) EntitySourceSyncStatus.NOT_YET_IN_FILE else EntitySourceSyncStatus.MISSING,
+    updatedAt = entity.updatedAt,
 )
 
 /** A valid document: new, linked here, unlinked or linked elsewhere — and, linked here, which of L, B and R moved. */

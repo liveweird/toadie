@@ -9,7 +9,8 @@
     "editAria": "Edytuj {{name}}",
     "deleteAria": "Usuń {{name}}",
     "showPassword": "Pokaż hasło",
-    "hidePassword": "Ukryj hasło"
+    "hidePassword": "Ukryj hasło",
+    "continue": "Dalej"
   },
   "field": {
     "email": "E-mail",

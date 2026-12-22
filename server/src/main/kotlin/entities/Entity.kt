@@ -161,6 +161,10 @@ data class EntitySyncStateResponse(
     val lastSyncedAt: Long,
     /** The document as stored at the last sync — the DB-vs-remote comparison baseline; absent = never. */
     val syncedDocument: EntityRequest? = null,
+    /** 2.91.0: the key of the source location the reference names (`sourceLocationKey`); absent = no reference. */
+    val sourceKey: String? = null,
+    /** 2.91.0: how many ACTIVE entities carry the same reference, this one included; absent = no reference. */
+    val sourceEntityCount: Long? = null,
 )
 
 /** POST …/entities/{id}/sync — the remote copy, parsed/decoded client-side. */

@@ -16,7 +16,7 @@ entities (`.claude/docs/persistence.md` "V37", `.claude/docs/port-data-model.md`
 extensions"): an optional `sourceUrl` on the entity (the editor's Source fieldset) and re-sync
 from it via `SyncEntityModal.tsx` (the `SyncCatalogFileModal.tsx` shell/body split, busy guard,
 `data-autofocus` Cancel, red confirm) — reachable from the Entities list kebab's "Sync from
-source" item and the editor's header Sync button. `utils/entitySync.ts` builds the CANONICAL
+source" item and the editor's header Sync button, after the question below. `utils/entitySync.ts` builds the CANONICAL
 comparison JSON (`canonicalEntityDocumentJson` — fixed top-level key order, nested keys sorted,
 2-space indent — the entity twin of `catalogInfoYaml`'s canonical render) for the current,
 remote, and baseline sides, reused verbatim by `compareSyncSides`. **Picker rules**: the fetched
@@ -57,6 +57,36 @@ the loaded detail's source reference, the picked document, the pre-flight query,
 and the apply step (toast, close, then the list refreshes, then `onCompleted`; a failure keeps the dialog open). Each
 modal keeps its own queries, strings, readiness gates, load-error order and markup (the 2.10.1 rule: a modal owns its
 strings) — the hook takes the picker as a stable callback and the modal's extra gates (`checkReady`), and never renders.
+
+### This entity or the whole source (2.91.0)
+
+A source file usually holds several entities, so the actions on ONE entity say which of the two they mean.
+`components/SourceScopeModal.tsx` is the one question (a radio group: just this entity, all entities of the source); the
+caller owns the words, the preselected answer and what follows. What "all" covers comes from `GET /entities/{id}/sync`
+(`sourceKey`, `sourceEntityCount`); when that read fails, "all" is disabled with the reason and the single action stays
+usable.
+
+- **Export JSON** (`hooks/useEntityExport.ts`, `ExportEntityModal.tsx`; the Entities row menu): no source, or alone at
+  it = the one document downloads at once, as before. Shared = the question, with **all** preselected, because a
+  one-entity file committed over a shared file drops the rest. "All" is the location export (`useEntitySourceExport`),
+  its 2,000-entity refusal included, shown inside the open dialog.
+- **Sync from source** (`EntitySyncDialogs.tsx`; the Entities row menu and the editor's header): always asks, with
+  **just this entity** preselected, because the file may hold entities Toadie does not know. It then opens
+  `SyncEntityModal` or the location's `SyncEntitySourceModal`, by key. In the editor a whole-file sync re-seeds the form
+  only when it changed THIS entity or nothing is being typed (`changedEntityIds`): unsaved input survives a sync that
+  left the entity alone. A sync that deletes the edited entity keeps the editor, and so its results, until the dialog
+  closes; only then does the page say the entity is gone.
+- **No rename guess at a shared source.** A file with ONE document under another identifier is a source-side rename only
+  when no other entity uses the source; otherwise it holds one of the others and the single sync refuses it
+  (`otherEntity`).
+- **Source URL suggestions** (`EntitySourceFieldset.tsx`, the entity editor only): the addresses in use with their
+  entity counts, most used first, at most 500, loaded when the field is first opened. They are filtered in the BROWSER
+  and never through `q`: typed text may be an address with a token in it, and a query string reaches logs and traces.
+  Any other address may still be typed. An address already in use is stored exactly as its other entities have it
+  (`sourceUrlToStore`'s `inUse`), never respelled into a second location. Joining a source says how many entities use it
+  and that the file still has to be exported and committed: Toadie never writes to a repository.
+- **Tests:** `EntitySyncDialogs.test.tsx`, `useEntityExport.test.tsx`, `EntitySourceFieldset.test.tsx`; e2e
+  `entity-sources.spec.ts`, `entity-sync.spec.ts`.
 
 **Index-addressed drafts, never id-keyed records** (`utils/entityForm.ts`, the blueprintForm rule restated): property
 and relation ids may contain `.`, which Mantine form paths split on, so `EntityFormValues.properties`/`relations` are
@@ -167,7 +197,7 @@ asks the provider.
   import, every row `CREATED`/`UPDATED`, `allStoredClean`) calls `reviewEntitySource(key, revision)` best-effort — a
   failed review never fails or alters the import. A single entity's sync never reviews the location.
 - **Keys sit inside the `["entities"]` prefix** (`hooks/useEntitySources.ts`:
-  `["entities", "sources", "list"|"detail"|"members", …]`), so every entity save, sync, delete or import — all of which
+  `["entities", "sources", "list"|"detail"|"members"|"known", …]`), so every entity save, sync, delete or import — all of which
   invalidate `["entities"]` — refreshes the list and the open location; a location whose last entity was deleted reads
   "no longer exists" (the typed 404, not an error alert) with the way back.
 - **Export JSON is client-side** (`hooks/useEntitySourceExport.ts`, shared by the row menu and the details page):
@@ -196,7 +226,8 @@ asks the provider.
     fewer, otherwise only "Needs your decision"; "Unchanged" is a count): Needs your decision (changed in both places,
     or differs and was never synced) · Updates from the file (preselected: take) · New in the file (preselected: add) ·
     Changed only in Toadie (kept; "Take version from file" offered) · No longer in the file (preselected: keep; Unlink
-    or Delete offered) · In Toadie, not linked to this file (left alone; "Overwrite and link/move to this file" offered)
+    or Delete offered) · Not in the file yet (2.91.0: linked in Toadie, never synced with this file; the same choices)
+    · In Toadie, not linked to this file (left alone; "Overwrite and link/move to this file" offered)
     · Cannot be synced (findings). Each entity with a choice has a radio group named
     `Decision for <blueprint/identifier>`; NOTHING is preselected for a decision row (no radio stands checked, "Not
     decided yet" in words, a "Decide later" button takes a decision back, Keep all / Take all act on the whole group),

@@ -66,7 +66,7 @@ test("a source set in the entity editor turns on the Last sync column and the sy
     // 2. Set the reference in the editor's Source fieldset (statically valid — absolute
     // https; the host is only probed at fetch time) and save.
     await rowOperation(page, entityIdentifier, "Edit");
-    await page.getByRole("textbox", { name: "Source URL" }).fill("https://127.0.0.1/entity.json");
+    await page.getByRole("combobox", { name: "Source URL" }).fill("https://127.0.0.1/entity.json");
     const [saved] = await Promise.all([
       page.waitForResponse(
         (r) => r.url().endsWith(`/api/v1/entities/${entityId}`) && r.request().method() === "PUT",
@@ -79,11 +79,15 @@ test("a source set in the entity editor turns on the Last sync column and the sy
     await expect(page).toHaveURL(/\/entities\?blueprint=.+$/);
     await expect(row.getByText("Never synced", { exact: true })).toBeVisible();
 
-    // 4. The sync modal opens from the kebab; fetching the loopback URL is refused by the
+    // 4. The kebab's Sync asks first what to sync, with just this entity preselected (2.91.0); then the modal opens. Fetching the loopback URL is refused by the
     // SSRF guard, so the modal shows the fixed public-https error and keeps the overwrite
     // disabled — the flow stops safely at the guard.
     await rowOperation(page, entityIdentifier, `Sync ${entityIdentifier} from source`);
-    const modal = await readyDialog(page, `Sync from source — ${entityIdentifier}`);
+    const question = await readyDialog(page, `Sync from source — ${entityIdentifier}`);
+    await expect(question.getByRole("radio", { name: "Just this entity" })).toBeChecked();
+    await question.getByRole("button", { name: "Continue" }).click();
+    // Both dialogs carry the entity's title; only the comparison has the overwrite.
+    const modal = page.getByRole("dialog").filter({ has: page.getByRole("button", { name: "Overwrite stored copy" }) });
     await expect(modal.getByText(/The URL must be a public https address/)).toBeVisible();
     await expect(modal.getByRole("button", { name: "Overwrite stored copy" })).toBeDisabled();
     await modal.getByRole("button", { name: "Cancel" }).click();

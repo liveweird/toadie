@@ -210,6 +210,24 @@ class EntitySourceSyncPlanTest {
     }
 
     @Test
+    fun `NOT_YET_IN_FILE - a linked entity no document names that was never synced with the file, ordered with the MISSING ones`() {
+        val synced = stored(1u, req("b-synced"))
+        val added = stored(2u, req("a-added"), baseline = null)
+        val plan = plan(listOf(doc(req("else"))), listOf(synced, added))
+        assertEquals(
+            listOf(EntitySourceSyncStatus.NEW, EntitySourceSyncStatus.NOT_YET_IN_FILE, EntitySourceSyncStatus.MISSING), statuses(plan),
+        )
+        val row = plan.rows[1]
+        assertNull(row.index)
+        assertNull(row.order)
+        assertEquals(2u, row.id)
+        assertEquals(1_002L, row.updatedAt, "the stamp an unlink or a delete must send back")
+        // Once the file holds it, it is an ordinary never-synced entity.
+        val committed = plan(listOf(doc(req("a-added"))), listOf(added))
+        assertEquals(listOf(EntitySourceSyncStatus.UNTRACKED_SAME), statuses(committed))
+    }
+
+    @Test
     fun `MISSING rows are ordered by blueprint then identifier, whatever order they were read in`() {
         val plan = plan(
             emptyList(),
@@ -556,6 +574,10 @@ class EntitySourceSyncPlanTest {
                 EntitySourceSyncChoice.CREATE to listOf(EntitySourceSyncChoice.CREATE, EntitySourceSyncChoice.SKIP)
                 ),
             EntitySourceSyncStatus.MISSING to (
+                EntitySourceSyncChoice.SKIP to
+                    listOf(EntitySourceSyncChoice.SKIP, EntitySourceSyncChoice.UNLINK, EntitySourceSyncChoice.DELETE)
+                ),
+            EntitySourceSyncStatus.NOT_YET_IN_FILE to (
                 EntitySourceSyncChoice.SKIP to
                     listOf(EntitySourceSyncChoice.SKIP, EntitySourceSyncChoice.UNLINK, EntitySourceSyncChoice.DELETE)
                 ),

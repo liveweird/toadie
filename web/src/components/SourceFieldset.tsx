@@ -8,8 +8,9 @@ import { MAX_SOURCE_URL_LENGTH } from "../utils/sourceUrl";
  * The source reference fieldset — provenance (the https URL of the file/entity/blueprint's
  * repo copy), deliberately its own fieldset rather than the document fields: it is envelope
  * state beside the document, never part of the stored content. Byte-identical across the
- * catalog file, entity, and blueprint editors (`CatalogFileFormFields.tsx`,
- * `EntityFormFields.tsx`, `BlueprintFormFields.tsx`) except for i18n strings and the
+ * catalog file and blueprint editors (`CatalogFileFormFields.tsx`,
+ * `BlueprintFormFields.tsx`; an entity's is `EntitySourceFieldset.tsx`, which also suggests the
+ * addresses in use) except for i18n strings and the
  * placeholder, which each caller supplies already translated — this component carries no
  * namespace knowledge. Backs each list's Last-sync column and its "Sync from source" action.
  */

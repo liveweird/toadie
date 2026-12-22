@@ -18,11 +18,14 @@
    are only probed at fetch time), then save.
    - *Expected*: the save goes through; back on the list the column reads **Never synced**.
 4. They pick **Sync from source** from the row's Operations menu.
-   - *Expected*: the sync modal opens titled "Sync from source — `<identifier>`", the
+   - *Expected*: a dialog titled "Sync from source — `<identifier>`" first asks what to sync, with **Just this
+     entity** selected (2.91.0).
+5. They click **Continue**.
+   - *Expected*: the comparison opens under the same title, the
      server-side fetch of the loopback URL is refused by the SSRF guard, the modal shows the
      fixed "must be a public https address" error, and the **Overwrite stored copy** button
      stays disabled — nothing can be overwritten.
-5. They cancel the modal.
+6. They cancel the modal.
    - *Expected*: the dialog closes.
 
 ## Scenario: fetching a private URL on the ontology import page is refused with the public-https message

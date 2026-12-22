@@ -25,6 +25,7 @@ import ch.nokillswit.plugins.ProblemDetail
 import ch.nokillswit.users.UserRole
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
@@ -157,6 +158,46 @@ class EntitySyncTest {
 
     private fun entityRequest(blueprint: String, identifier: String, sourceUrl: String? = null) =
         EntityRequest(blueprint = blueprint, identifier = identifier, title = "Title $identifier", sourceUrl = sourceUrl)
+
+    @Test
+    fun `the sync state names the source location and counts the active entities that share it`() = testApplication {
+        usePostgresTestcontainer()
+        val client = seededClient("esync-shared", UserRole.ADMIN)
+        val bpId = unique("bp-esync-shared")
+        val url = sourceUrl(unique("żółw"))
+        val identifiers = mutableListOf<String>()
+        suspend fun state(id: UInt) = client.get("/api/v1/entities/$id/sync").body<EntitySyncStateResponse>()
+        try {
+            client.createBlueprint(simpleBlueprint(bpId))
+            suspend fun create(suffix: String, source: String?): EntityResponse {
+                val identifier = unique("ent-$suffix").also { identifiers += it }
+                return client.postJson("/api/v1/entities", entityRequest(bpId, identifier, source)).body()
+            }
+            val first = create("a", url)
+            assertEquals(1L, state(first.id).sourceEntityCount)
+            val second = create("b", url)
+            val elsewhere = create("c", "$url-other")
+            val loose = create("d", null)
+
+            assertEquals(2L, state(first.id).sourceEntityCount)
+            assertEquals(1L, state(elsewhere.id).sourceEntityCount)
+            assertNull(state(loose.id).sourceKey)
+            assertNull(state(loose.id).sourceEntityCount)
+
+            // The key opens the location and filters its entities.
+            val key = assertNotNull(state(first.id).sourceKey)
+            assertEquals(key, state(second.id).sourceKey)
+            assertEquals(HttpStatusCode.OK, client.get("/api/v1/entity-sources/$key").status)
+            assertEquals(2L, client.get("/api/v1/entities?sourceKey=$key").body<EntityPageResponse>().total)
+
+            // A deleted entity no longer counts.
+            assertEquals(HttpStatusCode.NoContent, client.delete("/api/v1/entities/${second.id}").status)
+            assertEquals(1L, state(first.id).sourceEntityCount)
+        } finally {
+            identifiers.forEach { TestEntities.remove(it) }
+            TestBlueprints.remove(bpId)
+        }
+    }
 
     @Test
     fun `a create with a sourceUrl stores the reference but starts unsynced`() = testApplication {

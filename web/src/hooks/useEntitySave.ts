@@ -7,8 +7,9 @@ import { entitySaveErrorMessage, toEntityRequest, type EntityFormValues } from "
 import { entitiesPath } from "../utils/entityLinks";
 import { sourceUrlToStore } from "../utils/sourceUrl";
 import { showSuccessToast } from "../utils/toast";
-import { ENTITY_SOURCE_REMOTE } from "./useEntitySources";
+import { ENTITY_SOURCE_REMOTE, KNOWN_ENTITY_SOURCES } from "./useEntitySources";
 import type { Blueprint } from "../api/blueprints";
+import type { EntitySource } from "../api/entitySources";
 
 /**
  * The entity save flow shared by the create and edit pages — the `useBlueprintSave` shape:
@@ -47,8 +48,9 @@ export function useEntitySave({
     setSubmitting(true);
     try {
       // A newly entered GitHub/GitLab browser link is stored in its raw spelling, an untouched
-      // one verbatim (`sourceUrlToStore`).
-      const sourceUrl = sourceUrlToStore(values.sourceUrl, storedSourceUrl);
+      // one verbatim, and one picked from the addresses in use as its other entities have it (`sourceUrlToStore`).
+      const known = queryClient.getQueryData<EntitySource[]>(KNOWN_ENTITY_SOURCES);
+      const sourceUrl = sourceUrlToStore(values.sourceUrl, storedSourceUrl, known?.map((source) => source.sourceUrl));
       await saveRequest({ ...toEntityRequest(values, blueprint), sourceUrl });
       await queryClient.invalidateQueries({ queryKey: ["entities"] });
       await queryClient.invalidateQueries({ queryKey: ENTITY_SOURCE_REMOTE });

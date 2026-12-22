@@ -28,16 +28,19 @@ export function useEntitySourceExport() {
   const [error, setError] = useState<EntitySourceExportError | null>(null);
   const running = useRef(false);
 
-  async function exportSource(source: Pick<EntitySource, "key">) {
-    if (running.current || !loaded) return;
+  /** Resolves to whether the file was downloaded. */
+  async function exportSource(source: Pick<EntitySource, "key">): Promise<boolean> {
+    if (running.current || !loaded) return false;
     running.current = true;
     setExportingKey(source.key);
     setError(null);
     try {
       const entities = await listAllEntitiesOfSource(source.key);
       downloadJson(entitySourceExportJson(entities, blueprints), entitySourceExportFileName(source.key));
+      return true;
     } catch (failure) {
       setError(exportError(failure));
+      return false;
     } finally {
       running.current = false;
       setExportingKey(null);

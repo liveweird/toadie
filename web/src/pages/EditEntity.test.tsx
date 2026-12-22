@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes } from "react-router-dom";
 import EditEntity from "./EditEntity";
-import { jsonResponse } from "../test/http";
+import { jsonResponse, mockFetch as stubFetch } from "../test/http";
 import { entityConformanceRow, entityResponse, pageOf } from "../test/fixtures";
 import { renderWithProviders } from "../test/render";
 
@@ -261,7 +261,7 @@ describe("EditEntity page", () => {
     const user = userEvent.setup();
     renderEdit();
 
-    const sourceInput = await screen.findByLabelText("Source URL");
+    const sourceInput = await screen.findByRole("combobox", { name: "Source URL" });
     expect(sourceInput).toHaveValue(ENTITY_WITH_SOURCE.sourceUrl);
     // The live JSON preview mirrors the pure request document — it never shows sourceUrl.
     expect(screen.queryByText(/sourceUrl/)).not.toBeInTheDocument();
@@ -276,6 +276,113 @@ describe("EditEntity page", () => {
     );
     const body = JSON.parse((putCall![1] as RequestInit).body as string) as { sourceUrl?: string };
     expect(body.sourceUrl).toBe(ENTITY_WITH_SOURCE.sourceUrl);
+  });
+
+  // 2.91.0: a whole-file sync started from here re-seeds the form only when it touched THIS entity or nothing is being typed.
+  test.each([
+    { changedId: 9, expected: "Typed here", what: "keeps unsaved typing when it left this entity alone" },
+    { changedId: 5, expected: "From the file", what: "shows the new stored copy when it changed this entity" },
+  ])("a whole-file sync from the editor $what", async ({ changedId, expected }) => {
+    const key = "ab".repeat(32);
+    let synced = false;
+    const listed = { index: 0, blueprint: "service", identifier: "checkout", updatedAt: 1, order: 0 };
+    vi.stubGlobal(
+      "fetch",
+      stubFetch([
+        { match: "/api/v1/blueprints", respond: () => jsonResponse(200, { items: BLUEPRINTS }) },
+        {
+          match: "/api/v1/entities/5",
+          respond: () => jsonResponse(200, { ...ENTITY_WITH_SOURCE, title: synced ? "From the file" : "Checkout", updatedAt: synced ? 2 : 1 }),
+        },
+        {
+          match: "/api/v1/entities/5/sync",
+          respond: () =>
+            jsonResponse(200, { sourceUrl: ENTITY_WITH_SOURCE.sourceUrl, lastSyncedAt: 0, sourceKey: key, sourceEntityCount: 2 }),
+        },
+        {
+          method: "POST",
+          match: "/api/v1/entities/fetch",
+          respond: () => jsonResponse(200, { content: JSON.stringify([{ blueprint: "service", identifier: "checkout" }]) }),
+        },
+        {
+          method: "POST",
+          match: `/api/v1/entity-sources/${key}/sync/check`,
+          respond: () => jsonResponse(200, { rows: [{ ...listed, id: changedId, status: "REMOTE_CHANGED" }] }),
+        },
+        {
+          method: "POST",
+          match: `/api/v1/entity-sources/${key}/sync`,
+          respond: () => {
+            synced = true;
+            return jsonResponse(200, { syncId: "s", rows: [{ index: 0, status: "UPDATED" }] });
+          },
+        },
+        { method: "PUT", match: `/api/v1/entity-sources/${key}/review`, respond: () => jsonResponse(200, { key }) },
+        { match: /./, respond: () => jsonResponse(404, {}) },
+        { method: "POST", match: /./, respond: () => jsonResponse(404, {}) },
+      ]),
+    );
+    const user = userEvent.setup();
+    renderEdit();
+
+    const title = await screen.findByRole("textbox", { name: "Title" });
+    await user.clear(title);
+    await user.paste("Typed here");
+    await user.click(screen.getByRole("button", { name: "Sync from source" }));
+    await user.click(await screen.findByRole("radio", { name: "All entities in the source file" }));
+    await user.click(await screen.findByRole("button", { name: "Continue" }));
+    await user.click(await screen.findByRole("button", { name: "Apply sync" }));
+    await screen.findByRole("table", { name: "Sync results" });
+    await waitFor(() => expect(title).toHaveValue(expected));
+  });
+
+  test("a whole-file sync that deletes the edited entity keeps its results on screen until they are closed", async () => {
+    const key = "ab".repeat(32);
+    let deleted = false;
+    vi.stubGlobal(
+      "fetch",
+      stubFetch([
+        { match: "/api/v1/blueprints", respond: () => jsonResponse(200, { items: BLUEPRINTS }) },
+        { match: "/api/v1/entities/5", respond: () => (deleted ? jsonResponse(404, {}) : jsonResponse(200, ENTITY_WITH_SOURCE)) },
+        {
+          match: "/api/v1/entities/5/sync",
+          respond: () => jsonResponse(200, { sourceUrl: ENTITY_WITH_SOURCE.sourceUrl, lastSyncedAt: 0, sourceKey: key, sourceEntityCount: 2 }),
+        },
+        { method: "POST", match: "/api/v1/entities/fetch", respond: () => jsonResponse(200, { content: '[{"blueprint":"service","identifier":"other"}]' }) },
+        {
+          method: "POST",
+          match: `/api/v1/entity-sources/${key}/sync/check`,
+          respond: () => jsonResponse(200, { rows: [{ id: 5, blueprint: "service", identifier: "checkout", status: "NOT_YET_IN_FILE", updatedAt: 1 }] }),
+        },
+        {
+          method: "POST",
+          match: `/api/v1/entity-sources/${key}/sync`,
+          respond: () => {
+            deleted = true;
+            return jsonResponse(200, { syncId: "s", rows: [{ index: 0, status: "DELETED" }] });
+          },
+        },
+        { method: "PUT", match: `/api/v1/entity-sources/${key}/review`, respond: () => jsonResponse(200, { key }) },
+        { match: /./, respond: () => jsonResponse(404, {}) },
+        { method: "POST", match: /./, respond: () => jsonResponse(404, {}) },
+      ]),
+    );
+    const user = userEvent.setup();
+    renderEdit();
+
+    await user.click(await screen.findByRole("button", { name: "Sync from source" }));
+    await user.click(await screen.findByRole("radio", { name: "All entities in the source file" }));
+    await user.click(await screen.findByRole("button", { name: "Continue" }));
+    await user.click(await screen.findByRole("radio", { name: /^Delete/ }));
+    await user.click(await screen.findByRole("button", { name: "Apply sync" }));
+    await screen.findByRole("table", { name: "Sync results" });
+    const readsAfterDelete = () => vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/v1/entities/5").length;
+    await waitFor(() => expect(readsAfterDelete()).toBeGreaterThan(1));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getByRole("table", { name: "Sync results" })).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    expect(await screen.findByText("Entity not found.")).toBeInTheDocument();
   });
 
   test("the header Sync button is disabled without a source and shows the sync state", async () => {

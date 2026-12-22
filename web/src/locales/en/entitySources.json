@@ -101,7 +101,8 @@
       "missing": "No longer in the file",
       "notLinked": "In Toadie, not linked to this file",
       "cannot": "Cannot be synced",
-      "unchanged": "Unchanged"
+      "unchanged": "Unchanged",
+      "notYet": "Not in the file yet"
     },
     "groupHint": {
       "decide": "Changed in both places, or never synced before. Nothing is chosen for you.",
@@ -111,7 +112,8 @@
       "missing": "Linked to this file, but the file no longer holds them. They are kept unless you choose otherwise.",
       "notLinked": "They exist in Toadie without a link to this file. They are left alone unless you choose otherwise.",
       "cannot": "These documents are skipped. Fix them in the file.",
-      "unchanged": "The same in the file and in Toadie."
+      "unchanged": "The same in the file and in Toadie.",
+      "notYet": "Linked to this file in Toadie, but never synced with it. They are kept unless you choose otherwise. To add them to the file, export this source and commit the result."
     },
     "status": {
       "CONFLICT": "Changed in both places",
@@ -128,7 +130,8 @@
       "INVALID": "Does not pass the checks",
       "DUPLICATE": "Appears more than once in the file",
       "STALE": "Changed in Toadie since the check",
-      "IN_SYNC": "Up to date"
+      "IN_SYNC": "Up to date",
+      "NOT_YET_IN_FILE": "Not in the file yet"
     },
     "choice": {
       "takeRemote": "Take version from file",

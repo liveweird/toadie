@@ -17,6 +17,7 @@ import { useBlueprints } from "../hooks/useBlueprints";
 import { ENTITY_SOURCE_REMOTE } from "../hooks/useEntitySources";
 import {
   applyWrites,
+  changedEntityIds,
   initialChoices,
   isAlreadyReconciled,
   isDestructive,
@@ -37,6 +38,9 @@ import EntitySourceSyncResults from "./EntitySourceSyncResults";
 
 /** The location a sync or a delete works on: its key rides every request, its address is shown and fetched (never put in a path). */
 export type SourceLocationTarget = Pick<EntitySource, "key" | "sourceUrl" | "entityCount">;
+
+/** What a sync needs of it. */
+export type SyncedLocation = Pick<EntitySource, "key" | "sourceUrl">;
 
 /** A step of the run that failed: reading the file, or comparing it with Toadie. */
 class StepError extends Error {
@@ -74,7 +78,16 @@ type RunData = {
  * where both sides changed. Shell and body are split like `SyncEntityModal`: the body mounts only with a target. Esc, the overlay
  * and the X are ignored while a request is in flight.
  */
-export default function SyncEntitySourceModal({ target, onClose }: { target: SourceLocationTarget | null; onClose: () => void }) {
+export default function SyncEntitySourceModal({
+  target,
+  onClose,
+  onApplied,
+}: {
+  target: SyncedLocation | null;
+  onClose: () => void;
+  /** Fired once per apply that may have saved something, with the entities whose stored copy may have changed (the editor re-seeds). */
+  onApplied?: (changedIds: ReadonlySet<number>) => void;
+}) {
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
   return (
@@ -87,12 +100,22 @@ export default function SyncEntitySourceModal({ target, onClose }: { target: Sou
       size="xl"
       centered
     >
-      {target !== null && <SyncBody target={target} onBusyChange={setBusy} onClose={onClose} />}
+      {target !== null && <SyncBody target={target} onBusyChange={setBusy} onClose={onClose} onApplied={onApplied} />}
     </Modal>
   );
 }
 
-function SyncBody({ target, onBusyChange, onClose }: { target: SourceLocationTarget; onBusyChange: (busy: boolean) => void; onClose: () => void }) {
+function SyncBody({
+  target,
+  onBusyChange,
+  onClose,
+  onApplied,
+}: {
+  target: SyncedLocation;
+  onBusyChange: (busy: boolean) => void;
+  onClose: () => void;
+  onApplied?: (changedIds: ReadonlySet<number>) => void;
+}) {
   const { t } = useTranslation();
   const [runId, setRunId] = useState(0);
   const { blueprints, loaded, fetching, error, loadError } = useBlueprints({ freshOnMount: true });
@@ -190,6 +213,7 @@ function SyncBody({ target, onBusyChange, onClose }: { target: SourceLocationTar
           blueprints={blueprints}
           onBusyChange={onBusyChange}
           onClose={onClose}
+          onApplied={onApplied}
           onCheckAgain={() => setRunId((id) => id + 1)}
         />
       )}
@@ -203,13 +227,15 @@ function SyncReview({
   blueprints,
   onBusyChange,
   onClose,
+  onApplied,
   onCheckAgain,
 }: {
-  target: SourceLocationTarget;
+  target: SyncedLocation;
   data: RunData;
   blueprints: readonly Blueprint[];
   onBusyChange: (busy: boolean) => void;
   onClose: () => void;
+  onApplied?: (changedIds: ReadonlySet<number>) => void;
   onCheckAgain: () => void;
 }) {
   const { t } = useTranslation();
@@ -279,6 +305,7 @@ function SyncReview({
     setApplied(outcome);
     // Refresh after ANY write, also after a failure that may have stored some rows.
     refreshReads();
+    onApplied?.(changedEntityIds(outcome));
     if (outcome.failure === null && leavesNothingOpen(rows, choices, outcome.outcomes)) await recordReview();
   }
 
@@ -308,7 +335,7 @@ function SyncReview({
   }
 
   const nothingToDo = rows.every((row) => row.status === "IN_SYNC");
-  // Only entities that left the file remain, all kept: nothing to write, but confirming it settles the location.
+  // Only entities the file does not hold remain, all kept: nothing to write, but confirming it settles the location.
   const keepAndFinish = writes.length === 0 && !alreadyReconciled && leavesNothingOpen(rows, choices, null);
   async function onConfirm() {
     if (!keepAndFinish) return onApply();

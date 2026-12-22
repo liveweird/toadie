@@ -10,6 +10,7 @@ export const GROUP_LABEL: Record<SyncGroupId, ParseKeys> = {
   added: "entitySources.sync.group.added",
   localOnly: "entitySources.sync.group.localOnly",
   missing: "entitySources.sync.group.missing",
+  notYet: "entitySources.sync.group.notYet",
   notLinked: "entitySources.sync.group.notLinked",
   cannot: "entitySources.sync.group.cannot",
   unchanged: "entitySources.sync.group.unchanged",
@@ -21,6 +22,7 @@ export const GROUP_HINT: Record<SyncGroupId, ParseKeys> = {
   added: "entitySources.sync.groupHint.added",
   localOnly: "entitySources.sync.groupHint.localOnly",
   missing: "entitySources.sync.groupHint.missing",
+  notYet: "entitySources.sync.groupHint.notYet",
   notLinked: "entitySources.sync.groupHint.notLinked",
   cannot: "entitySources.sync.groupHint.cannot",
   unchanged: "entitySources.sync.groupHint.unchanged",
@@ -35,6 +37,7 @@ export const STATUS_LABEL: Record<EntitySourceSyncStatus, ParseKeys> = {
   NEW: "entitySources.sync.status.NEW",
   LOCAL_CHANGED: "entitySources.sync.status.LOCAL_CHANGED",
   MISSING: "entitySources.sync.status.MISSING",
+  NOT_YET_IN_FILE: "entitySources.sync.status.NOT_YET_IN_FILE",
   UNLINKED: "entitySources.sync.status.UNLINKED",
   LINKED_ELSEWHERE: "entitySources.sync.status.LINKED_ELSEWHERE",
   AMBIGUOUS: "entitySources.sync.status.AMBIGUOUS",
@@ -78,7 +81,7 @@ export function choiceLabel(status: EntitySourceSyncStatus, choice: SyncChoice):
       return "entitySources.sync.choice.delete";
     default:
       if (status === "LOCAL_CHANGED") return "entitySources.sync.choice.keepToadie";
-      if (status === "MISSING") return "entitySources.sync.choice.keepLinked";
+      if (status === "MISSING" || status === "NOT_YET_IN_FILE") return "entitySources.sync.choice.keepLinked";
       return status === "NEW" ? "entitySources.sync.choice.skipNew" : "entitySources.sync.choice.leave";
   }
 }

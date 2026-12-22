@@ -61,6 +61,11 @@ describe("normalizeSourceUrl", () => {
 });
 
 describe("sourceUrlToStore", () => {
+  test("an address other entities already use goes in as they spell it, so the entity joins their source", () => {
+    expect(sourceUrlToStore(` ${BLOB} `, "https://example.com/old.yaml", [BLOB])).toBe(BLOB);
+    expect(sourceUrlToStore(BLOB, null, [RAW])).toBe(RAW);
+  });
+
   const BLOB = "https://github.com/acme/service/blob/main/catalog-info.yaml";
   const RAW = "https://raw.githubusercontent.com/acme/service/main/catalog-info.yaml";
 

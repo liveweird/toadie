@@ -87,8 +87,9 @@ is included only when the blueprint's `ownership?.type !== "Inherited"` (the ser
 `toadie-blueprints.json`. **Since 2.8.0**, `pages/Entities.tsx` exports per-ROW instead of per-blueprint: the header
 keeps only the "Import" link, and each row's Operations kebab gets an "Export JSON" item
 (`entityExportJson`/`entityExportFileName`) downloading that ONE entity as a BARE document — Port's single create-entity
-body plus `blueprint`, no envelope — as `toadie-entity-<blueprint>-<identifier>.json`; no fetch, since the list row
-already carries everything the document needs. This retired the whole-blueprint `{entities: [...]}` export the header
+body plus `blueprint`, no envelope — as `toadie-entity-<blueprint>-<identifier>.json`; the document needs no fetch,
+since the list row already carries it. Since 2.91.0 a row whose source other entities share first asks whether to export
+all of them ([`entity-sources.md`](entity-sources.md) "This entity or the whole source"). This retired the whole-blueprint `{entities: [...]}` export the header
 button used to produce; a bare object is one of `unwrapEnvelope`'s accepted import shapes.
 
 ## Conversion mappings, Export to Backstage and the Backstage import (phase 5)

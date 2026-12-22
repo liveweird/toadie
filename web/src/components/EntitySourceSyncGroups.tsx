@@ -36,6 +36,7 @@ const STATUS_COLOR: Record<SyncGroupId, string> = {
   added: "teal",
   localOnly: "gray",
   missing: "orange",
+  notYet: "gray",
   notLinked: "gray",
   cannot: "red",
   unchanged: "gray",

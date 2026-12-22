@@ -2521,8 +2521,8 @@ export interface paths {
         /**
          * Compare a source file's documents with what Toadie stores for the location
          * @description Any authenticated user (2.65.0). The client fetched and parsed the location's file (`POST /api/v1/entities/fetch`) and sends
-         *     the entity documents it holds, in file order. The answer is one row per document, then one `MISSING` row per entity linked to
-         *     the location that no document names — never the documents themselves. Every document is compared with the STORED entity
+         *     the entity documents it holds, in file order. The answer is one row per document, then one `MISSING` or `NOT_YET_IN_FILE` row
+         *     per entity linked to the location that no document names — never the documents themselves. Every document is compared with the STORED entity
          *     (never the computed view) and with the baseline recorded at the last sync or the last "keep the Toadie version"; "changed
          *     in Toadie" is decided by content against that baseline, never by `updatedAt`. Rows decide, first match wins: `AMBIGUOUS`
          *     (no `blueprint`, and not exactly one entity linked to this location carries the identifier — one fills the blueprint in),
@@ -2530,9 +2530,10 @@ export interface paths {
          *     `DUPLICATE` (the same blueprint and identifier more than once in the file; every occurrence), then for an entity linked to
          *     THIS location `IN_SYNC`, `REMOTE_CHANGED`, `LOCAL_CHANGED`, `CONFLICT`, `CONVERGED`, or — when it has no usable baseline —
          *     `UNTRACKED_SAME` / `UNTRACKED_DIFFERENT`; otherwise `NEW` (no active entity has that identity), `UNLINKED` (the entity has no
-         *     source) or `LINKED_ELSEWHERE` (`linkedSourceUrl`); `MISSING` is a linked entity no document names; `STALE` an entity that
+         *     source) or `LINKED_ELSEWHERE` (`linkedSourceUrl`); `MISSING` is a linked entity no document names, and
+         *     `NOT_YET_IN_FILE` (2.91.0) one that was never synced with this file either; `STALE` an entity that
          *     vanished while the check read. A document's identifier is compared in the STORED spelling. `index` is the document's position
-         *     in the request (absent on `MISSING`); `updatedAt` is the write-version a later apply must send back; `order` is the
+         *     in the request (absent on `MISSING` and `NOT_YET_IN_FILE`); `updatedAt` is the write-version a later apply must send back; `order` is the
          *     position of a valid document in the apply order (dependencies first); `sameContent` says stored equals file.
          *
          *     Order: `401`, then `404` (the key is malformed, or no ACTIVE entity carries a location with it), then `400` (the body: at
@@ -3698,7 +3699,8 @@ export interface paths {
          *     BASELINE document stored at the last sync — what the sync modal compares the current
          *     DB document and the freshly fetched remote copy against to attribute changes to a
          *     side. A never-synced entity answers `lastSyncedAt: 0` with `syncedDocument` absent.
-         *     A pure read, not audited.
+         *     Since 2.91.0 a linked entity also answers `sourceKey` and `sourceEntityCount`, which tell whether
+         *     an export or a sync could cover other entities of the same file. A pure read, not audited.
          */
         get: operations["getEntitySyncState"];
         put?: never;
@@ -5697,6 +5699,13 @@ export interface components {
             lastSyncedAt: number;
             /** @description The document as stored at the last sync — the baseline the sync modal compares the current DB document and the fetched remote copy against; absent = never synced. */
             syncedDocument?: components["schemas"]["EntityRequest"];
+            /** @description The key of the source location `sourceUrl` names (`/entity-sources/{key}`); absent = no source reference. */
+            sourceKey?: string;
+            /**
+             * Format: int64
+             * @description How many active entities carry the same `sourceUrl`, this one included; absent = no source reference.
+             */
+            sourceEntityCount?: number;
         };
         SyncEntityRequest: {
             document: components["schemas"]["EntityRequest"];
@@ -6061,11 +6070,11 @@ export interface components {
          * @description What one row of `checkEntitySourceSync` says; the first matching row of the table in that operation's description wins.
          * @enum {string}
          */
-        EntitySourceSyncStatus: "AMBIGUOUS" | "INVALID" | "DUPLICATE" | "IN_SYNC" | "REMOTE_CHANGED" | "LOCAL_CHANGED" | "CONFLICT" | "CONVERGED" | "UNTRACKED_SAME" | "UNTRACKED_DIFFERENT" | "NEW" | "MISSING" | "UNLINKED" | "LINKED_ELSEWHERE" | "STALE";
+        EntitySourceSyncStatus: "AMBIGUOUS" | "INVALID" | "DUPLICATE" | "IN_SYNC" | "REMOTE_CHANGED" | "LOCAL_CHANGED" | "CONFLICT" | "CONVERGED" | "UNTRACKED_SAME" | "UNTRACKED_DIFFERENT" | "NEW" | "MISSING" | "NOT_YET_IN_FILE" | "UNLINKED" | "LINKED_ELSEWHERE" | "STALE";
         EntitySourceSyncRow: {
             /**
              * Format: int32
-             * @description The document's 0-based position in the request; absent on a `MISSING` row (no document).
+             * @description The document's 0-based position in the request; absent on a `MISSING` or `NOT_YET_IN_FILE` row (no document).
              */
             index?: number;
             /**
@@ -6097,7 +6106,7 @@ export interface components {
             findings?: components["schemas"]["EntityFinding"][];
         };
         EntitySourceSyncCheckResponse: {
-            /** @description One row per document in request order, then the `MISSING` rows (no `index`). Never a document. */
+            /** @description One row per document in request order, then the `MISSING` and `NOT_YET_IN_FILE` rows (no `index`). Never a document. */
             rows: components["schemas"]["EntitySourceSyncRow"][];
         };
         /** @enum {string} */
@@ -10971,7 +10980,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description One row per document in request order, then the `MISSING` rows */
+            /** @description One row per document in request order, then the linked entities no document names */
             200: {
                 headers: {
                     [name: string]: unknown;
