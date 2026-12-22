@@ -40,6 +40,23 @@
      filtered by the marker, shows `2 total` and no repository-page row.
 7. Cleanup deletes the remaining entities and the blueprint.
 
+## Scenario: an entity joins a source in use from the editor, and its export and sync then offer the whole source
+
+Owns one throwaway blueprint named `e2e-ejoin-…` and two entities of it. Nothing requests the address (2.91.0).
+
+1. Via the API the admin creates the blueprint, one entity linked to `https://example.test/<marker>/catalog.json` and one without
+   a source.
+2. On the Entities list they pick **Export JSON** for the linked entity.
+   - *Expected*: it is alone at its source, so its one-entity file downloads without a question.
+3. They open the other entity in the editor, open **Source URL**, type the marker and pick the suggested address.
+   - *Expected*: the field holds the address and the page says one entity already uses this source. No request carries what was
+     typed in its URL. No WCAG A/AA violations. The entity saves.
+4. They pick **Export JSON** for it.
+   - *Expected*: a dialog asks what to export, **All 2 entities of this source** is selected, and confirming downloads one array
+     with both entities.
+5. They pick **Sync from source** for it.
+   - *Expected*: a dialog asks what to sync, **Just this entity** is selected, and it says two entities use the source. They cancel.
+
 ## Scenario: syncing a source file asks about an entity changed in both places, keeps the Toadie version, and does not ask again
 
 Owns the RESERVED blueprint `e2e_source_sync_fixture` and the identifiers `e2e-source-sync-…`; a leftover of a crashed run is
@@ -47,9 +64,9 @@ removed up front. The file is `e2e/fixtures/entity-source-sync.json`, which the 
 fixture, push it, then move the pin). Without outbound network the journey is skipped locally and fails in CI.
 
 1. Via the API the admin creates the blueprint and imports, with the file's address as the source, older versions of two of its
-   three entities and one entity the file does not hold; then edits the second entity in Toadie.
+   three entities and one entity the file does not hold; then edits the second entity in Toadie and links a new entity to the file.
 2. They open **Sync from source** from the location's Operations menu.
-   - *Expected*: the groups **Needs your decision**, **Updates from the file**, **New in the file** and **No longer in the file**.
+   - *Expected*: the groups **Needs your decision**, **Updates from the file**, **New in the file**, **No longer in the file** and **Not in the file yet**.
      The entity changed in both places has no choice selected, and the dialog says one entity is undecided. Its **Show differences** names the fields changed in Toadie and the fields changed in
      the file since the last sync. No WCAG A/AA violations.
 3. They choose **Keep Toadie version** and click **Apply sync**.
@@ -61,7 +78,7 @@ fixture, push it, then move the pin). Without outbound network the journey is sk
 5. They open the kept entity.
    - *Expected*: its history says the Toadie version was kept.
 6. They choose **Delete** for the location, leave **Unlink only** selected and confirm.
-   - *Expected*: four entities read **Unlinked**; all four still exist and none has a source link.
+   - *Expected*: five entities read **Unlinked**; all five still exist and none has a source link.
 7. Cleanup deletes the entities and the blueprint.
 
 ## Not covered here (and why)

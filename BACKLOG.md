@@ -75,3 +75,9 @@ promotes it. A finished item is removed, not ticked.
 - [new] **Attestations queue behind the reconciler's writer lock, each holding a pooled connection.** Every attestation waits for the
   `conformance_rules` writer lock while holding a pooled connection, so attestations queued behind a long reconciler write each pin
   one. Revisit if reconciliation of a large scope gets slow.
+
+## Frontend
+
+- [new] **Name the close button of every dialog.** Mantine's modal close button has no accessible name of its own, and about 28 of the
+  app's dialogs render it bare (axe `button-name`, found by the 2.91.0 export journey, which scans its dialog). Two drawers and the
+  source question pass `closeButtonProps`; the rest need it too, best from one shared place, with an e2e scan of an open dialog.

@@ -64,7 +64,7 @@
     "team": "Każda wartość musi wskazywać aktywny zespół (encję „_team”).",
     "teamInherited": "Obliczane automatycznie na podstawie łańcucha relacji „{{path}}” — nie do edycji tutaj.",
     "computed": "Obliczane automatycznie po stronie serwera — nie do edycji tutaj.",
-    "sourceUrl": "Adres https kopii tej encji w źródle (eksport Port albo catalog-info.yaml) — włącza synchronizację ze źródłem."
+    "sourceUrl": "Adres https pliku, w którym jest ta encja (eksport Port albo catalog-info.yaml) — włącza synchronizację ze źródłem. Jednego pliku może używać wiele encji: wybierz adres już używany albo wpisz nowy."
   },
   "finding": {
     "teamTargetMissing": "Ten zespół już nie istnieje."
@@ -123,7 +123,17 @@
     "noMatch": "Dokument źródłowy nie zawiera już tej encji.",
     "blueprintMismatch": "Dokument źródłowy wskazuje inny blueprint niż „{{blueprint}}”.",
     "refusedBody": "Synchronizacja zakończyłaby się niepowodzeniem — kopia ze źródła nie spełnia aktualnych reguł blueprintu. Popraw ją u źródła przed ponowną synchronizacją.",
-    "overwriteWarning": "Synchronizacja nadpisze zapisaną kopię wersją źródłową pokazaną powyżej. Zmiany wprowadzone tylko w Toadie zostaną utracone."
+    "overwriteWarning": "Synchronizacja nadpisze zapisaną kopię wersją źródłową pokazaną powyżej. Zmiany wprowadzone tylko w Toadie zostaną utracone.",
+    "scope": {
+      "groupLabel": "Co zsynchronizować",
+      "entityHint": "Porównaj tę encję z jej kopią w pliku.",
+      "sourceHint_one": "Porównaj cały plik i przejrzyj każdą zmianę, zanim ją zastosujesz. W Toadie używa go {{count}} encja; w pliku mogą być też inne.",
+      "sourceHint_few": "Porównaj cały plik i przejrzyj każdą zmianę, zanim ją zastosujesz. W Toadie używają go {{count}} encje; w pliku mogą być też inne.",
+      "sourceHint_many": "Porównaj cały plik i przejrzyj każdą zmianę, zanim ją zastosujesz. W Toadie używa go {{count}} encji; w pliku mogą być też inne.",
+      "sourceHint_other": "Porównaj cały plik i przejrzyj każdą zmianę, zanim ją zastosujesz. W Toadie używa go {{count}} encji; w pliku mogą być też inne."
+    },
+    "notYetInFile": "Plik źródłowy nie zawiera jeszcze tej encji. Wyeksportuj wszystkie encje tego źródła i zapisz plik w repozytorium, żeby ją dodać.",
+    "otherEntity": "W pliku jest jedna encja i nie jest to ta encja. Tego samego źródła używają też inne encje, więc Toadie nie traktuje tego jako zmiany nazwy."
   },
   "validation": {
     "required": "Wymagane",
@@ -212,5 +222,30 @@
     "removed_many": "Usunięto wartości z {{count}} wpisów",
     "removed_other": "Usunięto wartości z {{count}} wpisu",
     "nothing": "Nie było już zapisanych wartości do usunięcia"
+  },
+  "scope": {
+    "entity": "Tylko ta encja",
+    "source": "Wszystkie encje z pliku źródłowego",
+    "unavailable": "Toadie nie mógł odczytać, które inne encje używają tego źródła, więc dostępna jest tylko ta encja. Zamknij to okno i spróbuj ponownie, żeby objąć wszystkie."
+  },
+  "export": {
+    "title": "Eksport JSON — {{identifier}}",
+    "groupLabel": "Co wyeksportować",
+    "entityHint": "W pliku będzie jedna encja. Nie zapisuj go w repozytorium zamiast wspólnego pliku źródłowego: pozostałe encje by z niego zniknęły.",
+    "sourceHint": "Wszystkie encje powiązane w Toadie z tym źródłem, w jednym pliku, którym możesz zastąpić źródłowy. Nie ma w nim encji, których nigdy nie zaimportowano do Toadie.",
+    "source_one": "{{count}} encja tego źródła",
+    "source_few": "Wszystkie {{count}} encje tego źródła",
+    "source_many": "Wszystkie {{count}} encji tego źródła",
+    "source_other": "Wszystkie {{count}} encji tego źródła"
+  },
+  "source": {
+    "usedBy_one": "{{count}} encja",
+    "usedBy_few": "{{count}} encje",
+    "usedBy_many": "{{count}} encji",
+    "usedBy_other": "{{count}} encji",
+    "joins_one": "{{count}} encja używa już tego źródła. Jeśli w jego pliku nie ma jeszcze tej encji, po zapisaniu wyeksportuj wszystkie encje źródła i zapisz plik w repozytorium.",
+    "joins_few": "{{count}} encje używają już tego źródła. Jeśli w jego pliku nie ma jeszcze tej encji, po zapisaniu wyeksportuj wszystkie encje źródła i zapisz plik w repozytorium.",
+    "joins_many": "{{count}} encji używa już tego źródła. Jeśli w jego pliku nie ma jeszcze tej encji, po zapisaniu wyeksportuj wszystkie encje źródła i zapisz plik w repozytorium.",
+    "joins_other": "{{count}} encji używa już tego źródła. Jeśli w jego pliku nie ma jeszcze tej encji, po zapisaniu wyeksportuj wszystkie encje źródła i zapisz plik w repozytorium."
   }
 }

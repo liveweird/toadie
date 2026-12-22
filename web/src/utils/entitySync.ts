@@ -86,7 +86,7 @@ function dropNullTopLevelKeys(doc: Record<string, unknown>): Record<string, unkn
   return result;
 }
 
-type PickedSourceDocumentError = "parse" | "noMatch" | "blueprintMismatch";
+type PickedSourceDocumentError = "parse" | "noMatch" | "otherEntity" | "blueprintMismatch";
 
 export type PickedSourceDocument = {
   document: Record<string, unknown> | null;
@@ -112,9 +112,10 @@ function matchesTarget(
 
 /**
  * Parses a source's JSON text and picks the ONE document that matches `target` — a single
- * document is taken as-is (permitting a source-side identifier rename; an explicit but
- * DIFFERENT `blueprint` is refused as `blueprintMismatch`, an absent one is filled in from
- * `target`), several documents are matched by identifier (case-insensitively) with an absent
+ * document is taken as-is (permitting a source-side identifier rename, unless `shared` says
+ * other entities use the same source: the file then holds one of THEM, `otherEntity`; an
+ * explicit but DIFFERENT `blueprint` is refused as `blueprintMismatch`, an absent one is filled
+ * in from `target`), several documents are matched by identifier (case-insensitively) with an absent
  * or equal `blueprint` (`noMatch` otherwise, zero candidates included). The picked document is
  * then run through the SAME sanitize + computed-property strip an ontology import batch uses
  * (`utils/ontologyImport.ts`), so a Port API export or a Toadie export round-trips identically
@@ -124,6 +125,7 @@ export function pickSourceEntityDocument(
   text: string,
   target: { blueprint: string; identifier: string },
   registryBlueprints: readonly Blueprint[],
+  shared = false,
 ): PickedSourceDocument {
   let parsed: unknown;
   try {
@@ -141,6 +143,7 @@ export function pickSourceEntityDocument(
     // flattened it to one candidate) — the `pickRepoDocument` idiom: one document is taken
     // as-is, source-side identifier rename permitted.
     const { body } = sanitizeDocument(candidates[0], "entity");
+    if (shared && !matchesTarget(body, target)) return failure("otherEntity");
     const blueprint = typeof body.blueprint === "string" ? body.blueprint : undefined;
     if (blueprint !== undefined && blueprint !== target.blueprint) return failure("blueprintMismatch");
     picked = blueprint === undefined ? { ...body, blueprint: target.blueprint } : body;

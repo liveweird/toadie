@@ -299,6 +299,11 @@ source and Delete". Port source-sync correctness and its `/api/v1` compatibility
 `.claude/docs/persistence.md` ("Source-bound sync") and the modal sections of `.claude/docs/web/entity-sources.md` and
 `.claude/docs/web/blueprints.md`.
 
+Since 2.91.0 a single entity's Export JSON and Sync from source ask whether **just this entity or all entities of its
+source** are meant, the entity editor suggests source URLs already in use, and a whole-file sync tells an entity the file
+does not hold *yet* (`NOT_YET_IN_FILE`) from one it lost — `.claude/docs/web/entity-sources.md` "This entity or the whole
+source".
+
 Since 2.63.0 the Port world's **Source locations** page (`/ontology/sources`; `GET /api/v1/entity-sources`, `…/{key}`,
 and a `sourceKey` filter on the entity list) lists the distinct `sourceUrl` addresses of the active entities — derived,
 no table or migration, a location addressed by the SHA-256 key of its address so the address never reaches a path or a

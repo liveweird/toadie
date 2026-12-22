@@ -24,6 +24,8 @@ import BulkChangeButton from "../components/BulkChangeButton";
 import EntityComputedValue from "../components/EntityComputedValue";
 import EntityFindingsBadge from "../components/EntityFindingsBadge";
 import EntityLinkMenuItems from "../components/EntityLinkMenuItems";
+import EntitySyncDialogs from "../components/EntitySyncDialogs";
+import ExportEntityModal from "../components/ExportEntityModal";
 import FilterPanel from "../components/FilterPanel";
 import MarkReviewedModal from "../components/MarkReviewedModal";
 import PageHeader from "../components/PageHeader";
@@ -32,7 +34,6 @@ import ReviewStatusIcon from "../components/ReviewStatusIcon";
 import ReviewStatusSelect from "../components/ReviewStatusSelect";
 import RowActionsMenu from "../components/RowActionsMenu";
 import SortHeader from "../components/SortHeader";
-import SyncEntityModal from "../components/SyncEntityModal";
 import SyncStateText, { syncStateSource } from "../components/SyncStateText";
 import TableLoadingRow from "../components/TableLoadingRow";
 import TierDot from "../components/TierDot";
@@ -42,6 +43,7 @@ import { useBlueprintParam, useQParam, useReviewStatusParam, useTeamParam } from
 import { useBlueprints } from "../hooks/useBlueprints";
 import { useDeleteConfirm } from "../hooks/useDeleteConfirm";
 import { useEntities } from "../hooks/useEntities";
+import { useEntityExport } from "../hooks/useEntityExport";
 import { useEntityOptions } from "../hooks/useEntityOptions";
 import { useEntityReviewStatus } from "../hooks/useEntityReviewStatus";
 import { useMarkReviewed } from "../hooks/useMarkReviewed";
@@ -51,7 +53,6 @@ import { previewComputedColumns, type ComputedDefinition } from "../utils/comput
 import { entityDeleteErrorMessage, teamValuesOf } from "../utils/entityForm";
 import { toSyncTarget, type EntitySyncTarget } from "../utils/entitySync";
 import { editEntityPath, entityViewPath, newEntityPath } from "../utils/entityLinks";
-import { entityExportFileName, entityExportJson, downloadJson } from "../utils/ontologyExport";
 import { ontologyImportPath } from "../utils/ontologyLinks";
 import { formatDateTime, relativeTimeAgo } from "../utils/relativeTime";
 import { reviewedTitle } from "../utils/entityReview";
@@ -204,6 +205,7 @@ export default function Entities() {
   const markReviewed = useMarkReviewed();
   const [focus, setFocus] = useTierFocus("entities.filter.focusTier");
   const [syncTarget, setSyncTarget] = useState<EntitySyncTarget | null>(null);
+  const exporter = useEntityExport();
 
   const { page, setPage, pageSize, setPageSize, sortField, sortDir, sortParam, toggleSort } =
     usePagedSort<SortField>("identifier", [blueprint, team, q, reviewFilter], {
@@ -470,9 +472,7 @@ export default function Entities() {
                         // independent); the export needs the definition to strip computed ids.
                         disabled={!selectedBlueprint}
                         onClick={() => {
-                          if (selectedBlueprint) {
-                            downloadJson(entityExportJson(entity, selectedBlueprint), entityExportFileName(entity));
-                          }
+                          if (selectedBlueprint) void exporter.request(entity, selectedBlueprint);
                         }}
                       >
                         {t("ontology.export.button")}
@@ -518,7 +518,8 @@ export default function Entities() {
         body={(target) => t("entities.deleteBody", { identifier: target.identifier })}
         errorMessage={(err) => entityDeleteErrorMessage(err, t)}
       />
-      <SyncEntityModal target={syncTarget} onClose={() => setSyncTarget(null)} />
+      <EntitySyncDialogs target={syncTarget} onClose={() => setSyncTarget(null)} />
+      <ExportEntityModal exporter={exporter} />
       <MarkReviewedModal review={markReviewed} />
     </Stack>
   );

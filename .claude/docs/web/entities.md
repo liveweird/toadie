@@ -39,12 +39,13 @@ omitted without the Clipboard API) · Edit · Export JSON · Sync from source (d
 `EditorRowList`s, an entity cannot invent new property/relation ids — the row set is exactly the blueprint's
 `schema.properties` and `relations`, fixed for the entity's lifetime, so `components/EntityFormFields.tsx` just maps
 over them (Identity / Properties / Relations `Fieldset`s, no add/remove UI at all — plus a trailing **Source**
-`Fieldset`, 2.9.0, holding the plain `sourceUrl` `TextInput` no schema drives). `components/EntityEditor.tsx` is the
+`Fieldset`, 2.9.0, holding the `sourceUrl` no schema drives, since 2.91.0 with suggestions of the addresses in use). `components/EntityEditor.tsx` is the
 `BlueprintEditor` shell (7/5 grid, sticky live JSON preview via `CodePreviewCard`, sticky Cancel/Save) plus one
 addition: an orange findings `Alert` on the EDIT page when the loaded entity's stored `findings` are non-empty (the **stale**
 surface below). Since 2.9.0 `EntityEditor` also accepts an optional `actions` node rendered in its `PageHeader`;
 `EditEntity` fills it with `SyncStateText` plus a "Sync from source" `Button` (disabled without a `sourceUrl`) opening
-`components/SyncEntityModal.tsx`, whose `onCompleted` re-seeds the form from a fresh detail fetch
+`components/EntitySyncDialogs.tsx` (2.91.0: it asks first whether this entity or its whole source file is meant, see
+[`entity-sources.md`](entity-sources.md) "This entity or the whole source"), whose `onCompleted` re-seeds the form from a fresh detail fetch
 (`queryClient.fetchQuery` → `fromEntityResponse` → `setInitialValues`/`setValues`/`resetDirty` — the
 `EditCatalogFile`-after-Overwrite-with-YAML idiom: re-seed through a callback, never a `useEffect` on server data).
 `CreateEntity`/`EditEntity` each split into a thin resolver (loading/not-found triage) and a `*Form` child mounted ONLY

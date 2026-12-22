@@ -880,7 +880,7 @@ the same commit** — this list is the coverage map, the scenario file is the de
   (2.9.0, the Port twin of `source-sync.spec.ts`): a throwaway blueprint and entity created
   source-less show "No source" on the Last sync column and a disabled Sync-from-source kebab
   item, setting the URL in the entity editor's Source fieldset turns the column to "Never
-  synced", and the sync modal shows the SSRF guard's public-https error against a loopback URL
+  synced", and Sync first asks what to sync (2.91.0), then the sync modal shows the SSRF guard's public-https error against a loopback URL
   with the overwrite disabled; a second, unowned journey refuses a loopback fetch on the
   ontology import page with the same message (the fetch→overwrite happy path deliberately
   stays server-/unit-tested).
@@ -893,7 +893,9 @@ the same commit** — this list is the coverage map, the scenario file is the de
   icon link out with `rel="noreferrer"`), the details page opens by the 64-hex key and lists
   exactly the linked entities, Export JSON downloads their bare array, the row menu's Details item
   reaches a location, and deleting a location's last entity turns its page into the "no longer
-  exists" state; both pages are axe-scanned. Since 2.65.0 a second journey syncs a pinned public
+  exists" state; both pages are axe-scanned. Since 2.91.0 another journey picks a source in use in the
+  entity editor and finds that entity's export (all entities preselected) and sync (just this entity
+  preselected) asking whether the whole source is meant. Since 2.65.0 a second journey syncs a pinned public
   fixture file: an entity changed in both places waits for a decision, keeping the Toadie version is
   not asked about again and shows in its history, and Delete with "Unlink only" keeps the entities.
 - [`changelog.spec.ts`](scenarios/changelog.md) — the what's-new dot on a fresh device

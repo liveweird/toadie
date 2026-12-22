@@ -146,6 +146,83 @@ test("source locations group entities by address, open to their entities, export
   }
 });
 
+// This entity or the whole source (2.91.0), with no network: the address is on a reserved host and nothing here fetches it.
+test("an entity joins a source in use from the editor, and its export and sync then offer the whole source", async ({ page }) => {
+  await login(page);
+  const token = await page.evaluate(() => localStorage.getItem("toadie.auth.token"));
+  expect(token !== null, "the admin login must provide setup/cleanup authorization").toBe(true);
+  const headers = { Authorization: `Bearer ${token}` };
+  const marker = uniqueText("e2e-ejoin");
+  const shared = `https://example.test/${marker}/catalog.json`;
+  const [member, joining] = [`${marker}-a`, `${marker}-b`];
+  const entityIds: number[] = [];
+  let blueprintId: number | undefined;
+
+  try {
+    const blueprint = await page.request.post("/api/v1/blueprints", {
+      headers,
+      data: { identifier: marker, title: "E2E Shared Source", schema: { properties: {}, required: [] } },
+    });
+    expect(blueprint.status()).toBe(201);
+    blueprintId = (await blueprint.json()).id;
+    for (const [identifier, sourceUrl] of [[member, shared], [joining, undefined]] as const) {
+      const created = await page.request.post("/api/v1/entities", {
+        headers,
+        data: { blueprint: marker, identifier, title: `Title ${identifier}`, properties: {}, relations: {}, sourceUrl },
+      });
+      expect(created.status()).toBe(201);
+      entityIds.push((await created.json()).id);
+    }
+
+    // 1. Alone at its source, an entity exports at once.
+    await page.goto(`/entities?blueprint=${encodeURIComponent(marker)}`);
+    await expect(page.getByRole("link", { name: member, exact: true })).toBeVisible();
+    const [single] = await Promise.all([page.waitForEvent("download"), rowOperation(page, member, `Export ${member} as JSON`)]);
+    expect(single.suggestedFilename()).toBe(`toadie-entity-${marker}-${member}.json`);
+
+    // 2. The other entity picks the same address from the ones in use; what is typed never reaches a URL.
+    const listed: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().includes("/api/v1/entity-sources")) listed.push(request.url());
+    });
+    await page.goto(`/entities/${entityIds[1]}/edit`);
+    const field = page.getByRole("combobox", { name: "Source URL" });
+    await field.click();
+    await field.fill(marker);
+    await page.getByRole("option", { name: new RegExp(marker) }).click();
+    await expect(field).toHaveValue(shared);
+    await expect(page.getByText(/1 entity already uses this source/)).toBeVisible();
+    expect(listed.length).toBeGreaterThan(0);
+    expect(listed.filter((url) => url.includes(marker))).toEqual([]);
+    await expectNoAccessibilityViolations(page);
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(page).toHaveURL(/\/entities\?blueprint=.+$/);
+
+    // 3. Now its export asks, with the whole source preselected, and downloads both entities as one array.
+    await rowOperation(page, joining, `Export ${joining} as JSON`);
+    const question = await readyDialog(page, `Export JSON — ${joining}`);
+    await expect(question.getByRole("radio", { name: "All 2 entities of this source" })).toBeChecked();
+    await expectNoAccessibilityViolations(page, { include: ["[role=dialog]"] });
+    const [all] = await Promise.all([page.waitForEvent("download"), question.getByRole("button", { name: "Export JSON" }).click()]);
+    const exported = JSON.parse(await readFile((await all.path())!, "utf8")) as Array<{ identifier: string }>;
+    expect(exported.map((document) => document.identifier).sort()).toEqual([member, joining]);
+    await expect(page.getByRole("dialog")).toBeHidden();
+
+    // 4. Its sync asks too, with just this entity preselected.
+    await rowOperation(page, joining, `Sync ${joining} from source`);
+    const sync = await readyDialog(page, `Sync from source — ${joining}`);
+    await expect(sync.getByRole("radio", { name: "Just this entity" })).toBeChecked();
+    await expect(sync.getByText(/In Toadie 2 entities use it/)).toBeVisible();
+    await sync.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByRole("dialog")).toBeHidden();
+  } finally {
+    for (const id of entityIds) {
+      expect((await page.request.delete(`/api/v1/entities/${id}`, { headers })).status()).toBe(204);
+    }
+    if (blueprintId) expect((await page.request.delete(`/api/v1/blueprints/${blueprintId}`, { headers })).status()).toBe(204);
+  }
+});
+
 // Smart sync (2.65.0) against a REAL public file: `e2e/fixtures/entity-source-sync.json`, read from raw.githubusercontent.com at an
 // immutable COMMIT by the app container, the `blueprint-sync.spec.ts` idiom and its pin rule: after ANY edit of the fixture,
 // commit and push it FIRST, then set FIXTURE_COMMIT. The blueprint and identifiers are RESERVED for this journey; a leftover of a
@@ -217,6 +294,13 @@ test("syncing a source file asks about an entity changed in both places, keeps t
     });
     expect(edited.status()).toBe(204);
 
+    // And somebody links a new entity to the file, which does not hold it yet (2.91.0).
+    const linked = await page.request.post("/api/v1/entities", {
+      headers,
+      data: { ...older(fixture[0]), identifier: "e2e-source-sync-added", title: "Added in Toadie", relations: {}, sourceUrl: FIXTURE_SOURCE_URL },
+    });
+    expect(linked.status()).toBe(201);
+
     // 1. The dialog sorts the file's entities by what happened to them, and decides nothing for the conflict.
     await page.goto("/ontology/sources");
     await openFilters(page);
@@ -226,7 +310,7 @@ test("syncing a source file asks about an entity changed in both places, keeps t
     const decision = dialog.getByRole("radiogroup", { name: new RegExp(`Decision for .*${fixture[1].identifier}`) });
     await expect(decision).toBeVisible();
     await expect(decision.getByRole("radio", { checked: true })).toHaveCount(0);
-    for (const group of ["Needs your decision", "Updates from the file", "New in the file", "No longer in the file"]) {
+    for (const group of ["Needs your decision", "Updates from the file", "New in the file", "No longer in the file", "Not in the file yet"]) {
       await expect(dialog.getByRole("group", { name: group })).toBeVisible();
     }
     await expect(dialog.getByText(/1 entity is still undecided/)).toBeVisible();
@@ -255,7 +339,7 @@ test("syncing a source file asks about an entity changed in both places, keeps t
     expect(await label(fixture[2].identifier)).toBe("from the file");
     expect(await label(left.identifier)).toBe("older");
 
-    // 3. The same file asks nothing about that entity again: only the entity that left the file remains.
+    // 3. The same file asks nothing about that entity again: only the two entities the file does not hold remain.
     await dialog.getByRole("button", { name: "Check again" }).click();
     await expect(dialog.getByRole("button", { name: "Keep them and finish" })).toBeVisible();
     await expect(dialog.getByRole("group", { name: "Needs your decision" })).toHaveCount(0);
@@ -275,9 +359,9 @@ test("syncing a source file asks about an entity changed in both places, keeps t
     dialog = await readyDialog(page, "Remove this source location?");
     await expect(dialog.getByRole("radio", { name: /Unlink only/ })).toBeChecked();
     await dialog.getByRole("button", { name: "Unlink entities" }).click();
-    await expect(dialog.getByText("Unlinked", { exact: true })).toHaveCount(4);
+    await expect(dialog.getByText("Unlinked", { exact: true })).toHaveCount(5);
     const remaining = await entities();
-    expect(remaining).toHaveLength(4);
+    expect(remaining).toHaveLength(5);
     expect(remaining.every((entity) => !entity.sourceUrl)).toBe(true);
   } finally {
     await cleanUp();

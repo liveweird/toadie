@@ -26,6 +26,23 @@ export async function listEntitySources(query: ListEntitySourcesQuery): Promise<
   return jsonRequest<EntitySourcePage>(`/api/v1/entity-sources?${buildQuery({ ...query })}`);
 }
 
+/** The Source URL field suggests at most this many pages of 100; the most used come first, so a cut-off list loses the least used ones. */
+const KNOWN_ENTITY_SOURCES_PAGES = 5;
+
+/**
+ * The addresses in use, for the Source URL field's suggestions (2.91.0). Pooled and filtered in the browser on purpose: `q` would put
+ * what the user types, possibly an address with a token in it, into a query string.
+ */
+export async function listKnownEntitySources(): Promise<EntitySource[]> {
+  const items = new Map<string, EntitySource>();
+  for (let page = 1; page <= KNOWN_ENTITY_SOURCES_PAGES; page += 1) {
+    const result = await listEntitySources({ page, pageSize: 100, sort: "-entityCount" });
+    for (const source of result.items) items.set(source.key, source);
+    if (page * 100 >= result.total) break;
+  }
+  return [...items.values()];
+}
+
 /** One location by key; a key no active entity hashes to is the typed 404. */
 export async function getEntitySource(key: string): Promise<EntitySource> {
   return jsonRequest<EntitySource>(`/api/v1/entity-sources/${encodeURIComponent(key)}`);

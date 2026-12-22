@@ -7,7 +7,7 @@ import EntityComputedFieldset from "./EntityComputedFieldset";
 import EntityPropertyField from "./EntityPropertyField";
 import EntityRelationField from "./EntityRelationField";
 import EntityTeamField from "./EntityTeamField";
-import SourceFieldset from "./SourceFieldset";
+import EntitySourceFieldset from "./EntitySourceFieldset";
 import TierFocusSelect from "./TierFocusSelect";
 import { useTierFocus } from "../hooks/useTierFocus";
 import { BELOW_INPUT, charCountDescription } from "../utils/charCount";
@@ -263,7 +263,6 @@ export default function EntityFormFields({
   findings?: EntityFieldFindings;
   computed?: Record<string, unknown>;
 }) {
-  const { t } = useTranslation();
   const definitions = computedDefinitions(blueprint);
   const [storedFocus, setFocus] = useTierFocus("entityEditor.focusTier");
   const request = toEntityRequest(form.values, blueprint);
@@ -280,13 +279,7 @@ export default function EntityFormFields({
       {computed !== undefined && definitions.length > 0 && (
         <EntityComputedFieldset definitions={definitions} values={computed} />
       )}
-      <SourceFieldset
-        legend={t("entities.section.source")}
-        label={t("entities.field.sourceUrl")}
-        hint={t("entities.hint.sourceUrl")}
-        placeholder="https://raw.githubusercontent.com/acme/service/main/entity.json"
-        inputProps={form.getInputProps("sourceUrl")}
-      />
+      <EntitySourceFieldset form={form} />
     </Stack>
   );
 }

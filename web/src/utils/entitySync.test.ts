@@ -66,6 +66,12 @@ describe("pickSourceEntityDocument", () => {
     expect(result.document?.identifier).toBe("svc-a-renamed");
   });
 
+  test("when other entities share the source, a lone document under another name is one of them, not a rename", () => {
+    const pick = (document: Record<string, unknown>) => pickSourceEntityDocument(JSON.stringify([document]), TARGET, [], true);
+    expect(pick({ identifier: "svc-b", blueprint: "service" })).toEqual({ document: null, error: "otherEntity", strippedComputed: [] });
+    expect(pick({ identifier: "SVC-A" }).document).toEqual({ identifier: "SVC-A", blueprint: "service" });
+  });
+
   test("a single document naming a DIFFERENT blueprint is a blueprintMismatch", () => {
     const result = pickSourceEntityDocument(
       JSON.stringify({ identifier: "svc-a", blueprint: "other" }),

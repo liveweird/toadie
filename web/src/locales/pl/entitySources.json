@@ -107,7 +107,8 @@
       "missing": "Nie ma ich już w pliku",
       "notLinked": "Są w Toadie, ale bez powiązania z tym plikiem",
       "cannot": "Nie da się zsynchronizować",
-      "unchanged": "Bez zmian"
+      "unchanged": "Bez zmian",
+      "notYet": "Jeszcze nie ma ich w pliku"
     },
     "groupHint": {
       "decide": "Zmienione w obu miejscach albo nigdy nie synchronizowane. Nic nie jest wybrane za Ciebie.",
@@ -117,7 +118,8 @@
       "missing": "Powiązane z tym plikiem, ale w pliku już ich nie ma. Zostają, chyba że wybierzesz inaczej.",
       "notLinked": "Są w Toadie bez powiązania z tym plikiem. Zostają bez zmian, chyba że wybierzesz inaczej.",
       "cannot": "Te dokumenty są pomijane. Popraw je w pliku.",
-      "unchanged": "Takie same w pliku i w Toadie."
+      "unchanged": "Takie same w pliku i w Toadie.",
+      "notYet": "Powiązane z tym plikiem w Toadie, ale nigdy z nim nie synchronizowane. Zostają, chyba że wybierzesz inaczej. Żeby dodać je do pliku, wyeksportuj to źródło i zapisz wynik w repozytorium."
     },
     "status": {
       "CONFLICT": "Zmienione w obu miejscach",
@@ -134,7 +136,8 @@
       "INVALID": "Nie przechodzi kontroli",
       "DUPLICATE": "Występuje w pliku więcej niż raz",
       "STALE": "Zmienione w Toadie od czasu sprawdzenia",
-      "IN_SYNC": "Aktualne"
+      "IN_SYNC": "Aktualne",
+      "NOT_YET_IN_FILE": "Jeszcze nie ma w pliku"
     },
     "choice": {
       "takeRemote": "Weź wersję z pliku",

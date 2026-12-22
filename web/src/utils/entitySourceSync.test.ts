@@ -6,6 +6,7 @@ import {
   additionDiff,
   changedFields,
   applyWrites,
+  changedEntityIds,
   choicesFor,
   entityName,
   groupOf,
@@ -326,5 +327,30 @@ describe("additionDiff", () => {
       ],
     });
     expect(additionDiff("x\n".repeat(2500))).toMatchObject({ kind: "fallback", before: "" });
+  });
+});
+
+describe("an entity the file does not hold yet (2.91.0)", () => {
+  const added = row({ id: 7, identifier: "added", status: "NOT_YET_IN_FILE", updatedAt: 70 });
+
+  test("has its own group, is kept by default and can be unlinked or deleted", () => {
+    expect(groupOf("NOT_YET_IN_FILE")).toBe("notYet");
+    expect(initialChoices([added])).toEqual({ m7: "SKIP" });
+    expect(planWrites([added], { m7: "SKIP" }, [])).toEqual([]);
+    expect(planWrites([added], { m7: "UNLINK" }, []).map((write) => write.request)).toEqual([{ action: "UNLINK", id: 7, expectedUpdatedAt: 70 }]);
+    expect(leavesNothingOpen([added], { m7: "SKIP" }, null)).toBe(true);
+    expect(isAlreadyReconciled([added])).toBe(false);
+  });
+});
+
+describe("changedEntityIds", () => {
+  const outcome = (id: number | undefined, status: string | null) => ({
+    write: { key: `k${id}`, row: row({ id }), request: { action: "TAKE_REMOTE" } },
+    result: status === null ? null : { index: 0, status },
+  });
+
+  test("names what a run wrote or may have written, never a kept, unchanged or refused row", () => {
+    const outcomes = [outcome(1, "UPDATED"), outcome(2, "KEPT"), outcome(3, "UNCHANGED"), outcome(4, "STALE"), outcome(5, "UNLINKED"), outcome(6, null), outcome(undefined, "CREATED")];
+    expect([...changedEntityIds({ outcomes, failure: null } as unknown as Parameters<typeof changedEntityIds>[0])]).toEqual([1, 5, 6]);
   });
 });

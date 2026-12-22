@@ -4,6 +4,7 @@ import {
   getEntitySource,
   getEntitySourceRemoteState,
   listEntitySources,
+  listKnownEntitySources,
   type EntitySource,
   type EntitySourcePage,
   type EntitySourceRemoteState,
@@ -20,6 +21,19 @@ export function useEntitySources(params: ListEntitySourcesQuery) {
     queryKey: ["entities", "sources", "list", params.q ?? "", params.page, params.pageSize, params.sort],
     queryFn: () => listEntitySources(params),
     placeholderData: keepPreviousData,
+  });
+}
+
+/** Read by the save flow too (`useEntitySave`): an address already in use is stored in the spelling its other entities have. */
+export const KNOWN_ENTITY_SOURCES = ["entities", "sources", "known"] as const;
+
+/** The addresses in use, for the Source URL field; asked for only once the field is opened. */
+export function useKnownEntitySources(enabled: boolean) {
+  return useQuery<EntitySource[]>({
+    queryKey: KNOWN_ENTITY_SOURCES,
+    queryFn: listKnownEntitySources,
+    enabled,
+    staleTime: 60_000,
   });
 }
 

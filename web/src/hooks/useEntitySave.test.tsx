@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { screen, waitFor } from "@testing-library/react";
 import { Route, Routes, useLocation } from "react-router-dom";
+import { QueryClient } from "@tanstack/react-query";
 import type { Blueprint } from "../api/blueprints";
+import { KNOWN_ENTITY_SOURCES } from "./useEntitySources";
+import { entitySourceResponse } from "../test/fixtures";
 import { useEntitySave } from "./useEntitySave";
 import { emptyEntityForm } from "../utils/entityForm";
 import { ApiError } from "../api/http";
@@ -21,7 +24,7 @@ function PathProbe() {
   return <div data-testid="probe">{location.pathname + location.search}</div>;
 }
 
-type SourceCase = { typed?: string; stored?: string };
+type SourceCase = { typed?: string; stored?: string; inUse?: string };
 
 function Harness({ saveRequest, source }: { saveRequest: (body: unknown) => Promise<unknown>; source: SourceCase }) {
   const save = useEntitySave({
@@ -41,12 +44,14 @@ function Harness({ saveRequest, source }: { saveRequest: (body: unknown) => Prom
 }
 
 function renderHarness(saveRequest: (body: unknown) => Promise<unknown>, source: SourceCase = {}) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  if (source.inUse) queryClient.setQueryData(KNOWN_ENTITY_SOURCES, [entitySourceResponse({ sourceUrl: source.inUse })]);
   return renderWithProviders(
     <Routes>
       <Route path="/entities/new" element={<Harness saveRequest={saveRequest} source={source} />} />
       <Route path="/entities" element={<PathProbe />} />
     </Routes>,
-    { route: "/entities/new" },
+    { route: "/entities/new", queryClient },
   );
 }
 
@@ -78,6 +83,8 @@ describe("useEntitySave", () => {
     // Respelling an untouched reference would read as a new one and reset the sync state.
     ["an untouched browser link is sent back verbatim", { typed: BLOB, stored: BLOB }, BLOB],
     ["a cleared reference is omitted", { typed: "", stored: RAW }, undefined],
+    // 2.91.0: respelling an address other entities use would open a second location instead of joining theirs.
+    ["an address in use is stored as its other entities have it", { typed: BLOB, inUse: BLOB }, BLOB],
   ])("%s", async (_name, source, expected) => {
     const saveRequest = vi.fn().mockResolvedValue(undefined);
     const user = userEvent.setup();

@@ -44,11 +44,17 @@ export function normalizeSourceUrl(url: string): string {
  * reference the user did not touch (the typed text equals the stored one) goes back verbatim,
  * because respelling it would count as a NEW reference and reset the sync state; anything newly
  * entered is stored through `normalizeSourceUrl`, the raw-file spelling an import from a URL
- * stores, so one file is one source location. Shared by the entity, blueprint and catalog-file
+ * stores, so one file is one source location. For the same reason an address other entities
+ * already use (`inUse`, 2.91.0) goes in exactly as they spell it: respelling a picked browser link
+ * would open a second location beside theirs. Shared by the entity, blueprint and catalog-file
  * save flows.
  */
-export function sourceUrlToStore(typed: string, stored?: string | null): string | undefined {
+export function sourceUrlToStore(
+  typed: string,
+  stored?: string | null,
+  inUse: readonly string[] = [],
+): string | undefined {
   const value = typed.trim();
   if (!value) return undefined;
-  return value === stored ? value : normalizeSourceUrl(value);
+  return value === stored || inUse.includes(value) ? value : normalizeSourceUrl(value);
 }

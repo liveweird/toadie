@@ -55,7 +55,7 @@ export function prepareSourceFile(text: string, blueprints: readonly Blueprint[]
 
 export type SyncChoice = "TAKE_REMOTE" | "CREATE" | "KEEP_LOCAL" | "UNLINK" | "DELETE" | "SKIP" | "DECIDE_LATER";
 
-export type SyncGroupId = "decide" | "updates" | "added" | "localOnly" | "missing" | "notLinked" | "cannot" | "unchanged";
+export type SyncGroupId = "decide" | "updates" | "added" | "localOnly" | "missing" | "notYet" | "notLinked" | "cannot" | "unchanged";
 
 /** The order the groups appear in. */
 export const SYNC_GROUP_ORDER: readonly SyncGroupId[] = [
@@ -64,6 +64,7 @@ export const SYNC_GROUP_ORDER: readonly SyncGroupId[] = [
   "added",
   "localOnly",
   "missing",
+  "notYet",
   "notLinked",
   "cannot",
   "unchanged",
@@ -78,6 +79,7 @@ const GROUP_OF: Record<EntitySourceSyncStatus, SyncGroupId> = {
   NEW: "added",
   LOCAL_CHANGED: "localOnly",
   MISSING: "missing",
+  NOT_YET_IN_FILE: "notYet",
   UNLINKED: "notLinked",
   LINKED_ELSEWHERE: "notLinked",
   AMBIGUOUS: "cannot",
@@ -108,6 +110,7 @@ export function choicesFor(status: EntitySourceSyncStatus): SyncChoice[] {
     case "NEW":
       return ["CREATE", "SKIP"];
     case "MISSING":
+    case "NOT_YET_IN_FILE":
       return ["SKIP", "UNLINK", "DELETE"];
     default:
       return [];
@@ -136,6 +139,7 @@ export function groupRows(rows: readonly EntitySourceSyncCheckRow[]): Record<Syn
     added: [],
     localOnly: [],
     missing: [],
+    notYet: [],
     notLinked: [],
     cannot: [],
     unchanged: [],
@@ -308,7 +312,7 @@ export function summarizeOutcomes(outcomes: readonly ApplyOutcome[]): ApplySumma
  * Whether the location can be recorded as reconciled with the file: nothing is left open. Open is an undecided row, a document
  * that cannot be synced (invalid, ambiguous, duplicated), a change in the file nobody took (a changed or new entity left
  * as it is) and, once `outcomes` are known, a request that failed or was never sent.
- * Keeping an entity that left the file is a decision, not an open question: otherwise the location would read "changed" for good.
+ * Keeping an entity the file does not hold is a decision, not an open question: otherwise the location would read "changed" for good.
  */
 export function leavesNothingOpen(
   rows: readonly EntitySourceSyncCheckRow[],
@@ -343,6 +347,19 @@ export function leavesNothingOpen(
 /** The check found nothing to do and nothing open: the location can be recorded without an apply. */
 export function isAlreadyReconciled(rows: readonly EntitySourceSyncCheckRow[]): boolean {
   return rows.every((row) => row.status === "IN_SYNC" || row.status === "LOCAL_CHANGED") && leavesNothingOpen(rows, initialChoices(rows), null);
+}
+
+/**
+ * The entities whose stored copy a run changed, or may have: every row it wrote, and every row of a run that failed without saying how
+ * far it got. A kept Toadie version and an unchanged row leave the stored entity as it was.
+ */
+export function changedEntityIds(run: ApplyRun): Set<number> {
+  const untouched = (status: EntitySourceSyncResultStatus) => isFailedResult(status) || status === "KEPT" || status === "UNCHANGED";
+  return new Set(
+    run.outcomes.flatMap(({ write, result }) =>
+      write.row.id === undefined || (result !== null && untouched(result.status)) ? [] : [write.row.id],
+    ),
+  );
 }
 
 /** The first request was refused outright: nothing was saved, so the decisions and their stamps are still good. */

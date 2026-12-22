@@ -113,13 +113,15 @@ function SyncModalBody({
     queryFn: () => getEntitySyncState(id),
   });
   const blueprint = blueprints.find((b) => b.identifier === detail.data?.blueprint);
+  // 2.91.0: when other entities use the same source, a file holding ONE entity under another name is one of them, not a rename.
+  const shared = (syncState.data?.sourceEntityCount ?? 1) > 1;
   // The remote side: parse the fetched text and pick this entity's document.
   const pick = useCallback(
     (content: string) => {
       if (!detail.data || !blueprintsLoaded || blueprintsFetching) return null;
-      return pickSourceEntityDocument(content, detail.data, blueprints);
+      return pickSourceEntityDocument(content, detail.data, blueprints, shared);
     },
-    [detail.data, blueprints, blueprintsLoaded, blueprintsFetching],
+    [detail.data, blueprints, blueprintsLoaded, blueprintsFetching, shared],
   );
   const currentJson =
     detail.data && blueprint ? canonicalEntityDocumentJson(entityExportDocument(detail.data, blueprint)) : null;
@@ -181,7 +183,10 @@ function SyncModalBody({
     if (sourceUrl == null && detail.data) return t("entities.sync.noSource");
     if (detail.data && syncState.data && !sourceStateMatches) return t("entities.sync.sourceStateMismatch");
     if (picked?.error === "parse") return t("entities.sync.parseFailed");
-    if (picked?.error === "noMatch") return t("entities.sync.noMatch");
+    if (picked?.error === "noMatch" || picked?.error === "otherEntity") {
+      if (lastSyncedAt === 0) return t("entities.sync.notYetInFile");
+      return t(picked.error === "noMatch" ? "entities.sync.noMatch" : "entities.sync.otherEntity");
+    }
     if (picked?.error === "blueprintMismatch") {
       return t("entities.sync.blueprintMismatch", { blueprint: detail.data?.blueprint ?? target.blueprint });
     }

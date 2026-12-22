@@ -5,6 +5,7 @@ import ch.nokillswit.infra.fetch.SourceColumns
 import ch.nokillswit.infra.fetch.SourceWrite
 import ch.nokillswit.infra.fetch.requireExpectedSourceUrl
 import ch.nokillswit.infra.fetch.resolveSourceColumns
+import ch.nokillswit.infra.fetch.sourceLocationKey
 import io.ktor.server.plugins.BadRequestException
 import kotlinx.coroutines.flow.singleOrNull
 import kotlinx.coroutines.flow.toList
@@ -60,10 +61,16 @@ internal suspend fun EntityService.syncState(id: UInt): EntitySyncStateResponse?
         .toList()
         .singleOrNull()
         ?.let { row ->
+            val sourceUrl = row[EntityRows.sourceUrl]
             EntitySyncStateResponse(
-                sourceUrl = row[EntityRows.sourceUrl],
+                sourceUrl = sourceUrl,
                 lastSyncedAt = row[EntityRows.lastSyncedAt],
                 syncedDocument = row[EntityRows.syncedContent]?.let { blueprintJson.decodeFromString<EntityRequest>(it) },
+                sourceKey = sourceUrl?.let(::sourceLocationKey),
+                sourceEntityCount = sourceUrl?.let { url ->
+                    // At least this entity: one deleted between the two reads still answers the state that was read.
+                    EntityRows.selectAll().where { (EntityRows.sourceUrl eq url) and active() }.count().coerceAtLeast(1)
+                },
             )
         }
 }

@@ -1075,14 +1075,23 @@ is the **review** — see below.
 - **Smart sync (2.65.0).** `POST /api/v1/entity-sources/{key}/sync/check` takes `{documents}` (at most 2,000, the
   location's file parsed client-side) and answers `{rows}` — one row per document, then one `MISSING` per linked entity
   no document names, never a document: `status` (`AMBIGUOUS`, `INVALID`, `DUPLICATE`, `IN_SYNC`, `REMOTE_CHANGED`,
-  `LOCAL_CHANGED`, `CONFLICT`, `CONVERGED`, `UNTRACKED_SAME`, `UNTRACKED_DIFFERENT`, `NEW`, `MISSING`, `UNLINKED`,
-  `LINKED_ELSEWHERE`, `STALE`), `id`, `updatedAt` (the stamp the apply must send back), `linkedSourceUrl`,
+  `LOCAL_CHANGED`, `CONFLICT`, `CONVERGED`, `UNTRACKED_SAME`, `UNTRACKED_DIFFERENT`, `NEW`, `MISSING`,
+  `NOT_YET_IN_FILE`, `UNLINKED`, `LINKED_ELSEWHERE`, `STALE`), `id`, `updatedAt` (the stamp the apply must send back),
+  `linkedSourceUrl`,
   `sameContent`, `order`, `message`, `findings`. `POST …/sync` takes `{rows}` (1–200, each
   `{action, document?, id?, expectedUpdatedAt?}` with `action` ∈ `TAKE_REMOTE`/`CREATE`/`KEEP_LOCAL`/`UNLINK`/`DELETE`)
   and answers `{syncId, rows}` with a result per row in request order (`CREATED`, `UPDATED`, `KEPT`, `UNLINKED`,
   `DELETED`, `UNCHANGED`, `INVALID`, `STALE`, `REFERENCED` + `referrers`, `CONFLICT`, `ERROR`). The classification
   table, the keep-local baseline rule, the write order and the ownership guards are `persistence.md` "Smart source sync
   of a location". Order for both: `401`, `404` (unknown or malformed key), `400` (body). Any authenticated user.
+- **Named by the file, or not yet (2.91.0).** A linked entity no document names is `MISSING` when it has a baseline (it was
+  synced with this file, so the file lost it) and `NOT_YET_IN_FILE` when it has no usable one: it was linked in Toadie and waits for
+  somebody to commit it. Both offer keep (default), unlink and delete, and neither keeps the location from being recorded as
+  reconciled.
+- **One entity's view of its location (2.91.0).** `GET /api/v1/entities/{id}/sync` also answers `sourceKey` (the location's key)
+  and `sourceEntityCount` (the active entities with that exact address, itself included), both absent without a source. They sit
+  there, not on the entity response, so no list pays for a count. The SPA asks before a single entity's export or sync whether
+  the rest of the file is meant (`.claude/docs/web/entity-sources.md` "This entity or the whole source").
 - **The review** (V63). `PUT /api/v1/entity-sources/{key}/review` with `{revision?}` (a FULL lowercase hex id, 40 or 64
   — the verdict compares for equality) records the location as reconciled with its file NOW: one row per location key
   (`entity_sources`: `source_key`, `source_url`, `reviewed_at`, `reviewed_revision`), upserted. `404` when the location

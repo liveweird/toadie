@@ -13,10 +13,10 @@ import EditPageLoadState from "../components/EditPageLoadState";
 import EntityEditor from "../components/EntityEditor";
 import EntityHistory from "../components/EntityHistory";
 import EntityRules from "../components/EntityRules";
+import EntitySyncDialogs from "../components/EntitySyncDialogs";
 import MarkReviewedModal from "../components/MarkReviewedModal";
 import PageHeader from "../components/PageHeader";
 import ReviewStatusIcon from "../components/ReviewStatusIcon";
-import SyncEntityModal from "../components/SyncEntityModal";
 import SyncStateText, { syncStateSource } from "../components/SyncStateText";
 import { useBlueprints } from "../hooks/useBlueprints";
 import { useConformanceEnabled } from "../hooks/useConformanceEnabled";
@@ -41,12 +41,16 @@ function EditEntityForm({
   blueprint,
   restore,
   restoreMissing,
+  syncTarget,
+  onSyncTargetChange,
 }: {
   entity: Entity;
   blueprint: Blueprint;
   restore: RestoreDraft | null;
   /** The address names a version that cannot be read: the editor opens on the stored entity and says so. */
   restoreMissing: number | null;
+  syncTarget: EntitySyncTarget | null;
+  onSyncTargetChange: (target: EntitySyncTarget | null) => void;
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -70,7 +74,6 @@ function EditEntityForm({
     toastKey: "entities.toast.saved",
     storedSourceUrl: entity.sourceUrl,
   });
-  const [syncTarget, setSyncTarget] = useState<EntitySyncTarget | null>(null);
   const conformanceEnabled = useConformanceEnabled();
   const { statusOf } = useEntityReviewStatus();
   // The `updatedAt` of the copy the form was seeded from (2.72.0): "Mark as reviewed" vouches for THAT copy. A
@@ -132,7 +135,7 @@ function EditEntityForm({
         variant="default"
         size="sm"
         leftSection={<IconRefresh size={14} />}
-        onClick={() => setSyncTarget(toSyncTarget(entity))}
+        onClick={() => onSyncTargetChange(toSyncTarget(entity))}
         disabled={entity.sourceUrl == null}
       >
         {t("sync.action")}
@@ -183,10 +186,14 @@ function EditEntityForm({
         history={<EntityHistory entity={entity} blueprint={blueprint} />}
       />
       <MarkReviewedModal review={markReviewed} />
-      <SyncEntityModal
+      <EntitySyncDialogs
         target={syncTarget}
-        onClose={() => setSyncTarget(null)}
+        onClose={() => onSyncTargetChange(null)}
         onCompleted={() => void reseedFromServer()}
+        // A whole-file sync that left this entity alone must not throw away what is being typed here.
+        onSourceApplied={(changedIds) => {
+          if (changedIds.has(entity.id) || !form.isDirty()) void reseedFromServer();
+        }}
       />
     </>
   );
@@ -209,6 +216,7 @@ export default function EditEntity() {
   const [search] = useSearchParams();
   const restoreVersion = idIsValid ? restoredVersionOf(search) : null;
   const restoreQuery = useEntityRestoreCheck(id, restoreVersion);
+  const [syncTarget, setSyncTarget] = useState<EntitySyncTarget | null>(null);
 
   if (!idIsValid) return <Navigate to={entitiesPath()} replace />;
 
@@ -219,7 +227,9 @@ export default function EditEntity() {
   // blueprint isn't among the results (deleted since) — a distinct case from a load failure.
   const blueprintMissing =
     !isLoading && !entityQuery.isError && !blueprintsError && entityQuery.data !== undefined && !blueprint;
-  const isError = entityQuery.isError || blueprintsError || blueprintMissing;
+  // A whole-file sync may delete this very entity (2.91.0): the form, and the result dialog it holds, stay until that dialog closes.
+  const gone = entityQuery.isError && syncTarget === null;
+  const isError = gone || blueprintsError || blueprintMissing;
 
   if (isLoading || isError || !entityQuery.data || !blueprint) {
     return (
@@ -249,6 +259,8 @@ export default function EditEntity() {
       blueprint={blueprint}
       restore={restoreVersion !== null && restoreQuery.data ? { version: restoreVersion, check: restoreQuery.data } : null}
       restoreMissing={restoreQuery.isError ? restoreVersion : null}
+      syncTarget={syncTarget}
+      onSyncTargetChange={setSyncTarget}
     />
   );
 }
