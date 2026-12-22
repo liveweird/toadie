@@ -222,7 +222,6 @@ export default function CatalogFileDrawer() {
       position="right"
       size={DRAWER_WIDTH}
       padding="md"
-      closeButtonProps={{ "aria-label": t("common.action.close") }}
       title={
         file ? (
           <Group gap="sm" wrap="nowrap">

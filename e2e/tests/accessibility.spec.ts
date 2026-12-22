@@ -1,7 +1,7 @@
 // Axe accessibility smoke: WCAG 2.0/2.1 A+AA scans over the login screen and the authenticated
 // pages. Strictly read-only (no created state).
 import AxeBuilder from "@axe-core/playwright";
-import { expect, login, test } from "./helpers";
+import { expect, login, readyDialog, test } from "./helpers";
 
 const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 
@@ -118,4 +118,20 @@ test("/ontology/import with the Backstage catalog source has no WCAG A/AA violat
   await source.getByText("Backstage catalog (YAML)", { exact: true }).click();
   await expect(page.getByRole("textbox", { name: "YAML content" })).toBeVisible();
   await scan(page);
+});
+
+test("an open dialog has no WCAG A/AA violations", async ({ page }) => {
+  await login(page);
+  await page.goto("/files");
+  // An unsaved lens editor: a plain dialog any database can open. Its header × takes its name from the theme.
+  await page.getByRole("button", { name: "Lens actions" }).click();
+  await page.getByRole("menuitem", { name: "Save as new lens…" }).click();
+  const dialog = await readyDialog(page, "Save lens");
+  const close = dialog.getByRole("button", { name: "Close", exact: true });
+  await expect(close).toBeVisible();
+  // The menu is still fading out: scan the dialog, not a half-gone menu.
+  await expect(page.getByRole("menu", { includeHidden: true })).toHaveCount(0);
+  await scan(page);
+  await close.click();
+  await expect(dialog).toBeHidden();
 });

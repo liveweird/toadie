@@ -675,7 +675,7 @@ the same commit** — this list is the coverage map, the scenario file is the de
   `/entity-hierarchy`, `/ontology/import`, `/ontology/sources` and one location, `/labels`, `/annotations`, `/tags`, `/types`,
   `/lifecycles`, `/namespaces`, `/hierarchies`, `/users`, `/changelog`), plus an explicitly
   held Errors loading state and its completed report, plus reset confirmation/missing-link
-  recovery; `color-contrast` consciously waived theme-wide.
+  recovery, plus an open dialog; `color-contrast` consciously waived theme-wide.
 - [`auth.spec.ts`](scenarios/auth.md) — login / logout / invalid credentials / guarded deep link.
 - [`dialog-readiness.spec.ts`](scenarios/dialog-readiness.md) — hold a real modal entering,
   prove the shared readiness helper waits despite DOM visibility, release it, and cancel.

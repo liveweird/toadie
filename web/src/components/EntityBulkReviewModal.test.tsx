@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { QueryClient } from "@tanstack/react-query";
 import { notifications } from "@mantine/notifications";
-import { renderWithProviders, screen, waitFor, within } from "../test/render";
+import { footerClose, renderWithProviders, screen, waitFor, within } from "../test/render";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
 import type { BulkTarget } from "./EntityBulkChangeModal";
 import EntityBulkReviewModal from "./EntityBulkReviewModal";
@@ -118,7 +118,7 @@ describe("EntityBulkReviewModal", () => {
     await user.click(within(dialog).getByRole("button", { name: "Mark 3 as reviewed" }));
     expect(await within(dialog).findByText(/The result is unknown/)).toBeInTheDocument();
     expect(within(dialog).queryByRole("button", { name: "Mark 3 as reviewed" })).not.toBeInTheDocument();
-    expect(within(dialog).getByRole("button", { name: "Close" })).toBeEnabled();
+    expect(footerClose(dialog)).toBeEnabled();
     expect(onApplied).not.toHaveBeenCalled();
     await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["entities"] }));
   });

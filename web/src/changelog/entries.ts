@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "2.91.1",
+    date: "2026-12-22",
+    en: `**Screen readers now announce the × button of every dialog as Close.** In most dialogs, in the green confirmation messages and in two alerts, that button had no name, so a screen reader said only "button". Nothing changes on screen.`,
+    pl: `**Czytniki ekranu odczytują teraz przycisk × w każdym oknie dialogowym jako Zamknij.** W większości okien, w zielonych komunikatach potwierdzających i w dwóch alertach ten przycisk nie miał nazwy, więc czytnik mówił tylko „przycisk”. Na ekranie nic się nie zmienia.`,
+  },
+  {
     version: "2.91.0",
     date: "2026-12-22",
     en: `**Exporting or syncing one entity now asks whether you mean just that entity or everything in its source file.** Importing a file links all its entities to the same Source URL, but **Export JSON** on one of them gave you a file with only that one, and committing it over the original would have dropped the others. When other entities share the source, the export now offers all of them, preselected. **Sync from source** asks the same question; choosing all entities opens the whole-file sync, where you review each change before it is applied. In the entity editor, **Source URL** suggests addresses already in use, so a new entity can join an existing file. A whole-file sync lists such an entity as **Not in the file yet** instead of **No longer in the file**: export all entities of the source and commit the file to add it.`,

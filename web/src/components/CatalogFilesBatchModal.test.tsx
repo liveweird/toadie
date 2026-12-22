@@ -4,7 +4,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { QueryClient } from "@tanstack/react-query";
 import type { CatalogFileRequest } from "../api/catalogFiles";
 import { jsonResponse } from "../test/http";
-import { renderWithProviders } from "../test/render";
+import { footerClose, renderWithProviders } from "../test/render";
 import CatalogFilesBatchModal from "./CatalogFilesBatchModal";
 
 const file = (name: string): CatalogFileRequest => ({ kind: "Component", metadata: { name }, spec: {} });
@@ -103,7 +103,7 @@ describe("CatalogFilesBatchModal", () => {
     expect(within(dialog).getByText("200 of 200 stored — 200 created, 0 updated, 0 unchanged")).toBeInTheDocument();
     expect(within(dialog).queryByText("Would be created")).not.toBeInTheDocument();
     expect(within(dialog).getByRole("link", { name: "Edit f0" })).toHaveAttribute("href", "/files/500/edit");
-    expect(within(dialog).getByRole("button", { name: "Close" })).toBeInTheDocument();
+    expect(footerClose(dialog)).toBeInTheDocument();
     await waitFor(() => expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["catalogFiles"] }));
     invalidateSpy.mockRestore();
   });

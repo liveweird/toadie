@@ -152,7 +152,7 @@ test("an owned fixture exports to Backstage: rows and YAML, then the catalog fil
     await expect(dialog.getByText("Created", { exact: true })).toHaveCount(2);
     const fileLink = dialog.getByRole("link", { name: `Edit ${serviceId}` });
     await expect(fileLink).toBeVisible();
-    await dialog.getByRole("button", { name: "Close" }).click();
+    await dialog.getByRole("button", { name: "Close" }).last().click();
     await expect(dialog).toHaveCount(0);
 
     // 5. Convert again: the merge finds the stored files, so the rows link to them and the dry
@@ -195,7 +195,7 @@ test("an owned fixture exports to Backstage: rows and YAML, then the catalog fil
     await expect(secondDialog.getByRole("row").filter({ hasText: serviceId }).getByText("Unchanged", { exact: true })).toBeVisible();
     const kept = await (await page.request.get(`/api/v1/files/${group.id}`, { headers: authHeaders })).json();
     expect(kept.metadata.description).toBe("edited meanwhile");
-    await secondDialog.getByRole("button", { name: "Close" }).click();
+    await secondDialog.getByRole("button", { name: "Close" }).last().click();
     await expect(secondDialog).toHaveCount(0);
 
     // 6. The created file is a real catalog file: its editor opens from the report link.

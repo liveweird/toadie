@@ -145,7 +145,7 @@ test("a Backstage catalog converts into Port entities: preview, check, import an
     ]);
     expect(imported.status()).toBe(200);
     await expect(dialog.getByText("Created", { exact: true })).toHaveCount(2);
-    await dialog.getByRole("button", { name: "Close" }).click();
+    await dialog.getByRole("button", { name: "Close" }).last().click();
     await expect(dialog).toHaveCount(0);
     const stored = await page.request.get(`/api/v1/entities?blueprint=${encodeURIComponent(serviceBlueprint)}`, {
       headers: authHeaders,
@@ -178,7 +178,7 @@ test("a Backstage catalog converts into Port entities: preview, check, import an
     expect(reimported.status()).toBe(200);
     await expect(again.getByText("Changed meanwhile", { exact: true })).toHaveCount(1);
     await expect(again.getByText("Updated", { exact: true })).toHaveCount(1);
-    await again.getByRole("button", { name: "Close" }).click();
+    await again.getByRole("button", { name: "Close" }).last().click();
     await expect(again).toHaveCount(0);
     const kept = await page.request.get(`/api/v1/entities/${team.id}`, { headers: authHeaders });
     expect((await kept.json()).title).toBe(`${run} edited meanwhile`);

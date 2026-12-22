@@ -355,7 +355,6 @@ export default function IntegrationClients() {
           variant="light"
           title={t("integration.keyPanelTitle", { name: created.client.name })}
           withCloseButton
-          closeButtonLabel={t("common.action.close")}
           onClose={() => setCreated(null)}
           styles={{ body: { minWidth: 0 }, title: { overflowWrap: "anywhere" } }}
         >

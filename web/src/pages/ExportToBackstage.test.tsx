@@ -4,7 +4,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes } from "react-router-dom";
 import { blueprintResponse, conversionMappingResponse } from "../test/fixtures";
 import { mockFetch, type MockRoute } from "../test/http";
-import { renderWithProviders } from "../test/render";
+import { footerClose, renderWithProviders } from "../test/render";
 
 // The query bar's real CodeMirror editor has its own tests — page tests drive a textarea stand-in.
 vi.mock("../components/QueryEditor", () => ({
@@ -279,7 +279,7 @@ describe("ExportToBackstage page", () => {
     expect(within(dialog).getByRole("link", { name: "Edit checkout" })).toHaveAttribute("href", "/files/21/edit");
     const importCall = fetchStub.mock.calls.find(([url]) => url === "/api/v1/files/import")!;
     expect(JSON.parse((importCall[1] as RequestInit).body as string)).toEqual({ files: [FILE], replaceExisting: true, expected: [{ index: 0, revision: 5, fileId: 21 }] });
-    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    await user.click(footerClose(dialog));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 });

@@ -365,7 +365,7 @@ test("bulk-marking a selection as reviewed records each entity in its history an
     ]);
     await expect(dialog.getByText("Reviewed: 2, not reviewed: 1.")).toBeVisible();
     await expect(dialog.getByText("Skipped", { exact: true })).toBeVisible();
-    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await dialog.getByRole("button", { name: "Close", exact: true }).last().click();
     await expect(dialog).toBeHidden();
 
     // 5. Each marked entity: the reviewer is the admin, its content stamp is untouched, and its History holds ONE bulk entry

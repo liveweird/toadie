@@ -266,7 +266,6 @@ export default function Hierarchy() {
           variant="light"
           title={t("catalog.downloadFailed")}
           withCloseButton
-          closeButtonLabel={t("common.action.close")}
           onClose={downloads.dismissDownloadError}
         >
           {loadErrorMessage(downloads.downloadError, t)}

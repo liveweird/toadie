@@ -5,7 +5,7 @@ import { Route, Routes } from "react-router-dom";
 import EntitySource from "./EntitySource";
 import { blueprintResponse, entityResponse, entitySourceRemoteStateResponse, entitySourceResponse, pageOf } from "../test/fixtures";
 import { jsonResponse, mockFetch } from "../test/http";
-import { renderWithProviders } from "../test/render";
+import { footerClose, renderWithProviders } from "../test/render";
 
 const downloadJson = vi.hoisted(() => vi.fn());
 vi.mock("../utils/ontologyExport", async (importOriginal) => ({
@@ -109,7 +109,7 @@ describe("EntitySource details page", () => {
     await screen.findByRole("link", { name: "checkout" });
     await user.click(screen.getByRole("button", { name: "Sync from source" }));
     expect(await screen.findByRole("dialog", { name: "Sync from source" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Close" }));
+    await user.click(footerClose());
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     await user.click(screen.getByRole("button", { name: "Delete" }));
     expect(await screen.findByRole("dialog", { name: "Remove this source location?" })).toBeInTheDocument();
