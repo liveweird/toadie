@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes, useLocation } from "react-router-dom";
 import { jsonResponse, mockFetch } from "../test/http";
-import { renderWithProviders, screen, waitFor, within } from "../test/render";
+import { footerClose, renderWithProviders, screen, waitFor, within } from "../test/render";
 import { blueprintResponse } from "../test/fixtures";
 import type { EntityGraph, EntityGraphNode } from "../api/entities";
 
@@ -259,7 +259,7 @@ describe("EntityBulkChange page", () => {
     await user.click(within(dialog).getByRole("button", { name: "Preview" }));
     await user.click(await within(dialog).findByRole("button", { name: "Apply to 2 entities" }));
     await within(dialog).findByText("Updated: 1, unchanged: 0, not changed: 1.");
-    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    await user.click(footerClose(dialog));
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(screen.getByRole("checkbox", { name: "Select CHECKOUT" })).not.toBeChecked();
@@ -391,7 +391,7 @@ describe("EntityBulkChange page", () => {
     expect(sent.every((entity) => Object.keys(entity).join() === "id")).toBe(true);
     expect(within(dialog).getByText("Skipped")).toBeInTheDocument();
     expect(within(dialog).getByText("the entity no longer exists")).toBeInTheDocument();
-    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    await user.click(footerClose(dialog));
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(screen.getByRole("checkbox", { name: "Select CHECKOUT" })).not.toBeChecked();

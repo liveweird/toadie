@@ -5,7 +5,7 @@ import { Route, Routes, useLocation } from "react-router-dom";
 import { notifications } from "@mantine/notifications";
 import Users from "./Users";
 import { jsonResponse } from "../test/http";
-import { renderWithProviders } from "../test/render";
+import { footerClose, renderWithProviders } from "../test/render";
 
 const TOKEN_KEY = "toadie.auth.token";
 const ROLES_KEY = "toadie.auth.roles";
@@ -235,7 +235,7 @@ describe("Users page", () => {
     expect(within(dialog).getByText(body.password)).toBeInTheDocument();
 
     // Closing discards the plaintext for good.
-    await user.click(within(dialog).getByRole("button", { name: /^close$/i }));
+    await user.click(footerClose(dialog));
     await waitFor(() => expect(screen.queryByText(body.password)).not.toBeInTheDocument());
   });
 

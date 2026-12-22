@@ -214,7 +214,7 @@ test("bulk-changing a field across a branch updates the differing entities and r
     await expect(rowOf(c1.identifier)).toContainText("Updated");
     await expect(rowOf(c2.identifier)).toContainText("Updated");
     await expect(rowOf(c3.identifier)).toContainText("Unchanged");
-    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await dialog.getByRole("button", { name: "Close", exact: true }).last().click();
     await expect(dialog).toHaveCount(0);
     await expect(page.getByText("Selected: 0", { exact: true })).toBeVisible();
 
@@ -295,7 +295,7 @@ test("an entity edited between the preview and the apply comes back stale while 
     expect((await storedUpdated.json()).properties.stage).toBe("beta");
 
     // 5. Only the stale row stays selected for a retry.
-    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await dialog.getByRole("button", { name: "Close", exact: true }).last().click();
     await expect(dialog).toHaveCount(0);
     await expect(page.getByText("Selected: 1", { exact: true })).toBeVisible();
   } finally {

@@ -5,7 +5,7 @@ import { Route, Routes, useLocation } from "react-router-dom";
 import EntitySources from "./EntitySources";
 import { blueprintResponse, entityResponse, entitySourceRemoteStateResponse, entitySourceResponse, pageOf } from "../test/fixtures";
 import { mockFetch } from "../test/http";
-import { renderWithProviders } from "../test/render";
+import { footerClose, renderWithProviders } from "../test/render";
 
 const downloadJson = vi.hoisted(() => vi.fn());
 vi.mock("../utils/ontologyExport", async (importOriginal) => ({
@@ -117,7 +117,7 @@ describe("EntitySources page", () => {
     await user.click(screen.getByRole("button", { name: "Operations for https://github.com/acme/catalog" }));
     await user.click(await screen.findByRole("menuitem", { name: "Sync from source" }));
     expect(await screen.findByRole("dialog", { name: "Sync from source" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Close" }));
+    await user.click(footerClose());
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
     await user.click(screen.getByRole("button", { name: "Operations for https://github.com/acme/catalog" }));

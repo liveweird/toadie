@@ -156,7 +156,7 @@ export async function createUserViaUi(
   const id: number = (await created.json()).id;
   const password = await revealCreatedPassword(page);
   const dialog = page.getByRole("dialog", { name: "User created", exact: true });
-  // Mantine renders both a header X and the footer button named Close.
+  // The header × (named by the theme) and the footer button are both Close; the footer one is last.
   await dialog.getByRole("button", { name: "Close", exact: true }).last().click();
   await expect(page).toHaveURL(/\/users$/);
   return { id, name, email, password };

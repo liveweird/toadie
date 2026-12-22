@@ -361,7 +361,7 @@ describe("EntityBulkChangeModal", () => {
 
     await user.keyboard("{Escape}");
     await user.click(document.querySelector(".mantine-Modal-overlay") as HTMLElement);
-    await user.click(document.querySelector(".mantine-Modal-close") as HTMLElement);
+    await user.click(screen.getByRole("button", { name: "Close" }));
     expect(onClose).not.toHaveBeenCalled();
   });
 
@@ -376,7 +376,7 @@ describe("EntityBulkChangeModal", () => {
 
     await user.keyboard("{Escape}");
     await user.click(document.querySelector(".mantine-Modal-overlay") as HTMLElement);
-    await user.click(document.querySelector(".mantine-Modal-close") as HTMLElement);
+    await user.click(screen.getByRole("button", { name: "Close" }));
     expect(onClose).not.toHaveBeenCalled();
   });
 

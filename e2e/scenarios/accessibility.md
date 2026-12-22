@@ -34,10 +34,18 @@ generated from a list, so a single scenario section stands in for all of them.
    - *Expected*: the missing-link recovery state offers another reset request and passes axe.
      No token is issued or consumed, and no server records are created.
 
+## Scenario: an open dialog has no WCAG A/AA violations
+
+1. The admin opens Files and chooses **Save as new lens…**.
+   - *Expected*: the dialog's header × is a button named **Close**, and an axe scan (same tags and
+     waiver) reports zero violations.
+2. They close the dialog with that button.
+   - *Expected*: the dialog disappears; no lens is created.
+
 ## Not covered here (and why)
 
 - **Interactive journeys** (modals mid-flight, drag interactions) — apart from the explicit
-  report-loading regression below, deeper audits are a deliberate, separate pass.
+  report-loading and open-dialog scenarios, deeper audits are a deliberate, separate pass.
 - **color-contrast** — a conscious theme-wide waiver (dimmed text by design), not a backlog.
 
 ## Scenario: the Errors loading state has no WCAG A/AA violations

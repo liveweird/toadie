@@ -4,7 +4,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes, useLocation } from "react-router-dom";
 import CreateUser from "./CreateUser";
 import { jsonResponse } from "../test/http";
-import { renderWithProviders } from "../test/render";
+import { footerClose, renderWithProviders } from "../test/render";
 
 const TOKEN_KEY = "toadie.auth.token";
 const ROLES_KEY = "toadie.auth.roles";
@@ -121,7 +121,7 @@ describe("CreateUser page", () => {
     await fillAndSubmit(user);
     const dialog = await screen.findByRole("dialog");
     const password = postBodyOf(mockFetch).password as string;
-    await user.click(within(dialog).getByRole("button", { name: /^close$/i }));
+    await user.click(footerClose(dialog));
 
     await waitFor(() => expect(screen.getByTestId("probe")).toHaveTextContent("/users"));
     expect(screen.queryByText(password)).not.toBeInTheDocument();

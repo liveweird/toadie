@@ -6,7 +6,7 @@ import DeleteEntitySourceModal from "./DeleteEntitySourceModal";
 import type { SourceLocationTarget } from "./SyncEntitySourceModal";
 import { entityResponse, pageOf } from "../test/fixtures";
 import { jsonResponse, mockFetch } from "../test/http";
-import { renderWithProviders } from "../test/render";
+import { footerClose, renderWithProviders } from "../test/render";
 
 const KEY = "ab".repeat(32);
 const TARGET: SourceLocationTarget = { key: KEY, sourceUrl: "https://example.test/catalog.json", entityCount: 2 };
@@ -86,7 +86,7 @@ describe("DeleteEntitySourceModal", () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["entitySourceRemote"] });
     expect(stub.mock.calls.every(([url]) => !String(url).includes("example.test"))).toBe(true);
     invalidate.mockRestore();
-    await user.click(screen.getByRole("button", { name: "Close" }));
+    await user.click(footerClose());
     expect(onClose).toHaveBeenCalled();
   });
 

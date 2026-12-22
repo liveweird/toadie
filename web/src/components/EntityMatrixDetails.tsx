@@ -316,7 +316,6 @@ export default function EntityMatrixDetails({
       position="right"
       size="min(48rem, 100%)"
       padding="md"
-      closeButtonProps={{ "aria-label": t("common.action.close") }}
       title={<Text component="span" fw={600} style={{ overflowWrap: "anywhere" }}>
         {t("entityMatrix.details.title", {
           source: t("entityMatrix.namedIdentity", row),

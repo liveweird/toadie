@@ -4,7 +4,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { QueryClient } from "@tanstack/react-query";
 import { conversionMappingResponse } from "../test/fixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
-import { renderWithProviders } from "../test/render";
+import { footerClose, renderWithProviders } from "../test/render";
 import BackstageCatalogImport from "./BackstageCatalogImport";
 
 const TOKEN_KEY = "toadie.auth.token";
@@ -134,7 +134,7 @@ describe("BackstageCatalogImport", () => {
       expected: [{ index: 0, updatedAt: 1700 }],
     });
     expect(within(dialog).getAllByRole("link", { name: "Edit service / checkout" })[0]).toHaveAttribute("href", "/entities/12/edit");
-    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    await user.click(footerClose(dialog));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 

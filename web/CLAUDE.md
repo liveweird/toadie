@@ -677,6 +677,10 @@ waiting for spinners to disappear before every scan.
   `components/DataTable.tsx`** (Mantine's `Table` with a REQUIRED `label` → `aria-label`, fed by the page's own heading
   key; `Table.Thead`/`Tr`/… still come from Mantine); `src/test/tableNames.test.tsx` fails on a bare `<Table>` root, and
   each table page's test asserts `getByRole("table", { name })`.
+- **Close buttons are named by the theme** (2.91.1): Mantine's × has no accessible name, so `theme.ts` gives every `Modal`,
+  `Drawer`, toast and `Alert` one the translated Close through function `defaultProps`; never pass `closeButtonProps` or
+  `closeButtonLabel` for that. A dialog with a footer Close then has TWO buttons of that name, × first: unit tests use
+  `footerClose` (`src/test/render.tsx`), e2e `.last()`. Pinned by `src/test/closeButtons.test.tsx` and an axe scan.
 - Soft diffuse `shadows` scale; tightened heading sizes (pages title themselves with `order={2}`).
 - Inter is bundled (`@fontsource-variable/inter`, imported in `main.tsx`) so it loads same-origin and satisfies the CSP
   `font-src 'self'`; the system stack is the fallback.

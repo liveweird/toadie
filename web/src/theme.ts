@@ -17,6 +17,7 @@ import {
   createTheme,
   type MantineColorsTuple,
 } from "@mantine/core";
+import i18n from "./i18n";
 import classes from "./theme.module.css";
 import { foldedOptionsFilter } from "./utils/text";
 
@@ -38,6 +39,10 @@ const toadie: MantineColorsTuple = [
 // and satisfies the CSP `font-src 'self'`; the system stack is the fallback (e.g. in tests).
 const sans =
   "'Inter Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+
+// The accessible name of every Mantine close button (the × of a dialog, drawer, toast or alert), which has none of its own.
+// Used from FUNCTION defaultProps below: Mantine calls those on each render, so the name follows the current language.
+const closeName = () => i18n.t("common.action.close");
 
 // Design language (the Lettuce "clean enterprise SaaS" posture, restrained in v1.19.0): the
 // brand amber is the interactive accent — primary CTAs, the active nav item, focus — and
@@ -118,5 +123,10 @@ export const theme = createTheme({
     }),
     Tooltip: Tooltip.extend({ defaultProps: { radius: "md" } }),
     Modal: Modal.extend({ defaultProps: { radius: "md" } }),
+    // Plain objects, not `extend`: its types accept only static defaultProps (see closeName).
+    ModalCloseButton: { defaultProps: () => ({ "aria-label": closeName() }) },
+    DrawerCloseButton: { defaultProps: () => ({ "aria-label": closeName() }) },
+    Notification: { defaultProps: () => ({ closeButtonProps: { "aria-label": closeName() } }) },
+    Alert: { defaultProps: () => ({ closeButtonLabel: closeName() }) },
   },
 });

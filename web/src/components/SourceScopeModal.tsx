@@ -43,7 +43,6 @@ export default function SourceScopeModal({
   onConfirm: (scope: SourceScope) => void;
   onClose: () => void;
 }) {
-  const { t } = useTranslation();
   return (
     <Modal
       opened={opened}
@@ -51,7 +50,6 @@ export default function SourceScopeModal({
         if (!busy) onClose();
       }}
       title={title}
-      closeButtonProps={{ "aria-label": t("common.action.close") }}
       centered
     >
       {opened && (

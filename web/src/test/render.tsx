@@ -1,7 +1,8 @@
 /* eslint-disable react-refresh/only-export-components */
 // -- test scaffolding: the wrapper exports helpers beside the component; fast-refresh is irrelevant under vitest
 import { type ReactElement } from "react";
-import { render, type RenderOptions } from "@testing-library/react";
+import { render, screen, within, type RenderOptions } from "@testing-library/react";
+import { expect } from "vitest";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter, type MemoryRouterProps } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -28,6 +29,14 @@ export function renderWithProviders(ui: ReactElement, options: Options = {}) {
     ),
     ...rest,
   });
+}
+
+/** The footer **Close** of a dialog: its header × has the same name (the theme gives it) and comes first. */
+export function footerClose(dialog: HTMLElement = screen.getByRole("dialog")): HTMLElement {
+  const [, footer, ...rest] = within(dialog).getAllByRole("button", { name: "Close" });
+  expect(footer, "a dialog with a header × and one footer Close").toBeDefined();
+  expect(rest).toEqual([]);
+  return footer;
 }
 
 export * from "@testing-library/react";
