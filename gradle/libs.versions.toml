@@ -24,11 +24,11 @@ jackson-jq = "1.6.5"
 jackson-bom = "2.23.1"
 kotlin = "2.5.0"
 kover = "0.9.11"
-logback = "1.6.8"
+logback = "1.6.10"
 # The MCP endpoint groundwork (release 2.15.0): pulls in ktor-server-sse transitively at an
 # older Ktor line — the explicit ktorLibs.server.sse dependency below keeps every Ktor artifact
 # on the repo's own 3.6.0 catalog line (see server/build.gradle.kts).
-mcp-kotlin-sdk = "0.16.0"
+mcp-kotlin-sdk = "0.17.0"
 # Netty alignment: Ktor's engine ships Netty 4.2 while r2dbc-postgresql 1.1.4 asks for reactor-netty
 # 1.1.22 (built on 4.1.112) - Gradle lifted the shared modules to 4.2 and left the DNS/proxy modules
 # only reactor-netty uses at 4.1.112 (CVE-2026-42579/-45674/-47691), a mixed classpath under the
@@ -42,14 +42,14 @@ netty = "4.2.22.Final"
 # Move together: each opentelemetry-ktor-3.0 alpha requires exactly one SDK (2.34.0-alpha -> 1.68.0);
 # a mismatched pair breaks at startup (NoClassDefFoundError or AbstractMethodError from api-incubator).
 # Held: 1.69.0 waits for the alpha built against it (none on Maven Central on 2026-12-19).
-opentelemetry = "1.68.0"
+opentelemetry = "1.69.1"
 opentelemetry-ktor = "2.34.0-alpha"
 opentelemetry-semconv = "1.45.0"
 okhttp = "5.5.1"
 r2dbc-postgresql = "1.1.4.RELEASE"
 # Bounded connection pooling over the plain R2DBC connection factory (Database.kt) — compatible
 # with the r2dbc-spi 1.0.0.RELEASE already pulled in transitively by r2dbc-postgresql.
-r2dbc-pool = "1.0.2.RELEASE"
+r2dbc-pool = "1.0.3.RELEASE"
 # Reactor alignment: reactor-core, reactor-pool and reactor-netty legitimately carry DIFFERENT version
 # numbers (3.8.7 / 1.2.7 / 1.3.7), so the Reactor BOM (upstream's pairing table) pins every
 # io.projectreactor* module to one release train. r2dbc-pool 1.0.2 alone would pull reactor-pool 1.0.8
